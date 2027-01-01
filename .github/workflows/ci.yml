@@ -43,10 +43,55 @@ jobs:
           key: wood-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('workspace.blood', 'scripts/checksums.sha256', 'scripts/wasmtime.version') }}
       - name: Install verified toolchains
         run: just bootstrap
+      # Blood's pinned compiler workflow documents external object caches
+      # across clean clones. Do not restore its checkout store, test verdicts,
+      # package receipts, or target artifacts: every gate still runs.
+      - name: Key compiler object cache
+        id: compiler-cache-key
+        env:
+          WOOD_TOOLCHAIN_PINS: ${{ hashFiles('workspace.blood', 'package.lock', 'scripts/checksums.sha256') }}
+        shell: bash
+        run: |
+          {
+            printf '%s\n' "$RUNNER_OS" "$RUNNER_ARCH" "${ImageOS:-}" "${ImageVersion:-}"
+            "${BLOOD_CC:-clang}" --version
+            wasm-ld --version
+            if [ "$RUNNER_OS" = macOS ]; then
+              xcodebuild -version
+              xcrun --show-sdk-version
+              sw_vers
+            else
+              ld.lld --version
+              getconf GNU_LIBC_VERSION
+            fi
+          } > "$RUNNER_TEMP/wood-compiler-identity"
+          fingerprint=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$RUNNER_TEMP/wood-compiler-identity")
+          printf 'key=wood-compiler-objects-v1-%s-%s-%s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" "$WOOD_TOOLCHAIN_PINS" "$fingerprint" >> "$GITHUB_OUTPUT"
+          # Keep compiler-required private cache directories even when a
+          # cache archive contains only object/receipt files.
+          install -d -m 700 "$RUNNER_TEMP/wood-host-cache/blood/objs/object_receipt"
+          chmod 700 "$RUNNER_TEMP/wood-host-cache/blood" "$RUNNER_TEMP/wood-host-cache/blood/objs" "$RUNNER_TEMP/wood-host-cache/blood/objs/object_receipt"
+      - name: Restore compiler objects only
+        id: compiler-objects
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ${{ runner.temp }}/wood-host-cache/blood/objs/o*.o
+            ${{ runner.temp }}/wood-host-cache/blood/objs/object_receipt/*.k2r
+            ${{ runner.temp }}/wood-host-cache/blood/objs/object_receipt/*.k2g
+          key: ${{ steps.compiler-cache-key.outputs.key }}
+          fail-on-cache-miss: false
       - name: Verify clean checkout
         run: |
-          export BLOOD_CACHE_DIR="$RUNNER_TEMP/wood-blood-cache"
           export XDG_CACHE_HOME="$RUNNER_TEMP/wood-host-cache"
+          export BLOOD_CACHE_DIR="$XDG_CACHE_HOME/blood"
+          export BLOOD_OBJ_CACHE="$BLOOD_CACHE_DIR/objs"
+          # Treat restored objects as evidence, not trusted test results.
+          # Host receipt reads already force byte hashing. Re-render fresh
+          # shard IR to verify receipt hits, without invoking clang again.
+          # BLOOD_VERIFY=1 would instead bypass receipt reuse entirely.
+          export BLOOD_VERIFY_INCREMENTAL=1
+          export BLOOD_NO_VERDICT_CACHE=1
           just ci
           git diff --exit-code
           test -z "$(git status --porcelain)"
@@ -94,3 +139,16 @@ jobs:
         run: |
           git diff --exit-code
           test -z "$(git status --porcelain)"
+
+      # One immutable cache per toolchain/lock/host fingerprint, not one
+      # new cache per commit. Only a completely successful main push may
+      # publish the compiler-generated objects; PRs may restore them.
+      - name: Save compiler objects only
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.compiler-objects.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ${{ runner.temp }}/wood-host-cache/blood/objs/o*.o
+            ${{ runner.temp }}/wood-host-cache/blood/objs/object_receipt/*.k2r
+            ${{ runner.temp }}/wood-host-cache/blood/objs/object_receipt/*.k2g
+          key: ${{ steps.compiler-cache-key.outputs.key }}
