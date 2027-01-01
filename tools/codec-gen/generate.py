@@ -91,8 +91,9 @@ def parse_template(text: str):
 def generate(text: str) -> str:
     name, fields, declaration, trailer = parse_template(text)
     export_schema = "// schema: open-object" in declaration.splitlines()
-    if export_schema and any(f.type != "u64" or f.codec for f in fields):
-        raise ValueError("schema export prototype supports only optional u64 wire fields")
+    if export_schema and any(not ((f.type == "u64" and not f.codec)
+                                  or (f.type == "std.json.Value" and f.codec == ("shape", "Object"))) for f in fields):
+        raise ValueError("schema export prototype supports only optional u64 or explicit object wire fields")
     snake = re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
     keys_fn = snake + "_keys"
     keys = ",".join(f'"{f.name}"' for f in fields)
@@ -128,6 +129,16 @@ def generate(text: str) -> str:
             "        let properties=std.json.object()",
         ])
         for i, field in enumerate(fields):
+            if field.type == "std.json.Value":
+                body.extend([
+                    f"        let kinds_{i}=std.buf.new<std.json.Value>()",
+                    f'        kinds_{i}.push(.Str{{value:"object"}})',
+                    f'        kinds_{i}.push(.Str{{value:"null"}})',
+                    f"        let shape_{i}=std.json.object()",
+                    f'        shape_{i}.push("type",.List{{items:move kinds_{i}}})',
+                    f'        properties.push("{field.name}",shape_{i}.finish())',
+                ])
+                continue
             body.extend([
                 f"        let bound_{i}=std.json.object()",
                 f'        bound_{i}.push("maximum",.Number{{value:std.json.Number{{text:std.text.show(std.u64.MAX)}}}})',

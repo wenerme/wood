@@ -15,6 +15,25 @@ PRODUCTION = ROOT.parent.parent / "pkg/api/openai/responses/create_request.blood
 
 
 class GeneratorTests(unittest.TestCase):
+    def test_optional_object_schema_shape_and_reject_unsupported(self):
+        template = (ROOT / "input_tokens_details.blood.in").read_text()
+        code = generate.generate(template)
+        self.assertEqual(code, (PRODUCTION.parent / "input_tokens_details.blood").read_text())
+        self.assertIn("impl std.JsonSchema for InputTokensDetails", code)
+        self.assertIn('properties.push("cache_write_tokens_details",shape_2.finish())', code)
+        self.assertIn('kinds_2.push(.Str{value:"object"})', code)
+        self.assertIn('kinds_2.push(.Str{value:"null"})', code)
+        self.assertNotIn('properties.push("extensions"', code)
+        self.assertNotIn('root.push("required"', code)
+        extra = template.replace("    pub extensions:", "    pub extra_object: std.FieldPatch<std.json.Value> = .Unchanged // codec: shape Object\n    pub extensions:")
+        generated = generate.generate(extra)
+        self.assertIn('properties.push("extra_object",shape_3.finish())', generated)
+        self.assertIn('read_shape(v,"extra_object",.Object)?', generated)
+        for invalid in [template.replace("shape Object","shape Array"),template.replace("shape Object","union Object"),template.replace("shape Object","custom read_object emit_object"),template.replace(" // codec: shape Object","")]:
+            with self.assertRaises(ValueError):
+                generate.generate(invalid)
+
+
     def test_schema_export_uses_same_field_and_refuses_unsupported_wire_shape(self):
         template = (ROOT / "output_tokens_details.blood.in").read_text()
         template = template.replace("    pub extensions:", "    pub extra_count: std.FieldPatch<u64> = .Unchanged\n    pub extensions:", 1)

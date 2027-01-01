@@ -37,3 +37,19 @@ test "generated open wire schema uses optional nullable exact unsigned bound" {
         assert result.is_err()
     }
 }
+
+test "generated usage input schema describes nullable open object and exact counts" {
+    let schema=wood.jsonschema.Schema.from_type<InputTokensDetails>()?
+    let expected=r#"{"type":"object","properties":{"cached_tokens":{"allOf":[{"type":["integer","null"],"minimum":0},{"maximum":18446744073709551615}]},"cache_write_tokens":{"allOf":[{"type":["integer","null"],"minimum":0},{"maximum":18446744073709551615}]},"cache_write_tokens_details":{"type":["object","null"]}},"additionalProperties":true}"#
+    assert schema.encode()==expected
+    for raw in ["{}",r#"{"cache_write_tokens_details":null}"#,r#"{"cache_write_tokens_details":{}}"#,r#"{"cached_tokens":18446744073709551615,"cache_write_tokens_details":{"ttl_12h_tokens":9007199254740993,"future":[true]}}"#,r#"{"cached_tokens":null,"cache_write_tokens":0,"vendor":false}"#]{
+        wood.jsonschema.validate(schema,wood.api.wire.parse_object(raw)?,4096u64)?
+        assert InputTokensDetails.decode(raw)?.encode()?==raw
+    }
+    for raw in [r#"{"cache_write_tokens_details":[]}"#,r#"{"cache_write_tokens_details":0}"#,r#"{"cache_write_tokens_details":"x"}"#,r#"{"cache_write_tokens_details":false}"#,r#"{"cached_tokens":18446744073709551616}"#,r#"{"cache_write_tokens":-1}"#,r#"{"cached_tokens":1.5}"#]{
+        let invalid:Result<(),wood.jsonschema.ValidationError> = try wood.jsonschema.validate(schema,wood.api.wire.parse_object(raw)?,4096u64)
+        assert invalid.is_err()
+        let dto:Option<InputTokensDetails> = try InputTokensDetails.decode(raw)
+        assert dto is .None
+    }
+}

@@ -154,10 +154,16 @@ additional generated source files. No new runtime dependency or IDL is
 introduced.
 
 An explicit `// schema: open-object` template marker opts into a narrow
-standard `std.JsonSchema` trait emitter for nullable unsigned count fields.
+standard `std.JsonSchema` trait emitter for nullable unsigned count fields and explicitly reviewed nullable object shapes.
 The same declarations generate wire keys, codecs and schema properties;
 unknown outer members remain open and the internal extension bag is never
 a property. The exact u64 maximum supplements the standard nullable
 integer schema. Unsupported field types or custom codecs fail generation
 rather than approximating a schema. This describes the actual tolerant DTO,
 not a claim of strict provider-requiredness or duplicate-key/lexeme validation.
+
+
+`InputTokensDetails` also uses the opt-in schema emitter. Its declared
+`cache_write_tokens_details` DOM field has an object-or-null schema rather
+than the unconstrained schema of std.json.Value. The nested object
+remains open; this does not claim typed nested cache TTL fields.
