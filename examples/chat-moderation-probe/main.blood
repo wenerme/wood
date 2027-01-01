@@ -1,0 +1,17 @@
+namespace wood.examples.chat_moderation_probe
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError} {
+    let empty=wood.api.wire.Extensions.empty()
+    let result:wood.api.openai.chat.ModerationResult=.Result{categories:[wood.api.openai.chat.ModerationCategory{category:"future/x",flagged:false}],category_scores:[wood.api.openai.chat.ModerationScore{category:"future/x",score:std.json.Number{text:"1.00e-50"}}],category_applied_input_types:[wood.api.openai.chat.ModerationAppliedInputTypes{category:"future/x",input_types:[.Image,.Unknown{wire:"future"}]}],flagged:false,model:"m",extensions:empty.clone()}
+    let reply=wood.api.openai.chat.ModerationReply.new(.Results{model:"m",results:[move result],extensions:empty.clone()},.Error{code:"fixture",message:"offline",extensions:empty.clone()})
+    let chunk=wood.api.openai.chat.Chunk{id:"c",created:0,model:"m",choices:[],moderation:.Set{value:move reply},extensions:empty.clone()}
+    let golden="{\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[],\"moderation\":{\"input\":{\"type\":\"moderation_results\",\"model\":\"m\",\"results\":[{\"type\":\"moderation_result\",\"categories\":{\"future/x\":false},\"category_scores\":{\"future/x\":1.00e-50},\"category_applied_input_types\":{\"future/x\":[\"image\",\"future\"]},\"flagged\":false,\"model\":\"m\"}]},\"output\":{\"type\":\"error\",\"code\":\"fixture\",\"message\":\"offline\"}}}"
+    if wood.api.openai.chat.encode_chunk(chunk)?!=golden{return false}
+    let round=wood.api.openai.chat.decode_chunk(golden)?
+    let .Set{value:moderation}=round.moderation else {return false}
+    let .Results{results,..}=moderation.input else {return false}
+    let .Result{category_scores,..}=results[0] else {return false}
+    category_scores[0].score.text=="1.00e-50"&&round.choices.len()==0u64
+}
+@export("wood_chat_moderation_probe")
+pub fn wood_chat_moderation_probe()->u32 {let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external typed Chat moderation probe" {assert probe()?}

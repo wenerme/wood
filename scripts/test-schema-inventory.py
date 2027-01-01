@@ -46,10 +46,27 @@ Alias: TypeAlias = Annotated[Union[Request, Response], PropertyInfo(discriminato
 
     def test_actual_inventory_and_partial_wire_claim_do_not_imply_typed_coverage(self):
         report = self.validate()
-        self.assertEqual(report["declarations"]["typed_construct"]["implemented"], 0)
         self.assertGreaterEqual(report["declarations"]["decode"]["partial"], 3)
         self.assertGreater(report["fields"]["typed_read"]["unassessed"], 0)
         self.assertGreater(report["variants"]["typed_read"]["unassessed"], 0)
+        # Verify inference independently of real typed coverage growth. A wire-only
+        # ledger keeps every non-typed claim, including the partial decode claims,
+        # but must never cause the checker to infer typed read or construction.
+        wire_only = copy.deepcopy(self.ledger)
+        wire_only["entries"] = {
+            ident: remaining
+            for ident, claims in wire_only["entries"].items()
+            if (remaining := {
+                dimension: claim for dimension, claim in claims.items()
+                if dimension not in {"typed_construct", "typed_read"}
+            })
+        }
+        wire_report = inv.check_coverage(self.data, self.family, wire_only, inv.ROOT)
+        self.assertEqual(wire_report["declarations"]["decode"], report["declarations"]["decode"])
+        for kind in ("declarations", "fields", "variants"):
+            for dimension in ("typed_construct", "typed_read"):
+                self.assertEqual(wire_report[kind][dimension]["implemented"], 0)
+                self.assertEqual(wire_report[kind][dimension]["partial"], 0)
 
     def test_stale_revision_and_mutation_rejected(self):
         self.ledger["revision"] = "0" * 40

@@ -22,7 +22,7 @@ pub struct Chunk {
     pub created:u64
     pub model:str
     pub choices:Vec<ChunkChoice>
-    pub moderation:std.FieldPatch<std.json.Value> = .Unchanged
+    pub moderation:std.FieldPatch<ModerationReply> = .Unchanged
     pub obfuscation:std.FieldPatch<str> = .Unchanged
     pub service_tier:std.FieldPatch<ServiceTier> = .Unchanged
     pub system_fingerprint:std.FieldPatch<str> = .Unchanged
@@ -49,13 +49,13 @@ pub fn Chunk.from_value(v:std.json.Value)->Chunk fails {wood.api.wire.WireError}
     for i in 0u64..raw.len(){let .Some(item)=raw.at_view(i) else {fail .OutOfRange{field:"choices"}};choices.push(ChunkChoice.from_value(item.to_owned())?)}
     let tier:std.FieldPatch<ServiceTier> = match wood.api.wire.field_string(v,"service_tier")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:tier_from_wire(value)}}
     let usage:std.FieldPatch<Usage> = match wood.api.wire.wire_field(v,"usage")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:usage_from_wire(value)?}}
-    Chunk {id:wood.api.wire.required_string(v,"id")?,created:wood.api.wire.required_u64(v,"created")?,model:wood.api.wire.required_string(v,"model")?,choices:move choices,moderation:read_shape(v,"moderation",.Object)?,obfuscation:wood.api.wire.field_string(v,"obfuscation")?,service_tier:move tier,system_fingerprint:wood.api.wire.field_string(v,"system_fingerprint")?,usage:move usage,extensions:wood.api.wire.Extensions.from_object(v,chunk_fields())?}
+    Chunk {id:wood.api.wire.required_string(v,"id")?,created:wood.api.wire.required_u64(v,"created")?,model:wood.api.wire.required_string(v,"model")?,choices:move choices,moderation:read_moderation_reply(v)?,obfuscation:wood.api.wire.field_string(v,"obfuscation")?,service_tier:move tier,system_fingerprint:wood.api.wire.field_string(v,"system_fingerprint")?,usage:move usage,extensions:wood.api.wire.Extensions.from_object(v,chunk_fields())?}
 }
 pub fn Chunk.wire(v:Chunk)->std.json.Value fails {wood.api.wire.WireError} {
     let b=std.json.object()
     b.push("id",.Str{value:v.id.clone()});let object=match v.object {.ChatCompletionChunk=>"chat.completion.chunk"};b.push("object",.Str{value:move object});push_count(mut b,"created",v.created);b.push("model",.Str{value:v.model.clone()})
     let choices=std.buf.new<std.json.Value>();for item in v.choices{choices.push(item.wire()?)};b.push("choices",.List{items:move choices})
-    emit_shape(mut b,"moderation",v.moderation,.Object)?
+    emit_moderation_reply(mut b,v.moderation)?
     push_string(mut b,"obfuscation",v.obfuscation)
     match v.service_tier {.Unchanged=>{},.Clear=>{b.push("service_tier",.Null)},.Set{value}=>{b.push("service_tier",.Str{value:tier_wire(value)})}}
     push_string(mut b,"system_fingerprint",v.system_fingerprint)

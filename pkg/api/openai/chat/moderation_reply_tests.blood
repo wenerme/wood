@@ -1,0 +1,71 @@
+namespace wood.api.openai.chat
+
+priv fn reply_fixture()->str{
+    "{\"input\":{\"type\":\"moderation_results\",\"model\":\"outer-model\",\"results\":[{\"type\":\"moderation_result\",\"categories\":{\"harassment\":false,\"future/category\":true},\"category_scores\":{\"future/category\":1.00e-30,\"harassment\":0},\"category_applied_input_types\":{\"future/category\":[\"text\",\"image\",\"future-modality\"],\"harassment\":[]},\"flagged\":true,\"model\":\"inner-model\",\"result_ext\":1,\"result_ext\":2},{\"type\":\"future_result\",\"score\":1.00e50}],\"outcome_ext\":false},\"output\":{\"type\":\"error\",\"code\":\"moderation_unavailable\",\"message\":\"fixture\",\"error_ext\":null},\"reply_ext\":true}"
+}
+test "moderation final and choice-free stream share typed result goldens" {
+    let reply=ModerationReply.decode(reply_fixture())?
+    let .Results{model,results,extensions}=reply.input else {assert false;return}
+    assert model=="outer-model"&&results.len()==2u64&&extensions.wire().encode()=="{\"outcome_ext\":false}"
+    let .Result{categories,category_scores,category_applied_input_types,flagged,model:inner,extensions:extra}=results[0] else {assert false;return}
+    assert flagged&&inner=="inner-model"&&categories.len()==2u64&&!categories[0].flagged&&categories[1].category=="future/category"&&categories[1].flagged
+    assert category_scores[0].score.text=="1.00e-30"&&category_scores[1].score.text=="0"
+    assert category_applied_input_types[0].input_types[0] is .Text
+    assert category_applied_input_types[0].input_types[1] is .Image
+    let .Unknown{wire}=category_applied_input_types[0].input_types[2] else {assert false;return}
+    assert wire=="future-modality"&&category_applied_input_types[1].input_types.len()==0u64
+    assert extra.wire().encode()=="{\"result_ext\":1,\"result_ext\":2}"
+    let .Unknown{kind,extensions:future}=results[1] else {assert false;return}
+    assert kind=="future_result"&&future.wire().encode()=="{\"score\":1.00e50}"
+    let .Error{code,message,extensions:error_extra}=reply.output else {assert false;return}
+    assert code=="moderation_unavailable"&&message=="fixture"&&error_extra.wire().encode()=="{\"error_ext\":null}"
+    assert reply.encode()?==reply_fixture()
+    let final_prefix="{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}]"
+    let stream_prefix="{\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[]"
+    let reply_text=reply_fixture()
+    let final=Response.decode("${final_prefix},\"moderation\":${reply_text}}")?
+    let chunk=decode_chunk("${stream_prefix},\"moderation\":${reply_text}}")?
+    assert final.moderation is .Set{..}&&chunk.moderation is .Set{..}&&chunk.choices.len()==0u64
+    assert final.encode()?=="${final_prefix},\"moderation\":${reply_text}}"
+    assert encode_chunk(chunk)?=="${stream_prefix},\"moderation\":${reply_text}}"
+    assert Response.decode("${final_prefix}}")?.moderation is .Unchanged
+    assert Response.decode("${final_prefix},\"moderation\":null}")?.moderation is .Clear
+    assert decode_chunk("${stream_prefix}}")?.moderation is .Unchanged
+    assert decode_chunk("${stream_prefix},\"moderation\":null}")?.moderation is .Clear
+}
+test "moderation direct typed construction and future discriminator" {
+    let empty=wood.api.wire.Extensions.empty()
+    let result:ModerationResult=.Result{categories:[ModerationCategory{category:"x",flagged:false}],category_scores:[ModerationScore{category:"x",score:std.json.Number{text:"0.000"}}],category_applied_input_types:[ModerationAppliedInputTypes{category:"x",input_types:[.Text]}],flagged:false,model:"m",extensions:empty.clone()}
+    let reply=ModerationReply.new(.Results{model:"m",results:[move result],extensions:empty.clone()},.Unknown{kind:"future_outcome",extensions:empty.clone()})
+    let expected="{\"input\":{\"type\":\"moderation_results\",\"model\":\"m\",\"results\":[{\"type\":\"moderation_result\",\"categories\":{\"x\":false},\"category_scores\":{\"x\":0.000},\"category_applied_input_types\":{\"x\":[\"text\"]},\"flagged\":false,\"model\":\"m\"}]},\"output\":{\"type\":\"future_outcome\"}}"
+    assert reply.encode()?==expected
+    let chunk=Chunk{id:"c",created:0,model:"m",choices:[],moderation:.Set{value:reply.clone()},extensions:empty.clone()}
+    let round=decode_chunk(encode_chunk(chunk)?)?
+    let .Set{value:moderation}=round.moderation else {assert false;return}
+    assert moderation.encode()?==expected
+}
+test "moderation known malformed shapes and duplicate category names fail closed" {
+    let invalid=[
+        "{}",
+        "{\"input\":null,\"output\":{\"type\":\"future\"}}",
+        "{\"input\":{\"type\":\"error\",\"message\":\"x\"},\"output\":{\"type\":\"future\"}}",
+        "{\"input\":{\"type\":\"moderation_results\",\"model\":\"m\",\"results\":{}},\"output\":{\"type\":\"future\"}}",
+        "{\"input\":{\"type\":\"future\",\"type\":\"other\"},\"output\":{\"type\":\"future\"}}",
+    ]
+    for value in invalid{let rejected:Option<ModerationReply> = try ModerationReply.decode(value);assert rejected.is_none()}
+    let invalid_result=[
+        "{\"type\":\"moderation_result\",\"category_scores\":{},\"category_applied_input_types\":{},\"flagged\":false,\"model\":\"m\"}",
+        "{\"type\":\"moderation_result\",\"categories\":{\"x\":0},\"category_scores\":{},\"category_applied_input_types\":{},\"flagged\":false,\"model\":\"m\"}",
+        "{\"type\":\"moderation_result\",\"categories\":{\"x\":true,\"x\":false},\"category_scores\":{},\"category_applied_input_types\":{},\"flagged\":false,\"model\":\"m\"}",
+        "{\"type\":\"moderation_result\",\"categories\":{},\"category_scores\":{\"x\":0,\"x\":1},\"category_applied_input_types\":{},\"flagged\":false,\"model\":\"m\"}",
+        "{\"type\":\"moderation_result\",\"categories\":{},\"category_scores\":{\"x\":\"1\"},\"category_applied_input_types\":{},\"flagged\":false,\"model\":\"m\"}",
+        "{\"type\":\"moderation_result\",\"categories\":{},\"category_scores\":{},\"category_applied_input_types\":{\"x\":[\"text\"],\"x\":[]},\"flagged\":false,\"model\":\"m\"}",
+        "{\"type\":\"moderation_result\",\"categories\":{},\"category_scores\":{},\"category_applied_input_types\":{\"x\":[null]},\"flagged\":false,\"model\":\"m\"}",
+        "{\"type\":\"moderation_result\",\"categories\":{},\"category_scores\":{},\"category_applied_input_types\":{},\"flagged\":null,\"model\":\"m\"}",
+    ]
+    for value in invalid_result{assert (try ModerationResult.from_value(wood.api.wire.parse_object(value)?)).is_err()}
+    let duplicate:ModerationResult=.Result{categories:[ModerationCategory{category:"x",flagged:false},ModerationCategory{category:"x",flagged:true}],category_scores:[],category_applied_input_types:[],flagged:false,model:"m",extensions:wood.api.wire.Extensions.empty()}
+    assert (try duplicate.to_value()).is_err()
+    let forged:ModerationOutcome=.Unknown{kind:"error",extensions:wood.api.wire.Extensions.empty()}
+    assert (try forged.to_value()).is_err()
+}

@@ -1,0 +1,195 @@
+namespace wood.api.openai.chat
+
+/// Ordered open category maps retain exact names and insertion order.
+/// Unlike extension objects, duplicate map keys are ambiguous and rejected.
+pub struct ModerationCategory {
+    pub category: str
+    pub flagged: bool
+}
+pub struct ModerationScore {
+    pub category: str
+    pub score: std.json.Number
+}
+pub enum ModerationInputType { Text, Image, Unknown {wire: str} }
+pub struct ModerationAppliedInputTypes {
+    pub category: str
+    pub input_types: Vec<ModerationInputType>
+}
+
+priv fn ModerationInputType.from_wire(v: str) -> ModerationInputType {
+    if v == "text" {return .Text}
+    if v == "image" {return .Image}
+    .Unknown {wire: v.clone()}
+}
+priv fn ModerationInputType.wire(v: ModerationInputType) -> str {
+    match v {.Text => "text", .Image => "image", .Unknown {wire} => wire.clone()}
+}
+priv fn category_unique(mut seen: std.Map<str,bool>, key: str) fails {wood.api.wire.WireError} {
+    if seen.contains_str(key) {fail .Duplicate {field: key.clone()}}
+    seen.insert(key.clone(), true)
+}
+
+priv fn read_categories(v: std.json.Value) -> Vec<ModerationCategory> fails {wood.api.wire.WireError} {
+    let map=wood.api.wire.required_kind(v,"categories",.Object)?
+    let .Object{keys,values}=map else {fail .ExpectedObject}
+    let seen=std.Map.new<str,bool>()
+    let out=Vec.new<ModerationCategory>()
+    for i in 0u64..keys.len(){
+        let key=keys.get(i);category_unique(mut seen,key)?
+        let raw=values.get(i)
+        let value={ let .Some(x)=raw.as_bool() else {fail .WrongType{field:key.clone(),expected:"boolean"}}; x }
+        out.push(ModerationCategory{category:key.clone(),flagged:move value})
+    }
+    move out
+}
+priv fn emit_categories(items: Vec<ModerationCategory>) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    let seen=std.Map.new<str,bool>()
+    for item in items{
+        category_unique(mut seen,item.category)?
+
+        b.push(item.category,.Bool{value: item.flagged})
+    }
+    b.finish()
+}
+
+priv fn read_category_scores(v: std.json.Value) -> Vec<ModerationScore> fails {wood.api.wire.WireError} {
+    let map=wood.api.wire.required_kind(v,"category_scores",.Object)?
+    let .Object{keys,values}=map else {fail .ExpectedObject}
+    let seen=std.Map.new<str,bool>()
+    let out=Vec.new<ModerationScore>()
+    for i in 0u64..keys.len(){
+        let key=keys.get(i);category_unique(mut seen,key)?
+        let raw=values.get(i)
+        let value={ let .Number{value:x}=raw else {fail .WrongType{field:key.clone(),expected:"number"}}; x.clone() }
+        out.push(ModerationScore{category:key.clone(),score:move value})
+    }
+    move out
+}
+priv fn emit_category_scores(items: Vec<ModerationScore>) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    let seen=std.Map.new<str,bool>()
+    for item in items{
+        category_unique(mut seen,item.category)?
+
+        b.push(item.category,.Number{value: item.score.clone()})
+    }
+    b.finish()
+}
+
+priv fn read_category_applied_input_types(v: std.json.Value) -> Vec<ModerationAppliedInputTypes> fails {wood.api.wire.WireError} {
+    let map=wood.api.wire.required_kind(v,"category_applied_input_types",.Object)?
+    let .Object{keys,values}=map else {fail .ExpectedObject}
+    let seen=std.Map.new<str,bool>()
+    let out=Vec.new<ModerationAppliedInputTypes>()
+    for i in 0u64..keys.len(){
+        let key=keys.get(i);category_unique(mut seen,key)?
+        let raw=values.get(i)
+        let value={ let x=Vec.new<ModerationInputType>();for name in read_string_array(raw,key)? {x.push(ModerationInputType.from_wire(name))};move x }
+        out.push(ModerationAppliedInputTypes{category:key.clone(),input_types:move value})
+    }
+    move out
+}
+priv fn emit_category_applied_input_types(items: Vec<ModerationAppliedInputTypes>) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    let seen=std.Map.new<str,bool>()
+    for item in items{
+        category_unique(mut seen,item.category)?
+        let names=Vec.new<str>();for modality in item.input_types {names.push(modality.wire())};
+        b.push(item.category,strings_json(names))
+    }
+    b.finish()
+}
+
+/// Result variants retain future discriminator payloads without coercion.
+pub enum ModerationResult {
+    Result {categories: Vec<ModerationCategory>, category_scores: Vec<ModerationScore>, category_applied_input_types: Vec<ModerationAppliedInputTypes>, flagged: bool, model: str, extensions: wood.api.wire.Extensions}
+    Unknown {kind: str, extensions: wood.api.wire.Extensions}
+}
+priv fn moderation_result_keys()->Vec<str>{["type","categories","category_scores","category_applied_input_types","flagged","model"]}
+pub fn ModerationResult.from_value(v: std.json.Value)->ModerationResult fails {wood.api.wire.WireError} {
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="moderation_result" {
+        let .Some(flagged)=wood.api.wire.required(v,"flagged")?.as_bool() else {fail .WrongType{field:"flagged",expected:"boolean"}}
+        return .Result{categories:read_categories(v)?,category_scores:read_category_scores(v)?,category_applied_input_types:read_category_applied_input_types(v)?,flagged,model:wood.api.wire.required_string(v,"model")?,extensions:wood.api.wire.Extensions.from_object(v,moderation_result_keys())?}
+    }
+    .Unknown{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn ModerationResult.to_value(v:ModerationResult)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v {
+        .Result{categories,category_scores,category_applied_input_types,flagged,model,extensions}=>{
+            b.push("type",.Str{value:"moderation_result"})
+            b.push("categories",emit_categories(categories)?)
+            b.push("category_scores",emit_category_scores(category_scores)?)
+            b.push("category_applied_input_types",emit_category_applied_input_types(category_applied_input_types)?)
+            b.push("flagged",.Bool{value:flagged});b.push("model",.Str{value:model.clone()})
+            extensions.merge(b.finish(),moderation_result_keys())?
+        },
+        .Unknown{kind,extensions}=>{
+            if kind=="moderation_result"{fail .WrongProtocol{expected:"typed moderation result"}}
+            b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?
+        },
+    }
+}
+/// The same outcome contract is used for both input and output, and for both
+/// final completions and the streaming moderation frame.
+pub enum ModerationOutcome {
+    Results {model: str, results: Vec<ModerationResult>, extensions: wood.api.wire.Extensions}
+    Error {code: str, message: str, extensions: wood.api.wire.Extensions}
+    Unknown {kind: str, extensions: wood.api.wire.Extensions}
+}
+pub fn ModerationOutcome.from_value(v:std.json.Value)->ModerationOutcome fails {wood.api.wire.WireError} {
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="moderation_results" {
+        let raw=wood.api.wire.required_kind(v,"results",.Array)?
+        let results=Vec.new<ModerationResult>()
+        for i in 0u64..raw.len(){let .Some(item)=raw.at_view(i) else {fail .OutOfRange{field:"results"}};results.push(ModerationResult.from_value(item.to_owned())?)}
+        return .Results{model:wood.api.wire.required_string(v,"model")?,results:move results,extensions:wood.api.wire.Extensions.from_object(v,["type","model","results"])?}
+    }
+    if kind=="error" {
+        return .Error{code:wood.api.wire.required_string(v,"code")?,message:wood.api.wire.required_string(v,"message")?,extensions:wood.api.wire.Extensions.from_object(v,["type","code","message"])?}
+    }
+    .Unknown{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn ModerationOutcome.to_value(v:ModerationOutcome)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v {
+        .Results{model,results,extensions}=>{
+            b.push("type",.Str{value:"moderation_results"});b.push("model",.Str{value:model.clone()})
+            let items=std.buf.new<std.json.Value>();for item in results{items.push(item.to_value()?)};b.push("results",.List{items:move items})
+            extensions.merge(b.finish(),["type","model","results"])?
+        },
+        .Error{code,message,extensions}=>{
+            b.push("type",.Str{value:"error"});b.push("code",.Str{value:code.clone()});b.push("message",.Str{value:message.clone()})
+            extensions.merge(b.finish(),["type","code","message"])?
+        },
+        .Unknown{kind,extensions}=>{
+            if kind=="moderation_results"||kind=="error"{fail .WrongProtocol{expected:"typed moderation outcome"}}
+            b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?
+        },
+    }
+}
+pub struct ModerationReply {
+    pub input: ModerationOutcome
+    pub output: ModerationOutcome
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ModerationReply.new(input:ModerationOutcome,output:ModerationOutcome)->ModerationReply {
+    ModerationReply{input:input.clone(),output:output.clone()}
+}
+pub fn ModerationReply.from_value(v:std.json.Value)->ModerationReply fails {wood.api.wire.WireError} {
+    ModerationReply{input:ModerationOutcome.from_value(wood.api.wire.required_kind(v,"input",.Object)?)?,output:ModerationOutcome.from_value(wood.api.wire.required_kind(v,"output",.Object)?)?,extensions:wood.api.wire.Extensions.from_object(v,["input","output"])?}
+}
+pub fn ModerationReply.to_value(v:ModerationReply)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("input",v.input.to_value()?);b.push("output",v.output.to_value()?)
+    v.extensions.merge(b.finish(),["input","output"])?
+}
+pub fn ModerationReply.decode(text:str)->ModerationReply fails {std.json.Bad,wood.api.wire.WireError} {ModerationReply.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ModerationReply.encode(v:ModerationReply)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}
+priv fn read_moderation_reply(v:std.json.Value)->std.FieldPatch<ModerationReply> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v,"moderation")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ModerationReply.from_value(value)?}}
+}
+priv fn emit_moderation_reply(mut b:std.json.ObjectBuilder,p:std.FieldPatch<ModerationReply>) fails {wood.api.wire.WireError} {
+    match p{.Unchanged=>{},.Clear=>{b.push("moderation",.Null)},.Set{value}=>{b.push("moderation",value.to_value()?)}}
+}

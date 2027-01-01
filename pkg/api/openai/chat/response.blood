@@ -42,7 +42,7 @@ pub struct Response {
     pub service_tier:std.FieldPatch<ServiceTier> = .Unchanged
     pub system_fingerprint:std.FieldPatch<str> = .Unchanged
     pub metadata:std.FieldPatch<std.json.Value> = .Unchanged
-    pub moderation:std.FieldPatch<std.json.Value> = .Unchanged
+    pub moderation:std.FieldPatch<ModerationReply> = .Unchanged
     pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
 }
 priv fn response_fields() -> Vec<str> { ["id","object","created","model","choices","usage","service_tier","system_fingerprint","metadata","moderation"] }
@@ -99,7 +99,7 @@ pub fn Response.from_value(value: std.json.Value) -> Response fails {wood.api.wi
     }
     let usage:std.FieldPatch<Usage> = match wood.api.wire.wire_field(value,"usage")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set {value:raw}=>.Set {value:usage_from_wire(raw)?}}
     let tier:std.FieldPatch<ServiceTier> = match wood.api.wire.field_string(value,"service_tier")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set {value:wire}=>.Set {value:tier_from_wire(wire)}}
-    Response {id:wood.api.wire.required_string(value,"id")?,created:wood.api.wire.required_u64(value,"created")?,model:wood.api.wire.required_string(value,"model")?,choices:move choices,usage:move usage,service_tier:move tier,system_fingerprint:wood.api.wire.field_string(value,"system_fingerprint")?,metadata:read_shape(value,"metadata",.Object)?,moderation:read_shape(value,"moderation",.Object)?,extensions:wood.api.wire.Extensions.from_object(value,response_fields())?}
+    Response {id:wood.api.wire.required_string(value,"id")?,created:wood.api.wire.required_u64(value,"created")?,model:wood.api.wire.required_string(value,"model")?,choices:move choices,usage:move usage,service_tier:move tier,system_fingerprint:wood.api.wire.field_string(value,"system_fingerprint")?,metadata:read_shape(value,"metadata",.Object)?,moderation:read_moderation_reply(value)?,extensions:wood.api.wire.Extensions.from_object(value,response_fields())?}
 }
 priv fn push_count(mut obj:std.json.ObjectBuilder,key:str,value:u64) { obj.push(key,.Number {value:std.json.Number {text:std.text.show(value)}}) }
 priv fn response_message_wire(message:ResponseMessage) -> std.json.Value fails {wood.api.wire.WireError} {
@@ -140,7 +140,7 @@ pub fn Response.to_value(response: Response) -> std.json.Value fails {wood.api.w
     match response.service_tier {.Unchanged=>{},.Clear=>{obj.push("service_tier",.Null)},.Set {value}=>{obj.push("service_tier",.Str {value:tier_wire(value)})}}
     push_string(mut obj,"system_fingerprint",response.system_fingerprint)
     emit_shape(mut obj,"metadata",response.metadata,.Object)?
-    emit_shape(mut obj,"moderation",response.moderation,.Object)?
+    emit_moderation_reply(mut obj,response.moderation)?
     let value=response.extensions.merge(obj.finish(),response_fields())?
     wood.api.openai.validate_chat_response_value(value)?
     value
