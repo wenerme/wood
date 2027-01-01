@@ -447,3 +447,11 @@ For dynamic raw JSON values use `invoke(Call)`, which checks the original DOM.
 A custom `std.Json` codec may normalize source values while encoding; the typed
 helper validates the encoded representation, not unobservable pre-encoding
 fields. This is not a general JSON Schema validator.
+
+
+Context lifecycle commands (`list`, `create NAME`, `remove NAME`, `use NAME`)
+operate on the complete validated configuration, independent of transient
+`--context` or `WOCTL_CONTEXT`. This allows recovering a removed or stale
+override. `current/get/set/unset` and runtime commands still resolve the
+effective profile and reject unknown overrides; no silent fallback occurs.
+`use` changes persisted current context, not the caller's shell environment.

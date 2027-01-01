@@ -219,6 +219,22 @@ test('native and browser context lifecycle uses the same snapshots, metadata-onl
     const removed=mutate(['--context','new.US-1','context','remove','new.US-1'],0,{WOCTL_CONTEXT:'old'});
     assert.deepEqual(removed.configUpdate,initial);assert.equal(writes,2);
     assert.deepEqual(JSON.parse(value),initial);assert.deepEqual(JSON.parse(await readFile(file,'utf8')),initial);
+    const stale={WOCTL_CONTEXT:'new.US-1'}; // profile was just removed
+    assert.deepEqual(JSON.parse(text(mutate(['context','list'],0,stale).stdout)),['local','old']);
+    assert.deepEqual(JSON.parse(text(mutate(['--context','absent','context','list'],0,stale).stdout)),['local','old']);
+    for(const args of [['context','current'],['context','get','backend'],['context','set','backend','local'],['context','unset','backend'],['service','list'],['service','describe','retry'],['retry-delay','0']]){
+      assert.equal(mutate(args,2,stale).configUpdate,undefined);
+    }
+    assert.equal(writes,2);assert.deepEqual(JSON.parse(value),initial);
+    const recreated=mutate(['context','create','new.US-1'],0,stale);
+    assert.deepEqual(recreated.configUpdate,expected);assert.equal(writes,3);
+    assert.equal(text(mutate(['context','current'],0,stale).stdout),'new.US-1\n');
+    const unknown={WOCTL_CONTEXT:'absent'};
+    assert.equal(mutate(['context','use','old'],0,unknown).configUpdate.current_context,'old');assert.equal(writes,4);
+    assert.equal(mutate(['context','remove','old'],2,unknown).configUpdate,undefined);assert.equal(writes,4);
+    assert.equal(mutate(['context','use','local'],0,unknown).configUpdate.current_context,'local');assert.equal(writes,5);
+    assert.deepEqual(mutate(['context','remove','new.US-1'],0,unknown).configUpdate,initial);assert.equal(writes,6);
+    assert.deepEqual(JSON.parse(value),initial);assert.deepEqual(JSON.parse(await readFile(file,'utf8')),initial);
     const reloaded=await loadWoodCli(module);
     assert.equal(text(reloaded.run(['context','current'],{configStore:store}).stdout),'local\n');
     assert.deepEqual(JSON.parse(text(reloaded.run(['context','list'],{configStore:store}).stdout)),['local','old']);

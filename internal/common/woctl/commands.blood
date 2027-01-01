@@ -256,17 +256,17 @@ priv fn run_service(command: ServiceCommand, catalog: wood.service.Catalog, sele
     }
 }
 
-priv fn run_context(command: ContextCommand, document: wood.config.Document, selected: wood.config.SelectedContext, environment:std.sys.EnvMap) -> u8 needs { wood.cli.io.Stdio, wood.config.Store } fails { wood.cli.io.Error, wood.config.Error, wood.config.StoreError } {
+priv fn run_context(command: ContextCommand, document: wood.config.Document, selection: wood.config.Selection, environment:std.sys.EnvMap) -> u8 needs { wood.cli.io.Stdio, wood.config.Store } fails { wood.cli.io.Error, wood.config.Error, wood.config.StoreError } {
     match command {
         .List => {
             let names = Vec.new<str>()
             for profile in document.profiles { names.push(profile.name.clone()) }
             line(std.json.encode(names))?
         },
-        .Current => { line(selected.name)? },
-        .Get { key } => {return get_context_setting(selected,environment,key)?},
-        .Set { key,value } => {return edit_context_setting(document,selected,key,.Set{value:value.clone()})?},
-        .Unset { key } => {return edit_context_setting(document,selected,key,.Unset)?},
+        .Current => { let selected=document.select(selection)?; line(selected.name)? },
+        .Get { key } => { let selected=document.select(selection)?; return get_context_setting(selected,environment,key)? },
+        .Set { key,value } => { let selected=document.select(selection)?; return edit_context_setting(document,selected,key,.Set{value:value.clone()})? },
+        .Unset { key } => { let selected=document.select(selection)?; return edit_context_setting(document,selected,key,.Unset)? },
         .Create { name } => {
             let next = document.create_context(name) catch {
                 wood.config.Error.DuplicateProfile => { return usage_error("context already exists")? },
@@ -339,8 +339,10 @@ pub fn run_selected(args: Vec<str>, environment: std.sys.EnvMap, catalog: wood.s
             },
             .Context { action } => {
                 let document = wood.config.load()?
-                let selected = document.select(wood.config.Selection { flag: flag.clone(), environment: environment.get("WOCTL_CONTEXT") })?
-                run_context(action, document, selected, environment)?
+                // Lifecycle commands address explicit profiles in the full document.
+                // Only effective-profile inspection and edits need selection.
+                let requested_context = wood.config.Selection { flag: flag.clone(), environment: environment.get("WOCTL_CONTEXT") }
+                run_context(action, document, requested_context, environment)?
             },
             .Service { action } => {
                 let selected = match selection {

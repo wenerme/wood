@@ -8,8 +8,15 @@ priv fn lifecycle_document() -> wood.config.Document {
 priv layer wood.config.Store.LifecycleFixture(action:str): wood.config.Store {
     fn load() -> wood.config.Document { lifecycle_document() }
     fn save(document:wood.config.Document) fails {wood.config.StoreError} {
-        assert document.current_context=="local" && document.defaults.len()==1u64
+        assert document.defaults.len()==1u64
         assert document.defaults[0].key=="backend" && document.defaults[0].value=="local"
+        if action=="use" {
+            assert document.current_context=="old" && document.profiles.len()==2u64
+            assert document.profiles[0].name=="local" && document.profiles[0].entries.is_empty()
+            assert document.profiles[1].name=="old" && document.profiles[1].entries[0].value=="remote"
+            return
+        }
+        assert document.current_context=="local"
         if action=="create" {
             assert document.profiles.len()==3u64 && document.profiles[1].name=="old"
             assert document.profiles[1].entries[0].value=="remote"
@@ -60,5 +67,42 @@ test "portable context lifecycle rejects invalid edits without Store save or ser
             let captured=wood.cli.io.Capture.snapshot()
             assert captured.stdout.is_empty() && std.bytes.to_str(captured.stderr.view_of())?==entry.2
         }
+    }
+}
+
+test "document lifecycle recovers a stale ephemeral context but selected commands still fail closed" {
+    let stale=std.sys.EnvMap.from_in(.Exact,[("WOCTL_CONTEXT","new")])?
+    provide {wood.cli.io.Stdio.Buffered(lifecycle_buffer()),wood.config.Store.LifecycleFixture("reject"),wood.service.Runtime.ContextNeverCalled} {
+        assert run(["context","list"],stale,local_catalog(),"local")?==0u8
+        assert run(["--context","absent","context","list"],stale,local_catalog(),"local")?==0u8
+        let captured=wood.cli.io.Capture.snapshot()
+        assert std.bytes.to_str(captured.stdout.view_of())?=="[\"local\",\"old\"]\n[\"local\",\"old\"]\n" && captured.stderr.is_empty()
+    }
+    provide {wood.cli.io.Stdio.Buffered(lifecycle_buffer()),wood.config.Store.LifecycleFixture("create"),wood.service.Runtime.ContextNeverCalled} {
+        assert run(["context","create","new"],stale,local_catalog(),"local")?==0u8
+        let captured=wood.cli.io.Capture.snapshot()
+        assert std.bytes.to_str(captured.stdout.view_of())?=="new\n" && captured.stderr.is_empty()
+    }
+    provide {wood.cli.io.Stdio.Buffered(lifecycle_buffer()),wood.config.Store.LifecycleFixture("use"),wood.service.Runtime.ContextNeverCalled} {
+        assert run(["context","use","old"],stale,local_catalog(),"local")?==0u8
+        let captured=wood.cli.io.Capture.snapshot()
+        assert std.bytes.to_str(captured.stdout.view_of())?=="old\n" && captured.stderr.is_empty()
+    }
+    provide {wood.cli.io.Stdio.Buffered(lifecycle_buffer()),wood.config.Store.LifecycleFixture("remove"),wood.service.Runtime.ContextNeverCalled} {
+        assert run(["--context","absent","context","remove","old"],stale,local_catalog(),"local")?==0u8
+        let captured=wood.cli.io.Capture.snapshot()
+        assert std.bytes.to_str(captured.stdout.view_of())?=="old\n" && captured.stderr.is_empty()
+    }
+    provide {wood.cli.io.Stdio.Buffered(lifecycle_buffer()),wood.config.Store.LifecycleFixture("reject"),wood.service.Runtime.ContextNeverCalled} {
+        assert run(["context","current"],stale,local_catalog(),"local")?==2u8
+        assert run(["context","get","backend"],stale,local_catalog(),"local")?==2u8
+        assert run(["context","set","backend","local"],stale,local_catalog(),"local")?==2u8
+        assert run(["context","unset","backend"],stale,local_catalog(),"local")?==2u8
+        assert run(["service","list"],stale,local_catalog(),"local")?==2u8
+        assert run(["service","describe","retry"],stale,local_catalog(),"local")?==2u8
+        assert run(["retry-delay","0"],stale,local_catalog(),"local")?==2u8
+        let captured=wood.cli.io.Capture.snapshot()
+        assert captured.stdout.is_empty()
+        assert std.bytes.to_str(captured.stderr.view_of())?=="invalid or unknown context\ninvalid or unknown context\ninvalid or unknown context\ninvalid or unknown context\ninvalid or unknown context\ninvalid or unknown context\ninvalid or unknown context\n"
     }
 }

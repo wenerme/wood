@@ -81,3 +81,11 @@ silently persisting broader configuration. No cross-tab or process CAS.
 Wode's actual `context show` redacts merged credentials and its `service`
 commands edit richer service records; this focused CLI does not claim Wode
 config format parity or implement arbitrary setting access.
+
+
+Context lifecycle commands (`list`, `create NAME`, `remove NAME`, `use NAME`)
+operate on the complete validated configuration, independent of transient
+`--context` or `WOCTL_CONTEXT`. This allows recovering a removed or stale
+override. `current/get/set/unset` and runtime commands still resolve the
+effective profile and reject unknown overrides; no silent fallback occurs.
+`use` changes persisted current context, not the caller's shell environment.
