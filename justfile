@@ -138,3 +138,10 @@ search-query-bun-test:
 
 search-query-browser-test:
     SEARCH_QUERY_WASM=target/search-query.wasm SEARCH_QUERY_CORPUS=tools/peg-wode-bench/search-grammar-corpus.json node --test examples/search-query-browser/browser.test.mjs
+
+
+# Optional independent Draft 2020-12 oracle; requires jsonschema==4.26.0.
+jsonschema-reference:
+    python3 scripts/check-jsonschema-cardinality.py
+    python3 scripts/check-jsonschema-prefix.py
+    python3 scripts/check-jsonschema-contains.py
