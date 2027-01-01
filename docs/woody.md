@@ -103,8 +103,9 @@ a grammar and a separately reviewed, versioned local manifest:
 
     woody peg generate grammar.peggy --target blood --capture --bindings bindings.json
 
-The manifest binds exact opaque code bodies and byte spans to trusted
-Blood hook function names. Generation validates bindings but does not execute
+The version-1 manifest binds exact opaque code bodies and byte spans to trusted
+Blood hook function names. Version 2 additionally declares the exact ordered
+lexical label names for the supported scoped subset. Generation validates bindings but does not execute
 the grammar code or the compiled hooks. The generated module and the
 developer's separately written hooks must be compiled together. See
 [semantic fixture and limitations](../tools/peg-semantic/README.md).

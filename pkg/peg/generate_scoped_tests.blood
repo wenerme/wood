@@ -1,0 +1,50 @@
+namespace wood.peg
+priv fn scoped_test_binding(site:HookSite,body:str,labels:Vec<Vec<u16>>)->ScopedHookBinding{
+    ScopedHookBinding{binding:HookBinding{kind:site.kind,code_span:site.code.span,expected_body:body.clone(),function_name:if site.kind==.Action{"hook_action"}else{"hook_predicate"}},labels:labels.clone()}
+}
+test "scoped action and predicate bind actual direct lexical prefix" {
+    let g=parse("start=left:'a' &{ predicate(); } right:'b' { action(); }")?
+    let sites=semantic_sites(g)?
+    let prefix:Vec<Vec<u16>>=[utf16_units("left")]
+    let full:Vec<Vec<u16>>=[utf16_units("left"),utf16_units("right")]
+    let bindings:Vec<ScopedHookBinding>=[scoped_test_binding(sites[0]," predicate(); ",prefix),scoped_test_binding(sites[1]," action(); ",full)]
+    let generated=generate_scoped_bound_parser(g,"example.scoped",[],bindings)?
+    assert generated.contains("hook_predicate(input,p,labels)")&&generated.contains("hook_action(input,pos,p,move labels)")
+    assert !generated.contains("predicate();")&&!generated.contains("action();")
+    let wrong:Vec<ScopedHookBinding>=[scoped_test_binding(sites[0]," predicate(); ",full),scoped_test_binding(sites[1]," action(); ",full)]
+    assert (try generate_scoped_bound_parser(g,"example.scoped",[],wrong)).is_err()
+    assert (try generate_bound_parser(g,"example.scoped",[],[bindings[0].binding.clone(),bindings[1].binding.clone()])).is_err()
+}
+test "scoped action rejects ambiguous nested or unowned labels" {
+    for source in ["start=(x:'a') { action(); }","start=@x:'a' { action(); }","start=x:'a' x:'b' { action(); }","start=x:('a' { action(); }) { action(); }"]{
+        let g=parse(source)?
+        let sites=semantic_sites(g)?
+        let bindings=Vec.new<ScopedHookBinding>()
+        for site in sites{bindings.push(scoped_test_binding(site," action(); ",[utf16_units("x")]))}
+        assert (try generate_scoped_bound_parser(g,"example.scoped",[],bindings)).is_err()
+    }
+    // The newer lexical parser rejects reserved labels at parse time.
+    // If a parser version still admits the source, generation must refuse it.
+    let reserved:Result<Grammar,ParseError> = try parse("start=return:'a' { action(); }")
+    if reserved is .Ok{value:g}{
+        let site=semantic_sites(g)?[0]
+        assert (try generate_scoped_bound_parser(g,"example.scoped",[],[scoped_test_binding(site," action(); ",[utf16_units("return")])])).is_err()
+    }
+}
+test "single direct label action works without child aggregate" {
+    let g=parse("start=x:'a' { action(); }")?
+    let sites=semantic_sites(g)?
+    assert (try generate_scoped_bound_parser(g,"example.scoped",[],[scoped_test_binding(sites[0]," action(); ",[utf16_units("x")])])).is_ok()
+}
+test "scoped generator rejects shared AST ownership and predicates outside action" {
+    let g=parse("start=x:'a' { action(); }")?
+    let sites=semantic_sites(g)?
+    let root=generator_expr(g,g.rules[0].expression.index())?
+    let .Action{expression,..}=root.kind else {assert false;return}
+    let layout=g.rules[0].layout
+    g.rules.push(Rule{name:LocatedName.new("other",g.span),expression,span:g.span,layout:layout})
+    assert (try generate_scoped_bound_parser(g,"example.scoped",[],[scoped_test_binding(sites[0]," action(); ",[utf16_units("x")])])).is_err()
+    let outside=parse("start=x:'a' &{ predicate(); }")?
+    let outside_sites=semantic_sites(outside)?
+    assert (try generate_scoped_bound_parser(outside,"example.scoped",[],[scoped_test_binding(outside_sites[0]," predicate(); ",[utf16_units("x")])])).is_err()
+}

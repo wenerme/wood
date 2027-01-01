@@ -60,13 +60,16 @@ priv fn manifest_binding(value:std.json.Value)->HookBinding fails {HookManifestE
 }
 /// Decode a versioned manifest. This does not authorize a hook; only
 /// generate_bound_parser can validate every binding against the actual grammar.
-pub fn decode_hook_manifest(text:str)->Vec<HookBinding> fails {HookManifestError}{
+priv fn manifest_document(text:str)->std.json.Value fails {HookManifestError}{
     if text.len()>1048576u64{fail .Limit}
     // Doc strictly validates Unicode; Value retains duplicate keys and exact
     // number lexemes, so no lossy conversion or duplicate-key erasure.
     let _=std.json.Doc.parse_with(text,std.json.ParseOptions{surrogates:.Reject}) catch {_=>fail .InvalidJson}
     let value=std.json.Value.parse(text) catch {_=>fail .InvalidJson}
     manifest_object(value,2u64,"manifest")?
+    move value
+}
+priv fn decode_hook_manifest_value(value:std.json.Value)->Vec<HookBinding> fails {HookManifestError}{
     if manifest_uint(value,"version")?!=1u64{fail .InvalidValue{field:"version"}}
     let .List{items}=manifest_member(value,"bindings")? else {fail .InvalidShape{field:"bindings"}}
     if items.len()>1024u64{fail .Limit}
@@ -79,4 +82,9 @@ pub fn decode_hook_manifest(text:str)->Vec<HookBinding> fails {HookManifestError
         bindings.push(move binding)
     }
     move bindings
+}
+
+
+pub fn decode_hook_manifest(text:str)->Vec<HookBinding> fails {HookManifestError}{
+    decode_hook_manifest_value(manifest_document(text)?)?
 }

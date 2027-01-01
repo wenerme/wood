@@ -1,0 +1,15 @@
+import fs from "node:fs";
+import crypto from "node:crypto";
+import assert from "node:assert/strict";
+import path from "node:path";
+const dir=path.dirname(new URL(import.meta.url).pathname);
+assert.equal(process.argv.length,3,"usage: node verify-origin.mjs /path/to/pinned/upstream/parser.peggy");
+const origin=JSON.parse(fs.readFileSync(path.join(dir,"origin.json"),"utf8"));
+const source=fs.readFileSync(process.argv[2]);
+const hash=crypto.createHash("sha1").update(Buffer.from("blob "+source.length+"\0")).update(source).digest("hex");
+assert.equal(hash,origin.blob,"upstream blob mismatch");
+const extracted=source.subarray(origin.start,origin.end);
+const fixture=fs.readFileSync(path.join(dir,"capture.peggy"));
+assert.deepEqual(extracted,fixture,"not an exact upstream byte slice");
+assert.equal(crypto.createHash("sha256").update(fixture).digest("hex"),origin.sha256);
+console.log(JSON.stringify({commit:origin.commit,blob:origin.blob,start:origin.start,end:origin.end,bytes:fixture.length}));

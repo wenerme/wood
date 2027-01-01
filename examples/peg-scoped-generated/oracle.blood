@@ -1,0 +1,52 @@
+namespace wood.examples.peg_scoped_generated
+
+priv fn same_value(a:Capture,b:Capture)->bool{
+    match a{
+        .Text{units}=>{if b is .Text{units:other}{units==other}else{false}},
+        .List{items}=>{
+            let .List{items:other}=b else {return false}
+            if items.len()!=other.len(){return false}
+            for i in 0u64..items.len(){if !same_value(items[i],other[i]){return false}}
+            true
+        },
+        .Integer{value}=>{if b is .Integer{value:other}{value==other}else{false}},
+        .Null=>b is .Null,
+        .Undefined=>b is .Undefined,
+    }
+}
+priv fn same_option(a:Option<Capture>,b:Option<Capture>)->bool{
+    match a{.None=>b.is_none(),.Some(v)=>{if b is .Some(w){same_value(v,w)}else{false}}}
+}
+pub fn oracle_cases()->bool{
+    let limits=RecognitionLimits.defaults()
+    for group in 0u64..expected_groups(){
+      for c in expected_cases(group){
+        let name:Option<Vec<u16>>=if c.start==0u8{.None}else if c.start==1u8{.Some([97u16,100u16,100u16,105u16,116u16,105u16,111u16,110u16])}else if c.start==2u8{.Some([103u16,117u16,97u16,114u16,100u16,101u16,100u16])}else{.Some([110u16,101u16,103u16,97u16,116u16,101u16,100u16])}
+        let captured:Result<Option<Capture>,RecognitionError> = try parse_capture_with(c.input,name,limits)
+        let .Ok{value}=captured else {return false}
+        if !same_option(value,c.value){return false}
+        let recognized:Option<bool> = try recognize_with(c.input,name,limits)
+        if recognized!=.Some(c.value.is_some()){return false}
+    }
+      }
+    true
+}
+pub fn resource_cases()->bool{
+    // Explicit host failure cannot become ordinary rejection, even inside
+    // ordered choice or a text capture which ordinarily uses recognition.
+    let input:Vec<u16>=[49u16]
+    let names:Vec<Vec<u16>>=[[102u16,97u16,117u16,108u16,116u16],[102u16,97u16,117u16,108u16,116u16,95u16,99u16,104u16,111u16,105u16,99u16,101u16],[102u16,97u16,117u16,108u16,116u16,95u16,116u16,101u16,120u16,116u16]]
+    for name in names{
+        let found:Result<bool,RecognitionError> = try recognize_with(input,.Some(name.clone()),RecognitionLimits.defaults())
+        match found{.Err{error:.SemanticHookFailed}=>{},_=>return false}
+        let captured:Result<Option<Capture>,RecognitionError> = try parse_capture_with(input,.Some(name.clone()),RecognitionLimits.defaults())
+        match captured{.Err{error:.SemanticHookFailed}=>{},_=>return false}
+    }
+    let text:Vec<u16>=[97u16,100u16,100u16,58u16,49u16,43u16,50u16]
+    let limited:Result<Option<Capture>,RecognitionError> = try parse_capture_with(text,.None,RecognitionLimits{max_steps:2,max_depth:256,max_input_units:1048576})
+    match limited{.Err{error:.StepLimit}=>{},_=>return false}
+    true
+}
+@export("wood_peg_scoped_smoke")
+pub fn wood_peg_scoped_smoke()->u32{if oracle_cases()&&resource_cases(){1u32}else{0u32}}
+pub fn main()->u8{if oracle_cases()&&resource_cases(){0u8}else{1u8}}

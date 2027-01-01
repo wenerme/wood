@@ -1,0 +1,39 @@
+namespace wood.examples.peg_wode_string_generated
+
+priv fn hook_join(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=1u64||labels[0].name!=[118u16]{return .None}
+    let .List{items}=labels[0].value else {return .None}
+    let units=Vec.new<u16>()
+    for item in items{
+        let .Text{units:part}=item else {return .None}
+        for unit in part{units.push(unit)}
+    }
+    .Some(.Text{units:move units})
+}
+priv fn hook_escape(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=0u64||end>input.len()||start>=end||end-start!=2u64||input[start]!=92u16{return .None}
+    let value:u16=match input[start+1u64]{
+        39u16=>39u16,
+        34u16=>34u16,
+        92u16=>92u16,
+        47u16=>47u16,
+        98u16=>8u16,
+        102u16=>12u16,
+        110u16=>10u16,
+        114u16=>13u16,
+        116u16=>9u16,
+        _=>return .None,
+    }
+    .Some(.Text{units:[value]})
+}
+priv fn hook_hex(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=1u64||labels[0].name!=[104u16]{return .None}
+    let .Text{units}=labels[0].value else {return .None}
+    if units.len()!=4u64{return .None}
+    let value=0u32
+    for unit in units{
+        let digit:u32=if unit>=48u16&&unit<=57u16{(unit-48u16).to_u32()}else if unit>=65u16&&unit<=70u16{(unit-65u16+10u16).to_u32()}else if unit>=97u16&&unit<=102u16{(unit-97u16+10u16).to_u32()}else{return .None}
+        value=value*16u32+digit
+    }
+    .Some(.Text{units:[value.to_u16()]})
+}

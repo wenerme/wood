@@ -1,0 +1,49 @@
+namespace wood.examples.peg_scoped_generated
+
+priv fn named_int(labels:Vec<NamedCapture>,slot:u64,name:Vec<u16>)->Option<i64>{
+    if slot>=labels.len()||labels[slot].name!=name{return .None}
+    if labels[slot].value is .Integer{value}{return .Some(value)}
+    .None
+}
+priv fn left_int(labels:Vec<NamedCapture>)->Option<i64>{named_int(labels,0u64,[108u16,101u16,102u16,116u16])}
+priv fn right_int(labels:Vec<NamedCapture>)->Option<i64>{named_int(labels,1u64,[114u16,105u16,103u16,104u16,116u16])}
+priv fn hook_number(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=0u64||start>=end||end>input.len()||end-start>3u64{return .None}
+    let number=0i64
+    for i in start..end{let unit=input[i];if unit<48u16||unit>57u16{return .None};number=number*10i64+(unit-48u16).to_i64()}
+    .Some(.Integer{value:number})
+}
+priv fn hook_add(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=2u64{return .None}
+    let .Some(left)=left_int(labels) else {return .None}
+    let .Some(right)=right_int(labels) else {return .None}
+    .Some(.Integer{value:left+right})
+}
+priv fn hook_mul(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=2u64{return .None}
+    let .Some(left)=left_int(labels) else {return .None}
+    let .Some(right)=right_int(labels) else {return .None}
+    .Some(.Integer{value:left*right})
+}
+priv fn hook_sub(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=2u64{return .None}
+    let .Some(left)=left_int(labels) else {return .None}
+    let .Some(right)=right_int(labels) else {return .None}
+    .Some(.Integer{value:left-right})
+}
+priv fn hook_single(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=1u64{return .None}
+    let .Some(n)=named_int(labels,0u64,[110u16]) else {return .None}
+    .Some(.Integer{value:n})
+}
+priv fn hook_even(input:Vec<u16>,position:u64,labels:Vec<NamedCapture>)->bool{
+    if labels.len()!=1u64{return false}
+    let .Some(left)=left_int(labels) else {return false}
+    left%2i64==0i64
+}
+priv fn hook_zero(input:Vec<u16>,position:u64,labels:Vec<NamedCapture>)->bool{
+    if labels.len()!=1u64{return true}
+    let .Some(left)=left_int(labels) else {return true}
+    left==0i64
+}
+priv fn hook_fault(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{.None}

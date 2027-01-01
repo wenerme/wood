@@ -1,0 +1,50 @@
+namespace wood.examples.peg_wode_string_generated
+priv fn same_option(a:Option<Capture>,b:Option<Capture>)->bool{
+    match a{
+        .None=>b.is_none(),
+        .Some(.Text{units})=>{if b is .Some(.Text{units:other}){units==other}else{false}},
+        _=>false,
+    }
+}
+priv fn oracle_start(start:u8)->Option<Vec<u16>>{
+    match start{
+        0u8=>.None,
+        1u8=>.Some([115u16,116u16,114u16,105u16,110u16,103u16,95u16,116u16,111u16,95u16,101u16,110u16,100u16]),
+        2u8=>.Some([115u16,116u16,114u16,105u16,110u16,103u16,95u16,99u16,104u16,97u16,114u16]),
+        3u8=>.Some([101u16,115u16,99u16,97u16,112u16,101u16,95u16,99u16,104u16,97u16,114u16]),
+        _=>.Some([104u16,101u16,120u16,95u16,100u16,105u16,103u16,105u16,116u16]),
+    }
+}
+pub fn oracle_cases()->bool{
+    let limits=RecognitionLimits.defaults()
+    for group in 0u64..expected_groups(){
+        for c in expected_cases(group){
+            let name=oracle_start(c.start)
+            let captured:Result<Option<Capture>,RecognitionError> = try parse_capture_with(c.input,name,limits)
+            let .Ok{value}=captured else {return false}
+            if !same_option(value,c.value){return false}
+            let recognized:Option<bool> = try recognize_with(c.input,name,limits)
+            if recognized!=.Some(c.value.is_some()){return false}
+        }
+    }
+    true
+}
+pub fn resource_cases()->bool{
+    let input:Vec<u16>=[34u16]
+    for _ in 0u64..128u64{input.push(97u16)}
+    input.push(34u16)
+    let small_steps=RecognitionLimits{max_steps:30,max_depth:256,max_input_units:1048576}
+    let recognition:Result<bool,RecognitionError> = try recognize_with(input,.None,small_steps)
+    match recognition{.Err{error:.StepLimit}=>{},_=>return false}
+    let capture:Result<Option<Capture>,RecognitionError> = try parse_capture_with(input,.None,small_steps)
+    match capture{.Err{error:.StepLimit}=>{},_=>return false}
+    let small_input=RecognitionLimits{max_steps:1000000,max_depth:256,max_input_units:3}
+    let limited:Result<Option<Capture>,RecognitionError> = try parse_capture_with(input,.None,small_input)
+    match limited{.Err{error:.InputLimit}=>{},_=>return false}
+    let invalid:Result<Option<Capture>,RecognitionError> = try parse_capture_with(input,.Some([120u16]),RecognitionLimits.defaults())
+    match invalid{.Err{error:.InvalidStartRule}=>{},_=>return false}
+    true
+}
+@export("wood_peg_wode_string_smoke")
+pub fn wood_peg_wode_string_smoke()->u32{if oracle_cases()&&resource_cases(){1u32}else{0u32}}
+pub fn main()->u8{if oracle_cases()&&resource_cases(){0u8}else{1u8}}

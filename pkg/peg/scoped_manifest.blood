@@ -1,0 +1,52 @@
+namespace wood.peg
+
+priv fn manifest_scoped_binding(value:std.json.Value)->ScopedHookBinding fails {HookManifestError}{
+    manifest_object(value,6u64,"scoped binding")?
+    let base=std.json.object()
+    for field in ["kind","start","end","expected_body","function_name"]{base.push(field,manifest_member(value,field)?)}
+    let binding=manifest_binding(base.finish())?
+    let .List{items}=manifest_member(value,"labels")? else {fail .InvalidShape{field:"labels"}}
+    if items.len()>128u64{fail .Limit}
+    let labels=Vec.new<Vec<u16>>()
+    let total=0u64
+    for i in 0u64..items.len(){
+        let .Str{value:name}=items.get(i) else {fail .InvalidValue{field:"labels"}}
+        let units=utf16_units(name)
+        if units.len()==0u64||units.len()>256u64||units.len()>4096u64-total{fail .Limit}
+        for prior in labels{if prior==units{fail .InvalidValue{field:"labels"}}}
+        total=total+units.len();labels.push(move units)
+    }
+    ScopedHookBinding{binding,labels:move labels}
+}
+/// Version 2 adds an exact ordered lexical label contract; version 1
+/// remains a separate decoder and generated API.
+priv fn decode_scoped_hook_manifest_value(value:std.json.Value)->Vec<ScopedHookBinding> fails {HookManifestError}{
+    if manifest_uint(value,"version")?!=2u64{fail .InvalidValue{field:"version"}}
+    let .List{items}=manifest_member(value,"bindings")? else {fail .InvalidShape{field:"bindings"}}
+    if items.len()>1024u64{fail .Limit}
+    let bindings=Vec.new<ScopedHookBinding>()
+    for i in 0u64..items.len(){
+        let binding=manifest_scoped_binding(items.get(i))?
+        for prior in bindings{if prior.binding.code_span==binding.binding.code_span&&prior.binding.kind==binding.binding.kind{fail .DuplicateBinding}}
+        bindings.push(move binding)
+    }
+    move bindings
+}
+
+
+pub fn decode_scoped_hook_manifest(text:str)->Vec<ScopedHookBinding> fails {HookManifestError}{
+    decode_scoped_hook_manifest_value(manifest_document(text)?)?
+}
+/// Version-selected binding manifest with one shared strict JSON admission.
+pub enum HookManifest {
+    Simple {bindings:Vec<HookBinding>}
+    Scoped {bindings:Vec<ScopedHookBinding>}
+}
+pub fn decode_any_hook_manifest(text:str)->HookManifest fails {HookManifestError}{
+    let value=manifest_document(text)?
+    match manifest_uint(value,"version")?{
+        1u64=>.Simple{bindings:decode_hook_manifest_value(value)?},
+        2u64=>.Scoped{bindings:decode_scoped_hook_manifest_value(value)?},
+        _=>fail .InvalidValue{field:"version"},
+    }
+}

@@ -1,0 +1,20 @@
+namespace wood.peg
+test "version two manifest validates explicit ordered lexical labels" {
+    let g=parse("start=x:'a' { action(); }")?
+    let site=semantic_sites(g)?[0]
+    let start=std.text.show(site.code.span.start)
+    let end=std.text.show(site.code.span.end)
+    let base="{\"version\":2,\"bindings\":[{\"kind\":\"action\",\"start\":${start},\"end\":${end},\"expected_body\":\" action(); \",\"function_name\":\"hook_action\",\"labels\":[\"x\"]}]}"
+    let bindings=decode_scoped_hook_manifest(base)?
+    assert (try decode_hook_manifest(base)).is_err()
+    assert (try generate_scoped_bound_parser(g,"example.scoped",[],bindings)).is_ok()
+    let wrong="{\"version\":2,\"bindings\":[{\"kind\":\"action\",\"start\":${start},\"end\":${end},\"expected_body\":\" action(); \",\"function_name\":\"hook_action\",\"labels\":[\"other\"]}]}"
+    assert (try generate_scoped_bound_parser(g,"example.scoped",[],decode_scoped_hook_manifest(wrong)?)).is_err()
+    assert (try decode_scoped_hook_manifest("{\"version\":1,\"bindings\":[]}")).is_err()
+}
+test "version two manifest rejects unknown duplicate or nonstring label contracts" {
+    for tail in ["null","[1]","[\"x\",\"x\"]","[\"\"]","[\"\\uD800\"]"]{
+        let text="{\"version\":2,\"bindings\":[{\"kind\":\"action\",\"start\":1,\"end\":3,\"expected_body\":\"\",\"function_name\":\"hook_action\",\"labels\":${tail}}]}"
+        assert (try decode_scoped_hook_manifest(text)).is_err()
+    }
+}

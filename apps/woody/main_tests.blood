@@ -149,3 +149,14 @@ test "Woody generates bound hooks only from an explicit validated manifest" {
         assert std.sys.Stdio.Capture.stderr_text()?.contains("unsupported")
     }
 }
+
+test "Woody versioned manifest selects scoped lexical hook generation" {
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Fs.write("grammar.peggy",std.bytes.of_str("start = a:'x' { return a; }"))?
+        std.sys.Fs.write("bindings.json",std.bytes.of_str(r#"{"version":2,"bindings":[{"kind":"action","start":14,"end":27,"expected_body":" return a; ","function_name":"hook_one","labels":["a"]}]}"#))?
+        assert run(["peg","generate","grammar.peggy","--capture","--bindings","bindings.json"])?==0u8
+        let text=std.sys.Stdio.Capture.stdout_text()?
+        assert text.contains("NamedCapture") && text.contains("hook_one(")
+        assert std.sys.Stdio.Capture.stderr_text()?==""
+    }
+}

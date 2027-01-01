@@ -89,14 +89,17 @@ priv fn run_peg(command:PegCommand)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {
                 let raw=std.sys.Fs.read_regular_bounded_nofollow(path,1048577u64) catch {std.sys.IoError{..}=>return error_line(path,"binding","could not read bounded binding manifest",.None,.None)}
                 if raw.len()>1048576u64 {return error_line(path,"limit","binding manifest exceeds 1 MiB",.None,.None)}
                 let manifest_text=raw.to_str() catch {std.Malformed{..}=>return error_line(path,"binding","binding manifest must be UTF-8",.None,.None)}
-                let hooks=wood.peg.decode_hook_manifest(manifest_text) catch {
+                let hooks=wood.peg.decode_any_hook_manifest(manifest_text) catch {
                     wood.peg.HookManifestError.InvalidJson=>return error_line(path,"binding","invalid binding JSON",.None,.None),
                     wood.peg.HookManifestError.Limit=>return error_line(path,"limit","binding manifest limit exceeded",.None,.None),
                     wood.peg.HookManifestError.InvalidShape{field}=>return error_line(path,"binding","invalid binding shape: $field",.None,.None),
                     wood.peg.HookManifestError.InvalidValue{field}=>return error_line(path,"binding","invalid binding value: $field",.None,.None),
                     wood.peg.HookManifestError.DuplicateBinding=>return error_line(path,"binding","duplicate semantic binding",.None,.None),
                 }
-                wood.peg.generate_bound_parser(grammar,namespace_name,starts,hooks)?
+                match hooks{
+                    .Simple{bindings:value}=>wood.peg.generate_bound_parser(grammar,namespace_name,starts,value)?,
+                    .Scoped{bindings:value}=>wood.peg.generate_scoped_bound_parser(grammar,namespace_name,starts,value)?,
+                }
             } else if starts.len()==0u64 {
                 if capture {wood.peg.generate_parser(grammar,namespace_name)?}
                 else {wood.peg.generate_recognizer(grammar,namespace_name)?}
