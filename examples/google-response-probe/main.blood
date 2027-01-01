@@ -27,5 +27,15 @@ pub fn metadata_probe()->bool fails {std.json.Bad,wood.api.wire.WireError} {
     if candidate.encode()?!=golden{return false}
     wood.api.google.generate_content.Candidate.decode(golden)?.encode()?==golden
 }
-priv fn all_probes()->bool fails {std.json.Bad,wood.api.wire.WireError} {probe()? && metadata_probe()?}
+priv fn all_probes()->bool fails {std.json.Bad,wood.api.wire.WireError} {probe()? && metadata_probe()? && url_metadata_probe()?}
 test "external typed Mldev citation and safety probe" {assert metadata_probe()?}
+
+priv fn url_metadata_probe()->bool fails {std.json.Bad,wood.api.wire.WireError} {
+    let observation=wood.api.google.generate_content.UrlMetadata{retrieved_url:.Set{value:"opaque"},url_retrieval_status:.Set{value:.Success}}
+    let metadata=wood.api.google.generate_content.UrlContextMetadata{url_metadata:.Set{value:[move observation]}}
+    let candidate=wood.api.google.generate_content.Candidate{url_context_metadata:.Set{value:move metadata}}
+    let expected=r#"{"urlContextMetadata":{"urlMetadata":[{"retrievedUrl":"opaque","urlRetrievalStatus":"URL_RETRIEVAL_STATUS_SUCCESS"}]}}"#
+    if candidate.encode()?!=expected{return false}
+    wood.api.google.generate_content.Candidate.decode(expected)?.encode()?==expected
+}
+test "external typed Mldev URL context metadata probe" {assert url_metadata_probe()?}

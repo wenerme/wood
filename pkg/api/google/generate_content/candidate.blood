@@ -3,7 +3,7 @@ namespace wood.api.google.generate_content
 /// Mldev fields from models.py::_Candidate_from_mldev at the Response pin.
 /// tokenCount is mapped but documented unsupported on Mldev.
 /// Citation metadata keeps native citationSources (not SDK citations).
-/// Grounding, logprob and URL metadata remain DOM-backed.
+/// Grounding and logprob metadata remain DOM-backed.
 pub struct Candidate {
     pub content:std.FieldPatch<Content> = .Unchanged
     pub citation_metadata:std.FieldPatch<CitationMetadata> = .Unchanged
@@ -15,7 +15,7 @@ pub struct Candidate {
     pub index:std.FieldPatch<u64> = .Unchanged
     pub logprobs_result:std.FieldPatch<std.json.Value> = .Unchanged
     pub safety_ratings:std.FieldPatch<Vec<SafetyRating>> = .Unchanged
-    pub url_context_metadata:std.FieldPatch<std.json.Value> = .Unchanged
+    pub url_context_metadata:std.FieldPatch<UrlContextMetadata> = .Unchanged
     pub continuation_token:std.FieldPatch<str> = .Unchanged
     pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
 }
@@ -33,7 +33,7 @@ pub fn Candidate.from_value(v:std.json.Value)->Candidate fails {wood.api.wire.Wi
         index:wood.api.wire.field_u64(v,"index")?,
         logprobs_result:read_shape(v,"logprobsResult",.Object)?,
         safety_ratings:read_nested_safety_ratings(v,"safetyRatings")?,
-        url_context_metadata:read_shape(v,"urlContextMetadata",.Object)?,
+        url_context_metadata:match wood.api.wire.wire_field(v,"urlContextMetadata")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:UrlContextMetadata.from_value(value)?}},
         continuation_token:wood.api.wire.field_string(v,"continuationToken")?,
         extensions:wood.api.wire.Extensions.from_object(v,candidate_fields())?}
 }
@@ -49,7 +49,7 @@ pub fn Candidate.to_value(v:Candidate)->std.json.Value fails {wood.api.wire.Wire
     emit_response_u64(mut b,"index",v.index)
     emit_shape(mut b,"logprobsResult",v.logprobs_result,.Object)?
     emit_nested_safety_ratings(mut b,"safetyRatings",v.safety_ratings)?
-    emit_shape(mut b,"urlContextMetadata",v.url_context_metadata,.Object)?
+    match v.url_context_metadata{.Unchanged=>{},.Clear=>{b.push("urlContextMetadata",.Null)},.Set{value}=>{b.push("urlContextMetadata",value.to_value()?)}}
     emit_string(mut b,"continuationToken",v.continuation_token)
     v.extensions.merge(b.finish(),candidate_fields())?
 }

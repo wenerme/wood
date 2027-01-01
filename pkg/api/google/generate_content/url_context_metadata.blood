@@ -1,0 +1,36 @@
+namespace wood.api.google.generate_content
+
+/// Mldev native urlContextMetadata; ordered observations, not inferred citations.
+pub struct UrlContextMetadata {
+    pub url_metadata:std.FieldPatch<Vec<UrlMetadata>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn UrlContextMetadata.new()->UrlContextMetadata{UrlContextMetadata{}}
+pub fn UrlContextMetadata.from_value(v:std.json.Value)->UrlContextMetadata fails {wood.api.wire.WireError} {
+    let entries:std.FieldPatch<Vec<UrlMetadata>> = match wood.api.wire.wire_field(v,"urlMetadata")? {
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:"urlMetadata",expected:"array"}}
+            let items=Vec.new<UrlMetadata>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"urlMetadata"}}
+                items.push(UrlMetadata.from_value(entry.to_owned())?)
+            }
+            .Set{value:move items}
+        },
+    }
+    UrlContextMetadata{url_metadata:move entries,extensions:wood.api.wire.Extensions.from_object(v,["urlMetadata"])?}
+}
+pub fn UrlContextMetadata.to_value(v:UrlContextMetadata)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v.url_metadata{
+        .Unchanged=>{},.Clear=>{b.push("urlMetadata",.Null)},
+        .Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for entry in value{items.push(entry.to_value()?)}
+            b.push("urlMetadata",.List{items:move items})
+        }
+    }
+    v.extensions.merge(b.finish(),["urlMetadata"])?
+}
+pub fn UrlContextMetadata.decode(text:str)->UrlContextMetadata fails {std.json.Bad,wood.api.wire.WireError}{UrlContextMetadata.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn UrlContextMetadata.encode(v:UrlContextMetadata)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

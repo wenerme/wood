@@ -1,0 +1,49 @@
+namespace wood.api.google.generate_content
+
+test "typed native URL context observations preserve status and order" {
+    let a=UrlMetadata{retrieved_url:.Set{value:"https://example.invalid/a"},url_retrieval_status:.Set{value:.Success}}
+    let b=UrlMetadata{retrieved_url:.Set{value:"https://example.invalid/b"},url_retrieval_status:.Set{value:.Paywall}}
+    let c=UrlMetadata{retrieved_url:.Set{value:"https://example.invalid/a"},url_retrieval_status:.Set{value:.Error}}
+    let metadata=UrlContextMetadata{url_metadata:.Set{value:[a,b,c]}}
+    let candidate=Candidate{url_context_metadata:.Set{value:move metadata}}
+    let authored=Response{candidates:.Set{value:[move candidate]},extensions:wood.api.wire.Extensions.empty()}
+    let expected=r#"{"candidates":[{"urlContextMetadata":{"urlMetadata":[{"retrievedUrl":"https://example.invalid/a","urlRetrievalStatus":"URL_RETRIEVAL_STATUS_SUCCESS"},{"retrievedUrl":"https://example.invalid/b","urlRetrievalStatus":"URL_RETRIEVAL_STATUS_PAYWALL"},{"retrievedUrl":"https://example.invalid/a","urlRetrievalStatus":"URL_RETRIEVAL_STATUS_ERROR"}]}}]}"#
+    assert authored.encode()?==expected
+    let response=Response.decode(expected)?
+    let .Set{value:cs}=response.candidates else {assert false;return}
+    let .Set{value:meta}=cs[0].url_context_metadata else {assert false;return}
+    let .Set{value:entries}=meta.url_metadata else {assert false;return}
+    assert entries.len()==3u64
+    let .Set{value:st}=entries[0].url_retrieval_status else {assert false;return}
+    assert st is .Success
+    let .Set{value:st2}=entries[1].url_retrieval_status else {assert false;return}
+    assert st2 is .Paywall
+    assert entries[2].retrieved_url==entries[0].retrieved_url
+}
+test "URL context presence and open statuses retain wire spelling and nested unknowns" {
+    let raw=r#"{"urlMetadata":[{"retrievedUrl":"","urlRetrievalStatus":"future_status","vendor":1.00e+30,"vendor":null},{"retrievedUrl":null,"urlRetrievalStatus":null},{},{"urlRetrievalStatus":"URL_RETRIEVAL_STATUS_UNSPECIFIED"},{"urlRetrievalStatus":"URL_RETRIEVAL_STATUS_UNSAFE"}],"future":false}"#
+    let dto=UrlContextMetadata.decode(raw)?
+    assert dto.encode()?==raw
+    let .Set{value:items}=dto.url_metadata else {assert false;return}
+    let .Set{value:status}=items[0].url_retrieval_status else {assert false;return}
+    let .Unknown{wire}=status else {assert false;return}
+    assert wire=="future_status" && items[0].retrieved_url==.Set{value:""}
+    assert items[1].url_retrieval_status is .Clear && items[1].retrieved_url is .Clear
+    assert items[2].url_retrieval_status is .Unchanged && items[2].retrieved_url is .Unchanged
+    assert items[0].extensions.wire().encode()==r#"{"vendor":1.00e+30,"vendor":null}"#
+    assert UrlContextMetadata.new().encode()?=="{}"
+    assert UrlContextMetadata.decode(r#"{"urlMetadata":null}"#)?.encode()?==r#"{"urlMetadata":null}"#
+    assert UrlContextMetadata.decode(r#"{"urlMetadata":[]}"#)?.encode()?==r#"{"urlMetadata":[]}"#
+    assert Candidate.decode(r#"{"urlContextMetadata":null}"#)?.url_context_metadata is .Clear
+}
+test "known URL context shape is checked without issuing retrievals" {
+    for raw in [r#"{"urlMetadata":{}}"#,r#"{"urlMetadata":[null]}"#,r#"{"urlMetadata":[{"retrievedUrl":0}]}"#,r#"{"urlMetadata":[{"urlRetrievalStatus":false}]}"#,r#"{"urlMetadata":[{"retrievedUrl":null,"retrievedUrl":"x"}]}"#] {
+        let invalid:Option<UrlContextMetadata> = try UrlContextMetadata.decode(raw)
+        assert invalid is .None
+    }
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"urlRetrievalStatus":null}"#)?,[])?
+    let shadow=UrlMetadata{extensions:move ext}
+    let invalid:Option<str> = try shadow.encode()
+    assert invalid is .None
+    assert UrlMetadata.decode(r#"{"retrievedUrl":"opaque"}"#)?.encode()?==r#"{"retrievedUrl":"opaque"}"#
+}

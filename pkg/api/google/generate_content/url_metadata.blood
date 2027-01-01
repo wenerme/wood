@@ -1,0 +1,53 @@
+namespace wood.api.google.generate_content
+
+/// Pinned SDK and Gemini REST status vocabulary. The codec preserves unknown
+/// spellings exactly and does not infer retrieval availability or success.
+pub enum UrlRetrievalStatus {Unspecified,Success,Error,Paywall,Unsafe,Unknown{wire:str}}
+pub fn UrlRetrievalStatus.from_wire(s:str)->UrlRetrievalStatus {
+    match s{
+        "URL_RETRIEVAL_STATUS_UNSPECIFIED"=>.Unspecified,
+        "URL_RETRIEVAL_STATUS_SUCCESS"=>.Success,
+        "URL_RETRIEVAL_STATUS_ERROR"=>.Error,
+        "URL_RETRIEVAL_STATUS_PAYWALL"=>.Paywall,
+        "URL_RETRIEVAL_STATUS_UNSAFE"=>.Unsafe,
+        _=>.Unknown{wire:s.clone()}
+    }
+}
+pub fn UrlRetrievalStatus.wire(v:UrlRetrievalStatus)->str {
+    match v{
+        .Unspecified=>"URL_RETRIEVAL_STATUS_UNSPECIFIED",
+        .Success=>"URL_RETRIEVAL_STATUS_SUCCESS",
+        .Error=>"URL_RETRIEVAL_STATUS_ERROR",
+        .Paywall=>"URL_RETRIEVAL_STATUS_PAYWALL",
+        .Unsafe=>"URL_RETRIEVAL_STATUS_UNSAFE",
+        .Unknown{wire}=>wire.clone()
+    }
+}
+/// A server-provided URL retrieval observation. URI text remains opaque;
+/// the DTO never fetches it or checks authorization.
+pub struct UrlMetadata {
+    pub retrieved_url:std.FieldPatch<str> = .Unchanged
+    pub url_retrieval_status:std.FieldPatch<UrlRetrievalStatus> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn UrlMetadata.new()->UrlMetadata{UrlMetadata{}}
+pub fn UrlMetadata.from_value(v:std.json.Value)->UrlMetadata fails {wood.api.wire.WireError} {
+    UrlMetadata{
+        retrieved_url:wood.api.wire.field_string(v,"retrievedUrl")?,
+        url_retrieval_status:match wood.api.wire.field_string(v,"urlRetrievalStatus")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:UrlRetrievalStatus.from_wire(value)}
+        },
+        extensions:wood.api.wire.Extensions.from_object(v,["retrievedUrl","urlRetrievalStatus"])?
+    }
+}
+pub fn UrlMetadata.to_value(v:UrlMetadata)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    emit_string(mut b,"retrievedUrl",v.retrieved_url)
+    match v.url_retrieval_status{
+        .Unchanged=>{},.Clear=>{b.push("urlRetrievalStatus",.Null)},
+        .Set{value}=>{b.push("urlRetrievalStatus",.Str{value:value.wire()})}
+    }
+    v.extensions.merge(b.finish(),["retrievedUrl","urlRetrievalStatus"])?
+}
+pub fn UrlMetadata.decode(text:str)->UrlMetadata fails {std.json.Bad,wood.api.wire.WireError}{UrlMetadata.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn UrlMetadata.encode(v:UrlMetadata)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

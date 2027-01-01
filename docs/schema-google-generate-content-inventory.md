@@ -201,3 +201,10 @@ extensions without an alias rewrite. Source: SDK pin bbd1aae3 (3.12.0)
 `types.py::SafetyRating/Citation/CitationMetadata` and
 `models.py::_CitationMetadata_from_mldev`, [Gemini REST](https://aistudio.google.com/api-reference/generate-content#Resource:CitationMetadata).
 These are scoped typed response contracts, not all-Google or Vertex parity.
+
+Native Mldev URL context metadata uses an ordered list of typed UrlMetadata
+observations, with exact retrievedUrl text and open retrieval status. Five
+pinned SDK/REST status strings are named; future spellings are retained
+without inferring availability or behavior. The modelled wire data is a
+response observation, not a URL access or retrieval capability. Null, absent,
+empty lists and unknown nested fields are preserved.
