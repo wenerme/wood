@@ -114,10 +114,10 @@ woody-script-test: build-woody
 
 # Explicit per-query PEG bridge verification; browser is a separate hosted gate.
 peg-query-host-test:
-    PEG_QUERY_WASM=target/peg-query.wasm PEG_QUERY_CORPUS=tools/peg-broader-bench/class-corpus.json node --test examples/peg-query-browser/host.test.mjs
+    PEG_QUERY_WASM=target/peg-query.wasm PEG_QUERY_CORPUS=tools/peg-broader-bench/class-corpus.json node --test examples/peg-query-browser/host.test.mjs examples/peg-query-browser/workspace.test.mjs
 
 peg-query-bun-test:
-    PEG_QUERY_WASM=target/peg-query.wasm PEG_QUERY_CORPUS=tools/peg-broader-bench/class-corpus.json bun test examples/peg-query-browser/host.test.mjs
+    PEG_QUERY_WASM=target/peg-query.wasm PEG_QUERY_CORPUS=tools/peg-broader-bench/class-corpus.json bun test examples/peg-query-browser/host.test.mjs examples/peg-query-browser/workspace.test.mjs
 
 peg-query-browser-test:
     PEG_QUERY_WASM=target/peg-query.wasm PEG_QUERY_CORPUS=tools/peg-broader-bench/class-corpus.json node --test examples/peg-query-browser/browser.test.mjs

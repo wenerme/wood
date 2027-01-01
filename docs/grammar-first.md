@@ -203,7 +203,8 @@ MiniQuery semantics are separate future measurements.
 Version-2 scoped bindings support direct named action children and semantic
 predicates that consume a supported lexical prefix. Each manifest declares
 the exact expected label order, with explicit rejection of unsupported
-nesting, pluck and shared ownership. The first [real Wode rule-family proof](../tools/peg-wode-string/README.md)
+nesting, direct action pluck and shared ownership. A narrow local anonymous
+pluck inside a uniquely owned direct named group/repetition is supported. The first [real Wode rule-family proof](../tools/peg-wode-string/README.md)
 uses an unchanged 719-byte five-rule string/escape closure from the pinned
 Search grammar, separately compiled Blood hooks and 475 independent Peggy
 cases. This is not a claim that the complete Wode MiniQuery grammar is
@@ -215,3 +216,28 @@ encoded by Blood. The Node/Bun whole-call benchmark includes allocation,
 copy, capture, encoding, decoding and cleanup; its ~30 microsecond accepted
 median is distinct from guest-internal kernel timing. Hosted browser
 verification is an independent gate.
+
+
+The [Wode logical-rule slices](../tools/peg-wode-logic/README.md) use
+the original OrExpr/AndExpr rules and lexical dependencies with an explicitly
+reduced NotExpr leaf. Independent Peggy logical object values are normalized
+to the typed tagged tree for 184 comparisons. This tests the local-pluck
+value semantics, not complete original Search parsing or an unrestricted
+object result type.
+
+
+The [Wode boundary rule proof](../tools/peg-wode-boundary/README.md)
+adds a narrowly inherited lexical prefix to grouped sequence/choice
+predicates under a direct action child. It preserves exact visible label
+contracts and PEG rollback; nested new labels, shared/ambiguous paths and
+unsupported wrappers are rejected. The fixture contains exact upstream
+Item/GroupItem boundary alternatives and explicitly reduced known Expr
+dependencies, with normalized known object shapes, not a full Search parser.
+
+
+An optional [reusable query workspace experiment](../tools/peg-query-workspace/README.md)
+owns fixed host input/output buffers with explicit close and passes the same
+values and error tests as the fresh bridge. It eliminates per-query host
+allocation calls at the cost of retained capacity; paired Node/Bun timing
+did not establish a stable speedup. The default fresh-allocation API
+remains unchanged.
