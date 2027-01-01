@@ -149,6 +149,8 @@ jsonschema-reference:
     python3 scripts/check-jsonschema-conditional.py
     python3 scripts/check-jsonschema-exclusive.py
     python3 scripts/check-jsonschema-property-names.py
+    python3 scripts/check-jsonschema-content.py
+    node scripts/check-jsonschema-regex-reference.mjs
 
 # Optional pinned Wode format/optimizer references. Pass the verified
 # ts-pattern 5.9.2 dist/index.cjs path documented in the tool READMEs.
@@ -164,3 +166,6 @@ search-normalize-reference ts_pattern:
 search-host-byte-accounting:
     node tools/search-host-phases/lengths.mjs | cmp - tools/search-host-phases/lengths.json
     python3 tools/search-host-phases/audit-receipt.py | cmp - tools/search-host-phases/transport-accounting.json
+
+miniquery-value-reference wode peggy:
+    node tools/peg-wode-miniquery-value/oracle.cjs "{{wode}}" "{{peggy}}" --check
