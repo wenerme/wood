@@ -1,7 +1,7 @@
 namespace common.protocol_demo
 
 // Repository-only offline smoke, shared by the CLI and WASI example.
-pub fn verify() fails { std.json.Bad, wood.api.wire.WireError, wood.api.schema.RegistryError, wood.sse.DecodeError, wood.api.genmsg.collect.CollectError } {
+pub fn verify() fails { std.json.Bad, wood.api.wire.WireError, wood.api.schema.RegistryError, wood.sse.DecodeError, wood.api.genmsg.collect.CollectError, wood.api.genmsg.adapter.openai.ChatCollectError } {
     let registry = wood.api.catalog.builtin_registry()?
     assert registry.resolve("openai-chat-completions").is_some()
     let chat = "{\"model\":\"fixture\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}],\"temperature\":0,\"future\":{\"null\":null}}"
@@ -30,5 +30,18 @@ pub fn verify() fails { std.json.Bad, wood.api.wire.WireError, wood.api.schema.R
     d.finish()
     assert done
     let collected = wood.api.genmsg.collect.collect(move events)?
-    assert collected.response.id == "r-wasm"
+    assert collected.response.id == .Set { value: "r-wasm" }
+    let chat_decoder = wood.sse.Decoder.new(2048, 4096)
+    let chat_bytes = std.text.into_bytes("data: {\"id\":\"c-wasm\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hello\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+    let chat_frames = Vec.new<wood.api.genmsg.adapter.openai.ChatFrame>()
+    for frame in chat_decoder.push(chat_bytes.view_of())? {
+        chat_frames.push(wood.api.genmsg.adapter.openai.chat_sse(frame)?)
+    }
+    chat_decoder.finish()
+    let chat_result = wood.api.genmsg.adapter.openai.collect_chat(move chat_frames)?
+    assert chat_result.id == "c-wasm"
+    let .Message { message } = chat_result.output[0].items[0] else { assert false; return }
+    let .Set { value: content } = message.content else { assert false; return }
+    let .Text { text, .. } = content[0] else { assert false; return }
+    assert text == "hello"
 }

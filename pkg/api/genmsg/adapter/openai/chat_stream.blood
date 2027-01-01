@@ -1,0 +1,267 @@
+namespace wood.api.genmsg.adapter.openai
+
+@derive(Copy, std.Eq)
+pub enum ChatCollectError {
+    EmptyStream
+    MissingDone
+    FrameAfterDone
+    InStreamFailure
+    IdentityChanged
+    DuplicateChoice
+    ChoiceAfterFinish
+    DuplicateTool
+    ConflictingMetadata
+    MissingRole
+    UnfinishedChoice
+}
+
+pub enum ChatFrame {
+    Chunk { chunk: wood.api.openai.ChatChunk }
+    Done
+    Error { raw: std.json.Value }
+    Opaque { frame: wood.sse.Frame }
+}
+
+// The original stream is not a native non-streaming Response document.
+pub struct ChatCollected {
+    pub id: str
+    pub model: str
+    pub created: u64
+    pub output: Vec<wood.api.genmsg.OutputGroup>
+    pub usage: std.FieldPatch<wood.api.genmsg.Usage>
+    pub frames: Vec<ChatFrame>
+    pub notes: Vec<wood.api.genmsg.ProjectionNote>
+}
+
+pub fn chat_sse(frame: wood.sse.Frame) -> ChatFrame fails { std.json.Bad, wood.api.wire.WireError } {
+    if frame.explicit_event && frame.event != "message" && frame.event != "error" {
+        return .Opaque { frame: frame.clone() }
+    }
+    if frame.data == "[DONE]" && frame.event != "error" { return .Done }
+    let raw = wood.api.wire.parse_object(frame.data)?
+    if frame.event == "error" || wood.api.wire.wire_field(raw, "error")? is .Set { .. } {
+        return .Error { raw: move raw }
+    }
+    .Chunk { chunk: wood.api.openai.decode_chat_chunk(frame.data)? }
+}
+
+priv struct ChatTrack {
+    pub index: u64
+    pub fragments: Vec<std.json.Value>
+}
+
+priv fn chat_locate(tracks: Vec<ChatTrack>, index: u64) -> Option<u64> {
+    for i in 0u64..tracks.len() {
+        if tracks[i].index == index { return .Some(i) }
+    }
+    .None
+}
+
+priv fn chat_append(mut tracks: Vec<ChatTrack>, index: u64, raw: std.json.Value) {
+    if chat_locate(tracks, index) is .Some(i) {
+        let track = tracks[i].clone()
+        track.fragments.push(raw.clone())
+        tracks[i] = move track
+    } else {
+        tracks.push(ChatTrack { index: index, fragments: [raw.clone()] })
+    }
+}
+
+priv fn chat_raw(fragments: Vec<std.json.Value>) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for fragment in fragments { items.push(fragment.clone()) }
+    .List { items: move items }
+}
+
+priv fn chat_merge(mut slot: std.FieldPatch<str>, next: std.FieldPatch<str>, append: bool) fails { ChatCollectError } {
+    match next {
+        .Unchanged => {},
+        .Clear => { if slot is .Unchanged { slot = .Clear } },
+        .Set { value } => {
+            if slot is .Set { value: old } {
+                if append {
+                    let joined = old.clone()
+                    joined.push(value)
+                    slot = .Set { value: move joined }
+                } else if value != old { fail .ConflictingMetadata }
+            } else { slot = .Set { value: value.clone() } }
+        },
+    }
+}
+
+priv fn chat_tool(track: ChatTrack) -> wood.api.genmsg.Item fails { ChatCollectError, wood.api.wire.WireError } {
+    let id: std.FieldPatch<str> = .Unchanged
+    let kind: std.FieldPatch<str> = .Unchanged
+    let name: std.FieldPatch<str> = .Unchanged
+    let arguments: std.FieldPatch<str> = .Unchanged
+    for fragment in track.fragments {
+        chat_merge(mut id, wood.api.wire.field_string(fragment, "id")?, false)?
+        chat_merge(mut kind, wood.api.wire.field_string(fragment, "type")?, false)?
+        if wood.api.wire.wire_field(fragment, "function")? is .Set { value: f } {
+            chat_merge(mut name, wood.api.wire.field_string(f, "name")?, false)?
+            chat_merge(mut arguments, wood.api.wire.field_string(f, "arguments")?, true)?
+        }
+    }
+    let raw = chat_raw(track.fragments)
+    if kind is .Set { value: type_name } {
+        if type_name == "function" {
+            if id is .Set { value: call_id } && name is .Set { value: function_name } && arguments is .Set { value: args } {
+                return .ToolCall { call: wood.api.genmsg.ToolCall {
+                    item_id: .Unchanged, call_id: call_id.clone(), name: function_name.clone(),
+                    arguments: args.clone(), status: .Unchanged, raw: raw.clone()
+                } }
+            }
+        }
+        return .Opaque { kind: type_name.clone(), id: id.clone(), status: .Unchanged, raw: move raw }
+    }
+    .Opaque { kind: "chat.tool.unknown", id: id.clone(), status: .Unchanged, raw: move raw }
+}
+
+priv fn chat_part(mut projected: Vec<wood.api.genmsg.Part>, kind: str, value: str, raw: std.json.Value) {
+    if projected.len() > 0 {
+        let i = projected.len()-1
+        match projected[i] {
+            .Text { text, raw: old } => {
+                if kind == "text" {
+                    let joined = text.clone()
+                    joined.push(value)
+                    projected[i] = .Text { text: move joined, raw: old.clone() }
+                    return
+                }
+            },
+            .Refusal { text, raw: old } => {
+                if kind == "refusal" {
+                    let joined = text.clone()
+                    joined.push(value)
+                    projected[i] = .Refusal { text: move joined, raw: old.clone() }
+                    return
+                }
+            },
+            _ => {},
+        }
+    }
+    if kind == "text" { projected.push(.Text {text: value.clone(), raw: raw.clone()}) }
+    else { projected.push(.Refusal {text: value.clone(), raw: raw.clone()}) }
+}
+
+priv fn chat_group(track: ChatTrack) -> wood.api.genmsg.OutputGroup fails { ChatCollectError, wood.api.wire.WireError } {
+    let role: std.FieldPatch<str> = .Unchanged
+    let finish: std.FieldPatch<str> = .Unchanged
+    let content_seen: std.FieldPatch<bool> = .Unchanged
+    let tools = Vec.new<ChatTrack>()
+    let deltas = Vec.new<std.json.Value>()
+    let projected = Vec.new<wood.api.genmsg.Part>()
+    for fragment in track.fragments {
+        if finish is .Set { .. } { fail .ChoiceAfterFinish }
+        let delta = wood.api.wire.required_kind(fragment, "delta", .Object)?
+        deltas.push(delta.clone())
+        chat_merge(mut role, wood.api.wire.field_string(delta, "role")?, false)?
+        match wood.api.wire.wire_field(delta, "content")? {
+            .Unchanged => {},
+            .Clear => { if content_seen is .Unchanged { content_seen = .Clear } },
+            .Set { value } => {
+                content_seen = .Set { value: true }
+                if value is .Str { value: s } { chat_part(mut projected, "text", s, delta) }
+                else if value.len() > 0 { projected.push(.Opaque { kind: "chat.content", raw: value.clone() }) }
+            },
+        }
+        if wood.api.wire.field_string(delta, "refusal")? is .Set { value: refusal } {
+            content_seen = .Set { value: true }
+            chat_part(mut projected, "refusal", refusal, delta)
+        }
+        if wood.api.wire.wire_field(delta, "tool_calls")? is .Set { value: calls } {
+            let seen = Vec.new<u64>()
+            for i in 0u64..calls.len() {
+                let call = at(calls, i)?
+                let index = wood.api.wire.required_u64(call, "index")?
+                for prev in seen { if prev == index { fail .DuplicateTool } }
+                seen.push(index)
+                chat_append(mut tools, index, call)
+            }
+        }
+        chat_merge(mut finish, wood.api.wire.field_string(fragment, "finish_reason")?, false)?
+    }
+    let .Set { value: message_role } = role else { fail .MissingRole }
+    if !(finish is .Set { .. }) { fail .UnfinishedChoice }
+    let raw = chat_raw(deltas)
+    let content: std.FieldPatch<Vec<wood.api.genmsg.Part>> = match content_seen {
+        .Set { .. } => .Set {value: move projected},
+        .Clear => .Clear,
+        .Unchanged => .Unchanged,
+    }
+    let items = Vec.new<wood.api.genmsg.Item>()
+    items.push(.Message { message: wood.api.genmsg.Message {
+        id: .Unchanged, status: .Unchanged, role: message_role.clone(), content: move content, raw: move raw
+    } })
+    let indexes = Vec.new<u64>()
+    for tool in tools { indexes.push(tool.index) }
+    indexes.sort()
+    for index in indexes {
+        let .Some(i) = chat_locate(tools, index) else { fail .DuplicateTool }
+        items.push(chat_tool(tools[i])?)
+    }
+    wood.api.genmsg.OutputGroup {
+        choice_index: .Some(track.index), finish_reason: finish.clone(), items: move items, raw: chat_raw(track.fragments)
+    }
+}
+
+// Strict bounded offline collector; it never executes tools or fills missing metadata.
+pub fn collect_chat(move frames: Vec<ChatFrame>) -> ChatCollected fails { ChatCollectError, wood.api.wire.WireError } {
+    let tracks = Vec.new<ChatTrack>()
+    let id = ""
+    let model = ""
+    let created = 0u64
+    let started = false
+    let done = false
+    let totals: std.FieldPatch<wood.api.genmsg.Usage> = .Unchanged
+    for frame in frames {
+        if done { fail .FrameAfterDone }
+        match frame {
+            .Done => { done = true },
+            .Error { .. } => fail .InStreamFailure,
+            .Opaque { .. } => {},
+            .Chunk { chunk } => {
+                let raw = chunk.wire()
+                let next_id = wood.api.wire.required_string(raw, "id")?
+                let next_model = wood.api.wire.required_string(raw, "model")?
+                let next_created = wood.api.wire.required_u64(raw, "created")?
+                if started {
+                    if next_id != id || next_model != model || next_created != created { fail .IdentityChanged }
+                } else {
+                    id = move next_id
+                    model = move next_model
+                    created = next_created
+                    started = true
+                }
+                let choices = wood.api.wire.required_kind(raw, "choices", .Array)?
+                let seen = Vec.new<u64>()
+                for i in 0u64..choices.len() {
+                    let choice = at(choices, i)?
+                    let index = wood.api.wire.required_u64(choice, "index")?
+                    for prev in seen { if prev == index { fail .DuplicateChoice } }
+                    seen.push(index)
+                    chat_append(mut tracks, index, choice)
+                }
+                match usage(raw, true)? {
+                    .Unchanged => {},
+                    .Clear => { if totals is .Unchanged { totals = .Clear } },
+                    .Set { value } => { totals = .Set { value: move value } },
+                }
+            },
+        }
+    }
+    if !done { fail .MissingDone }
+    if !started || tracks.len() == 0 { fail .EmptyStream }
+    let indexes = Vec.new<u64>()
+    for track in tracks { indexes.push(track.index) }
+    indexes.sort()
+    let output = Vec.new<wood.api.genmsg.OutputGroup>()
+    for index in indexes {
+        let .Some(i) = chat_locate(tracks, index) else { fail .DuplicateChoice }
+        output.push(chat_group(tracks[i])?)
+    }
+    ChatCollected {
+        id: move id, model: move model, created: created, output: move output, usage: move totals, frames: move frames,
+        notes: [wood.api.genmsg.ProjectionNote { path: "/choices", reason: "Adjacent text/refusal fragments are merged; original deltas retain complete provenance, reasoning, array content and extensions. Incomplete or unknown tools stay opaque." }]
+    }
+}

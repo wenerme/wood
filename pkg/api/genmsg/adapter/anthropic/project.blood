@@ -1,0 +1,116 @@
+namespace wood.api.genmsg.adapter.anthropic
+
+priv fn source(v: std.json.Value) -> wood.api.genmsg.Source {
+    wood.api.genmsg.Source { protocol: wood.api.schema.Type { name: "anthropic-messages" }, wire: v.clone() }
+}
+
+priv fn note(path: str, reason: str) -> wood.api.genmsg.ProjectionNote {
+    wood.api.genmsg.ProjectionNote { path: path.clone(), reason: reason.clone() }
+}
+
+priv fn at(v: std.json.Value, index: u64) -> std.json.Value fails { wood.api.wire.WireError } {
+    let .Some(item) = v.at_view(index) else { fail .OutOfRange { field: "array" } }
+    item.to_owned()
+}
+
+priv fn message(v: std.json.Value, mut notes: Vec<wood.api.genmsg.ProjectionNote>, path: str) -> wood.api.genmsg.Item fails { wood.api.wire.WireError } {
+    let role = wood.api.wire.required_string(v, "role")?
+    let content = wood.api.wire.required(v, "content")?
+    let parts = Vec.new<wood.api.genmsg.Part>()
+    if content.is_str() {
+        let .Some(text) = content.as_str() else { fail .WrongType { field: "content", expected: "string" } }
+        parts.push(.Text { text: move text, raw: move content })
+    } else {
+        for i in 0u64..content.len() {
+            let raw = at(content, i)?
+            let kind = wood.api.wire.required_string(raw, "type")?
+            if kind == "text" {
+                parts.push(.Text { text: wood.api.wire.required_string(raw, "text")?, raw: move raw })
+            } else {
+                notes.push(note(path, "Non-text block retained as opaque; no provider-specific translation."))
+                parts.push(.Opaque { kind: move kind, raw: move raw })
+            }
+        }
+    }
+    if role != "user" && role != "assistant" && role != "system" {
+        notes.push(note(path, "Unknown role retained; not a portable role."))
+    }
+    .Message { message: wood.api.genmsg.Message {
+        id: .Unchanged, status: .Unchanged, role: move role,
+        content: .Set { value: move parts }, raw: v.clone()
+    } }
+}
+
+priv fn initial_notes() -> Vec<wood.api.genmsg.ProjectionNote> {
+    [note("/", "Text-only semantic projection; unprojected native fields remain in source and must not be silently discarded by target encoders.")]
+}
+
+priv fn instructions(v: std.json.Value, mut notes: Vec<wood.api.genmsg.ProjectionNote>) -> std.FieldPatch<str> fails { wood.api.wire.WireError } {
+    match wood.api.wire.wire_field(v, "system")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set { value } => {
+            if value.is_str() {
+                let .Some(text) = value.as_str() else { fail .WrongType { field: "system", expected: "string" } }
+                return .Set { value: move text }
+            }
+            notes.push(note("/system", "Structured system blocks retained in source; no flattening."))
+            .Unchanged
+        },
+    }
+}
+
+priv fn tools(v: std.json.Value, mut notes: Vec<wood.api.genmsg.ProjectionNote>) -> std.FieldPatch<Vec<wood.api.genmsg.ToolDefinition>> fails { wood.api.wire.WireError } {
+    match wood.api.wire.wire_field(v, "tools")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set { value } => {
+            let result = Vec.new<wood.api.genmsg.ToolDefinition>()
+            for i in 0u64..value.len() {
+                let raw = at(value, i)?
+                result.push(.Opaque { kind: "anthropic_tool", raw: move raw })
+            }
+            notes.push(note("/tools", "Tool definitions retained as opaque; no provider-specific translation."))
+            .Set { value: move result }
+        },
+    }
+}
+
+pub fn messages_request(v: wood.api.anthropic.MessagesRequest) -> wood.api.genmsg.Request fails { wood.api.wire.WireError } {
+    let raw = v.wire()
+    let notes = initial_notes()
+    let messages = wood.api.wire.required_kind(raw, "messages", .Array)?
+    let items = Vec.new<wood.api.genmsg.Item>()
+    for i in 0u64..messages.len() { items.push(message(at(messages, i)?, mut notes, "/messages")?) }
+    let instruction = instructions(raw, mut notes)?
+    let definitions = tools(raw, mut notes)?
+    wood.api.genmsg.Request {
+        model: .Set { value: v.model()? }, input: .Set { value: .Items { items: move items } },
+        instructions: move instruction, previous_response_id: .Unchanged,
+        max_output_tokens: .Set { value: v.max_tokens()? }, stream: v.stream()?, store: .Unchanged,
+        tools: move definitions, source: source(raw), notes: move notes
+    }
+}
+
+pub fn messages_response(v: wood.api.anthropic.MessagesResponse) -> wood.api.genmsg.Response fails { wood.api.wire.WireError } {
+    let raw = v.wire()
+    let notes = initial_notes()
+    let item = message(raw, mut notes, "/content")?
+    let usage: std.FieldPatch<wood.api.genmsg.Usage> = match v.usage()? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set { value } => {
+            notes.push(note("/usage", "Cache and server-tool usage remain provider-specific; total not inferred."))
+            .Set { value: wood.api.genmsg.Usage {
+                input_tokens: value.input_tokens()?, output_tokens: value.output_tokens()?,
+                total_tokens: .Unchanged, raw: value.wire()
+            } }
+        },
+    }
+    wood.api.genmsg.Response {
+        id: .Set { value: v.id()? }, model: .Set { value: v.model()? }, status: .Unchanged,
+        output: [wood.api.genmsg.OutputGroup { choice_index: .None, finish_reason: v.stop_reason()?, items: [move item], raw: raw.clone() }],
+        error: .Unchanged, incomplete_details: .Unchanged, usage: move usage,
+        source: source(raw), notes: move notes
+    }
+}

@@ -1,0 +1,49 @@
+namespace wood.api.jina
+
+test "rerank supports text image documents and opaque future content" {
+    let text = "{\"model\":\"jina-reranker-m0\",\"query\":{\"image\":\"https://example.test/x\",\"x\":null},\"documents\":[\"text\",{\"text\":\"str\"},{\"image\":\"YQ==\"},{\"future\":true}],\"top_n\":null,\"return_documents\":false,\"return_embeddings\":true,\"x\":0}"
+    let req = decode_rerank_request(text)?
+    let .ImageObject = req.query_kind()? else {assert false; return}
+    let .Text = req.document_kind(0)? else {assert false; return}
+    let .TextObject = req.document_kind(1)? else {assert false; return}
+    let .ImageObject = req.document_kind(2)? else {assert false; return}
+    let .Extension = req.document_kind(3)? else {assert false; return}
+    assert req.top_n()? == .Clear
+    assert req.max_doc_length()? == .Unchanged
+    assert req.return_documents()? == .Set {value:false}
+    assert req.return_embeddings()? == .Set {value:true}
+    assert req.encode() == text
+}
+
+test "rerank result retains index score lexeme optional document vector and usage" {
+    let text = "{\"model\":\"m\",\"results\":[{\"index\":2,\"relevance_score\":9.9999999999999999e-1,\"document\":{\"text\":\"match\",\"x\":0},\"embedding\":[-0.0,1e-99],\"x\":null},{\"index\":0,\"relevance_score\":0,\"document\":null}],\"usage\":{\"total_tokens\":0,\"prompt_tokens\":0,\"x\":true}}"
+    let response = decode_rerank_response(text)?
+    let first = response.result(0)?
+    assert first.index()? == 2
+    assert first.score()? == "9.9999999999999999e-1"
+    let .Set {value:vector} = first.embedding()? else {assert false; return}
+    assert vector.encode() == "[-0.0,1e-99]"
+    let .Set {value:doc} = first.document()? else {assert false; return}
+    assert doc.encode() == "{\"text\":\"match\",\"x\":0}"
+    let second = response.result(1)?
+    assert second.score()? == "0"
+    let .Clear = second.document()? else {assert false; return}
+    let .Unchanged = second.embedding()? else {assert false; return}
+    let .Set {value:usage} = response.usage()? else {assert false; return}
+    assert usage.total_tokens()? == 0
+    assert usage.prompt_tokens()? == .Set {value:0}
+    assert response.encode() == text
+    let absent = decode_rerank_response("{\"results\":[]}")?
+    let .Unchanged = absent.usage()? else {assert false; return}
+}
+
+test "rerank rejects invalid query count score and vector" {
+    for text in ["{\"model\":\"m\",\"query\":{\"future\":0},\"documents\":[\"a\"]}","{\"model\":\"m\",\"query\":\"q\",\"documents\":[]}","{\"model\":\"m\",\"query\":\"q\",\"documents\":[\"a\"],\"top_n\":0}","{\"model\":\"m\",\"query\":\"q\",\"documents\":[1]}"] {
+        let rejected: Option<RerankRequest> = try decode_rerank_request(text)
+        assert rejected.is_none()
+    }
+    for text in ["{\"results\":[{\"index\":0.1,\"relevance_score\":0}]}","{\"results\":[{\"index\":0,\"relevance_score\":\"0\"}]}","{\"results\":[{\"index\":0,\"relevance_score\":0,\"embedding\":[null]}]}","{\"results\":[],\"usage\":{\"total_tokens\":-1}}"] {
+        let rejected: Option<RerankResponse> = try decode_rerank_response(text)
+        assert rejected.is_none()
+    }
+}

@@ -1,0 +1,73 @@
+namespace wood.api.genmsg.adapter.openai
+
+test "Chat to Responses text-only emission preserves role/order, Unicode, zero, false and source" {
+    let json = "{\"model\":\"m\",\"messages\":[{\"role\":\"developer\",\"content\":\"rules\"},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"雪\"},{\"type\":\"text\",\"text\":\"\"}]},{\"role\":\"assistant\",\"content\":\"prior\"}],\"stream\":false,\"max_completion_tokens\":0}"
+    let req = chat_request(wood.api.openai.decode_chat_request(json)?)?
+    let result = emit_request(req,.Responses,.RejectLoss)?
+    let .Emitted {json: out,diagnostics,source} = result else {assert false;return}
+    assert diagnostics.len() == 0
+    assert source.wire.encode() == json
+    assert out == "{\"model\":\"m\",\"input\":[{\"type\":\"message\",\"role\":\"developer\",\"content\":[{\"type\":\"input_text\",\"text\":\"rules\"}]},{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"雪\"},{\"type\":\"input_text\",\"text\":\"\"}]},{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"input_text\",\"text\":\"prior\"}]}],\"stream\":false,\"max_output_tokens\":0}"
+    let reverse = emit_request(responses_request(wood.api.openai.decode_responses_request(out)?)?,.Chat,.RejectLoss)?
+    let .Emitted {json: back,diagnostics: notes,..} = reverse else {assert false;return}
+    assert notes.len() == 0
+    assert back == "{\"model\":\"m\",\"messages\":[{\"role\":\"developer\",\"content\":[{\"type\":\"text\",\"text\":\"rules\"}]},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"雪\"},{\"type\":\"text\",\"text\":\"\"}]},{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"prior\"}]}],\"stream\":false,\"max_completion_tokens\":0}"
+}
+test "Responses input shorthand becomes a user message and optional fields retain null vs absent" {
+    let req = responses_request(wood.api.openai.decode_responses_request("{\"model\":\"m\",\"input\":\"hi\",\"stream\":null}")?)?
+    let .Emitted {json,..} = emit_request(req,.Chat,.RejectLoss)? else {assert false;return}
+    assert json == "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":null}"
+}
+test "Unknown top-level field is rejected by default and diagnosed under explicit opt-in" {
+    let req = chat_request(wood.api.openai.decode_chat_request("{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"vendor\":{\"x\":1.00e+2}}")?)?
+    let .Rejected {diagnostics:r,source:s} = emit_request(req,.Responses,.RejectLoss)? else {assert false;return}
+    assert r.len() == 1
+    assert r[0].path == "/vendor"
+    assert !r[0].blocking
+    assert wood.api.wire.required_kind(s.wire,"vendor",.Object)?.encode() == "{\"x\":1.00e+2}"
+    let .Emitted {json,diagnostics:a,..} = emit_request(req,.Responses,.AllowLoss)? else {assert false;return}
+    assert a[0].path == "/vendor"
+    assert wood.api.wire.wire_field(wood.api.wire.parse_object(json)?,"vendor")? is .Unchanged
+}
+test "AllowLoss cannot omit tools, state, reasoning, non-text or nested extensions" {
+    let reqs = [
+        "{\"model\":\"m\",\"input\":\"hi\",\"previous_response_id\":\"r\"}",
+        "{\"model\":\"m\",\"input\":\"hi\",\"tools\":[]}",
+        "{\"model\":\"m\",\"input\":\"hi\",\"reasoning\":{\"effort\":\"low\"}}",
+        "{\"model\":\"m\",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_image\",\"image_url\":\"https://example.invalid/a\"}]}]}",
+        "{\"model\":\"m\",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"hi\",\"extension\":true}]}]}"
+    ]
+    for text in reqs {
+        let req = responses_request(wood.api.openai.decode_responses_request(text)?)?
+        let .Rejected {diagnostics,..} = emit_request(req,.Chat,.AllowLoss)? else {assert false;return}
+        let blocked = false
+        for note in diagnostics {if note.blocking {blocked = true}}
+        assert blocked
+    }
+}
+
+test "Anthropic text-only messages require explicit OpenAI model and preserve ordered parts" {
+    let original = "{\"model\":\"claude-source\",\"max_tokens\":42,\"stream\":false,\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"A\"},{\"type\":\"text\",\"text\":\"B\"}]},{\"role\":\"assistant\",\"content\":\"prior\"}]}"
+    let req = wood.api.genmsg.adapter.anthropic.messages_request(wood.api.anthropic.decode_messages_request(original)?)?
+    let .Rejected {diagnostics,..} = emit_request(req,.Responses,.AllowLoss)? else {assert false;return}
+    assert diagnostics[0].path == "/model"
+    let .Emitted {json,diagnostics:notes,source} = emit_request_to_model(req,.Responses,"chosen-openai-model",.RejectLoss)? else {assert false;return}
+    assert notes.len() == 0
+    assert source.wire.encode() == original
+    assert json == "{\"model\":\"chosen-openai-model\",\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"A\"},{\"type\":\"input_text\",\"text\":\"B\"}]},{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"input_text\",\"text\":\"prior\"}]}],\"stream\":false,\"max_output_tokens\":42}"
+}
+test "Anthropic cross-provider projection refuses system, tools, thinking, stop and unknown options" {
+    let suffixes = [",\"system\":[{\"type\":\"text\",\"text\":\"rules\"}]",",\"stop_sequences\":[\"stop\"]",",\"tools\":[]",",\"thinking\":{\"type\":\"enabled\",\"budget_tokens\":1024}",",\"future\":true"]
+    for extra in suffixes {
+        let text = "{\"model\":\"m\",\"max_tokens\":42,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]"
+        text.push(extra)
+        text.push("}")
+        let req = wood.api.genmsg.adapter.anthropic.messages_request(wood.api.anthropic.decode_messages_request(text)?)?
+        let .Rejected {diagnostics,..} = emit_request_to_model(req,.Chat,"explicit",.AllowLoss)? else {assert false;return}
+        let blocked = false
+        for note in diagnostics {if note.blocking {blocked = true}}
+        assert blocked
+    }
+    let req = wood.api.genmsg.adapter.anthropic.messages_request(wood.api.anthropic.decode_messages_request("{\"model\":\"m\",\"max_tokens\":42,\"messages\":[{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"opaque\",\"signature\":\"sig\"}]}]}")?)?
+    let .Rejected {diagnostics:_,source:_} = emit_request_to_model(req,.Chat,"explicit",.AllowLoss)? else {assert false;return}
+}

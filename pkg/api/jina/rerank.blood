@@ -1,0 +1,97 @@
+namespace wood.api.jina
+
+pub struct RerankRequest { priv value: std.json.Value }
+pub struct RerankResponse { priv value: std.json.Value }
+pub struct RerankResult { priv value: std.json.Value }
+pub struct RerankUsage { priv value: std.json.Value }
+@derive(Copy, std.Eq)
+pub enum ContentKind { Text, TextObject, ImageObject, Extension }
+
+priv fn content_kind(v: std.json.Value) -> ContentKind fails { wood.api.wire.WireError } {
+    if v.is_str() { return .Text }
+    if !v.is_object() { fail .WrongType {field:"content",expected:"string or object"} }
+    // A document object may carry future provider-specific content. Known
+    // text/image object kinds are recognized without dropping unknown fields.
+    if wood.api.wire.wire_field(v,"text")? is .Set {value:t} { if t.is_str() { return .TextObject } }
+    if wood.api.wire.wire_field(v,"image")? is .Set {value:t} { if t.is_str() { return .ImageObject } }
+    .Extension
+}
+
+priv fn optional_positive(v: std.json.Value, key: str) fails { wood.api.wire.WireError } {
+    if wood.api.wire.field_u64(v,key)? == (.Set {value:0}) { fail .OutOfRange {field:key.clone()} }
+}
+
+pub fn decode_rerank_request(text: str) -> RerankRequest fails { std.json.Bad, wood.api.wire.WireError } {
+    let value = wood.api.wire.parse_object(text)?
+    if wood.api.wire.required_string(value,"model")?.len() == 0 { fail .OutOfRange {field:"model"} }
+    match content_kind(wood.api.wire.required(value,"query")?)? {
+        .Extension => fail .WrongType {field:"query",expected:"string or text/image object"},
+        _ => {},
+    }
+    let docs = wood.api.wire.required_kind(value,"documents",.Array)?
+    if docs.len() == 0 { fail .EmptyArray {field:"documents"} }
+    for i in 0u64..docs.len() {
+        let .Some(doc) = docs.at_view(i) else { fail .OutOfRange {field:"documents"} }
+        let _ = content_kind(doc.to_owned())?
+    }
+    optional_positive(value,"top_n")?
+    optional_positive(value,"max_doc_length")?
+    let _ = wood.api.wire.field_bool(value,"return_documents")?
+    let _ = wood.api.wire.field_bool(value,"return_embeddings")?
+    RerankRequest {value:move value}
+}
+
+pub fn RerankRequest.wire(v: RerankRequest) -> std.json.Value { v.value.clone() }
+pub fn RerankRequest.encode(v: RerankRequest) -> str { v.value.encode() }
+pub fn RerankRequest.model(v: RerankRequest) -> str fails { wood.api.wire.WireError } { wood.api.wire.required_string(v.value,"model")? }
+pub fn RerankRequest.query(v: RerankRequest) -> std.json.Value fails { wood.api.wire.WireError } { wood.api.wire.required(v.value,"query")? }
+pub fn RerankRequest.query_kind(v: RerankRequest) -> ContentKind fails { wood.api.wire.WireError } { content_kind(v.query()?)? }
+pub fn RerankRequest.document(v: RerankRequest,i: u64) -> std.json.Value fails { wood.api.wire.WireError } { wood.api.wire.array_at(v.value,"documents",i)? }
+pub fn RerankRequest.document_kind(v: RerankRequest,i: u64) -> ContentKind fails { wood.api.wire.WireError } { content_kind(v.document(i)?)? }
+pub fn RerankRequest.top_n(v: RerankRequest) -> std.FieldPatch<u64> fails { wood.api.wire.WireError } { wood.api.wire.field_u64(v.value,"top_n")? }
+pub fn RerankRequest.max_doc_length(v: RerankRequest) -> std.FieldPatch<u64> fails { wood.api.wire.WireError } { wood.api.wire.field_u64(v.value,"max_doc_length")? }
+pub fn RerankRequest.return_documents(v: RerankRequest) -> std.FieldPatch<bool> fails { wood.api.wire.WireError } { wood.api.wire.field_bool(v.value,"return_documents")? }
+pub fn RerankRequest.return_embeddings(v: RerankRequest) -> std.FieldPatch<bool> fails { wood.api.wire.WireError } { wood.api.wire.field_bool(v.value,"return_embeddings")? }
+
+pub fn decode_rerank_response(text: str) -> RerankResponse fails { std.json.Bad, wood.api.wire.WireError } {
+    let value = wood.api.wire.parse_object(text)?
+    let _ = wood.api.wire.field_string(value,"model")?
+    let _ = wood.api.wire.field_string(value,"object")?
+    let results = wood.api.wire.required_kind(value,"results",.Array)?
+    for i in 0u64..results.len() {
+        let .Some(item) = results.at_view(i) else { fail .OutOfRange {field:"results"} }
+        let result = item.to_owned()
+        let _ = wood.api.wire.required_u64(result,"index")?
+        let _ = wood.api.wire.required_kind(result,"relevance_score",.Number)?
+        if wood.api.wire.wire_field(result,"document")? is .Set {value:doc} { let _ = content_kind(doc)? }
+        if wood.api.wire.wire_field(result,"embedding")? is .Set {value:vec} {
+            if !vec.is_array() { fail .WrongType {field:"embedding",expected:"numeric array"} }
+            for j in 0u64..vec.len() {
+                let .Some(coord) = vec.at_view(j) else { fail .OutOfRange {field:"embedding"} }
+                if coord.to_owned().kind() != .Number { fail .WrongType {field:"embedding",expected:"number"} }
+            }
+        }
+    }
+    if wood.api.wire.wire_field(value,"usage")? is .Set {value:usage} {
+        wood.api.wire.require_counts(usage,["total_tokens"])?
+        wood.api.wire.validate_counts(usage,["prompt_tokens"])?
+    }
+    RerankResponse {value:move value}
+}
+
+pub fn RerankResponse.wire(v: RerankResponse) -> std.json.Value { v.value.clone() }
+pub fn RerankResponse.encode(v: RerankResponse) -> str { v.value.encode() }
+pub fn RerankResponse.model(v: RerankResponse) -> std.FieldPatch<str> fails { wood.api.wire.WireError } { wood.api.wire.field_string(v.value,"model")? }
+pub fn RerankResponse.result(v: RerankResponse,i: u64) -> RerankResult fails { wood.api.wire.WireError } { RerankResult {value:wood.api.wire.array_at(v.value,"results",i)?} }
+pub fn RerankResponse.usage(v: RerankResponse) -> std.FieldPatch<RerankUsage> fails { wood.api.wire.WireError } {
+    match wood.api.wire.wire_field(v.value,"usage")? { .Unchanged => .Unchanged, .Clear => .Clear, .Set {value} => .Set {value:RerankUsage {value:move value}} }
+}
+pub fn RerankResult.wire(v: RerankResult) -> std.json.Value { v.value.clone() }
+pub fn RerankResult.index(v: RerankResult) -> u64 fails { wood.api.wire.WireError } { wood.api.wire.required_u64(v.value,"index")? }
+// Preserve the exact JSON number; caller selects any desired numerical precision.
+pub fn RerankResult.score(v: RerankResult) -> str fails { wood.api.wire.WireError } { wood.api.wire.required_kind(v.value,"relevance_score",.Number)?.encode() }
+pub fn RerankResult.document(v: RerankResult) -> std.FieldPatch<std.json.Value> fails { wood.api.wire.WireError } { wood.api.wire.wire_field(v.value,"document")? }
+pub fn RerankResult.embedding(v: RerankResult) -> std.FieldPatch<std.json.Value> fails { wood.api.wire.WireError } { wood.api.wire.wire_field(v.value,"embedding")? }
+pub fn RerankUsage.wire(v: RerankUsage) -> std.json.Value { v.value.clone() }
+pub fn RerankUsage.total_tokens(v: RerankUsage) -> u64 fails { wood.api.wire.WireError } { wood.api.wire.required_u64(v.value,"total_tokens")? }
+pub fn RerankUsage.prompt_tokens(v: RerankUsage) -> std.FieldPatch<u64> fails { wood.api.wire.WireError } { wood.api.wire.field_u64(v.value,"prompt_tokens")? }

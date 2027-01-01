@@ -1,0 +1,400 @@
+#!/usr/bin/env python3
+"""Reproducible isolated Wood build-size probes (Python standard library only)."""
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import statistics
+import subprocess
+import tempfile
+import time
+
+
+ROOT = Path(__file__).resolve().parent.parent
+PROBE = "wood.size_probe"
+EXPORT = "wood_size_probe"
+EVEN_JSON = '{"model":"even","messages":[{"role":"user","content":"x"}]}'
+ODD_JSON = '{"model":"odd","messages":[{"role":"user","content":"x"}]}'
+INPUT = f"let input = if n % 2u32 == 0 {{ {json.dumps(EVEN_JSON)} }} else {{ {json.dumps(ODD_JSON)} }}"
+
+
+@dataclass(frozen=True)
+class Case:
+    name: str
+    deps: tuple[str, ...]
+    body: str
+    result: int
+    minimal: bool = False
+    extra: str = ""
+
+
+CASES = (
+    Case("minimal", (), "n % 2u32", 1, True),
+    Case("unused-catalog", ("wood.api.catalog",), "n % 2u32", 1, True),
+    Case("unused-public-codec", ("wood.api.openai",), "n % 2u32", 1, True, """
+// A public codec-using function intentionally never called/exported.
+pub fn unused_request_size(request: wood.api.openai.ChatRequest) -> u32 {
+    request.encode().len().to_u32()
+}
+"""),
+    Case("argument-baseline", (), "n % 2u32", 1),
+    Case("retry", ("wood.retry",), """try {
+        wood.retry.delay_ms(wood.retry.Bounds { initial_ms: 3, maximum_ms: 95 }, n.to_u64())?.to_u32()
+    } catch { _ => 255u32 }""", 6),
+    Case("req-resolve", ("wood.req",), """let operation = wood.req.Operation { id:"fixture", method:.Some("GET"), path:[.Parameter { name:"id" }], response_format:.Json, replay:.Idempotent }
+    let client = wood.req.Client.new("https://example.test/v1")
+    let options = wood.req.Options.new()
+    options.query = [.Append {name:"q",value:"中 &"}]
+    let id = if n % 2u32 == 0 { "a?b" } else { "a/b" }
+    try { wood.req.resolve(client, operation, options, [wood.req.Field {name:"id",value:id}])?.url.len().to_u32() } catch { _ => 255u32 }""", 47),
+    Case("jsonschema-author", ("wood.jsonschema",), """let key = if n % 2u32 == 0 { "id" } else { "name" }
+    try {
+        let schema = wood.jsonschema.Schema.with_property(wood.jsonschema.Schema.typed(.Object), key, wood.jsonschema.Schema.typed(.String))?
+        schema.encode().len().to_u32()
+    } catch { _ => 255u32 }""", 57),
+    Case("openai-metadata", ("wood.api.openai",), """let definition = wood.api.openai.chat_completions_def()
+    if n % 2u32 == 0 { definition.api_type.name.len().to_u32() } else { definition.title.len().to_u32() }""", len("OpenAI Chat Completions")),
+    Case("openai-schema", ("wood.api.openai",), f"""{INPUT}
+    try {{
+        let decoded = wood.api.openai.decode_chat_request(input)?
+        decoded.model()?.len().to_u32()
+    }} catch {{ _ => 255u32 }}""", len("odd")),
+    Case("openai-codec", ("wood.api.openai",), f"""{INPUT}
+    try {{
+        let decoded = wood.api.openai.decode_chat_request(input)?
+        decoded.encode().len().to_u32() % 100u32
+    }} catch {{ _ => 255u32 }}""", len(ODD_JSON) % 100),
+    Case("several-families", ("wood.api.openai", "wood.api.anthropic", "wood.api.google", "wood.api.jina"), """let selected = n % 4u32
+    let definition = if selected == 0 { wood.api.openai.chat_completions_def() } else if selected == 1 {
+        wood.api.anthropic.messages_def()
+    } else if selected == 2 { wood.api.google.generate_content_def() } else { wood.api.jina.rerank_def() }
+    definition.api_type.name.len().to_u32()""", len("anthropic-messages")),
+    Case("metadata-registry", ("wood.api.catalog",), """try {
+        let catalog = wood.api.catalog.builtin_registry()?
+        let key = if n % 2u32 == 0 { "openai-chat-completions" } else { "openai-responses" }
+        match catalog.resolve(key) {
+            .None => 255u32,
+            .Some(definition) => definition.api_type.name.len().to_u32(),
+        }
+    } catch { _ => 255u32 }""", len("openai-responses")),
+)
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def run(argv, *, cwd=None, env=None, timeout=300):
+    return subprocess.run([str(a) for a in argv], cwd=cwd, env=env,
+                          capture_output=True, text=True, timeout=timeout)
+
+
+def require(argv, *, cwd=None, env=None, timeout=300):
+    result = run(argv, cwd=cwd, env=env, timeout=timeout)
+    if result.returncode:
+        raise RuntimeError(f"command failed ({result.returncode}): {argv}\n{result.stdout}{result.stderr}")
+    return result.stdout.strip()
+
+
+def command_path(override, local, name):
+    path = os.environ.get(override)
+    if path:
+        candidate = shutil.which(path)
+        if candidate:
+            return str(Path(candidate).resolve())
+        raise RuntimeError(f"{override} does not identify an executable: {path}")
+    if local.is_file() and os.access(local, os.X_OK):
+        return str(local.resolve())
+    return shutil.which(name)
+
+
+def tools():
+    workspace = (ROOT / "workspace.blood").read_text()
+    match = re.search(r'^\s*toolchain: "(\d+\.\d+\.\d+)"\s*$', workspace, re.MULTILINE)
+    if not match:
+        raise RuntimeError("workspace toolchain pin missing")
+    pin = match.group(1)
+    hosts = {
+        ("Linux", "x86_64"): ("linux-x86_64", "x86_64-linux"),
+        ("Linux", "aarch64"): ("linux-arm64", "aarch64-linux"),
+        ("Linux", "arm64"): ("linux-arm64", "aarch64-linux"),
+        ("Darwin", "arm64"): ("macos-arm64", "aarch64-macos"),
+    }
+    host = hosts.get((platform.system(), platform.machine()))
+    if not host:
+        raise RuntimeError("unsupported host")
+    toolchains = ROOT / ".wood" / "toolchains"
+    blood = command_path("BLOOD_BIN", toolchains / f"blood-{pin}-{host[0]}" / "blood", "blood")
+    wasm_pin = (ROOT / "scripts/wasmtime.version").read_text().strip()
+    wasm = command_path("WASMTIME_BIN", toolchains / f"wasmtime-v{wasm_pin}-{host[1]}" / "wasmtime", "wasmtime")
+    if not blood:
+        raise RuntimeError("run just bootstrap, or set BLOOD_BIN")
+    env = dict(os.environ, BLOOD_TOOLCHAIN="local")
+    actual = require([blood, "--version"], env=env)
+    if not actual.startswith(f"blood {pin} "):
+        raise RuntimeError(f"expected Blood {pin}, got {actual}")
+    wasm_version = require([wasm, "--version"], env=env) if wasm else None
+    if wasm_version and not (wasm_version == f"wasmtime {wasm_pin}" or wasm_version.startswith(f"wasmtime {wasm_pin} ")):
+        raise RuntimeError(f"expected Wasmtime {wasm_pin}, got {wasm_version}")
+    return blood, wasm, actual, wasm_version
+
+
+def source(case, target, edit=0):
+    if target == "native" and case.minimal:
+        return f"namespace {PROBE}\n\npub fn main() -> u8 {{ {edit}u8 }}\n{case.extra}"
+    if target == "native":
+        entry = f"pub fn main() -> u8 needs {{ std.sys.Env }} {{\n    (probe(std.os.args().len().to_u32()) + {edit}u32).to_u8()\n}}"
+    else:
+        entry = f'@export("{EXPORT}")\npub fn {EXPORT}(n: u32) -> u32 {{\n    probe(n) + {edit}u32\n}}'
+    return f"namespace {PROBE}\n\n{entry}\n\npriv fn probe(n: u32) -> u32 {{\n    {case.body}\n}}\n{case.extra}"
+
+
+def manifest(case, target):
+    caps = ".Env" if target == "native" and not case.minimal else ""
+    deps = ", ".join(f'Dep {{ name: "{name}", caps: [] }}' for name in case.deps)
+    ffi = f'    ffi: Ffi {{ symbols: ["{EXPORT}"] }}\n' if target == "wasm" else ""
+    return f'''Package {{
+    name: "{PROBE}"
+    version: "0.1.0"
+    src: "."
+    caps: [{caps}]
+    test_caps: []
+    deps: [{deps}]
+{ffi}}}
+'''
+
+
+def build(cmd, cwd, env, artifact):
+    # Remove only our isolated output: warm builds must materialize it again.
+    artifact.unlink(missing_ok=True)
+    start = time.perf_counter_ns()
+    require(cmd, cwd=cwd, env=env)
+    elapsed = (time.perf_counter_ns() - start) / 1_000_000
+    if not artifact.is_file() or artifact.stat().st_size == 0:
+        raise RuntimeError(f"build did not produce {artifact}")
+    return elapsed
+
+
+def execute(case, target, artifact, wasm, env, edit=0):
+    expected = edit if target == "native" and case.minimal else case.result + edit
+    if target == "native":
+        result = run([artifact, "argument"], env=env, timeout=30)
+        if result.returncode != expected:
+            raise RuntimeError(f"{case.name}: native result {result.returncode}, expected {expected}\n{result.stderr}")
+        return {"status": "verified", "result": expected}
+    if not wasm:
+        return {"status": "unavailable", "reason": "pinned Wasmtime not found"}
+    actual = require([wasm, "run", "--invoke", EXPORT, artifact, "1"], env=env, timeout=30)
+    if actual != str(expected):
+        raise RuntimeError(f"{case.name}: Wasmtime result {actual!r}, expected {expected}")
+    return {"status": "verified", "result": expected}
+
+
+def wasm_import_count(raw):
+    # Read only the standard section framing and the import vector length.
+    # A zero count establishes that this artifact needs no imported host symbols.
+    if not raw.startswith(b"\0asm\x01\0\0\0"):
+        raise RuntimeError("not a core WebAssembly v1 binary")
+
+    def uleb(pos, end):
+        value = 0
+        for shift in range(0, 35, 7):
+            if pos >= end:
+                raise RuntimeError("truncated WebAssembly ULEB128")
+            byte = raw[pos]
+            pos += 1
+            value |= (byte & 127) << shift
+            if not byte & 128:
+                if value > 0xffffffff:
+                    raise RuntimeError("invalid WebAssembly section length")
+                return value, pos
+        raise RuntimeError("invalid WebAssembly ULEB128")
+
+    pos = 8
+    while pos < len(raw):
+        kind = raw[pos]
+        length, payload = uleb(pos + 1, len(raw))
+        end = payload + length
+        if end > len(raw):
+            raise RuntimeError("truncated WebAssembly section")
+        if kind == 2:
+            count, _ = uleb(payload, end)
+            return count
+        pos = end
+    return 0
+
+
+def size_case(case, target, blood, wasm, warm_runs, jobs, cpu, temporary, snapshot):
+    run_root = temporary / f"{case.name}-{target}"
+    work = run_root / "checkout"
+    app = work / "apps" / "sizeprobe"
+    app.mkdir(parents=True)
+    shutil.copytree(snapshot / "pkg", work / "pkg")
+    # Keep repo's authoritative workspace/toolchain pin and external dependency lock.
+    for path in ("workspace.blood", "package.lock"):
+        shutil.copy2(snapshot / path, work / path)
+    # Define an explicit checkout boundary; Blood otherwise treats a parent as
+    # checkout and can reject a sibling cache. No commit/remote/authentication.
+    require(["git", "init", "-q"], cwd=work)
+    (app / "package.blood").write_text(manifest(case, target))
+    original = source(case, target)
+    (app / "main.blood").write_text(original)
+    env = dict(os.environ)
+    # No inherited compiler store/object/package cache can invalidate cold timing.
+    for key in ("BLOOD_DB", "BLOOD_OBJ_CACHE", "BLOOD_PKG_CACHE"):
+        env.pop(key, None)
+    env.update(BLOOD_TOOLCHAIN="local", BLOOD_CACHE_DIR=str(run_root / "cache"),
+               XDG_CACHE_HOME=str(run_root / "xdg"), BLOOD_JOBS=str(jobs), BLOOD_CPU=cpu)
+    filename = "probe" if target == "native" else "probe.wasm"
+    artifact = work / filename
+    cmd = [blood, "--frozen", "build", f"{PROBE}.main" if target == "native" else f"{PROBE}.{EXPORT}",
+           "--release", "-o", filename]
+    if target == "wasm":
+        cmd += ["--target", "wasm32-unknown-unknown", "--emit", "cdylib"]
+    cold = build(cmd, work, env, artifact)
+    first = artifact.read_bytes()
+    warm = []
+    for _ in range(warm_runs):
+        warm.append(build(cmd, work, env, artifact))
+    raw = artifact.read_bytes()
+    verified = execute(case, target, artifact, wasm, env)
+    sizes = {"raw_bytes": len(raw)}
+    if target == "native":
+        identify = shutil.which("file")
+        sizes["native_format"] = require([identify, "-b", artifact], env=env, cwd=work) if identify else None
+        strip = shutil.which("strip")
+        if not strip:
+            sizes["stripped_bytes"] = None
+            sizes["strip_note"] = "strip not available"
+        else:
+            stripped = work / "probe-stripped"
+            shutil.copy2(artifact, stripped)
+            result = run([strip, stripped], env=env, cwd=work)
+            if result.returncode:
+                sizes["stripped_bytes"] = None
+                sizes["strip_note"] = result.stderr.strip()
+            else:
+                sizes["stripped_bytes"] = stripped.stat().st_size
+                # Ensure the stripped result still has the same behavior.
+                execute(case, target, stripped, wasm, env)
+    else:
+        sizes["wasm_import_count"] = wasm_import_count(raw)
+        if sizes["wasm_import_count"] != 0:
+            raise RuntimeError(f"{case.name}: freestanding probe unexpectedly imports host symbols")
+        sizes["gzip_bytes"] = len(gzip.compress(raw, compresslevel=9, mtime=0))
+        brotli = shutil.which("brotli")
+        if brotli:
+            compressed = subprocess.run([brotli, "-q", "11", "-c", str(artifact)], capture_output=True, timeout=30)
+            if compressed.returncode:
+                raise RuntimeError("brotli compression failed")
+            sizes["brotli_bytes"] = len(compressed.stdout)
+        else:
+            sizes["brotli_bytes"] = None
+    edited = source(case, target, 1)
+    (app / "main.blood").write_text(edited)
+    incremental = build(cmd, work, env, artifact)
+    changed_verified = execute(case, target, artifact, wasm, env, edit=1)
+    if (work / "package.lock").read_bytes() != (snapshot / "package.lock").read_bytes():
+        raise RuntimeError("frozen package lock changed")
+    return {"case": case.name, "target": target, "deps": list(case.deps), "source_sha256": sha(original.encode()),
+            "edited_source_sha256": sha(edited.encode()), "command": cmd,
+            "cold_ms": round(cold, 3), "warm_ms": [round(n, 3) for n in warm],
+            "warm_median_ms": round(statistics.median(warm), 3),
+            "incremental_ms": round(incremental, 3), "output_sha256": sha(raw),
+            "warm_matches_cold": raw == first, "sizes": sizes,
+            "execution": verified, "incremental_execution": changed_verified}
+
+
+def pkg_digest(snapshot):
+    digest = hashlib.sha256()
+    for p in sorted((snapshot / "pkg").rglob("*")):
+        if p.is_file():
+            digest.update(str(p.relative_to(snapshot)).encode() + b"\0")
+            digest.update(sha(p.read_bytes()).encode() + b"\0")
+    return digest.hexdigest()
+
+
+def save_report(output, report):
+    output.parent.mkdir(parents=True, exist_ok=True)
+    tmp = output.with_suffix(output.suffix + ".tmp")
+    tmp.write_text(json.dumps(report, indent=2) + "\n")
+    tmp.replace(output)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case", choices=[c.name for c in CASES], action="append",
+                        help="select one or more cases (default: all)")
+    parser.add_argument("--target", choices=("both", "native", "wasm"), default="both")
+    parser.add_argument("--warm-runs", type=int, default=1, help="warm builds per case (default: 1)")
+    parser.add_argument("--jobs", type=int, default=1, help="BLOOD_JOBS for each compiler (default: 1)")
+    parser.add_argument("--cpu", default="generic", help="BLOOD_CPU (default: generic)")
+    parser.add_argument("--output", type=Path, default=ROOT / "target/size/report.json")
+    parser.add_argument("--require-wasm-execution", action="store_true")
+    parser.add_argument("--list", action="store_true")
+    args = parser.parse_args()
+    if args.list:
+        for case in CASES:
+            print(f"{case.name:20} {', '.join(case.deps) or '(no Wood dependencies)'}")
+        return
+    if args.jobs < 1 or args.warm_runs < 1:
+        parser.error("--jobs and --warm-runs must be positive")
+    blood, wasm, compiler, wasm_version = tools()
+    if args.require_wasm_execution and args.target != "native" and not wasm:
+        raise RuntimeError("pinned Wasmtime required")
+    cc = os.environ.get("BLOOD_CC", "clang")
+    if not shutil.which(cc):
+        raise RuntimeError("install Clang 16+ (ARM64 Linux 18+) and set BLOOD_CC when needed")
+    selected = [c for c in CASES if not args.case or c.name in args.case]
+    targets = ("native", "wasm") if args.target == "both" else (args.target,)
+    report = {
+        "complete": False, "compiler": compiler, "clang": require([cc, "--version"]).splitlines()[0],
+        "host": platform.platform(), "machine": platform.machine(), "wasmtime": wasm_version,
+        "python": platform.python_version(),
+        "cpu": args.cpu, "jobs": args.jobs, "warm_runs": args.warm_runs,
+        "explicit_std_store": os.environ.get("BLOOD_STD_STORE"),
+        "explicit_wasm_linker": os.environ.get("BLOOD_WASM_LD"),
+        "revision": require(["git", "rev-parse", "HEAD"], cwd=ROOT),
+        "dirty": bool(require(["git", "status", "--porcelain"], cwd=ROOT)),
+        "scope": "release/default optimizer; independent workspace and cache per case/target; warm same-cache build; incremental entry-only +1 edit; OS page cache not controlled",
+        "unimplemented_cases": ["full codec registry", "native HTTP execution", "TLS"],
+        "results": [],
+    }
+    try:
+        with tempfile.TemporaryDirectory(prefix="wood-size-") as name:
+            temporary = Path(name)
+            # Every case is measured against one input snapshot, even if a
+            # developer edits the source checkout during the benchmark.
+            snapshot = temporary / "snapshot"
+            snapshot.mkdir()
+            shutil.copytree(ROOT / "pkg", snapshot / "pkg")
+            for manifest_name in ("workspace.blood", "package.lock"):
+                shutil.copy2(ROOT / manifest_name, snapshot / manifest_name)
+            report["pkg_sha256_manifest_digest"] = pkg_digest(snapshot)
+            report["package_lock_sha256"] = sha((snapshot / "package.lock").read_bytes())
+            report["workspace_sha256"] = sha((snapshot / "workspace.blood").read_bytes())
+            for case in selected:
+                for target in targets:
+                    r = size_case(case, target, blood, wasm, args.warm_runs, args.jobs, args.cpu, temporary, snapshot)
+                    report["results"].append(r)
+                    print(f"{case.name:20} {target:6} {r['sizes']['raw_bytes']:>9} B  cold {r['cold_ms']:>10.3f} ms  warm {r['warm_median_ms']:>10.3f} ms  edit {r['incremental_ms']:>10.3f} ms", flush=True)
+                    save_report(args.output, report)
+        report["complete"] = True
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+        report["error"] = str(error)
+        raise
+    finally:
+        save_report(args.output, report)
+    print(f"Report: {args.output}")
+
+
+if __name__ == "__main__":
+    main()

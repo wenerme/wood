@@ -27,6 +27,9 @@ run *args:
 bench:
     ./scripts/wood bench
 
+size *args:
+    ./scripts/size "$@"
+
 contracts:
     ./scripts/wood contracts
 

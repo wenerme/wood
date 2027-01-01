@@ -1,0 +1,37 @@
+namespace wood.api.genmsg.adapter.anthropic
+
+test "Anthropic projection preserves ordered text and opaque reasoning and source" {
+    let text = "{\"model\":\"m\",\"max_tokens\":0,\"system\":\"be concise\",\"stream\":false,\"messages\":[{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"A\"},{\"type\":\"thinking\",\"thinking\":\"not plaintext output\",\"signature\":\"opaque\"},{\"type\":\"text\",\"text\":\"B\"}]}],\"tools\":[{\"name\":\"x\",\"input_schema\":{\"type\":\"object\"}}]}"
+    let projected = messages_request(wood.api.anthropic.decode_messages_request(text)?)?
+    assert projected.model == .Set { value: "m" }
+    assert projected.max_output_tokens == .Set { value: 0 }
+    assert projected.stream == .Set { value: false }
+    assert projected.instructions == .Set { value: "be concise" }
+    assert projected.source.protocol.name == "anthropic-messages"
+    assert projected.source.native_json(projected.source.protocol)? == text
+    assert projected.notes.len() == 3
+    let .Set { value: input } = projected.input else { assert false; return }
+    let .Items { items } = input else { assert false; return }
+    let first = items.get(0)?
+    let .Message { message } = first else { assert false; return }
+    let .Set { value: parts } = message.content else { assert false; return }
+    assert parts.len() == 3
+    let second = parts.get(1)?
+    let .Opaque { kind, raw } = second else { assert false; return }
+    assert kind == "thinking"
+    assert wood.api.wire.field_string(raw, "signature")? == .Set { value: "opaque" }
+    let .Set { value: definitions } = projected.tools else { assert false; return }
+    let definition = definitions.get(0)?
+    let .Opaque { .. } = definition else { assert false; return }
+}
+test "Anthropic final projection does not invent token total or status" {
+    let text = "{\"type\":\"message\",\"id\":\"m\",\"model\":\"m\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":0,\"output_tokens\":7,\"cache_read_input_tokens\":10}}"
+    let projected = messages_response(wood.api.anthropic.decode_messages_response(text)?)?
+    assert projected.id == .Set { value: "m" }
+    assert projected.status == .Unchanged
+    assert projected.source.wire.encode() == text
+    let .Set { value: usage } = projected.usage else { assert false; return }
+    assert usage.input_tokens == .Set { value: 0 }
+    assert usage.output_tokens == .Set { value: 7 }
+    assert usage.total_tokens == .Unchanged
+}

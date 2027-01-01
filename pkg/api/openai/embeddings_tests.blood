@@ -1,0 +1,58 @@
+namespace wood.api.openai
+
+test "embeddings classify text, token batch and Wode-compatible multimodal inputs" {
+    let single = decode_embeddings_request("{\"model\":\"m\",\"input\":\"中文\"}")?
+    let .Text = single.input_kind()? else {assert false; return}
+    assert single.model()? == "m"
+    let .Unchanged = single.encoding()? else {assert false; return}
+    let batch = decode_embeddings_request("{\"model\":\"m\",\"input\":[\"a\",\"b\"],\"encoding_format\":null}")?
+    let .TextBatch = batch.input_kind()? else {assert false; return}
+    let .Clear = batch.encoding()? else {assert false; return}
+    let token = decode_embeddings_request("{\"model\":\"m\",\"input\":[0,9007199254740993],\"dimensions\":1}")?
+    let .Tokens = token.input_kind()? else {assert false; return}
+    assert token.dimensions()? == .Set {value:1}
+    assert token.input()?.encode() == "[0,9007199254740993]"
+    let text = "{\"model\":\"m\",\"input\":[[0,1e2],[2.0]],\"encoding_format\":\"future\",\"dimensions\":null,\"x\":false}"
+    let tokens = decode_embeddings_request(text)?
+    let .TokensBatch = tokens.input_kind()? else {assert false; return}
+    let .Set {value:encoding} = tokens.encoding()? else {assert false; return}
+    let .Unknown {wire} = encoding else {assert false; return}
+    assert wire == "future"
+    assert tokens.dimensions()? == .Clear
+    assert tokens.encode() == text
+    let ext = "{\"model\":\"m\",\"input\":{\"prompt_string\":\"<media>\",\"multimodal_data\":[\"YQ==\"],\"provider\":null}}"
+    let image = decode_embeddings_request(ext)?
+    let .Multimodal = image.input_kind()? else {assert false; return}
+    assert image.encode() == ext
+}
+
+test "embeddings preserve vector lexemes base64 extensions and usage zero" {
+    let text = "{\"object\":\"list\",\"data\":[{\"object\":\"embedding\",\"index\":0,\"embedding\":[-0.0,1e-20,9007199254740993],\"extension\":null},{\"object\":\"embedding\",\"index\":1,\"embedding\":\"AAAAAA==\"}],\"model\":\"m\",\"usage\":{\"prompt_tokens\":0,\"total_tokens\":0,\"extra\":false}}"
+    let response = decode_embeddings_response(text)?
+    let item = response.item(0)?
+    let .Numeric = item.vector_kind()? else {assert false; return}
+    assert item.index()? == 0
+    assert item.coordinate(0)? == "-0.0"
+    assert item.coordinate(1)? == "1e-20"
+    assert item.coordinate(2)? == "9007199254740993"
+    let .Base64 = response.item(1)?.vector_kind()? else {assert false; return}
+    assert response.item(1)?.vector()?.as_str() == .Some("AAAAAA==")
+    let .Set {value:usage} = response.usage()? else {assert false; return}
+    assert usage.prompt_tokens()? == 0 && usage.total_tokens()? == 0
+    assert response.encode() == text
+    let absent = decode_embeddings_response("{\"object\":\"list\",\"data\":[],\"model\":\"m\"}")?
+    let .Unchanged = absent.usage()? else {assert false; return}
+    let explicit = decode_embeddings_response("{\"object\":\"list\",\"data\":[],\"model\":\"m\",\"usage\":null}")?
+    let .Clear = explicit.usage()? else {assert false; return}
+}
+
+test "embeddings reject wrong model, mixed inputs, fractional tokens, zero dimensions and nonnumeric vectors" {
+    for text in ["{\"model\":\"\",\"input\":\"a\"}","{\"model\":\"m\",\"input\":[]}","{\"model\":\"m\",\"input\":[\"x\",1]}","{\"model\":\"m\",\"input\":[[1.5]]}","{\"model\":\"m\",\"input\":[-1]}","{\"model\":\"m\",\"input\":\"a\",\"dimensions\":0}","{\"model\":\"m\",\"input\":\"a\",\"input\":\"b\"}"] {
+        let invalid: Option<EmbeddingsRequest> = try decode_embeddings_request(text)
+        assert invalid.is_none()
+    }
+    for text in ["{\"object\":\"list\",\"model\":\"m\",\"data\":[{\"object\":\"embedding\",\"index\":0,\"embedding\":[true]}]}","{\"object\":\"list\",\"model\":\"m\",\"data\":[],\"usage\":{\"prompt_tokens\":0,\"total_tokens\":0.01}}"] {
+        let invalid: Option<EmbeddingsResponse> = try decode_embeddings_response(text)
+        assert invalid.is_none()
+    }
+}

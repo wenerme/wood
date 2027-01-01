@@ -1,0 +1,144 @@
+namespace wood.api.genmsg.adapter.google
+
+priv fn source(v: std.json.Value) -> wood.api.genmsg.Source {
+    wood.api.genmsg.Source { protocol: wood.api.schema.Type { name: "google-generative-ai" }, wire: v.clone() }
+}
+priv fn note(path: str, reason: str) -> wood.api.genmsg.ProjectionNote {
+    wood.api.genmsg.ProjectionNote { path: path.clone(), reason: reason.clone() }
+}
+priv fn initial_notes() -> Vec<wood.api.genmsg.ProjectionNote> {
+    [note("/", "Text-only semantic projection; unprojected native fields remain in source and must not be silently discarded by target encoders.")]
+}
+priv fn at(v: std.json.Value, index: u64) -> std.json.Value fails { wood.api.wire.WireError } {
+    let .Some(item) = v.at_view(index) else { fail .OutOfRange { field: "array" } }
+    item.to_owned()
+}
+priv fn content(v: std.json.Value, mut notes: Vec<wood.api.genmsg.ProjectionNote>, path: str) -> wood.api.genmsg.Item fails { wood.api.wire.WireError } {
+    let raw_role = wood.api.wire.field_string(v, "role")?
+    let role = match raw_role {
+        .Set { value } => {
+            if value == "model" { "assistant" }
+            else if value == "user" { "user" }
+            else {
+                notes.push(note(path, "Unknown native role retained as opaque rather than mapped to a portable role."))
+                return .Opaque { kind: "google_content", id: .Unchanged, status: .Unchanged, raw: v.clone() }
+            }
+        },
+        _ => {
+            notes.push(note(path, "Content role absent or null; kept opaque instead of inventing a role."))
+            return .Opaque { kind: "google_content", id: .Unchanged, status: .Unchanged, raw: v.clone() }
+        },
+    }
+    let parts: std.FieldPatch<Vec<wood.api.genmsg.Part>> = match wood.api.wire.wire_field(v, "parts")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set { value } => {
+            let result = Vec.new<wood.api.genmsg.Part>()
+            for i in 0u64..value.len() {
+                let raw = at(value, i)?
+                // Thought text/signatures are provider-bound and must not be
+                // emitted as ordinary assistant text by a target encoder.
+                let thought = wood.api.wire.field_bool(raw, "thought")?
+                let signature = wood.api.wire.field_string(raw, "thoughtSignature")?
+                let opaque = thought == .Set { value: true } || signature != .Unchanged
+                if !opaque {
+                    if wood.api.wire.field_string(raw, "text")? is .Set { value: text } {
+                        result.push(.Text { text: move text, raw: move raw })
+                        continue
+                    }
+                }
+                notes.push(note(path, "Non-text or thought-bearing Part retained as opaque; no provider-specific translation."))
+                result.push(.Opaque { kind: "google_part", raw: move raw })
+            }
+            .Set { value: move result }
+        },
+    }
+    .Message { message: wood.api.genmsg.Message {
+        id: .Unchanged, status: .Unchanged, role: move role, content: move parts, raw: v.clone()
+    } }
+}
+
+priv fn instructions(v: std.json.Value, mut notes: Vec<wood.api.genmsg.ProjectionNote>) -> std.FieldPatch<str> fails { wood.api.wire.WireError } {
+    match wood.api.wire.wire_field(v, "systemInstruction")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set { .. } => {
+            notes.push(note("/systemInstruction", "Structured system content retained in source; no flattening."))
+            .Unchanged
+        },
+    }
+}
+priv fn tools(v: std.json.Value, mut notes: Vec<wood.api.genmsg.ProjectionNote>) -> std.FieldPatch<Vec<wood.api.genmsg.ToolDefinition>> fails { wood.api.wire.WireError } {
+    match wood.api.wire.wire_field(v, "tools")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set { value } => {
+            let result = Vec.new<wood.api.genmsg.ToolDefinition>()
+            for i in 0u64..value.len() { result.push(.Opaque { kind: "google_tool", raw: at(value, i)? }) }
+            notes.push(note("/tools", "Tool definitions retained as opaque; no provider-specific translation."))
+            .Set { value: move result }
+        },
+    }
+}
+
+pub fn generate_content_request(v: wood.api.google.GenerateContentRequest) -> wood.api.genmsg.Request fails { wood.api.wire.WireError } {
+    let raw = v.wire()
+    let notes = initial_notes()
+    let contents = wood.api.wire.required_kind(raw, "contents", .Array)?
+    let items = Vec.new<wood.api.genmsg.Item>()
+    for i in 0u64..contents.len() { items.push(content(at(contents, i)?, mut notes, "/contents")?) }
+    let max_output: std.FieldPatch<u64> = match v.generation_config()? {
+        .Set { value } => wood.api.wire.field_u64(value, "maxOutputTokens")?,
+        _ => .Unchanged,
+    }
+    let instruction = instructions(raw, mut notes)?
+    let definitions = tools(raw, mut notes)?
+    wood.api.genmsg.Request {
+        model: v.model()?, input: .Set { value: .Items { items: move items } },
+        instructions: move instruction, previous_response_id: .Unchanged,
+        max_output_tokens: move max_output, stream: .Unchanged, store: .Unchanged,
+        tools: move definitions, source: source(raw), notes: move notes
+    }
+}
+
+pub fn generate_content_response(v: wood.api.google.GenerateContentResponse) -> wood.api.genmsg.Response fails { wood.api.wire.WireError } {
+    let raw = v.wire()
+    let notes = initial_notes()
+    let groups = Vec.new<wood.api.genmsg.OutputGroup>()
+    if v.candidates()? is .Set { value } {
+        for i in 0u64..value.len() {
+            let candidate = at(value, i)?
+            let items = Vec.new<wood.api.genmsg.Item>()
+            if wood.api.wire.wire_field(candidate, "content")? is .Set { value: c } {
+                items.push(content(c, mut notes, "/candidates/content")?)
+            }
+            let index: Option<u64> = match wood.api.wire.field_u64(candidate, "index")? {
+                .Set { value: n } => .Some(n),
+                _ => .None,
+            }
+            groups.push(wood.api.genmsg.OutputGroup {
+                choice_index: move index, finish_reason: wood.api.wire.field_string(candidate, "finishReason")?,
+                items: move items, raw: move candidate
+            })
+        }
+    }
+    if v.prompt_feedback()? is .Set { .. } {
+        notes.push(note("/promptFeedback", "Prompt feedback/block reason retained in source, not conflated with transport errors."))
+    }
+    let usage: std.FieldPatch<wood.api.genmsg.Usage> = match v.usage()? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set { value } => {
+            notes.push(note("/usageMetadata", "Candidate tokens are not assumed equal to all output tokens; thought/cache/tool counts and candidate counts retained in raw usage."))
+            .Set { value: wood.api.genmsg.Usage {
+                input_tokens: value.prompt_tokens()?, output_tokens: .Unchanged,
+                total_tokens: value.total_tokens()?, raw: value.wire()
+            } }
+        },
+    }
+    wood.api.genmsg.Response {
+        id: wood.api.wire.field_string(raw, "responseId")?, model: wood.api.wire.field_string(raw, "modelVersion")?, status: .Unchanged,
+        output: move groups, error: .Unchanged, incomplete_details: .Unchanged,
+        usage: move usage, source: source(raw), notes: move notes
+    }
+}

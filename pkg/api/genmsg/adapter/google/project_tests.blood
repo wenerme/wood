@@ -1,0 +1,49 @@
+namespace wood.api.genmsg.adapter.google
+
+test "Google request leaves path model and structured instructions unresolved" {
+    let text = "{\"contents\":[{\"role\":\"model\",\"parts\":[{\"text\":\"a\"},{\"thought\":true,\"text\":\"hidden\",\"thoughtSignature\":\"opaque\"},{\"text\":\"b\"}]},{\"parts\":[{\"text\":\"unspecified role\"}]}],\"generationConfig\":{\"maxOutputTokens\":0},\"systemInstruction\":{\"parts\":[{\"text\":\"system\"}]}}"
+    let projected = generate_content_request(wood.api.google.decode_generate_content_request(text)?)?
+    assert projected.model == .Unchanged
+    assert projected.stream == .Unchanged
+    assert projected.instructions == .Unchanged
+    assert projected.max_output_tokens == .Set { value: 0 }
+    assert projected.notes.len() == 4
+    assert projected.source.protocol.name == "google-generative-ai"
+    assert projected.source.native_json(projected.source.protocol)? == text
+    let .Set { value: input } = projected.input else { assert false; return }
+    let .Items { items } = input else { assert false; return }
+    let first = items.get(0)?
+    let .Message { message } = first else { assert false; return }
+    assert message.role == "assistant"
+    let .Set { value: parts } = message.content else { assert false; return }
+    let second = parts.get(1)?
+    let .Opaque { raw, .. } = second else { assert false; return }
+    assert wood.api.wire.field_string(raw, "thoughtSignature")? == .Set { value: "opaque" }
+    let other = items.get(1)?
+    let .Opaque { .. } = other else { assert false; return }
+}
+test "Google blocked response no fabricated identity; partial usage stays partial" {
+    let text = "{\"promptFeedback\":{\"blockReason\":\"SAFETY\"},\"usageMetadata\":{\"promptTokenCount\":0,\"candidatesTokenCount\":3,\"thoughtsTokenCount\":7,\"totalTokenCount\":10}}"
+    let projected = generate_content_response(wood.api.google.decode_generate_content_response(text)?)?
+    assert projected.id == .Unchanged
+    assert projected.output.len() == 0
+    assert projected.source.wire.encode() == text
+    let .Set { value: usage } = projected.usage else { assert false; return }
+    assert usage.input_tokens == .Set { value: 0 }
+    assert usage.output_tokens == .Unchanged
+    assert usage.total_tokens == .Set { value: 10 }
+    let clear = generate_content_response(wood.api.google.decode_generate_content_response("{\"responseId\":null}")?)?
+    assert clear.id == .Clear
+    let present = generate_content_response(wood.api.google.decode_generate_content_response("{\"responseId\":\"r\"}")?)?
+    assert present.id == .Set { value: "r" }
+}
+test "Google unknown native assistant role does not masquerade as model" {
+    let request = wood.api.google.decode_generate_content_request("{\"contents\":[{\"role\":\"assistant\",\"parts\":[{\"text\":\"future role\"}]}]}")?
+    let projected = generate_content_request(request)?
+    let .Set { value: input } = projected.input else { assert false; return }
+    let .Items { items } = input else { assert false; return }
+    let first = items.get(0)?
+    let .Opaque { raw, .. } = first else { assert false; return }
+    assert wood.api.wire.field_string(raw, "role")? == .Set { value: "assistant" }
+    assert projected.notes.len() == 2
+}

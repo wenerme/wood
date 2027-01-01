@@ -1,0 +1,133 @@
+namespace wood.api.openai
+
+pub struct EmbeddingsRequest { priv value: std.json.Value }
+pub struct EmbeddingsResponse { priv value: std.json.Value }
+pub struct Embedding { priv value: std.json.Value }
+pub struct EmbeddingsUsage { priv value: std.json.Value }
+
+@derive(Copy, std.Eq)
+pub enum EmbeddingInputKind { Text, TextBatch, Tokens, TokensBatch, Multimodal }
+pub enum EmbeddingEncoding { Float, Base64, Unknown { wire: str } }
+@derive(Copy, std.Eq)
+pub enum EmbeddingVectorKind { Numeric, Base64 }
+
+priv fn embedding_input_kind(value: std.json.Value) -> EmbeddingInputKind fails { wood.api.wire.WireError } {
+    if value.is_str() { return .Text }
+    if value.is_object() { return .Multimodal }
+    if !value.is_array() { fail .WrongType {field:"input",expected:"string, array or multimodal object"} }
+    let .Some(first) = value.at_view(0) else { fail .EmptyArray {field:"input"} }
+    let item = first.to_owned()
+    if item.is_str() { return .TextBatch }
+    if item.is_array() { return .TokensBatch }
+    if item.kind() == .Number { return .Tokens }
+    fail .WrongType {field:"input",expected:"homogeneous strings or token arrays"}
+}
+
+priv fn validate_token_array(v: std.json.Value) fails { wood.api.wire.WireError } {
+    if !v.is_array() { fail .WrongType {field:"input",expected:"token array"} }
+    if v.len() == 0 { fail .EmptyArray {field:"input"} }
+    for i in 0u64..v.len() {
+        let .Some(item) = v.at_view(i) else { fail .OutOfRange {field:"input"} }
+        if wood.json.exact_u64(item.to_owned()).is_none() { fail .WrongType {field:"input",expected:"non-negative integer token ID"} }
+    }
+}
+
+priv fn validate_embedding_input(v: std.json.Value) fails { wood.api.wire.WireError } {
+    match embedding_input_kind(v)? {
+        .Text => {
+            let .Some(s) = v.as_str() else { fail .WrongType {field:"input",expected:"string"} }
+            if s.len() == 0 { fail .OutOfRange {field:"input"} }
+        },
+        .TextBatch => {
+            for i in 0u64..v.len() {
+                let .Some(item) = v.at_view(i) else { fail .OutOfRange {field:"input"} }
+                let .Some(s) = item.to_owned().as_str() else { fail .WrongType {field:"input",expected:"string batch"} }
+                if s.len() == 0 { fail .OutOfRange {field:"input"} }
+            }
+        },
+        .Tokens => validate_token_array(v)?,
+        .TokensBatch => {
+            for i in 0u64..v.len() {
+                let .Some(item) = v.at_view(i) else { fail .OutOfRange {field:"input"} }
+                validate_token_array(item.to_owned())?
+            }
+        },
+        // Wode-compatible llama.cpp extension, not native OpenAI input syntax.
+        .Multimodal => {
+            let _ = wood.api.wire.required_string(v,"prompt_string")?
+            let media = wood.api.wire.required_kind(v,"multimodal_data",.Array)?
+            for i in 0u64..media.len() {
+                let .Some(item) = media.at_view(i) else { fail .OutOfRange {field:"multimodal_data"} }
+                if !item.to_owned().is_str() { fail .WrongType {field:"multimodal_data",expected:"string"} }
+            }
+        },
+    }
+}
+
+pub fn decode_embeddings_request(text: str) -> EmbeddingsRequest fails { std.json.Bad, wood.api.wire.WireError } {
+    let value = wood.api.wire.parse_object(text)?
+    if wood.api.wire.required_string(value,"model")?.len() == 0 { fail .OutOfRange {field:"model"} }
+    validate_embedding_input(wood.api.wire.required(value,"input")?)?
+    let _ = wood.api.wire.field_string(value,"encoding_format")?
+    let _ = wood.api.wire.field_string(value,"user")?
+    if wood.api.wire.field_u64(value,"dimensions")? == (.Set {value:0}) { fail .OutOfRange {field:"dimensions"} }
+    EmbeddingsRequest {value:move value}
+}
+
+pub fn EmbeddingsRequest.wire(v: EmbeddingsRequest) -> std.json.Value { v.value.clone() }
+pub fn EmbeddingsRequest.encode(v: EmbeddingsRequest) -> str { v.value.encode() }
+pub fn EmbeddingsRequest.model(v: EmbeddingsRequest) -> str fails { wood.api.wire.WireError } { wood.api.wire.required_string(v.value,"model")? }
+pub fn EmbeddingsRequest.input(v: EmbeddingsRequest) -> std.json.Value fails { wood.api.wire.WireError } { wood.api.wire.required(v.value,"input")? }
+pub fn EmbeddingsRequest.input_kind(v: EmbeddingsRequest) -> EmbeddingInputKind fails { wood.api.wire.WireError } { embedding_input_kind(v.input()?)? }
+pub fn EmbeddingsRequest.dimensions(v: EmbeddingsRequest) -> std.FieldPatch<u64> fails { wood.api.wire.WireError } { wood.api.wire.field_u64(v.value,"dimensions")? }
+pub fn EmbeddingsRequest.encoding(v: EmbeddingsRequest) -> std.FieldPatch<EmbeddingEncoding> fails { wood.api.wire.WireError } {
+    match wood.api.wire.field_string(v.value,"encoding_format")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set {value:s} => .Set {value:if s == "float" {.Float} else if s == "base64" {.Base64} else {.Unknown {wire:s.clone()}}},
+    }
+}
+
+priv fn validate_embedding_vector(value: std.json.Value) fails { wood.api.wire.WireError } {
+    if value.is_str() { return }
+    if !value.is_array() { fail .WrongType {field:"embedding",expected:"numeric array or base64 string"} }
+    for i in 0u64..value.len() {
+        let .Some(item) = value.at_view(i) else { fail .OutOfRange {field:"embedding"} }
+        if item.to_owned().kind() != .Number { fail .WrongType {field:"embedding",expected:"number"} }
+    }
+}
+
+pub fn decode_embeddings_response(text: str) -> EmbeddingsResponse fails { std.json.Bad, wood.api.wire.WireError } {
+    let value = wood.api.wire.parse_object(text)?
+    wood.api.wire.check_protocol(value,"list")?
+    let _ = wood.api.wire.required_string(value,"model")?
+    let data = wood.api.wire.required_kind(value,"data",.Array)?
+    for i in 0u64..data.len() {
+        let .Some(item) = data.at_view(i) else { fail .OutOfRange {field:"data"} }
+        let owned = item.to_owned()
+        wood.api.wire.check_protocol(owned,"embedding")?
+        let _ = wood.api.wire.required_u64(owned,"index")?
+        validate_embedding_vector(wood.api.wire.required(owned,"embedding")?)?
+    }
+    if wood.api.wire.wire_field(value,"usage")? is .Set {value:usage} { wood.api.wire.require_counts(usage,["prompt_tokens","total_tokens"])? }
+    EmbeddingsResponse {value:move value}
+}
+
+pub fn EmbeddingsResponse.wire(v: EmbeddingsResponse) -> std.json.Value { v.value.clone() }
+pub fn EmbeddingsResponse.encode(v: EmbeddingsResponse) -> str { v.value.encode() }
+pub fn EmbeddingsResponse.model(v: EmbeddingsResponse) -> str fails { wood.api.wire.WireError } { wood.api.wire.required_string(v.value,"model")? }
+pub fn EmbeddingsResponse.item(v: EmbeddingsResponse, i: u64) -> Embedding fails { wood.api.wire.WireError } { Embedding {value:wood.api.wire.array_at(v.value,"data",i)?} }
+pub fn EmbeddingsResponse.usage(v: EmbeddingsResponse) -> std.FieldPatch<EmbeddingsUsage> fails { wood.api.wire.WireError } {
+    match wood.api.wire.wire_field(v.value,"usage")? { .Unchanged => .Unchanged, .Clear => .Clear, .Set {value} => .Set {value:EmbeddingsUsage {value:move value}} }
+}
+pub fn Embedding.wire(v: Embedding) -> std.json.Value { v.value.clone() }
+pub fn Embedding.index(v: Embedding) -> u64 fails { wood.api.wire.WireError } { wood.api.wire.required_u64(v.value,"index")? }
+pub fn Embedding.vector(v: Embedding) -> std.json.Value fails { wood.api.wire.WireError } { wood.api.wire.required(v.value,"embedding")? }
+pub fn Embedding.vector_kind(v: Embedding) -> EmbeddingVectorKind fails { wood.api.wire.WireError } { if v.vector()?.is_str() {.Base64} else {.Numeric} }
+// Expose the exact number lexeme rather than imposing floating-point rounding.
+pub fn Embedding.coordinate(v: Embedding, index: u64) -> str fails { wood.api.wire.WireError } {
+    wood.api.wire.array_at(v.value,"embedding",index)?.encode()
+}
+pub fn EmbeddingsUsage.wire(v: EmbeddingsUsage) -> std.json.Value { v.value.clone() }
+pub fn EmbeddingsUsage.prompt_tokens(v: EmbeddingsUsage) -> u64 fails { wood.api.wire.WireError } { wood.api.wire.required_u64(v.value,"prompt_tokens")? }
+pub fn EmbeddingsUsage.total_tokens(v: EmbeddingsUsage) -> u64 fails { wood.api.wire.WireError } { wood.api.wire.required_u64(v.value,"total_tokens")? }

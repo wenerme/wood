@@ -1,0 +1,88 @@
+namespace wood.api.genmsg.adapter.openai
+
+priv fn chunk(choices: str, usage_suffix: str) -> ChatFrame fails {std.json.Bad, wood.api.wire.WireError} {
+    let text = "{\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":"
+    text.push(choices)
+    text.push(usage_suffix)
+    text.push("}")
+    .Chunk { chunk: wood.api.openai.decode_chat_chunk(text)? }
+}
+
+test "chat collection keeps separately indexed choices and tool fragments and last usage" {
+    let frames = Vec.new<ChatFrame>()
+    frames.push(chunk("[{\"index\":2,\"delta\":{\"role\":\"assistant\",\"content\":\"hi\"},\"finish_reason\":null},{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"index\":2,\"id\":\"b\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{\"}}]},\"finish_reason\":null}]",",\"usage\":null")?)
+    frames.push(chunk("[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":2,\"function\":{\"arguments\":\"}\"},\"vendor\":1.00e+2}]},\"finish_reason\":\"tool_calls\"},{\"index\":2,\"delta\":{\"content\":\"!\"},\"finish_reason\":\"future-stop\"}]","")?)
+    frames.push(chunk("[]",",\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":2,\"total_tokens\":2}")?)
+    frames.push(.Done)
+    let result = collect_chat(move frames)?
+    assert result.output.len() == 2
+    assert result.output[0].choice_index == .Some(0)
+    assert result.output[1].choice_index == .Some(2)
+    assert result.output[1].finish_reason == .Set {value:"future-stop"}
+    let .ToolCall { call } = result.output[0].items[1] else { assert false; return }
+    assert call.call_id == "b"
+    assert call.arguments == "{}"
+    let .Message {message} = result.output[1].items[0] else {assert false; return}
+    let .Set {value: content} = message.content else {assert false; return}
+    let .Text {text,..} = content[0] else {assert false; return}
+    assert text == "hi!"
+    let .Set {value: total} = result.usage else {assert false; return}
+    assert total.input_tokens == .Set {value:0}
+    assert total.total_tokens == .Set {value:2}
+    let .Chunk {chunk: original} = result.frames[1] else {assert false; return}
+    let choices = wood.api.wire.required_kind(original.wire(),"choices",.Array)?
+    let choice = at(choices,0)?
+    let delta = wood.api.wire.required_kind(choice,"delta",.Object)?
+    let calls = wood.api.wire.required_kind(delta,"tool_calls",.Array)?
+    assert at(calls,0)?.encode() == "{\"index\":2,\"function\":{\"arguments\":\"}\"},\"vendor\":1.00e+2}"
+}
+
+test "chat collection rejects truncation and duplicate choice indexes" {
+    let a = chunk("[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]","")?
+    let missing: Option<ChatCollected> = try collect_chat([a.clone()])
+    assert missing.is_none()
+    let unfinished: Option<ChatCollected> = try collect_chat([a.clone(),.Done])
+    assert unfinished.is_none()
+    let dup = chunk("[{\"index\":0,\"delta\":{},\"finish_reason\":null},{\"index\":0,\"delta\":{},\"finish_reason\":null}]","")?
+    let repeated: Option<ChatCollected> = try collect_chat([dup,.Done])
+    assert repeated.is_none()
+    let late: Option<ChatCollected> = try collect_chat([a,.Done,.Done])
+    assert late.is_none()
+}
+
+test "byte-fragmented SSE preserves unknown event, Unicode and ordered refusal" {
+    let decoder = wood.sse.Decoder.new(4096,4096)
+    let doc = "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"雪\"},\"finish_reason\":null}]}\r\n\r\n"
+    doc.push("event: vendor.trace\r\ndata: opaque\r\n\r\n")
+    doc.push("data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"refusal\":\"no\"},\"finish_reason\":null}]}\n\n")
+    doc.push("data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"!\"},\"finish_reason\":\"stop\"}],\"usage\":null}\n\n")
+    doc.push("data: [DONE]\n\n")
+    let bytes = std.text.into_bytes(move doc)
+    let frames = Vec.new<ChatFrame>()
+    for byte in bytes.view_of() {
+        for frame in decoder.push([byte])? { frames.push(chat_sse(frame)?) }
+    }
+    decoder.finish()
+    let result = collect_chat(move frames)?
+    assert result.frames.len() == 5
+    let .Opaque {frame} = result.frames[1] else {assert false;return}
+    assert frame.event == "vendor.trace"
+    assert frame.data == "opaque"
+    assert result.usage is .Clear
+    let .Message {message} = result.output[0].items[0] else {assert false;return}
+    let .Set {value: content} = message.content else {assert false;return}
+    assert content.len() == 3
+    let .Text {text: first,..} = content[0] else {assert false;return}
+    let .Refusal {text: middle,..} = content[1] else {assert false;return}
+    let .Text {text: last,..} = content[2] else {assert false;return}
+    assert first == "雪"
+    assert middle == "no"
+    assert last == "!"
+}
+
+test "chat SSE errors cannot be collected as a successful response" {
+    let e = chat_sse(wood.sse.Frame {event:"message",explicit_event:false,data:"{\"error\":{\"message\":\"test\"}}",last_event_id:""})?
+    assert e is .Error {..}
+    let failure: Option<ChatCollected> = try collect_chat([move e,.Done])
+    assert failure.is_none()
+}

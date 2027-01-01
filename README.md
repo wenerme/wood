@@ -24,9 +24,9 @@ Bootstrap downloads the pinned released compiler and optional Wasmtime host, val
 | pkg/retry | Portable retry policy, typed errors, service/layer, tests and benchmark. |
 | pkg/api/schema | Transport-independent API type/registry, provider metadata and endpoint bindings. |
 | pkg/ai | Model identity and small replaceable model capability contract. |
-| pkg/api/openai | OpenAI protocol metadata, Chat and Responses wire schemas and fixtures. |
+| pkg/api/openai | OpenAI protocol metadata, Chat, Responses and Embeddings wire schemas and fixtures. |
 | pkg/api/anthropic, pkg/api/google | Native Messages / GenerateContent views and metadata. |
-| pkg/api/jina | Concrete rerank metadata; codec planned. |
+| pkg/api/jina | Rerank metadata and native request/response views. |
 | pkg/api/openai/operations | Direct Chat/Responses operation binding and typed outcomes over req. |
 | pkg/api/wecom, pkg/api/wecom/operations, pkg/client/wecom | Native token/user operations and optional stateful token lifecycle client. |
 | pkg/api/openrouter | Provider bindings to compatible existing wire protocols and explicit Responses state policy. |
@@ -37,7 +37,8 @@ Bootstrap downloads the pinned released compiler and optional Wasmtime host, val
 | pkg/api/wire | Shared protocol shape helpers and wire diagnostics on top of JSON. |
 | pkg/sse | Incremental bounded SSE framing, independent of HTTP. |
 | pkg/api/genmsg | Open Responses-inspired items, messages, tools, usage, semantic events and service contract. |
-| pkg/api/genmsg/adapter/openai | Typed projections of OpenAI Chat/Responses request and response schemas, plus Responses events. |
+| pkg/api/genmsg/adapter/openai | OpenAI projections, Chat streaming collection, and loss-aware text emission. |
+| pkg/api/genmsg/adapter/anthropic, pkg/api/genmsg/adapter/google | Representative native-to-normalized projections. |
 | pkg/api/genmsg/collect | Pure semantic stream collector with lifecycle and terminal checks. |
 | examples/protocol-wasm | Portable protocol parsing and registry in WASI. |
 | examples/wasm | Scalar freestanding WASM export calling the same portable logic. |
@@ -60,6 +61,7 @@ Additional apps and packages are created when they have concrete responsibility;
 | just build | Build target/wood |
 | just run retry-delay 4 | Run the CLI |
 | just bench | Native statistical benchmark |
+| just size | Reproducible release binary/WASM sizes and compile timings, see docs/size.md |
 | just contracts | Verify fixture contracts against the compiled CLI |
 | just wasm | Build and execute freestanding and WASI examples |
 | just clean | Remove generated target and workspace .blood |
@@ -75,13 +77,13 @@ The compiled CLI and WASM use the same reusable package; no host capabilities ar
 
 ## AI protocol foundations
 
-The API catalog includes six protocol metadata definitions, five provider identities and native OpenAI Chat Completions / Responses wire documents. Inspect metadata and round-trip a fixture without contacting a provider:
+The API catalog includes six protocol metadata definitions, five provider identities and native OpenAI Chat, Responses and Embeddings, Anthropic Messages, Gemini GenerateContent and Jina Rerank wire documents. Inspect metadata and round-trip a fixture without contacting a provider:
 
     just build
     target/wood api-info openai-responses
     target/wood protocol-roundtrip chat-request < pkg/api/openai/fixtures/chat-request.json
 
-See [protocol architecture, coverage and compatibility](docs/protocols.md). Wire schemas retain unknown fields and distinguish absent/null/zero; The genmsg adapter projects native documents into a shared capability IR and preserves their source. Responses SSE-to-collector works offline; cross-protocol emission and HTTP clients are not implemented yet. See [genmsg architecture](docs/genmsg.md).
+See [protocol architecture, coverage and compatibility](docs/protocols.md). Wire schemas retain unknown fields and distinguish absent/null/zero; The genmsg adapter projects native documents into a shared capability IR and preserves their source. Responses SSE and Chat chunk collection work offline. Text-only Chat ↔ Responses and Anthropic → OpenAI emission reports explicit losses. Native HTTP execution and broader conversion remain future work. See [genmsg architecture](docs/genmsg.md).
 
 ## Engineering
 
