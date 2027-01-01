@@ -1,0 +1,51 @@
+namespace wood.examples.woctl_browser
+
+@derive(std.Json)
+priv struct Request {
+    argv: Vec<str>
+    env: std.Map<str, str>
+}
+
+// Browser configuration host is deliberately readonly local in this vertical
+// slice. Persistent or network hosts must explicitly supply other layers.
+priv layer wood.config.Store.BrowserLocal: wood.config.Store {
+    fn load() -> wood.config.Document fails { wood.config.StoreError } { wood.config.Document.new() }
+    fn save(_document: wood.config.Document) fails { wood.config.StoreError } { fail .Unavailable }
+}
+
+priv fn copy_bytes(src: [u8], mut dst: [u8], mut length: u32) -> bool {
+    if src.len() > dst.len() { return false }
+    for i in 0u64..src.len() { dst[i] = src[i] }
+    length = src.len().to_u32()
+    true
+}
+
+@export("wood_cli_browser_run")
+pub fn run(request: [u8], stdin: [u8], mut stdout: [u8], mut stderr: [u8], mut out_len: u32, mut err_len: u32) -> i32 {
+    out_len = 0u32
+    err_len = 0u32
+    if request.len() > 1048576u64 || stdin.len() > 1048576u64 || stdout.len() > 1048576u64 || stderr.len() > 1048576u64 { return -1 }
+    let parsed: Option<Request> = try std.json.decode_bytes(request)
+    let .Some(invocation) = parsed else { return -1 }
+    let entries = invocation.env.entries()
+    let env: Option<std.sys.EnvMap> = try std.sys.EnvMap.from_in(.Exact, entries.view_of())
+    let .Some(environment) = env else { return -1 }
+    let input = Vec.new<u8>()
+    input.push_bytes(stdin)
+    let cfg = wood.cli.io.BufferConfig { input: move input, read_chunk_bytes: 16384u64, stdout_limit: stdout.len(), stderr_limit: stderr.len() }
+    try {
+        provide { wood.cli.io.Stdio.Buffered(cfg), wood.config.Store.BrowserLocal, common.woctl.Retry.Standard, wood.service.Runtime.LocalRetry } {
+            let code = common.woctl.run(invocation.argv, environment, common.woctl.local_catalog(), "local")?
+            let captured = wood.cli.io.Capture.snapshot()
+            if !copy_bytes(captured.stdout.view_of(), mut stdout, mut out_len) || !copy_bytes(captured.stderr.view_of(), mut stderr, mut err_len) {
+                out_len = 0u32
+                err_len = 0u32
+                return -2
+            }
+            code.to_i32()
+        }
+    } catch {
+        wood.cli.io.Error.OutputLimit { .. } => { out_len = 0u32; err_len = 0u32; -2 },
+        wood.cli.io.Error.InvalidChunkSize | wood.cli.io.Error.InvalidRead | wood.cli.io.Error.InputLimit { .. } | wood.cli.io.Error.Cancelled | wood.cli.io.Error.InputFailed | wood.cli.io.Error.OutputFailed { .. } => { out_len = 0u32; err_len = 0u32; -3 },
+    }
+}

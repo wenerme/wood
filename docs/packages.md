@@ -28,10 +28,18 @@ Wood's extended standard-library and application infrastructure use a semantic `
 | wood.api.genmsg.adapter.openai | pkg/api/genmsg/adapter/openai | native-to-IR adapters, Chat stream collector and outbound text emission; schema, wire, SSE, native OpenAI, IR; collector and Anthropic projection for tests |
 | wood.api.genmsg.adapter.anthropic, wood.api.genmsg.adapter.google | pkg/api/genmsg/adapter/<family> | native-to-IR projections; native family, wire, genmsg |
 | common | internal/common | internal shared protocol smoke, no public contract; schema, catalog, native OpenAI, wire, genmsg, SSE, adapter and collector |
+| wood.cli.parse | pkg/cli/parse | explicit invocation environment over standard CLI parser; none |
+| wood.cli.io | pkg/cli/io | bounded binary stream contract and scoped capture; none |
+| wood.config | pkg/config | profile precedence and replaceable Store; none |
+| wood.service | pkg/service | typed operation, schema, catalog and dynamic Runtime; json, jsonschema |
+| wood.service.remote | pkg/service/remote | Wode schema/call declaration and injectable transport/projection; service, req, wire, jsonschema |
+| common.woctl | internal/common/woctl | shared typed command flow and local retry service composition; cli.parse/io, config, service, json, jsonschema, retry |
+| wood.app.woctl | apps/woctl | native Stdio/Env/Fs composition root; common.woctl, cli.io, config, service |
+| wood.examples.config_wasm, wood.examples.woctl_browser | examples/config-wasm, examples/woctl-browser | freestanding config/CLI host validation; config, common.woctl/io/service |
 | wood.cli | apps/wood | native composition root; common, schema, catalog, OpenAI, wire, retry |
 | wood.examples.retry_wasm, wood.examples.protocol_wasm, wood.examples.jsonschema_wasm, wood.examples.req_wasm, wood.examples.protocol_families_wasm, wood.examples.wecom_wasm | examples/* | explicit host/FFI boundaries around reusable portable packages; protocol example consumes internal common |
 
-All reusable members here declare caps: []; CLI alone declares Stdio/Env; the freestanding retry example declares its explicit FFI export and the WASI protocol example grants Stdio. Read the current verified graph with `just doctor`. Existing external wire identifiers/fixtures and executable name `wood` are unchanged.
+All reusable members here declare caps: []; Native wood declares Stdio/Env; woctl additionally declares Fs; the freestanding retry example declares its explicit FFI export and the WASI protocol example grants Stdio. Read the current verified graph with `just doctor`. Existing external wire identifiers/fixtures and executable name `wood` are unchanged.
 
 ## Compiler evidence and package granularity
 

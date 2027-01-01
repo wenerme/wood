@@ -46,3 +46,14 @@ clean:
 
 ci:
     ./scripts/wood ci
+
+# woctl portable executable; the existing wood command is unchanged.
+woctl *args:
+    ./scripts/wood woctl "$@"
+
+wasm-browser:
+    ./scripts/wood wasm-browser
+
+# Optional browser host validation (Node only for this specific integration).
+browser-host-test:
+    node --test examples/woctl-browser/host.test.mjs

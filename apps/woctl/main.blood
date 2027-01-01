@@ -1,0 +1,57 @@
+namespace wood.app.woctl
+
+priv layer wood.cli.io.Stdio.Native: wood.cli.io.Stdio needs { std.sys.Stdio } {
+    fn read(max_bytes: u64) -> wood.cli.io.Read fails { wood.cli.io.Error } {
+        let buffer = std.bytes.Bytes.new()
+        let count = std.sys.Stdio.read_in_max(mut buffer, max_bytes) catch { _ => fail .InputFailed }
+        if count != buffer.len() || count > max_bytes { fail .InvalidRead }
+        if count == 0 { return .Eof }
+        .Chunk { bytes: buffer.into_vec() }
+    }
+    fn write(channel: wood.cli.io.Channel, bytes: [u8]) fails { wood.cli.io.Error } {
+        try {
+            match channel {
+                .Stdout => { std.sys.Stdio.write_out_no_sigpipe(bytes)? },
+                .Stderr => { std.sys.Stdio.write_err_bytes_no_sigpipe(bytes)? },
+            }
+        } catch {
+            std.sys.IoError { kind: .BrokenPipe, .. } => fail .Cancelled,
+            _ => fail .OutputFailed { channel },
+        }
+    }
+}
+
+// File location is explicit, supplied by the native host. No writes happen
+// without a configured path, and a failed or corrupt load never falls back.
+priv layer wood.config.Store.NativeFile(path: Option<str>): wood.config.Store needs { std.sys.Fs } {
+    fn load() -> wood.config.Document fails { wood.config.StoreError } {
+        let .Some(file) = path else { return wood.config.Document.new() }
+        if file.len() == 0 { fail .Unavailable }
+        let data = std.sys.Fs.read_regular_bounded_nofollow(file, 1048576u64) catch {
+            std.sys.IoError { kind: .NotFound, .. } => { return wood.config.Document.new() },
+            _ => fail .Unavailable,
+        }
+        std.json.decode_bytes<wood.config.Document>(data.view_of()) catch { _ => fail .Corrupt }
+    }
+    fn save(document: wood.config.Document) fails { wood.config.StoreError } {
+        let .Some(file) = path else { fail .Unavailable }
+        if file.len() == 0 { fail .Unavailable }
+        let bytes = std.json.encode(document)
+        if bytes.len() > 1048576u64 { fail .Corrupt }
+        std.sys.Fs.write_atomic(file, bytes) catch { _ => fail .Unavailable }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    let args = std.os.args()
+    let env = std.sys.Env.snapshot()
+    let file = env.get("WOCTL_CONFIG")
+    try {
+        provide { wood.cli.io.Stdio.Native, wood.config.Store.NativeFile(file), common.woctl.Retry.Standard, wood.service.Runtime.LocalRetry } {
+            common.woctl.run(args, env, common.woctl.local_catalog(), "local")?
+        }
+    } catch {
+        wood.cli.io.Error.Cancelled => 130u8,
+        _ => { std.sys.Stdio.eprintln("woctl I/O failed"); 1u8 },
+    }
+}

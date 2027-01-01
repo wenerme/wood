@@ -1,0 +1,207 @@
+namespace common.woctl
+
+@derive(cli.Command)
+priv enum ContextCommand {
+    @cli.Command(help: "List configured context names")
+    List
+    @cli.Command(help: "Show the selected context")
+    Current
+    @cli.Command(help: "Persist the current context")
+    Use {
+        @cli.Command(positional: true)
+        name: str
+    }
+}
+
+@derive(cli.Command)
+priv enum ServiceCommand {
+    @cli.Command(help: "List configured services")
+    List
+    @cli.Command(help: "Describe a service as JSON")
+    Describe {
+        @cli.Command(positional: true)
+        name: str
+    }
+    @cli.Command(help: "Invoke a service operation with JSON input")
+    Call {
+        @cli.Command(positional: true)
+        name: str
+        @cli.Command(positional: true)
+        method: str
+        @cli.Command(help: "JSON input", default: "{}")
+        input: str
+    }
+}
+
+@derive(cli.Command)
+priv enum Command {
+    @cli.Command(help: "Copy stdin to stdout incrementally")
+    Cat
+    @cli.Command(help: "Read an explicitly provided environment value")
+    Env {
+        @cli.Command(positional: true)
+        name: str
+    }
+    @cli.Command(help: "Calculate retry delay through a service")
+    RetryDelay {
+        @cli.Command(positional: true)
+        attempt: u64
+    }
+    Context { action: ContextCommand }
+    Service { action: ServiceCommand }
+}
+
+@derive(cli.Command)
+@cli.Command(name: "woctl", about: "Wood portable service command line", version: "0.1.0")
+priv struct Options {
+    @cli.Command(help: "Select an execution context")
+    context: Option<str>
+    command: Command
+}
+
+priv fn line(text: str) needs { wood.cli.io.Stdio } fails { wood.cli.io.Error } {
+    wood.cli.io.write_text(.Stdout, "$text\n")?
+}
+priv fn usage_error(text: str) -> u8 needs { wood.cli.io.Stdio } fails { wood.cli.io.Error } {
+    wood.cli.io.write_text(.Stderr, "$text\n")?
+    2u8
+}
+priv fn copy_stream() needs { wood.cli.io.Stdio } fails { wood.cli.io.Error } {
+    loop {
+        match wood.cli.io.read_chunk(16384u64)? {
+            .Eof => { return }
+            .Chunk { bytes } => { wood.cli.io.write(.Stdout, bytes.view_of())? }
+        }
+    }
+}
+
+priv fn service_schema_json(schema: wood.service.Schema) -> std.json.Value {
+    let operations = std.buf.new<std.json.Value>()
+    for operation in schema.operations {
+        let object = std.json.object()
+        object.push("name", .Str { value: operation.name.clone() })
+        if operation.description is .Some(description) { object.push("description", .Str { value: description.clone() }) }
+        object.push("inputSchema", operation.input_schema.as_value().clone())
+        if operation.output_schema is .Some(output) { object.push("outputSchema", output.as_value().clone()) }
+        object.push("readOnly", .Bool { value: operation.read_only })
+        operations.push(object.finish())
+    }
+    let object = std.json.object()
+    object.push("name", .Str { value: schema.name.clone() })
+    object.push("operations", .List { items: move operations })
+    object.finish()
+}
+
+priv fn invoke(name: str, method: str, input: str) -> u8 needs { wood.cli.io.Stdio, wood.service.Runtime } fails { wood.cli.io.Error } {
+    try {
+        let value = wood.json.parse(input)?
+        let result = wood.service.invoke(wood.service.Call { service: name.clone(), operation: method.clone(), input: move value })?
+        line(result.encode())?
+        0u8
+    } catch {
+        std.json.Bad { .. } => usage_error("invalid JSON input")?,
+        wood.service.Error.UnknownService => usage_error("unknown service")?,
+        wood.service.Error.UnknownOperation => usage_error("unknown operation")?,
+        wood.service.Error.InvalidInput => usage_error("invalid service input")?,
+        wood.service.Error.InvalidOutput | wood.service.Error.InvalidDefinition | wood.service.Error.InvocationFailed { .. } | wood.service.Error.Unavailable | wood.service.Error.Cancelled => {
+            wood.cli.io.write_text(.Stderr, "service invocation failed\n")?
+            1u8
+        },
+        _ => ?,
+    }
+}
+
+priv fn run_service(command: ServiceCommand, catalog: wood.service.Catalog) -> u8 needs { wood.cli.io.Stdio, wood.service.Runtime } fails { wood.cli.io.Error } {
+    match command {
+        .List => {
+            let values = Vec.new<str>()
+            for item in catalog.instances { values.push(item.id.clone()) }
+            line(std.json.encode(values))?
+            0u8
+        },
+        .Describe { name } => {
+            try {
+                let schema = wood.service.describe(name)?
+                line(service_schema_json(schema).encode())?
+                0u8
+            } catch {
+                wood.service.Error.UnknownService => usage_error("unknown service")?,
+                wood.service.Error.UnknownOperation | wood.service.Error.InvalidInput | wood.service.Error.InvalidOutput | wood.service.Error.InvalidDefinition | wood.service.Error.InvocationFailed { .. } | wood.service.Error.Unavailable | wood.service.Error.Cancelled => {
+                    wood.cli.io.write_text(.Stderr, "service discovery failed\n")?
+                    1u8
+                },
+                _ => ?,
+            }
+        },
+        .Call { name, method, input } => invoke(name, method, input)?,
+    }
+}
+
+priv fn run_context(command: ContextCommand, document: wood.config.Document, selected: wood.config.SelectedContext) -> u8 needs { wood.cli.io.Stdio, wood.config.Store } fails { wood.cli.io.Error, wood.config.Error, wood.config.StoreError } {
+    match command {
+        .List => {
+            let names = Vec.new<str>()
+            for profile in document.profiles { names.push(profile.name.clone()) }
+            line(std.json.encode(names))?
+        },
+        .Current => { line(selected.name)? },
+        .Use { name } => {
+            let next = document.with_context(name)?
+            wood.config.save(next)?
+            line(name)?
+        },
+    }
+    0u8
+}
+
+priv fn backend_matches(selected: wood.config.SelectedContext, environment: std.sys.EnvMap, backend: str) -> bool fails { wood.config.Error } {
+    if selected.resolve("backend", .None, environment.get("WOCTL_BACKEND"))? is .Some(value) {
+        return value.value == backend
+    }
+    backend == "local"
+}
+
+/// All arguments, environment and configuration are caller-owned. Parsing
+/// does not touch host state. Only the composition root selects layers.
+pub fn run(args: Vec<str>, environment: std.sys.EnvMap, catalog: wood.service.Catalog, backend: str) -> u8 needs { wood.cli.io.Stdio, wood.config.Store, wood.service.Runtime } fails { wood.cli.io.Error } {
+    try {
+        let options = wood.cli.parse.parse<Options>(args.clone(), environment.clone())?
+        let flag = options.context
+        match options.command {
+            .Cat => { copy_stream()?; 0u8 },
+            .Env { name } => {
+                if environment.get(name) is .Some(value) { line(value)?; 0u8 } else { 1u8 }
+            },
+            .Context { action } => {
+                let document = wood.config.load()?
+                let selected = document.select(wood.config.Selection { flag: flag.clone(), environment: environment.get("WOCTL_CONTEXT") })?
+                run_context(action, document, selected)?
+            },
+            .Service { action } => {
+                let selected = wood.config.load_selected(wood.config.Selection { flag: flag.clone(), environment: environment.get("WOCTL_CONTEXT") })?
+                if !backend_matches(selected, environment, backend)? {
+                    return usage_error("selected service backend is not available in this host")?
+                }
+                run_service(action, catalog)?
+            },
+            .RetryDelay { attempt } => {
+                let selected = wood.config.load_selected(wood.config.Selection { flag: flag.clone(), environment: environment.get("WOCTL_CONTEXT") })?
+                if !backend_matches(selected, environment, backend)? {
+                    return usage_error("selected service backend is not available in this host")?
+                }
+                invoke("retry", "delay", "{\"attempt\":$attempt}")?
+            },
+        }
+    } catch {
+        cli.Usage { code, message, .. } => {
+            wood.cli.io.write_text(if code == 0u8 { .Stdout } else { .Stderr }, if message.ends_with("\n") { message } else { "$message\n" })?
+            code
+        },
+        wood.config.Error.InvalidName | wood.config.Error.DuplicateProfile | wood.config.Error.DuplicateKey | wood.config.Error.UnknownContext => usage_error("invalid or unknown context")?,
+        wood.config.StoreError.Unavailable | wood.config.StoreError.Corrupt | wood.config.StoreError.Conflict => {
+            wood.cli.io.write_text(.Stderr, "context storage failed\n")?
+            1u8
+        },
+        _ => ?,
+    }
+}

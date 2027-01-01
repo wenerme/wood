@@ -94,3 +94,7 @@ CI builds from a clean checkout and exercises native and WASM execution (initial
 ## License
 
 MIT.
+
+## woctl and portable services
+
+The separate Blood-native `woctl` executable supports typed CLI commands, injected environment and bounded I/O, named contexts, and local typed/dynamic service invocation. Build with `just build`; try `target/woctl service describe retry`, `target/woctl service call retry delay --input '{"attempt":3}'` or `just woctl --help`. The same internal command code compiles to freestanding WASM; see [woctl architecture and verification](docs/woctl.md) and [configuration contexts](docs/config.md). Remote contract fixtures are offline; actual HTTP transport and asynchronous browser streaming remain next stages. The existing `wood` CLI is retained.

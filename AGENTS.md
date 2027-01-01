@@ -6,3 +6,5 @@
 - Use the root justfile as the task runner. Test incrementally (just check, just lint, just test), then run just ci for integration changes. For protocol changes, prove unknown-field and optional-field fidelity, fixture parity and explicit conversion limits. Preserve generated package.lock; no mandatory Node build pipeline.
 - Keep README, docs and relevant tests synchronized. Record significant decisions in .agents/adr; keep measured results and known gaps in .agents/logs.
 - Consult .agents/skills/wood-development/SKILL.md for deeper workflows and .agents/docs/blood-upstream.md for revision-pinned upstream knowledge.
+
+- For woctl, reuse the pinned standard `cli.Command`; keep argument/environment data explicit, portable commands in `internal/common/woctl`, native/WASM adapters at composition roots. Use `wood.service` typed services and explicit dynamic Runtime, not a generic IoC. See docs/woctl.md and ADR 0009. Verify native pre-EOF streaming and real browser behavior independently.

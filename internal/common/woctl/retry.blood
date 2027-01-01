@@ -1,0 +1,38 @@
+namespace common.woctl
+
+@derive(Copy, std.Json, std.JsonSchema)
+pub struct DelayInput { pub attempt: u64 }
+@derive(Copy, std.Json, std.JsonSchema)
+pub struct DelayOutput { pub delay_ms: u64 }
+
+pub service Retry {
+    fn delay(input: DelayInput) -> DelayOutput fails { wood.service.Error };
+}
+
+pub layer Retry.Standard: Retry {
+    fn delay(input: DelayInput) -> DelayOutput fails { wood.service.Error } {
+        let delay = provide { wood.retry.Policy.Standard } {
+            wood.retry.scheduled_delay_ms(input.attempt) catch { _ => fail wood.service.Error.InvalidInput }
+        }
+        DelayOutput { delay_ms: delay }
+    }
+}
+pub layer wood.service.Runtime.LocalRetry: wood.service.Runtime needs { Retry } {
+    fn describe(name: str) -> wood.service.Schema fails { wood.service.Error } {
+        if name != "retry" { fail .UnknownService }
+        wood.service.Schema.new(name, [wood.service.Operation.typed<DelayInput, DelayOutput>("delay", .Some("Calculate retry delay in milliseconds"), true)?])?
+    }
+    fn call(request: wood.service.Call) -> std.json.Value fails { wood.service.Error } {
+        if request.service != "retry" { fail .UnknownService }
+        if request.operation != "delay" { fail .UnknownOperation }
+        let input = wood.service.decode_input<DelayInput>(request.input)?
+        let output = Retry.delay(input)?
+        wood.service.encode_output(output)?
+    }
+}
+pub fn local_catalog() -> wood.service.Catalog {
+    wood.service.Catalog {
+        instances: [wood.service.Instance { id: "retry", type_id: "builtin.retry", description: .Some("Retry policy"), read_only: true }]
+        types: [wood.service.ServiceType { id: "builtin.retry", description: .Some("Retry policy"), public_config_schema: .None }]
+    }
+}

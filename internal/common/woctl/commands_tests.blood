@@ -1,0 +1,53 @@
+namespace common.woctl
+
+priv layer wood.config.Store.Fixture: wood.config.Store {
+    fn load() -> wood.config.Document fails { wood.config.StoreError } {
+        wood.config.Document {
+            current_context: "local"
+            defaults: []
+            profiles: [wood.config.Profile { name: "local", entries: [] }, wood.config.Profile { name: "test", entries: [] }, wood.config.Profile { name: "remote", entries: [wood.config.Entry { key: "backend", value: "remote" }] }]
+        }
+    }
+    fn save(document: wood.config.Document) fails { wood.config.StoreError } { assert document.current_context == "test" }
+}
+priv fn buffer() -> wood.cli.io.BufferConfig {
+    wood.cli.io.BufferConfig { input: [0u8,255u8,128u8], read_chunk_bytes: 1u64, stdout_limit: 8192u64, stderr_limit: 8192u64 }
+}
+priv fn env() -> std.sys.EnvMap fails { std.Malformed } {
+    std.sys.EnvMap.from_in(.Exact,[("WOCTL_CONTEXT","test"),("WOOD_SAMPLE","文字")])?
+}
+test "native and embedded woctl use same service, parser and separate output" {
+    provide { wood.cli.io.Stdio.Buffered(buffer()), wood.config.Store.Fixture, Retry.Standard, wood.service.Runtime.LocalRetry } {
+        assert run(["service","call","retry","delay","--input","{\"attempt\":3}"],env()?,local_catalog(),"local")? == 0u8
+        assert std.bytes.to_str(wood.cli.io.Capture.snapshot().stdout.view_of())? == "{\"delay_ms\":2000}\n"
+        assert wood.cli.io.Capture.snapshot().stderr.len() == 0u64
+    }
+    provide { wood.cli.io.Stdio.Buffered(buffer()), wood.config.Store.Fixture, Retry.Standard, wood.service.Runtime.LocalRetry } {
+        assert run(["--context","remote","retry-delay","3"],env()?,local_catalog(),"local")? == 2u8
+        assert wood.cli.io.Capture.snapshot().stdout.len() == 0u64
+        assert std.bytes.to_str(wood.cli.io.Capture.snapshot().stderr.view_of())?.contains("backend")
+    }
+}
+test "embedded command binary stdin and context precedence" {
+    provide { wood.cli.io.Stdio.Buffered(buffer()), wood.config.Store.Fixture, Retry.Standard, wood.service.Runtime.LocalRetry } {
+        assert run(["cat"],env()?,local_catalog(),"local")? == 0u8
+        let snapshot = wood.cli.io.Capture.snapshot()
+        assert snapshot.stdout == [0u8,255u8,128u8]
+        assert snapshot.stderr.len() == 0u64 && snapshot.stdin_remaining == 0u64
+    }
+    provide { wood.cli.io.Stdio.Buffered(buffer()), wood.config.Store.Fixture, Retry.Standard, wood.service.Runtime.LocalRetry } {
+        assert run(["--context","local","context","current"],env()?,local_catalog(),"local")? == 0u8
+        assert run(["context","current"],env()?,local_catalog(),"local")? == 0u8
+        assert run(["context","use","test"],env()?,local_catalog(),"local")? == 0u8
+        assert std.bytes.to_str(wood.cli.io.Capture.snapshot().stdout.view_of())? == "local\ntest\ntest\n"
+    }
+}
+test "help and usage are values, not process exits" {
+    provide { wood.cli.io.Stdio.Buffered(buffer()), wood.config.Store.Fixture, Retry.Standard, wood.service.Runtime.LocalRetry } {
+        assert run(["--help"],env()?,local_catalog(),"local")? == 0u8
+        assert run(["retry-delay","bad"],env()?,local_catalog(),"local")? == 2u8
+        let snapshot = wood.cli.io.Capture.snapshot()
+        assert std.bytes.to_str(snapshot.stdout.view_of())?.contains("Usage:")
+        assert snapshot.stderr.len() > 0u64
+    }
+}

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wood woctl browser host</title>
+<h1>Wood woctl browser host</h1>
+<p>Select the compiled freestanding <code>woctl-browser.wasm</code>. Nothing is uploaded.</p>
+<label>WASM <input id="wasm" type="file" accept=".wasm"></label>
+<form id="form">
+  <p><label>Argv JSON array<br><textarea id="argv" rows="2" cols="60">["retry-delay","3"]</textarea></label></p>
+  <p><label>Env JSON object<br><textarea id="env" rows="2" cols="60">{}</textarea></label></p>
+  <p><label>Stdin (UTF-8)<br><textarea id="stdin" rows="4" cols="60"></textarea></label></p>
+  <button id="run" disabled>Run</button>
+</form>
+<p id="status" role="status"></p>
+<pre id="stdout"></pre>
+<pre id="stderr"></pre>
+<script type="module">
+import {loadWoodCli} from './host.mjs';
+const element = id => document.getElementById(id);
+let cli;
+element('wasm').addEventListener('change', async () => {
+  cli = undefined;
+  element('run').disabled = true;
+  const selected = element('wasm').files[0];
+  if (!selected) return;
+  try {
+    const loaded = await loadWoodCli(await selected.arrayBuffer());
+    if (element('wasm').files[0] !== selected) return;
+    cli = loaded;
+    element('status').textContent = 'Loaded';
+    element('run').disabled = false;
+  } catch (error) {
+    if (element('wasm').files[0] === selected) element('status').textContent = String(error);
+  }
+});
+element('form').addEventListener('submit', event => {
+  event.preventDefault();
+  element('stdout').textContent = '';
+  element('stderr').textContent = '';
+  try {
+    const result = cli.run(JSON.parse(element('argv').value), {
+      env: JSON.parse(element('env').value),
+      stdin: new TextEncoder().encode(element('stdin').value),
+    });
+    if (result.abiError) {
+      element('status').textContent = result.abiError;
+      return;
+    }
+    element('status').textContent = 'Exit ' + result.exitCode;
+    const decoder = new TextDecoder('utf-8');
+    element('stdout').textContent = decoder.decode(result.stdout);
+    element('stderr').textContent = decoder.decode(result.stderr);
+  } catch (error) {
+    element('status').textContent = String(error);
+  }
+});
+</script>
+</html>

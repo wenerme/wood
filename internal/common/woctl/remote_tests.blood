@@ -1,0 +1,63 @@
+namespace common.woctl
+
+priv layer wood.config.Store.RemoteFixture: wood.config.Store {
+    fn load() -> wood.config.Document fails { wood.config.StoreError } {
+        wood.config.Document {
+            current_context: "remote"
+            defaults: []
+            profiles: [wood.config.Profile { name: "remote", entries: [wood.config.Entry { key: "backend", value: "remote" }] }]
+        }
+    }
+    fn save(_d: wood.config.Document) fails { wood.config.StoreError } { fail .Unavailable }
+}
+priv layer wood.service.remote.Endpoint.WoctlFixture: wood.service.remote.Endpoint {
+    fn config(name: str) -> wood.service.remote.Config fails { wood.service.Error } {
+        if name != "retry" { fail .UnknownService }
+        wood.service.remote.Config.new("https://offline.test",.Some("Bearer fixture-only"))
+    }
+    fn context(name: str) -> wood.service.remote.Context fails { wood.service.Error } {
+        if name != "retry" { fail .UnknownService }
+        wood.service.remote.Context.new()
+    }
+}
+priv layer wood.req.Transport.WoctlFixture: wood.req.Transport {
+    fn send(request: wood.req.Request) -> wood.req.Response fails { wood.req.TransportError } {
+        let authorized = false
+        for h in request.headers { if h.name == "authorization" && h.value == "Bearer fixture-only" { authorized = true } }
+        assert authorized
+        let output: str = ""
+        if request.url == "https://offline.test/service/retry/schema" {
+            assert request.method == "GET"
+            output = "{\"tools\":{\"delay\":{\"inputSchema\":{\"type\":\"object\"}},\"serverOnly\":{\"inputSchema\":{\"type\":\"object\"}}}}"
+        } else {
+            assert request.url == "https://offline.test/service/retry/call"
+            assert request.replay == .NonIdempotent
+            let .Some(body) = request.body else { fail .Unavailable }
+            let input: Option<str> = try body.clone().into_str()
+            if input == .Some("{\"toolName\":\"delay\",\"input\":{\"attempt\":3}}") {
+                output = "{\"delay_ms\":2000}"
+            } else {
+                assert input == .Some("{\"toolName\":\"serverOnly\",\"input\":{}}")
+                output = "{\"serverOnly\":true}"
+            }
+        }
+        wood.req.Response { status: 200u16, headers: [], body: std.bytes.of_str(output) }
+    }
+}
+priv fn test_buffer() -> wood.cli.io.BufferConfig {
+    wood.cli.io.BufferConfig { input: [], read_chunk_bytes: 16u64, stdout_limit: 8192u64, stderr_limit: 8192u64 }
+}
+test "same woctl command invokes remote runtime and discovers server-only method offline" {
+    let env = std.sys.EnvMap.empty_in(.Exact)
+    provide { wood.cli.io.Stdio.Buffered(test_buffer()), wood.config.Store.RemoteFixture, wood.service.remote.Endpoint.WoctlFixture, wood.req.Transport.WoctlFixture, wood.service.Runtime.Remote } {
+        assert run(["retry-delay","3"],env,local_catalog(),"remote")? == 0u8
+        assert run(["service","describe","retry"],env,local_catalog(),"remote")? == 0u8
+        assert run(["service","call","retry","serverOnly"],env,local_catalog(),"remote")? == 0u8
+        let snapshot = wood.cli.io.Capture.snapshot()
+        let text = std.bytes.to_str(snapshot.stdout.view_of())?
+        assert text.starts_with("{\"delay_ms\":2000}\n")
+        assert text.contains("\"name\":\"serverOnly\"")
+        assert text.ends_with("{\"serverOnly\":true}\n")
+        assert snapshot.stderr.len() == 0u64
+    }
+}

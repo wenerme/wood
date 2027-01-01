@@ -14,7 +14,7 @@ command=${1:-help}
 case "$command" in
  bootstrap) exec "$root/scripts/bootstrap" "$@" ;;
  clean) rm -rf "$root/target" "$root/.blood"; exit 0 ;;
- help|-h|--help) echo "Usage: scripts/wood bootstrap|doctor|check|lint|test|build|run|bench|contracts|wasm|wasm-test|clean|ci [args]"; exit 0 ;;
+ help|-h|--help) echo "Usage: scripts/wood bootstrap|doctor|check|lint|test|build|run|woctl|bench|contracts|wasm|wasm-test|wasm-browser|clean|ci [args]"; exit 0 ;;
 esac
 local_blood="$root/.wood/toolchains/blood-$version-$blood_host/blood"
 if [ -n "${BLOOD_BIN:-}" ]; then blood_bin=$BLOOD_BIN
@@ -43,7 +43,15 @@ check_cc() {
  command -v "$cc_bin" >/dev/null 2>&1 || { echo "Install Clang 16+ (Linux arm64 18+, Apple Clang 17+), set BLOOD_CC if needed." >&2; exit 1; }
  "$cc_bin" --version | head -n 1
 }
-build() { mkdir -p target; blood build wood.cli.main -o target/wood; }
+build() {
+ mkdir -p target
+ blood build wood.cli.main -o target/wood
+ blood build wood.app.woctl.main -o target/woctl
+}
+wasm_browser() {
+ mkdir -p target
+ blood build wood.examples.woctl_browser.run -o target/woctl-browser.wasm --emit cdylib --target wasm32-unknown-unknown
+}
 wasm() {
  mkdir -p target
  blood build wood.examples.retry_wasm.wood_retry_delay_ms -o target/retry.wasm --emit cdylib --target wasm32-unknown-unknown
@@ -52,6 +60,8 @@ wasm() {
  blood build wood.examples.req_wasm.wood_req_smoke -o target/req.wasm --emit cdylib --target wasm32-unknown-unknown
  blood build wood.examples.protocol_families_wasm.wood_protocol_families -o target/families.wasm --emit cdylib --target wasm32-unknown-unknown
  blood build wood.examples.wecom_wasm.wood_wecom_smoke -o target/wecom.wasm --emit cdylib --target wasm32-unknown-unknown
+ blood build wood.examples.config_wasm.wood_config_smoke -o target/config.wasm --emit cdylib --target wasm32-unknown-unknown
+ wasm_browser
 }
 check_wasm_host() {
  [ -n "$wasm_bin" ] || { echo "A WASM host is required. Run scripts/bootstrap --wasmtime." >&2; exit 1; }
@@ -71,6 +81,7 @@ wasm_test() {
  [ "$("$wasm_bin" run --invoke wood_req_smoke target/req.wasm)" = 1 ]
  [ "$("$wasm_bin" run --invoke wood_protocol_families target/families.wasm)" = 1 ]
  [ "$("$wasm_bin" run --invoke wood_wecom_smoke target/wecom.wasm)" = 1 ]
+ [ "$("$wasm_bin" run --invoke wood_config_smoke target/config.wasm)" = 1 ]
  echo "WASM host checks passed"
 }
 native_test() {
@@ -86,6 +97,7 @@ native_test() {
  status=0
  target/wood >/dev/null 2>&1 || status=$?
  [ "$status" -eq 2 ]
+ python3 scripts/check-woctl.py target/woctl
  echo "Native CLI checks passed"
 }
 case "$command" in
@@ -98,6 +110,8 @@ case "$command" in
  test) blood test "$@" ;;
  build) build ;;
  run) blood run wood.cli.main -- "$@" ;;
+ woctl) blood run wood.app.woctl.main -- "$@" ;;
+ wasm-browser) wasm_browser ;;
  bench) blood bench "$@" ;;
  contracts) build; python3 scripts/check-protocol-fixtures.py target/wood ;;
  wasm) wasm ;;
