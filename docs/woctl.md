@@ -455,3 +455,12 @@ operate on the complete validated configuration, independent of transient
 override. `current/get/set/unset` and runtime commands still resolve the
 effective profile and reject unknown overrides; no silent fallback occurs.
 `use` changes persisted current context, not the caller's shell environment.
+
+Use `woctl service describe NAME --operations` for a compact,
+machine-readable set of declared operation IDs, optional title/description,
+annotations and conservative readOnly metadata. It copies `required`
+only if the input schema explicitly has a unique top-level string array
+(including an empty array, omitting malformed or absent declarations).
+There is no nested/conditional inference, no input/output schema payload,
+no synthesized request example, no permission grant or invocation.
+It requires one explicit discovery; cannot combine with --method or --schema.

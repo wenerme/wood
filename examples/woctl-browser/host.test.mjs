@@ -17,6 +17,9 @@ test('native and freestanding WebAssembly execute the same Blood command definit
   const cases = [
     ['--help'], ['--version'], ['context','list'], ['context','current'], ['service','list'], ['service','list','--details'],
     ['service','describe','retry'], ['service','describe','retry','--method','delay'],
+    ['service','describe','retry','--operations'],
+    ['service','describe','retry','--operations','--method','delay'],
+    ['service','describe','retry','--operations','--schema','input'],
     ['service','describe','retry','--method','delay','--schema','input'], ['service','describe','retry','--method','delay','--schema','output'],
     ['service','describe','retry','--method','missing'], ['service','describe','retry','--schema','input'], ['service','call','retry','delay','--input','{"attempt":3}'],
     ['service','validate','retry','delay','--input','{"attempt":3}'],
@@ -35,6 +38,13 @@ test('native and freestanding WebAssembly execute the same Blood command definit
     assert.equal(guest.exitCode, process.status, args.join(' '));
     assert.deepEqual(guest.stdout, new Uint8Array(process.stdout),args.join(' '));
     assert.deepEqual(guest.stderr, new Uint8Array(process.stderr),args.join(' '));
+  }
+  const summary=cli.run(['service','describe','retry','--operations'],{env});
+  assert.equal(summary.exitCode,0);assert.equal(text(summary.stderr),'');
+  assert.deepEqual(JSON.parse(text(summary.stdout)),{name:'retry',operations:[{name:'delay',description:'Calculate retry delay in milliseconds',required:['attempt'],readOnly:true}]});
+  for(const extra of [['--method','delay'],['--schema','input']]){
+    const invalid=cli.run(['service','describe','retry','--operations',...extra],{env});
+    assert.equal(invalid.exitCode,2);assert.equal(text(invalid.stdout),'');assert.equal(text(invalid.stderr),'invalid service description selection\n');
   }
 });
 test('guest binary data, independent stderr, bounded output, no automatic replay',async()=>{

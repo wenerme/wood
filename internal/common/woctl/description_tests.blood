@@ -65,3 +65,43 @@ test "portable service describe projection never invokes a method and invalid se
         assert std.bytes.to_str(snapshot.stderr.view_of())?=="invalid service description selection\ninvalid service description selection\ninvalid service description selection\n"
     }
 }
+
+priv fn operations_fixture()->wood.service.Schema fails {std.json.Bad,wood.service.Error} {
+    let raw=std.json.Value.parse(r#"{"tools":{"dynamic":{"title":"Fixture method","description":"Declared only","inputSchema":{"type":"object","required":["n","a/b",""],"properties":{"n":{"type":"integer"}}},"outputSchema":{"type":"integer"},"annotations":{"readOnlyHint":true,"destructiveHint":false,"supportsDryRun":true}},"empty":{"inputSchema":{"required":[]}},"conditional":{"inputSchema":{"oneOf":[{"required":["a"]},{"required":["b"]}]}},"malformed":{"inputSchema":{"required":[1]}},"duplicate":{"inputSchema":{"required":["x","x"]}}}}"#)?
+    let discovery=wood.service.remote.Discovery.from_value(raw) catch {_=>fail .InvalidDefinition}
+    discovery.to_service_schema("demo") catch {_=>fail .InvalidDefinition}
+}
+priv fn operations_golden()->str {
+    let expected=r#"{"name":"demo","operations":[{"name":"dynamic","description":"Declared only","required":["n","a/b",""],"readOnly":true,"title":"Fixture method","annotations":{"readOnlyHint":true,"destructiveHint":false,"supportsDryRun":true}},{"name":"empty","required":[],"readOnly":false},{"name":"conditional","readOnly":false},{"name":"malformed","readOnly":false},{"name":"duplicate","readOnly":false}]}"#
+    expected.push("\n")
+    move expected
+}
+priv service OperationsCount {fn count()->u64;}
+priv layer wood.service.Runtime.OperationsOnlyFixture:wood.service.Runtime, OperationsCount {
+    let counter:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0u64)
+    fn describe(name:str)->wood.service.Schema fails {wood.service.Error} {
+        std.sync.Shared.with_mutex<u64,()>(counter,|mut count:u64|{count=count+1u64;assert count==1u64})
+        assert name=="demo"
+        operations_fixture() catch {_=>fail .InvalidDefinition}
+    }
+    fn call(_request:wood.service.Call)->std.json.Value fails {wood.service.Error}{assert false;fail .Unavailable}
+    fn count()->u64 {std.sync.Shared.with_mutex<u64,u64>(counter,|mut count:u64|->u64{count})}
+}
+test "compact operation discovery preserves declarations without schemas, invented values or calls" {
+    let environment=std.sys.EnvMap.empty_in(.Exact)
+    provide {wood.cli.io.Stdio.Buffered(description_buffer()),wood.config.Store.DescriptionFixture,wood.service.Runtime.OperationsOnlyFixture} {
+        assert run(["service","describe","demo","--operations"],environment,local_catalog(),"local")?==0u8
+        let captured=wood.cli.io.Capture.snapshot()
+        assert std.bytes.to_str(captured.stdout.view_of())?==operations_golden() && captured.stderr.is_empty()
+        assert OperationsCount.count()==1u64
+    }
+    let local=wood.service.Schema.new("local",[wood.service.Operation{name:"bool",description:.None,input_schema:wood.jsonschema.Schema.boolean(true),output_schema:.None,read_only:false}])?
+    assert describe_output(local,.Operations).stdout=="{\"name\":\"local\",\"operations\":[{\"name\":\"bool\",\"readOnly\":false}]}\n"
+    provide {wood.cli.io.Stdio.Buffered(description_buffer()),wood.config.Store.DescriptionFixture,wood.service.Runtime.NoDiscoveryFixture} {
+        assert run(["service","describe","demo","--operations","--method","dynamic"],environment,local_catalog(),"local")?==2u8
+        assert run(["service","describe","demo","--operations","--schema","input"],environment,local_catalog(),"local")?==2u8
+        let captured=wood.cli.io.Capture.snapshot()
+        assert captured.stdout.is_empty()
+        assert std.bytes.to_str(captured.stderr.view_of())?=="invalid service description selection\ninvalid service description selection\n"
+    }
+}

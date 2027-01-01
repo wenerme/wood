@@ -55,6 +55,8 @@ priv enum ServiceCommand {
         method: Option<str>
         @cli.Command(help: "Emit only the selected input or output JSON Schema (requires --method)")
         schema: Option<str>
+        @cli.Command(help: "List compact operation metadata without schemas", default: "false")
+        operations: bool
     }
     @cli.Command(help: "Validate input against a discovered schema (never invoke the operation)")
     Validate {
@@ -139,14 +141,18 @@ priv fn copy_stream() needs { wood.cli.io.Stdio } fails { wood.cli.io.Error } {
     }
 }
 
-priv fn service_schema_json(schema: wood.service.Schema) -> std.json.Value {
+priv fn service_description_json(schema: wood.service.Schema, include_schemas:bool) -> std.json.Value {
     let operations = std.buf.new<std.json.Value>()
     for operation in schema.operations {
         let object = std.json.object()
         object.push("name", .Str { value: operation.name.clone() })
         if operation.description is .Some(description) { object.push("description", .Str { value: description.clone() }) }
-        object.push("inputSchema", operation.input_schema.as_value().clone())
-        if operation.output_schema is .Some(output) { object.push("outputSchema", output.as_value().clone()) }
+        if include_schemas {
+            object.push("inputSchema", operation.input_schema.as_value().clone())
+            if operation.output_schema is .Some(output) { object.push("outputSchema", output.as_value().clone()) }
+        } else if declared_required(operation.input_schema) is .Some(required) {
+            object.push("required",required)
+        }
         object.push("readOnly", .Bool { value: operation.read_only })
         if operation.title is .Some(title) { object.push("title", .Str { value: title.clone() }) }
         if operation.annotations is .Some(hints) {
@@ -225,8 +231,8 @@ priv fn run_service(command: ServiceCommand, catalog: wood.service.Catalog, sele
     needs { wood.cli.io.Stdio, wood.service.Runtime } fails { wood.cli.io.Error, wood.config.Error } {
     match command {
         .List { details } => list_configured_services(catalog,selected,environment,backend,details)?,
-        .Describe { name,method,schema } => {
-            let .Some(presentation)=description_view(method,schema) else {return usage_error("invalid service description selection")?}
+        .Describe { name,method,schema,operations } => {
+            let .Some(presentation)=description_view_with_operations(method,schema,operations) else {return usage_error("invalid service description selection")?}
             if !backend_matches(selected,environment,backend)? {
                 return usage_error("selected service backend is not available in this host")?
             }
@@ -413,9 +419,9 @@ pub fn start_remote_with_stdin(args:Vec<str>,environment:std.sys.EnvMap,document
     let presentation:DescriptionView=.All
     let goal:wood.service.remote.Goal = match options.command {
         .Service { action } => match action {
-            .Describe { name,method,schema } => {
+            .Describe { name,method,schema,operations } => {
                 if name!=service.value { return .None }
-                let .Some(view)=description_view(method,schema) else {return .None}
+                let .Some(view)=description_view_with_operations(method,schema,operations) else {return .None}
                 presentation=move view
                 .Describe{name:name.clone()}
             },
@@ -450,4 +456,21 @@ pub fn remote_output_with_view(outcome:wood.service.remote.Outcome,presentation:
         .Called{value} => { let text=value.encode(); RemoteOutput{code:0u8,stdout:"$text\n",stderr:""} },
         .Failed{describe} => RemoteOutput{code:1u8,stdout:"",stderr:if describe {"service discovery failed\n"} else {"service invocation failed\n"}},
     }
+}
+
+priv fn service_schema_json(schema:wood.service.Schema)->std.json.Value {
+    service_description_json(schema,true)
+}
+/// Compact discovery is descriptive only; no inferred defaults, permission,
+/// nested requirements or synthesized request examples.
+priv fn declared_required(schema:wood.jsonschema.Schema)->Option<std.json.Value> {
+    let .Some(raw)=schema.keyword("required") else {return .None}
+    let .List{items}=raw else {return .None}
+    let seen=std.Map.new<str,bool>()
+    for i in 0u64..items.len() {
+        let .Some(name)=items.get(i).as_str() else {return .None}
+        if seen.contains_str(name){return .None}
+        seen.insert(name.clone(),true)
+    }
+    .Some(raw.clone())
 }

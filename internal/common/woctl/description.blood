@@ -4,6 +4,7 @@ namespace common.woctl
 pub enum DescriptionPart { Operation, Input, Output }
 pub enum DescriptionView {
     All
+    Operations
     Method { name:str, part:DescriptionPart }
     ValidateInput { name:str, input:std.json.Value }
 }
@@ -16,6 +17,13 @@ priv fn description_view(method:Option<str>,schema:Option<str>)->Option<Descript
     }
     .Some(.Method{name:name.clone(),part})
 }
+priv fn description_view_with_operations(method:Option<str>,schema:Option<str>,operations:bool)->Option<DescriptionView> {
+    if operations {
+        if method.is_some() || schema.is_some() {return .None}
+        return .Some(.Operations)
+    }
+    description_view(method,schema)
+}
 priv fn description_json(value:std.json.Value)->RemoteOutput {
     let text=value.encode()
     RemoteOutput{code:0u8,stdout:"$text\n",stderr:""}
@@ -25,6 +33,7 @@ priv fn description_json(value:std.json.Value)->RemoteOutput {
 priv fn describe_output(schema:wood.service.Schema,presentation:DescriptionView)->RemoteOutput {
     match presentation {
         .All=>description_json(service_schema_json(schema)),
+        .Operations=>description_json(service_description_json(schema,false)),
         .ValidateInput{name,input}=>validate_discovered_input(schema,name,input),
         .Method{name,part}=>{
             let .Some(operation)=schema.find(name) else {

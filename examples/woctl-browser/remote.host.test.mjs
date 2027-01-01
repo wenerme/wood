@@ -263,3 +263,30 @@ test('explicit remote structural validation discovers once and never sends input
     assert.equal(methods.length,8);
   }
 });
+
+test('compact remote operations discovers one dynamic contract without schema payloads or invoking',async()=>{
+  const methods=[];
+  const wire={tools:{
+    [tool]:{title:'Fixture method',description:'Declared only',inputSchema:{type:'object',required:['n','a/b',''],properties:{n:{type:'integer'}}},outputSchema:{type:'integer'},annotations:{readOnlyHint:true,destructiveHint:false,supportsDryRun:true}},
+    empty:{inputSchema:{required:[]}},conditional:{inputSchema:{oneOf:[{required:['a']},{required:['b']}]}},
+    malformed:{inputSchema:{required:[1]}},duplicate:{inputSchema:{required:['x','x']}},
+  }};
+  const remote=await loadWoodCliRemote(module,{endpoint,fetchImpl:async(url,options)=>{
+    methods.push(options.method);assert.equal(options.method,'GET');assert.equal(url,endpoint+'/service/fixture/schema');assert.equal(options.body,undefined);
+    return response(JSON.stringify(wire));
+  }});
+  const compact=JSON.parse(success(await remote.run([...describe,'--operations'],{config:config()})));
+  assert.deepEqual(compact,{name:'fixture',operations:[
+    {name:tool,description:'Declared only',required:['n','a/b',''],readOnly:true,title:'Fixture method',annotations:{readOnlyHint:true,destructiveHint:false,supportsDryRun:true}},
+    {name:'empty',required:[],readOnly:false},{name:'conditional',readOnly:false},{name:'malformed',readOnly:false},{name:'duplicate',readOnly:false},
+  ]});
+  assert.deepEqual(methods,['GET']);
+  for(const extra of [['--method',tool],['--schema','input']]){
+    assert.equal((await remote.run([...describe,'--operations',...extra],{config:config()})).abiError,'unsupported-command');
+  }
+  assert.deepEqual(methods,['GET']);
+  const full=JSON.parse(success(await remote.run(describe,{config:config()})));
+  assert.deepEqual(full.operations[0].inputSchema,wire.tools[tool].inputSchema);
+  assert.deepEqual(full.operations[0].outputSchema,wire.tools[tool].outputSchema);
+  assert.deepEqual(methods,['GET','GET']);
+});
