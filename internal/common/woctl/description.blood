@@ -5,6 +5,7 @@ pub enum DescriptionPart { Operation, Input, Output }
 pub enum DescriptionView {
     All
     Method { name:str, part:DescriptionPart }
+    ValidateInput { name:str, input:std.json.Value }
 }
 priv fn description_view(method:Option<str>,schema:Option<str>)->Option<DescriptionView> {
     let .Some(name)=method else {return if schema.is_none(){.Some(.All)}else{.None}}
@@ -19,11 +20,12 @@ priv fn description_json(value:std.json.Value)->RemoteOutput {
     let text=value.encode()
     RemoteOutput{code:0u8,stdout:"$text\n",stderr:""}
 }
-/// Presentation only, after a successful validated service discovery. No
-/// remote invocation, transport effect or authorization inference occurs.
+/// Pure projection/structural checking after successful service discovery.
+/// No remote invocation, transport effect or authorization inference occurs.
 priv fn describe_output(schema:wood.service.Schema,presentation:DescriptionView)->RemoteOutput {
     match presentation {
         .All=>description_json(service_schema_json(schema)),
+        .ValidateInput{name,input}=>validate_discovered_input(schema,name,input),
         .Method{name,part}=>{
             let .Some(operation)=schema.find(name) else {
                 return RemoteOutput{code:2u8,stdout:"",stderr:"unknown operation\n"}

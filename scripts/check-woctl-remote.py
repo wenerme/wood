@@ -16,6 +16,7 @@ method = 'late_' + uuid.uuid4().hex
 next_method = 'changed_' + uuid.uuid4().hex
 secret = 'Bearer fixture-only-' + uuid.uuid4().hex
 current = [method]
+input_schema = [{"type":"object","x-max":9007199254740993}]
 requests = []
 redirect_followed = []
 
@@ -55,7 +56,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.record(): return
         if self.path == '/service/demo/schema':
             self.reply(200, {'tools': {current[0]: {
-                'inputSchema': {'type':'object','x-max':9007199254740993}, 'outputSchema': {'type':'integer'},
+                'inputSchema': input_schema[0], 'outputSchema': {'type':'integer'},
                 'description': 'Added after executable was built', 'title': 'Fixture method',
                 'annotations': {'readOnlyHint':True,'destructiveHint':False,'supportsDryRun':True}}, 'legacy':{'inputSchema':{}}}})
         else:
@@ -91,13 +92,14 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
           profile('invalid-http','http://example.test:80'),profile('invalid-tls',url.replace('http:','https:')),
           profile('invalid-authority',url+'@example.test')]}))
         env = {'WOCTL_CONFIG':str(config), 'WOCTL_REMOTE_AUTHORIZATION':secret}
-        def run(*args, code=0, auth=True, input_bytes=None):
+        def run(*args, code=0, auth=True, input_bytes=None, expected_error=None):
             overrides = env if auth else {'WOCTL_CONFIG':str(config)}
             p = subprocess.run([exe,*args], env=overrides, capture_output=True,input=input_bytes,timeout=15,check=False)
             assert p.returncode == code, (args,p.returncode,p.stderr)
             assert secret.encode() not in p.stdout + p.stderr
             if code == 0: assert not p.stderr,(args,p.stderr)
             else: assert not p.stdout and p.stderr,(args,p.stdout,p.stderr)
+            if expected_error is not None: assert json.loads(p.stderr)==expected_error, (args,p.stderr)
             return p.stdout
         # Build the usable profile entirely through product CLI commands,
         # not manual file edits. Settings must not contact the endpoint.
@@ -138,6 +140,31 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
         for invalid in [b'',b'\xff',b'{} {}',b'{"nested":{"a":1,"a":2}}',b'{"a":"\\uD800"}']:
             run('--context','loopback','service','call','demo',method,'--input','-',code=2,input_bytes=invalid)
             assert len(requests)==before
+        # Explicit discovery-only validation: the server-only method's schema
+        # changes after the binary exists; exactly one GET for each validation.
+        prefix=('--context','loopback','service','validate','demo')
+        start=len(requests)
+        run(*prefix,method,code=1,expected_error={'code':'unsupported_schema','schemaPath':'/x-max'})
+        input_schema[0]={'type':'object','properties':{'large':{'type':'integer','maximum':9007199254740993},
+          'query':{'type':'string'},'id':{'type':'integer'}},'required':['large'],'additionalProperties':False,
+          'oneOf':[{'required':['query']},{'required':['id']}]}
+        assert json.loads(run(*prefix,method,'--input','{"large":9007199254740993,"query":"雪"}'))=={'valid':True}
+        assert json.loads(run(*prefix,method,'--input','-',input_bytes=b'{"large":9007199254740993,"id":1}'))=={'valid':True}
+        run(*prefix,method,'--input','{"large":9007199254740994,"query":"not echoed"}',code=2,
+          expected_error={'code':'schema_mismatch','instancePath':'/large','schemaPath':'/properties/large/maximum','keyword':'maximum'})
+        run(*prefix,method,'--input','{"large":1,"query":"not echoed","id":1}',code=2,
+          expected_error={'code':'schema_mismatch','instancePath':'','schemaPath':'/oneOf','keyword':'oneOf'})
+        run(*prefix,'missing',code=2,expected_error={'code':'unknown_operation'})
+        run(*prefix,method,'--input','1e1000001',code=1,expected_error={'code':'validation_limit'})
+        input_schema[0]={'not':None}
+        run(*prefix,method,code=1,expected_error={'code':'invalid_schema','schemaPath':'/not'})
+        input_schema[0]={'type':'object','x-max':9007199254740993}
+        assert len(requests)==start+8 and all(r[:2]==('GET','/service/demo/schema') for r in requests[start:])
+        before=len(requests)
+        run(*prefix,method,'--input','{',code=2)
+        run(*prefix,method,'--input','-',input_bytes=b'{} {}',code=2)
+        run(*prefix,'',code=2)
+        assert len(requests)==before
         current[0] = next_method
         schema=json.loads(run('--context','loopback','service','describe','demo'))
         assert [o['name'] for o in schema['operations']] == [next_method,'legacy']
@@ -163,4 +190,4 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
     finally:
         server.shutdown()
         worker.join(timeout=5)
-print('woctl loopback: dynamic method discovery/call, stable binary, host auth, endpoint/refusal/redirect/body limits passed')
+print('woctl loopback: dynamic discovery/call, validation GET-only, stable binary, host auth and transport limits passed')

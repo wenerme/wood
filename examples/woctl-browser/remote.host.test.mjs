@@ -225,3 +225,41 @@ test('remote description selects only the requested method or schema with one GE
   assert.equal(JSON.parse(success(await remote.run(describe,{config:config()}))).operations.length,2);
   assert.deepEqual(methods,['GET','GET','GET','GET','GET','GET']);
 });
+
+test('explicit remote structural validation discovers once and never sends input or invokes',async()=>{
+  const methods=[];
+  let inputSchema='{"type":"object","properties":{"n":{"type":"integer","maximum":9007199254740993},"query":{"type":"string"},"id":{"type":"integer"}},"required":["n"],"additionalProperties":false,"oneOf":[{"required":["query"]},{"required":["id"]}]}';
+  const remote=await loadWoodCliRemote(module,{endpoint,fetchImpl:async(url,options)=>{
+    methods.push(options.method);
+    assert.equal(url,endpoint+'/service/fixture/schema');
+    assert.equal(options.method,'GET');assert.equal(options.body,undefined);
+    return response('{"tools":{"'+tool+'":{"inputSchema":'+inputSchema+',"annotations":{"destructiveHint":true,"supportsDryRun":false}}}}');
+  }});
+  const validate=(input='{}',method=tool)=>['service','validate','fixture',method,'--input',input];
+  assert.equal(success(await remote.run(validate('{"n":9007199254740993,"query":"雪"}'),{config:config()})),'{"valid":true}\n');
+  const snapshot=Buffer.from('{"n":9007199254740993,"id":1}');
+  const pending=remote.run(validate('-'),{config:config(),stdin:snapshot});snapshot.fill(0);
+  assert.equal(success(await pending),'{"valid":true}\n');
+  async function diagnostic(args,code,expected) {
+    const result=await remote.run(args,{config:config()});
+    assert.equal(result.exitCode,code);assert.equal(text(result.stdout),'');
+    assert.deepEqual(JSON.parse(text(result.stderr)),expected);
+    assert.ok(!text(result.stderr).includes('private-value'));
+  }
+  await diagnostic(validate('{"n":9007199254740994,"query":"private-value"}'),2,
+    {code:'schema_mismatch',instancePath:'/n',schemaPath:'/properties/n/maximum',keyword:'maximum'});
+  await diagnostic(validate('{"n":1,"query":"private-value","id":1}'),2,
+    {code:'schema_mismatch',instancePath:'',schemaPath:'/oneOf',keyword:'oneOf'});
+  await diagnostic(validate('{}','missing'),2,{code:'unknown_operation'});
+  await diagnostic(validate('1e1000001'),1,{code:'validation_limit'});
+  inputSchema='{"anyOf":[true,{"pattern":"x"}]}';
+  await diagnostic(validate(),1,{code:'unsupported_schema',schemaPath:'/anyOf/1/pattern'});
+  inputSchema='{"not":null}';
+  await diagnostic(validate(),1,{code:'invalid_schema',schemaPath:'/not'});
+  assert.deepEqual(methods,Array(8).fill('GET'));
+  for(const [args,stdin] of [[validate('{'),undefined],[validate('-'),Buffer.from('{} {}')],[validate('{}',''),undefined]]){
+    const result=await remote.run(args,{config:config(),stdin});
+    assert.equal(result.abiError,'unsupported-command');
+    assert.equal(methods.length,8);
+  }
+});

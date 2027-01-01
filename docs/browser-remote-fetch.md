@@ -37,6 +37,17 @@ admission before Fetch. A missing operation/output schema is a normal usage exit
 2 after discovery, just like native woctl. The unchanged raw ABI can retry
 copying a terminal result into a larger output buffer without repeating GET.
 
+Explicit `service validate NAME METHOD --input JSON` (or raw `--input -`)
+uses that same guest-owned discovery Session. It snapshots input in guest
+memory, issues precisely one schema GET with no input body, then validates
+the discovered operation's input schema locally in Blood; no POST, dry-run,
+authorization inference or service implementation is involved. Native and
+programmatic WASM hosts share structured validation success and diagnostic
+presentation. Invalid input fails guest admission before any Fetch, with the
+established `unsupported-command` ABI status. A schema mismatch exits 2;
+unsupported/invalid schemas or a validation budget exhaustion exit 1.
+See [CLI validation](woctl.md) for JSON diagnostic fields and limits.
+
 The asynchronous mode admits configured `service describe NAME` and
 `service call NAME METHOD --input JSON`. Programmatic hosts can also supply
 one buffered raw stdin document: `cli.run(['service', 'call', 'demo', method,

@@ -1,0 +1,40 @@
+namespace common.woctl
+
+// Work is guest-controlled and fixed; callers cannot enlarge this bound.
+// Raw service JSON has the separately enforced one-MiB admission limit.
+priv const SERVICE_VALIDATION_WORK: u64 = 1000000u64
+priv const DIAGNOSTIC_PATH_MAX_BYTES: u64 = 4096u64
+
+priv fn validation_error(code:u8,kind:str,instance_path:Option<str>,schema_path:Option<str>,keyword:Option<str>)->RemoteOutput {
+    let object=std.json.object()
+    object.push("code",.Str{value:kind.clone()})
+    let truncated=false
+    if instance_path is .Some(path) {
+        if path.len()<=DIAGNOSTIC_PATH_MAX_BYTES {object.push("instancePath",.Str{value:path.clone()})}
+        else {truncated=true}
+    }
+    if schema_path is .Some(path) {
+        if path.len()<=DIAGNOSTIC_PATH_MAX_BYTES {object.push("schemaPath",.Str{value:path.clone()})}
+        else {truncated=true}
+    }
+    if keyword is .Some(value) {object.push("keyword",.Str{value:value.clone()})}
+    if truncated {object.push("pathTruncated",.Bool{value:true})}
+    let text=object.finish().encode()
+    RemoteOutput{code,stdout:"",stderr:"$text\n"}
+}
+
+/// Structural checking only. Never invoke Runtime.call, infer permissions or
+/// interpret read-only/destructive hints. Input values are never echoed.
+priv fn validate_discovered_input(schema:wood.service.Schema,name:str,input:std.json.Value)->RemoteOutput {
+    let .Some(operation)=schema.find(name) else {return validation_error(2u8,"unknown_operation",.None,.None,.None)}
+    try {
+        wood.jsonschema.validate(operation.input_schema,input,SERVICE_VALIDATION_WORK)?
+        RemoteOutput{code:0u8,stdout:"{\"valid\":true}\n",stderr:""}
+    } catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>validation_error(2u8,"schema_mismatch",.Some(instance_path.clone()),.Some(schema_path.clone()),.Some(keyword.clone())),
+        wood.jsonschema.ValidationError.InvalidInstance{instance_path}=>validation_error(2u8,"invalid_instance",.Some(instance_path.clone()),.None,.None),
+        wood.jsonschema.ValidationError.InvalidSchema{schema_path}=>validation_error(1u8,"invalid_schema",.None,.Some(schema_path.clone()),.None),
+        wood.jsonschema.ValidationError.Unsupported{schema_path}=>validation_error(1u8,"unsupported_schema",.None,.Some(schema_path.clone()),.None),
+        wood.jsonschema.ValidationError.Limit=>validation_error(1u8,"validation_limit",.None,.None,.None),
+    }
+}

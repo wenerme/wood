@@ -78,6 +78,15 @@ with tempfile.TemporaryDirectory() as temp:
     assert json.loads(run("service","list").stdout) == ["retry"]
     schema=json.loads(run("service","describe","retry").stdout)
     assert schema["operations"][0]["name"] == "delay"
+    assert json.loads(run("service","validate","retry","delay","--input",'{"attempt":3}').stdout)=={"valid":True}
+    assert json.loads(run("service","validate","retry","delay","--input","-",input_bytes=b'{"attempt":3}').stdout)=={"valid":True}
+    wrong=run("service","validate","retry","delay","--input",'{"attempt":-1}',code=2)
+    assert not wrong.stdout and json.loads(wrong.stderr)=={"code":"schema_mismatch","instancePath":"/attempt","schemaPath":"/properties/attempt/minimum","keyword":"minimum"}
+    missing=run("service","validate","retry","delay",code=2)
+    assert not missing.stdout and json.loads(missing.stderr)=={"code":"schema_mismatch","instancePath":"/attempt","schemaPath":"/required","keyword":"required"}
+    unknown=run("service","validate","retry","missing",code=2)
+    assert not unknown.stdout and json.loads(unknown.stderr)=={"code":"unknown_operation"}
+
     assert schema["operations"][0]["readOnly"] is True
     assert "title" not in schema["operations"][0] and "annotations" not in schema["operations"][0]
     assert json.loads(run("service","describe","retry","--method","delay").stdout)==schema
@@ -153,4 +162,4 @@ with tempfile.TemporaryDirectory() as temp:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=5)
-print("woctl native CLI, profile persistence, service schema/invocation and pre-EOF binary streaming passed")
+print("woctl native CLI, profile persistence, service schema/validation/invocation and pre-EOF binary streaming passed")

@@ -228,6 +228,37 @@ validator. The programmatic browser host retains its existing unsupported-comman
 ABI admission result for invalid argument combinations; valid selector queries
 and post-discovery absence have identical stdout/stderr/exit semantics.
 
+For explicit input-instance checking (separate from invoking a service):
+
+```sh
+woctl service validate retry delay --input '{"attempt":3}'
+printf '{"attempt":3}' | woctl service validate retry delay --input -
+woctl --context loopback service validate demo METHOD --input '{}'
+```
+
+`validate` parses one bounded JSON input, discovers the named service exactly
+once and checks the selected operation's input schema using the strict
+[structural validation subset](jsonschema.md). There is no call, dry-run,
+implicit authorization or POST: remote mode sends only its existing schema
+GET, without the input body. It does not assert that later invocation will
+succeed or that the server-side operation is safe. A successful validation
+prints exactly `{"valid":true}` on stdout (exit 0). Diagnostics after discovery
+are JSON on stderr, with no stdout:
+
+- Exit 2: `schema_mismatch` (`instancePath`, `schemaPath`, `keyword`),
+  `invalid_instance`, or `unknown_operation`.
+- Exit 1: `unsupported_schema` or `invalid_schema` (`schemaPath`),
+  or `validation_limit`.
+
+Paths are JSON Pointers; the root is the empty string. A path exceeding 4096
+bytes is omitted with `pathTruncated:true` to bound diagnostic output. Values
+are never echoed; member names may appear in pointers. Validation uses fixed
+one-million work units and the validator's depth/numeric bounds, in addition
+to the 1 MiB input admission limit. Unsupported keywords in any branch fail
+closed. Invalid JSON and empty method names are usage failures before discovery;
+the stepped browser API returns its established `unsupported-command` admission
+error for these. Discovery/host failures retain existing fixed diagnostics.
+
 The host may supply `WOCTL_REMOTE_AUTHORIZATION` for the configured endpoint;
 no token is required for the public contract. Calls are limited to 1 MiB
 responses and a 5-second timeout. An unconfigured service ID fails locally.
