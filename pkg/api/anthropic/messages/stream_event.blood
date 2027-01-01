@@ -1,0 +1,100 @@
+namespace wood.api.anthropic.messages
+
+pub struct MessageStartEvent {
+    pub message:Response
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn MessageStartEvent.from_value(v:std.json.Value)->MessageStartEvent fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="message_start"{fail .WrongProtocol{expected:"message_start"}}
+    MessageStartEvent{message:Response.from_value(wood.api.wire.required_kind(v,"message",.Object)?)?,extensions:wood.api.wire.Extensions.from_object(v,["type","message"])?}
+}
+pub fn MessageStartEvent.to_value(v:MessageStartEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"message_start"});b.push("message",v.message.to_value()?);v.extensions.merge(b.finish(),["type","message"])?
+}
+pub struct ContentBlockStartEvent {
+    pub index:u64
+    pub content_block:Block
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ContentBlockStartEvent.from_value(v:std.json.Value)->ContentBlockStartEvent fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="content_block_start"{fail .WrongProtocol{expected:"content_block_start"}}
+    ContentBlockStartEvent{index:wood.api.wire.required_u64(v,"index")?,content_block:Block.from_value(wood.api.wire.required_kind(v,"content_block",.Object)?)?,extensions:wood.api.wire.Extensions.from_object(v,["type","index","content_block"])?}
+}
+pub fn ContentBlockStartEvent.to_value(v:ContentBlockStartEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"content_block_start"});b.push("index",number_value(v.index));b.push("content_block",v.content_block.to_value()?);v.extensions.merge(b.finish(),["type","index","content_block"])?
+}
+pub struct ContentBlockStopEvent {
+    pub index:u64
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ContentBlockStopEvent.from_value(v:std.json.Value)->ContentBlockStopEvent fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="content_block_stop"{fail .WrongProtocol{expected:"content_block_stop"}}
+    ContentBlockStopEvent{index:wood.api.wire.required_u64(v,"index")?,extensions:wood.api.wire.Extensions.from_object(v,["type","index"])?}
+}
+pub fn ContentBlockStopEvent.to_value(v:ContentBlockStopEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"content_block_stop"});b.push("index",number_value(v.index));v.extensions.merge(b.finish(),["type","index"])?
+}
+pub struct MessageStopEvent {pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()}
+pub fn MessageStopEvent.from_value(v:std.json.Value)->MessageStopEvent fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="message_stop"{fail .WrongProtocol{expected:"message_stop"}}
+    MessageStopEvent{extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn MessageStopEvent.to_value(v:MessageStopEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"message_stop"});v.extensions.merge(b.finish(),["type"])?
+}
+/// Open provider error payload; preserve unmodeled error-specific details.
+pub struct MessageStreamError {
+    pub kind:str
+    pub message:str
+    pub request_id:std.FieldPatch<str> = .Unchanged
+    pub error_extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn MessageStreamError.from_value(v:std.json.Value)->MessageStreamError fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="error"{fail .WrongProtocol{expected:"error"}}
+    let error=wood.api.wire.required_kind(v,"error",.Object)?
+    MessageStreamError{kind:wood.api.wire.required_string(error,"type")?,message:wood.api.wire.required_string(error,"message")?,request_id:wood.api.wire.field_string(v,"request_id")?,error_extensions:wood.api.wire.Extensions.from_object(error,["type","message"])?,extensions:wood.api.wire.Extensions.from_object(v,["type","error","request_id"])?}
+}
+pub fn MessageStreamError.to_value(v:MessageStreamError)->std.json.Value fails {wood.api.wire.WireError}{
+    let e=std.json.object();e.push("type",.Str{value:v.kind.clone()});e.push("message",.Str{value:v.message.clone()})
+    let b=std.json.object();b.push("type",.Str{value:"error"});b.push("error",v.error_extensions.merge(e.finish(),["type","message"])?);put_string(mut b,"request_id",v.request_id)
+    v.extensions.merge(b.finish(),["type","error","request_id"])?
+}
+/// One already-framed native event. No SSE parser, transport or tool executor.
+pub enum MessageStreamEvent {
+    Start{value:MessageStartEvent}
+    BlockStart{value:ContentBlockStartEvent}
+    BlockDelta{value:ContentBlockDeltaEvent}
+    BlockStop{value:ContentBlockStopEvent}
+    Delta{value:MessageDeltaEvent}
+    Stop{value:MessageStopEvent}
+    Ping{extensions:wood.api.wire.Extensions}
+    Error{value:MessageStreamError}
+    Unknown{kind:str,extensions:wood.api.wire.Extensions}
+}
+priv fn known_stream_tag(kind:str)->bool{
+    kind=="message_start"||kind=="content_block_start"||kind=="content_block_delta"||kind=="content_block_stop"||kind=="message_delta"||kind=="message_stop"||kind=="ping"||kind=="error"
+}
+pub fn MessageStreamEvent.from_value(v:std.json.Value)->MessageStreamEvent fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    match kind{
+        "message_start"=>.Start{value:MessageStartEvent.from_value(v)?},
+        "content_block_start"=>.BlockStart{value:ContentBlockStartEvent.from_value(v)?},
+        "content_block_delta"=>.BlockDelta{value:ContentBlockDeltaEvent.from_value(v)?},
+        "content_block_stop"=>.BlockStop{value:ContentBlockStopEvent.from_value(v)?},
+        "message_delta"=>.Delta{value:MessageDeltaEvent.from_value(v)?},
+        "message_stop"=>.Stop{value:MessageStopEvent.from_value(v)?},
+        "ping"=>.Ping{extensions:wood.api.wire.Extensions.from_object(v,["type"])?},
+        "error"=>.Error{value:MessageStreamError.from_value(v)?},
+        _=>.Unknown{kind:kind.clone(),extensions:wood.api.wire.Extensions.from_object(v,["type"])?},
+    }
+}
+pub fn MessageStreamEvent.to_value(v:MessageStreamEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Start{value}=>value.to_value()?,.BlockStart{value}=>value.to_value()?,.BlockDelta{value}=>value.to_value()?,.BlockStop{value}=>value.to_value()?,.Delta{value}=>value.to_value()?,.Stop{value}=>value.to_value()?,.Error{value}=>value.to_value()?,
+        .Ping{extensions}=>{let b=std.json.object();b.push("type",.Str{value:"ping"});extensions.merge(b.finish(),["type"])?},
+        .Unknown{kind,extensions}=>{if known_stream_tag(kind){fail .WrongProtocol{expected:"unknown event tag"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+pub fn MessageStreamEvent.decode(text:str)->MessageStreamEvent fails {std.json.Bad,wood.api.wire.WireError}{MessageStreamEvent.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn MessageStreamEvent.encode(v:MessageStreamEvent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

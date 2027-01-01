@@ -1,0 +1,19 @@
+namespace wood.examples.anthropic_stream_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError,wood.api.anthropic.messages.MessageCollectError}{
+    let c=wood.api.anthropic.messages.MessageCollector.new(wood.api.anthropic.messages.MessageCollectorLimits{max_events:16,max_bytes:8192,max_blocks:4,max_fragment_bytes:1024})
+    c.push(.Start{value:wood.api.anthropic.messages.MessageStartEvent{message:wood.api.anthropic.messages.Response.new("m","fixture",[],wood.api.anthropic.messages.Usage.new(5,1))}})?
+    c.push_json("{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"lookup\",\"input\":{}}}")?
+    c.push(.BlockDelta{value:wood.api.anthropic.messages.ContentBlockDeltaEvent.new(0,.InputJson{partial_json:"{\"x\":",extensions:wood.api.wire.Extensions.empty()})})?
+    c.push(.BlockDelta{value:wood.api.anthropic.messages.ContentBlockDeltaEvent.new(0,.InputJson{partial_json:"9007199254740993}",extensions:wood.api.wire.Extensions.empty()})})?
+    c.push(.BlockStop{value:wood.api.anthropic.messages.ContentBlockStopEvent{index:0}})?
+    c.push_json("{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":3,\"input_tokens\":null}}")?
+    c.push(.Stop{value:wood.api.anthropic.messages.MessageStopEvent{}})?
+    let result=c.finish()?
+    let .Completed{message}=result.outcome else {return false}
+    let expected="{\"type\":\"message\",\"id\":\"m\",\"model\":\"fixture\",\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"lookup\",\"input\":{\"x\":9007199254740993}}],\"usage\":{\"input_tokens\":5,\"output_tokens\":3},\"stop_reason\":\"tool_use\"}"
+    message.encode()?==expected&&result.events.len()==7u64
+}
+@export("wood_anthropic_stream_probe")
+pub fn wood_anthropic_stream_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external native Anthropic message stream probe"{assert probe()?}

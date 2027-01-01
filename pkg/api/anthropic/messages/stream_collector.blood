@@ -1,0 +1,209 @@
+namespace wood.api.anthropic.messages
+
+@derive(Copy,std.Eq)
+pub enum MessageCollectError {
+    InvalidEvent, Poisoned, EventAfterTerminal, MissingStart, DuplicateStart,
+    InvalidBlockIndex, BlockAfterStop, WrongDeltaKind, InvalidToolInput,
+    OpenBlockAtStop, EventLimit, ByteLimit, BlockLimit, FragmentLimit
+}
+@derive(Copy)
+pub struct MessageCollectorLimits {
+    pub max_events:u64 = 4096
+    pub max_bytes:u64 = 16777216
+    pub max_blocks:u64 = 512
+    pub max_fragment_bytes:u64 = 1048576
+}
+pub enum MessageCollectionOutcome {
+    Completed{message:Response}
+    Incomplete
+    Cancelled
+    Fault{value:MessageStreamError}
+    Unsupported
+}
+pub struct MessageCollection {
+    pub outcome:MessageCollectionOutcome
+    pub events:Vec<MessageStreamEvent>
+    pub unsupported_events:u64
+}
+priv struct BlockTrack {
+    pub block:Block
+    pub partial_json:str
+    pub closed:bool
+}
+@derive(Copy)
+priv enum MessageCollectionState { Open, Stopped, Fault, Cancelled }
+pub struct MessageCollector {
+    priv limits:MessageCollectorLimits
+    priv used_bytes:u64
+    priv events:Vec<MessageStreamEvent>
+    priv header:Option<Response>
+    priv blocks:Vec<BlockTrack>
+    priv state:MessageCollectionState
+    priv error:Option<MessageStreamError>
+    priv unsupported:u64
+    priv poisoned:bool
+}
+pub fn MessageCollector.new(limits:MessageCollectorLimits)->MessageCollector{
+    MessageCollector{limits,used_bytes:0,events:[],header:.None,blocks:[],state:.Open,error:.None,unsupported:0,poisoned:false}
+}
+priv fn check_block_bytes(v:Block,limit:u64) fails {MessageCollectError}{
+    match v{
+        .Text{value}=>{if value.text.len()>limit{fail .FragmentLimit}},
+        .Thinking{value}=>{if value.thinking.len()>limit||value.signature.len()>limit{fail .FragmentLimit}},
+        _=>{},
+    }
+}
+priv fn start_message(mut c:MessageCollector,e:MessageStartEvent) fails {MessageCollectError}{
+    if c.header.is_some(){fail .DuplicateStart}
+    if e.message.content.len()>c.limits.max_blocks{fail .BlockLimit}
+    // Existing message_start content is accepted as fixed snapshots. Only
+    // explicit subsequently started blocks admit streamed deltas.
+    for block in e.message.content{
+        check_block_bytes(block,c.limits.max_fragment_bytes)?
+        c.blocks.push(BlockTrack{block:block.clone(),partial_json:"",closed:true})
+    }
+    let header=e.message.clone();header.content=[];c.header=.Some(move header)
+}
+priv fn start_block(mut c:MessageCollector,e:ContentBlockStartEvent) fails {MessageCollectError}{
+    if c.header.is_none(){fail .MissingStart}
+    if e.index!=c.blocks.len(){fail .InvalidBlockIndex}
+    if c.blocks.len()>=c.limits.max_blocks{fail .BlockLimit}
+    check_block_bytes(e.content_block,c.limits.max_fragment_bytes)?
+    c.blocks.push(BlockTrack{block:e.content_block.clone(),partial_json:"",closed:false})
+}
+priv fn append_fragment(mut target:str,value:str,limit:u64) fails {MessageCollectError}{
+    if target.len()>limit||value.len()>limit-target.len(){fail .FragmentLimit}
+    target.push(value)
+}
+priv fn update_block(mut c:MessageCollector,e:ContentBlockDeltaEvent) fails {MessageCollectError}{
+    if c.header.is_none(){fail .MissingStart}
+    if e.index>=c.blocks.len(){fail .InvalidBlockIndex}
+    let track=c.blocks[e.index].clone()
+    if track.closed{fail .BlockAfterStop}
+    if track.block is .Opaque{..}{c.unsupported=c.unsupported+1;return}
+    match e.delta{
+        .Text{text,..}=>{
+            let .Text{value}=track.block else {fail .WrongDeltaKind}
+            append_fragment(mut value.text,text,c.limits.max_fragment_bytes)?
+            track.block=.Text{value:move value}
+        },
+        .Thinking{thinking,..}=>{
+            let .Thinking{value}=track.block else {fail .WrongDeltaKind}
+            append_fragment(mut value.thinking,thinking,c.limits.max_fragment_bytes)?
+            track.block=.Thinking{value:move value}
+        },
+        .Signature{signature,..}=>{
+            let .Thinking{value}=track.block else {fail .WrongDeltaKind}
+            if signature.len()>c.limits.max_fragment_bytes{fail .FragmentLimit}
+            // SDK assigns the latest signature, not concatenates it.
+            value.signature=signature.clone();track.block=.Thinking{value:move value}
+        },
+        .InputJson{partial_json,..}=>{
+            if !(track.block is .ToolUse{..})&&!(track.block is .ServerToolUse{..}){fail .WrongDeltaKind}else{append_fragment(mut track.partial_json,partial_json,c.limits.max_fragment_bytes)?}
+        },
+        .Citations{citation,..}=>{
+            let .Text{value}=track.block else {fail .WrongDeltaKind}
+            let citations=Vec.new<Citation>()
+            if value.citations is .Set{value:old}{for item in old{citations.push(item.clone())}}
+            citations.push(citation.clone());value.citations=.Set{value:move citations};track.block=.Text{value:move value}
+        },
+        .Opaque{..}=>{c.unsupported=c.unsupported+1},
+    }
+    c.blocks[e.index]=move track
+}
+priv fn stop_block(mut c:MessageCollector,e:ContentBlockStopEvent) fails {MessageCollectError}{
+    if c.header.is_none(){fail .MissingStart}
+    if e.index>=c.blocks.len(){fail .InvalidBlockIndex}
+    let track=c.blocks[e.index].clone()
+    if track.closed{fail .BlockAfterStop}
+    if track.partial_json.len()>0u64{
+        // Retain fragment strings in events. Parse only the complete value,
+        // strictly and with exact numbers, not SDK-style intermediate partial parsing.
+        let input=wood.json.parse(track.partial_json) catch{_=>fail .InvalidToolInput}
+        match track.block{
+            .ToolUse{value}=>{let copy=value.clone();copy.input=input.clone();track.block=.ToolUse{value:move copy}},
+            .ServerToolUse{value}=>{if !input.is_object(){fail .InvalidToolInput};let copy=value.clone();copy.input=input.clone();track.block=.ServerToolUse{value:move copy}},
+            _=>fail .WrongDeltaKind,
+        }
+    }
+    track.closed=true;c.blocks[e.index]=move track
+}
+priv fn update_message(mut c:MessageCollector,e:MessageDeltaEvent) fails {MessageCollectError}{
+    let .Some(header)=c.header.clone() else {fail .MissingStart}
+    // Wire missing stays missing/no update. Explicit null clears nullable
+    // stop fields; container null/omitted is a no-op per official SDK.
+    if !(e.delta.stop_reason is .Unchanged){header.stop_reason=e.delta.stop_reason.clone()}
+    if !(e.delta.stop_sequence is .Unchanged){header.stop_sequence=e.delta.stop_sequence.clone()}
+    if !(e.delta.stop_details is .Unchanged){header.stop_details=e.delta.stop_details.clone()}
+    if e.delta.container is .Set{..}{header.container=e.delta.container.clone()}
+    // Cumulative counters overwrite, never add. Optional null/absent leaves
+    // the existing SDK snapshot untouched; wire events still retain null.
+    header.usage.output_tokens=e.usage.output_tokens
+    if e.usage.input_tokens is .Set{value}{header.usage.input_tokens=value}
+    if e.usage.cache_creation_input_tokens is .Set{..}{header.usage.cache_creation_input_tokens=e.usage.cache_creation_input_tokens}
+    if e.usage.cache_read_input_tokens is .Set{..}{header.usage.cache_read_input_tokens=e.usage.cache_read_input_tokens}
+    if e.usage.output_tokens_details is .Set{value}{let raw=value.to_value() catch{_=>fail .InvalidEvent};header.usage.output_tokens_details=.Set{value:move raw}}
+    if e.usage.server_tool_use is .Set{value}{let raw=value.to_value() catch{_=>fail .InvalidEvent};header.usage.server_tool_use=.Set{value:move raw}}
+    // Delta extension fields are retained on the event, not guessed as final
+    // response/usage fields.
+    if e.delta.extensions.wire().len()>0u64||e.usage.extensions.wire().len()>0u64{c.unsupported=c.unsupported+1}
+    c.header=.Some(move header)
+}
+priv fn message_room(c:MessageCollector,bytes:u64) fails {MessageCollectError}{
+    if c.poisoned{fail .Poisoned}
+    if !(c.state is .Open){fail .EventAfterTerminal}
+    if c.events.len()>=c.limits.max_events{fail .EventLimit}
+    if bytes>c.limits.max_bytes-c.used_bytes{fail .ByteLimit}
+}
+priv fn accept_message_event(mut c:MessageCollector,e:MessageStreamEvent,bytes:u64) fails {MessageCollectError}{
+    message_room(c,bytes)?
+    match e{
+        .Start{value}=>start_message(mut c,value)?,
+        .BlockStart{value}=>start_block(mut c,value)?,
+        .BlockDelta{value}=>update_block(mut c,value)?,
+        .BlockStop{value}=>stop_block(mut c,value)?,
+        .Delta{value}=>update_message(mut c,value)?,
+        .Stop{..}=>{
+            if c.header.is_none(){fail .MissingStart}
+            for track in c.blocks{if !track.closed{fail .OpenBlockAtStop}}
+            c.state=.Stopped
+        },
+        .Error{value}=>{c.error=.Some(value.clone());c.state=.Fault},
+        .Ping{..}=>{},
+        .Unknown{..}=>{c.unsupported=c.unsupported+1},
+    }
+    c.used_bytes=c.used_bytes+bytes;c.events.push(e.clone())
+}
+pub fn MessageCollector.push_json(mut c:MessageCollector,text:str) fails {MessageCollectError}{
+    message_room(c,text.len()) catch{e=>{c.poisoned=true;fail e}}
+    let event=MessageStreamEvent.decode(text) catch{_=>{c.poisoned=true;fail .InvalidEvent}}
+    accept_message_event(mut c,event,text.len()) catch{e=>{c.poisoned=true;fail e}}
+}
+pub fn MessageCollector.push(mut c:MessageCollector,event:MessageStreamEvent) fails {MessageCollectError}{
+    message_room(c,0u64) catch{e=>{c.poisoned=true;fail e}}
+    let raw=event.encode() catch{_=>{c.poisoned=true;fail .InvalidEvent}}
+    accept_message_event(mut c,event,raw.len()) catch{e=>{c.poisoned=true;fail e}}
+}
+/// Cooperative local cancellation; caller owns the transport/read loop.
+pub fn MessageCollector.cancel(mut c:MessageCollector) fails {MessageCollectError}{
+    if c.poisoned{fail .Poisoned}
+    if !(c.state is .Open){fail .EventAfterTerminal}
+    c.state=.Cancelled
+}
+/// Call on EOF. No Response is projected unless a complete supported stop
+/// was observed. Truncation/fault/cancel/unsupported retain the event log.
+pub fn MessageCollector.finish(c:MessageCollector)->MessageCollection fails {MessageCollectError}{
+    if c.poisoned{fail .Poisoned}
+    let outcome:MessageCollectionOutcome=match c.state{
+        .Open=>.Incomplete,.Cancelled=>.Cancelled,
+        .Fault=>{let .Some(error)=c.error else {fail .InvalidEvent};.Fault{value:error.clone()}},
+        .Stopped=>{
+            if c.unsupported>0u64{.Unsupported}else{
+                let .Some(header)=c.header.clone() else {fail .MissingStart}
+                let content=Vec.new<Block>();for track in c.blocks{content.push(track.block.clone())}
+                header.content=move content;.Completed{message:move header}
+            }
+        },
+    }
+    MessageCollection{outcome:move outcome,events:c.events.clone(),unsupported_events:c.unsupported}
+}

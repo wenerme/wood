@@ -1,0 +1,134 @@
+namespace wood.api.anthropic.messages
+
+priv fn start_fixture()->str{"{\"type\":\"message_start\",\"message\":{\"type\":\"message\",\"id\":\"m\",\"model\":\"fixture\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":12,\"output_tokens\":1,\"cache_creation_input_tokens\":4,\"cache_read_input_tokens\":8},\"container\":{\"id\":\"c\"},\"stop_reason\":null,\"stop_sequence\":null,\"vendor\":1.00e50}}"}
+test "native Anthropic collector interleaves text tool JSON thinking signature and cumulative usage" {
+    let c=MessageCollector.new(MessageCollectorLimits{})
+    c.push_json(start_fixture())?
+    for raw in [
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\",\"vendor\":false}}",
+        "{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"tool_1\",\"name\":\"lookup\",\"input\":{}}}",
+        "{\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"text\",\"text\":\"\",\"citations\":null}}",
+        "{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"n\\\":\"}}",
+        "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"opaque \"}}",
+        "{\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"text_delta\",\"text\":\"雪\"}}",
+        "{\"type\":\"ping\",\"vendor\":false}",
+        "{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"9007199254740993}\"}}",
+        "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"fixture\"}}",
+        "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"first\"}}",
+        "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"latest\"}}",
+        "{\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"text_delta\",\"text\":\" ok\"}}",
+        "{\"type\":\"content_block_stop\",\"index\":1}",
+        "{\"type\":\"content_block_stop\",\"index\":0}",
+        "{\"type\":\"content_block_stop\",\"index\":2}",
+        "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":6,\"input_tokens\":0,\"cache_read_input_tokens\":2,\"output_tokens_details\":{\"thinking_tokens\":2},\"server_tool_use\":{\"web_fetch_requests\":0,\"web_search_requests\":1}}}",
+        "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"container\":null},\"usage\":{\"output_tokens\":9,\"input_tokens\":null,\"cache_creation_input_tokens\":null}}",
+        "{\"type\":\"message_stop\"}",
+    ]{c.push_json(raw)?}
+    let collected=c.finish()?
+    let .Completed{message}=collected.outcome else {assert false;return}
+    let expected="{\"type\":\"message\",\"id\":\"m\",\"model\":\"fixture\",\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"opaque fixture\",\"signature\":\"latest\",\"vendor\":false},{\"type\":\"tool_use\",\"id\":\"tool_1\",\"name\":\"lookup\",\"input\":{\"n\":9007199254740993}},{\"type\":\"text\",\"text\":\"雪 ok\",\"citations\":null}],\"usage\":{\"input_tokens\":0,\"output_tokens\":9,\"cache_creation_input_tokens\":4,\"cache_read_input_tokens\":2,\"output_tokens_details\":{\"thinking_tokens\":2},\"server_tool_use\":{\"web_fetch_requests\":0,\"web_search_requests\":1}},\"container\":{\"id\":\"c\"},\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"vendor\":1.00e50}"
+    assert message.encode()?==expected&&collected.events.len()==19u64
+    assert message.usage.output_tokens==9u64&&message.usage.input_tokens==0u64&&message.usage.cache_creation_input_tokens==.Set{value:4u64}
+    let .ToolUse{value:call}=message.content[1] else {assert false;return}
+    assert call.input.encode()=="{\"n\":9007199254740993}"
+    let .Thinking{value:thought}=message.content[0] else {assert false;return}
+    assert thought.signature=="latest"&&thought.thinking=="opaque fixture"
+    assert collected.events[7].encode()?=="{\"type\":\"ping\",\"vendor\":false}"
+}
+test "native Anthropic collector distinguishes incomplete EOF cancel provider fault and unknown mutation" {
+    let eof=MessageCollector.new(MessageCollectorLimits{});eof.push_json(start_fixture())?
+    assert eof.finish()?.outcome is .Incomplete
+    let cancel=MessageCollector.new(MessageCollectorLimits{});cancel.push_json(start_fixture())?;cancel.cancel()?
+    assert cancel.finish()?.outcome is .Cancelled
+    let error=MessageCollector.new(MessageCollectorLimits{})
+    error.push_json("{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"fixture\",\"vendor\":1.00e50},\"request_id\":null}")?
+    let result=error.finish()?
+    let .Fault{value}=result.outcome else {assert false;return}
+    assert value.kind=="overloaded_error"&&value.request_id is .Clear&&value.error_extensions.wire().encode()=="{\"vendor\":1.00e50}"
+    let unknown=MessageCollector.new(MessageCollectorLimits{});unknown.push_json(start_fixture())?
+    unknown.push_json("{\"type\":\"future_event\",\"x\":1,\"x\":2}")?
+    unknown.push_json("{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"future_block\",\"x\":null}}")?
+    unknown.push_json("{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"future_delta\",\"n\":9007199254740993}}")?
+    unknown.push_json("{\"type\":\"content_block_stop\",\"index\":0}")?
+    unknown.push_json("{\"type\":\"message_stop\"}")?
+    let unprojected=unknown.finish()?
+    assert unprojected.outcome is .Unsupported&&unprojected.unsupported_events==2u64&&unprojected.events.len()==6u64
+    assert unprojected.events[1].encode()?=="{\"type\":\"future_event\",\"x\":1,\"x\":2}"
+}
+test "native Anthropic collector strict final tool JSON and block lifecycle fail closed" {
+    let start="{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}"
+    for bad in [
+        "{\"type\":\"content_block_stop\",\"index\":1}",
+        "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"wrong\"}}",
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"x\"}}",
+        "{\"type\":\"message_stop\"}"
+    ]{
+        let c=MessageCollector.new(MessageCollectorLimits{});c.push_json(start_fixture())?;c.push_json(start)?
+        assert (try c.push_json(bad)).is_err();assert (try c.finish()).is_err()
+    }
+    let c=MessageCollector.new(MessageCollectorLimits{});c.push_json(start_fixture())?;c.push_json(start)?
+    c.push_json("{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\"}}")?
+    assert (try c.push_json("{\"type\":\"content_block_stop\",\"index\":0}")).is_err()
+    let missing=MessageCollector.new(MessageCollectorLimits{})
+    assert (try missing.push_json(start)).is_err()
+    let duplicate=MessageCollector.new(MessageCollectorLimits{});duplicate.push_json(start_fixture())?
+    assert (try duplicate.push_json(start_fixture())).is_err()
+}
+test "native Anthropic collector budgets and typed server input completion" {
+    let count=MessageCollector.new(MessageCollectorLimits{max_events:1});count.push_json(start_fixture())?
+    assert (try count.push_json("{\"type\":\"ping\"}")).is_err()
+    let bytes=MessageCollector.new(MessageCollectorLimits{max_bytes:1})
+    assert (try bytes.push_json(start_fixture())).is_err()
+    let limit=MessageCollector.new(MessageCollectorLimits{max_blocks:0});limit.push_json(start_fixture())?
+    assert (try limit.push_json("{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}")).is_err()
+    let fragments=MessageCollector.new(MessageCollectorLimits{max_fragment_bytes:1});fragments.push_json(start_fixture())?
+    fragments.push_json("{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}")?
+    assert (try fragments.push_json("{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ab\"}}")).is_err()
+    let server=MessageCollector.new(MessageCollectorLimits{})
+    server.push(.Start{value:MessageStartEvent{message:Response.new("m","fixture",[],Usage.new(0,0))}})?
+    let raw="{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"srv\",\"name\":\"web_search\",\"input\":{}}}"
+    server.push_json(raw)?
+    server.push(.BlockDelta{value:ContentBlockDeltaEvent.new(0,.InputJson{partial_json:"{\"query\":\"fixture\"}",extensions:wood.api.wire.Extensions.empty()})})?
+    server.push(.BlockStop{value:ContentBlockStopEvent{index:0}})?
+    server.push(.Stop{value:MessageStopEvent{}})?
+    let .Completed{message}=server.finish()?.outcome else {assert false;return}
+    let .ServerToolUse{value}=message.content[0] else {assert false;return}
+    assert value.input.encode()=="{\"query\":\"fixture\"}"
+    let late=MessageCollector.new(MessageCollectorLimits{});late.push_json(start_fixture())?;late.push_json("{\"type\":\"message_stop\"}")?
+    assert (try late.push_json("{\"type\":\"ping\"}")).is_err()
+}
+test "native Anthropic typed block starts citations and completed opaque replay" {
+    let c=MessageCollector.new(MessageCollectorLimits{})
+    c.push(.Start{value:MessageStartEvent{message:Response.new("m","fixture",[],Usage.new(0,0))}})?
+    c.push(.BlockStart{value:ContentBlockStartEvent{index:0,content_block:.Text{value:TextBlock.new("quoted")}}})?
+    c.push_json("{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"citations_delta\",\"citation\":{\"type\":\"char_location\",\"cited_text\":\"q\",\"document_index\":0,\"document_title\":null,\"start_char_index\":0,\"end_char_index\":1,\"vendor\":false}}}")?
+    c.push_json("{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"citations_delta\",\"citation\":{\"type\":\"future_citation\",\"n\":1.00e50}}}")?
+    c.push(.BlockStop{value:ContentBlockStopEvent{index:0}})?
+    c.push_json("{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"future_static\",\"n\":1.00e50}}")?
+    c.push(.BlockStop{value:ContentBlockStopEvent{index:1}})?
+    c.push(.Stop{value:MessageStopEvent{}})?
+    let .Completed{message}=c.finish()?.outcome else {assert false;return}
+    let .Text{value}=message.content[0] else {assert false;return}
+    let .Set{value:citations}=value.citations else {assert false;return}
+    assert citations.len()==2u64
+    assert citations[0].to_value()?.encode()=="{\"type\":\"char_location\",\"cited_text\":\"q\",\"document_index\":0,\"document_title\":null,\"start_char_index\":0,\"end_char_index\":1,\"vendor\":false}"
+    assert citations[1].to_value()?.encode()=="{\"type\":\"future_citation\",\"n\":1.00e50}"
+    assert message.content[1].to_value()?.encode()=="{\"type\":\"future_static\",\"n\":1.00e50}"
+    let err=MessageCollector.new(MessageCollectorLimits{})
+    err.push(.Error{value:MessageStreamError{kind:"future_error",message:"offline",request_id:.Unchanged}})?
+    let .Fault{value:fault}=err.finish()?.outcome else {assert false;return}
+    assert fault.request_id is .Unchanged&&fault.kind=="future_error"
+}
+test "native Anthropic finalized client JSON and server object constraint are distinct" {
+    let client=MessageCollector.new(MessageCollectorLimits{});client.push_json(start_fixture())?
+    client.push_json("{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{}}}")?
+    client.push_json("{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"1.00e50\"}}")?
+    client.push_json("{\"type\":\"content_block_stop\",\"index\":0}")?;client.push_json("{\"type\":\"message_stop\"}")?
+    let .Completed{message}=client.finish()?.outcome else {assert false;return}
+    let .ToolUse{value}=message.content[0] else {assert false;return}
+    assert value.input.encode()=="1.00e50"
+    let server=MessageCollector.new(MessageCollectorLimits{});server.push_json(start_fixture())?
+    server.push_json("{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{}}}")?
+    server.push_json("{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"1\"}}")?
+    assert (try server.push_json("{\"type\":\"content_block_stop\",\"index\":0}")).is_err()
+}

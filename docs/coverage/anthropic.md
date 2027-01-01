@@ -87,3 +87,25 @@ complete protocol coverage, provider-side validation, live search,
 encrypted content processing, code execution, or full stream collection.
 In particular, typed web-search results do not make every server tool
 result family or lifecycle event typed.
+
+Native Messages streaming now has a focused `MessageStreamEvent` union and
+bounded `MessageCollector`. The pinned SDK
+`d95e7cfb36b3e0096bb969283ec6e069e849c8b1` accumulator appends text/thinking,
+assigns the latest signature rather than concatenating it, and overwrites
+cumulative usage counts. Omitted or null optional usage and container
+updates retain the previous snapshot; required output totals replace,
+never add. Stop-field explicit null clears, omitted wire fields do not
+invent an update. Client and server tool-input fragments concatenate and
+are strictly decoded only at block stop (unlike SDK partial parsing);
+exact numbers survive and nothing executes. Interleaved contiguous
+block starts and per-index deltas retain arrival order; start-snapshot
+content is fixed rather than inferred active. Known wrong-kind and
+out-of-order events, invalid final tool JSON and exceeded bounds reject.
+EOF before stop, cooperative cancellation, provider fault and unknown
+mutation have distinct outcomes and preserve all accepted events, but
+do not expose a fabricated final message. Static opaque blocks can be
+replayed without mutation; unrecognized events/deltas or unmodeled
+message/usage delta extensions prevent definitive reconstruction.
+This is not SSE framing, normalized GenMsg collection, partial JSON UI
+preview, transport cancellation, cryptographic signature verification,
+or full provider admission.
