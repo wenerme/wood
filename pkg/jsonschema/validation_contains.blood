@@ -1,0 +1,44 @@
+namespace wood.jsonschema
+
+// Evaluate the independent array match count, not a prefix/items tail or an
+// evaluated-index annotation. Bounds belong to this same schema object only.
+priv fn evaluate_contains(root:std.json.Value,schema:std.json.Value,nested:std.json.Value,value:std.json.Value,sp:str,ip:str,depth:u64,mut budget:u64)->Option<Nonmatch> fails {ValidationError} {
+    let .List{items}=value else {return .None}
+    let path=pointer(sp,"contains")
+    lookup_cost(schema,"minContains",mut budget)?
+    lookup_cost(schema,"maxContains",mut budget)?
+    let minimum=decimal("1")?
+    let min_keyword="contains"
+    if schema.get_view("minContains") is .Some(bound) {
+        minimum=cardinality_bound(bound,pointer(sp,"minContains"),mut budget)?
+        min_keyword="minContains"
+    }
+    let maximum:Option<Decimal> = if schema.get_view("maxContains") is .Some(bound) {
+        .Some(cardinality_bound(bound,pointer(sp,"maxContains"),mut budget)?)
+    } else {.None}
+    // With no annotation collection, a zero minimum without an upper bound
+    // is necessarily true, already subject to complete schema preflight.
+    if maximum.is_none() && minimum.digits.is_empty(){return .None}
+    if compare_count(items.len(),minimum,mut budget)?<0i64 {
+        return mismatch(ip,pointer(sp,min_keyword),min_keyword)
+    }
+    let matches=0u64
+    for j in 0u64..items.len() {
+        // Ordinary child nonmatches do not count, but still consume budget.
+        // Unsupported/invalid/limit errors propagate and are never ignored.
+        if evaluate_at(root,nested,items.get(j),path,pointer(ip,std.text.show(j)),depth+1u64,mut budget)?.is_none() {
+            matches=matches+1u64
+            if maximum is .Some(bound) {
+                if compare_count(matches,bound,mut budget)?>0i64 {
+                    return mismatch(ip,pointer(sp,"maxContains"),"maxContains")
+                }
+            } else if compare_count(matches,minimum,mut budget)?>=0i64 {
+                return .None
+            }
+        }
+    }
+    if compare_count(matches,minimum,mut budget)?<0i64 {
+        return mismatch(ip,pointer(sp,min_keyword),min_keyword)
+    }
+    .None
+}

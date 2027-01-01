@@ -1,0 +1,209 @@
+namespace wood.jsonschema
+
+// Raw selected fixtures from pinned JSON Schema Test Suite 8f7e745
+// validation/tests/contains.json. Older array-form items and conditionals
+// excluded. The MIT notice is in fixtures/reference/jsonschema-test-suite.LICENSE.
+priv fn contains_case(schema:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let s=Schema.parse(schema)?
+    let raw=wood.json.parse(input)?
+    let actual=try {validate(s,raw,1000000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    assert actual==expected
+}
+test "pinned Draft 2020-12 contains minContains maxContains raw fixtures" {
+    contains_case(r#"{"contains":{"minimum":5}}"#,r#"[3,4,5]"#,true)?
+    contains_case(r#"{"contains":{"minimum":5}}"#,r#"[3,4,6]"#,true)?
+    contains_case(r#"{"contains":{"minimum":5}}"#,r#"[3,4,5,6]"#,true)?
+    contains_case(r#"{"contains":{"minimum":5}}"#,r#"[2,3,4]"#,false)?
+    contains_case(r#"{"contains":{"minimum":5}}"#,r#"[]"#,false)?
+    contains_case(r#"{"contains":{"minimum":5}}"#,r#"{}"#,true)?
+    contains_case(r#"{"contains":{"minimum":5}}"#,r#"42"#,true)?
+    contains_case(r#"{"contains":{"const":5}}"#,r#"[3,4,5]"#,true)?
+    contains_case(r#"{"contains":{"const":5}}"#,r#"[3,4,5,5]"#,true)?
+    contains_case(r#"{"contains":{"const":5}}"#,r#"[1,2,3,4]"#,false)?
+    contains_case(r#"{"contains":true}"#,r#"["foo"]"#,true)?
+    contains_case(r#"{"contains":true}"#,r#"[]"#,false)?
+    contains_case(r#"{"contains":false}"#,r#"["foo"]"#,false)?
+    contains_case(r#"{"contains":false}"#,r#"[]"#,false)?
+    contains_case(r#"{"contains":false}"#,r#""contains does not apply to strings""#,true)?
+    contains_case(r#"{"contains":false}"#,r#"{}"#,true)?
+    contains_case(r#"{"contains":false}"#,r#"42"#,true)?
+    contains_case(r#"{"contains":false}"#,r#"false"#,true)?
+    contains_case(r#"{"contains":false}"#,r#"null"#,true)?
+    contains_case(r#"{"items":{"multipleOf":2},"contains":{"multipleOf":3}}"#,r#"[2,4,8]"#,false)?
+    contains_case(r#"{"items":{"multipleOf":2},"contains":{"multipleOf":3}}"#,r#"[3,6,9]"#,false)?
+    contains_case(r#"{"items":{"multipleOf":2},"contains":{"multipleOf":3}}"#,r#"[6,12]"#,true)?
+    contains_case(r#"{"items":{"multipleOf":2},"contains":{"multipleOf":3}}"#,r#"[1,5]"#,false)?
+    contains_case(r#"{"prefixItems":[true,{"type":"number"}],"contains":{"const":"admin"}}"#,r#"[]"#,false)?
+    contains_case(r#"{"prefixItems":[true,{"type":"number"}],"contains":{"const":"admin"}}"#,r#"["user"]"#,false)?
+    contains_case(r#"{"prefixItems":[true,{"type":"number"}],"contains":{"const":"admin"}}"#,r#"["admin"]"#,true)?
+    contains_case(r#"{"prefixItems":[true,{"type":"number"}],"contains":{"const":"admin"}}"#,r#"["user",1,"guest"]"#,false)?
+    contains_case(r#"{"prefixItems":[true,{"type":"number"}],"contains":{"const":"admin"}}"#,r#"["user",1,"admin"]"#,true)?
+    contains_case(r#"{"items":{"contains":{"type":"number"}}}"#,r#"[[1],[]]"#,false)?
+    contains_case(r#"{"items":{"contains":{"type":"number"}}}"#,r#"[[1],[2]]"#,true)?
+    contains_case(r#"{"items":{"contains":{"type":"number"}}}"#,r#"[[1],["x"]]"#,false)?
+    contains_case(r#"{"contains":{"type":"null"}}"#,r#"[null]"#,true)?
+    contains_case(r#"{"minContains":1}"#,r#"[1]"#,true)?
+    contains_case(r#"{"minContains":1}"#,r#"[]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"minContains":1}"#,r#"[]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"minContains":1}"#,r#"[2]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"minContains":1}"#,r#"[1]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"minContains":1}"#,r#"[1,2]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"minContains":1}"#,r#"[1,1]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"minContains":2}"#,r#"[]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"minContains":2}"#,r#"[1]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"minContains":2}"#,r#"[1,2]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"minContains":2}"#,r#"[1,1]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"minContains":2}"#,r#"[1,1,1]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"minContains":2}"#,r#"[1,2,1]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"minContains":2.0}"#,r#"[1]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"minContains":2.0}"#,r#"[1,1]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"maxContains":2,"minContains":2}"#,r#"[]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"maxContains":2,"minContains":2}"#,r#"[1]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"maxContains":2,"minContains":2}"#,r#"[1,1,1]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"maxContains":2,"minContains":2}"#,r#"[1,1]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"maxContains":1,"minContains":3}"#,r#"[]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"maxContains":1,"minContains":3}"#,r#"[1]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"maxContains":1,"minContains":3}"#,r#"[1,1,1]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"maxContains":1,"minContains":3}"#,r#"[1,1]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"maxContains":1,"minContains":3}"#,r#""x""#,true)?
+    contains_case(r#"{"contains":{"const":1},"minContains":0}"#,r#"[]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"minContains":0}"#,r#"[2]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"minContains":0,"maxContains":1}"#,r#"[]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"minContains":0,"maxContains":1}"#,r#"[1]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"minContains":0,"maxContains":1}"#,r#"[1,1]"#,false)?
+    contains_case(r#"{"maxContains":1}"#,r#"[1]"#,true)?
+    contains_case(r#"{"maxContains":1}"#,r#"[1,2]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"maxContains":1}"#,r#"[]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"maxContains":1}"#,r#"[1]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"maxContains":1}"#,r#"[1,1]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"maxContains":1}"#,r#"[1,2]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"maxContains":1}"#,r#"[1,2,1]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"maxContains":1.0}"#,r#"[1]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"maxContains":1.0}"#,r#"[1,1]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"minContains":1,"maxContains":3}"#,r#"[]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"minContains":1,"maxContains":3}"#,r#"[1,1]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"minContains":1,"maxContains":3}"#,r#"[1,1,1,1]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"minContains":0,"maxContains":0}"#,r#"[]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"minContains":0,"maxContains":0}"#,r#"[1]"#,false)?
+}
+
+test "Wood exact match counts, keyword scope and numeric compatibility" {
+    contains_case(r#"{"contains":false,"minContains":0}"#,r#"[1,2]"#,true)?
+    contains_case(r#"{"contains":false,"minContains":0,"maxContains":0}"#,r#"[1,2]"#,true)?
+    contains_case(r#"{"contains":true,"maxContains":0}"#,r#"[]"#,false)?
+    contains_case(r#"{"contains":true,"maxContains":0}"#,r#"[1]"#,false)?
+    contains_case(r#"{"contains":true,"minContains":0,"maxContains":0}"#,r#"[]"#,true)?
+    contains_case(r#"{"contains":true,"minContains":0,"maxContains":0}"#,r#"[1]"#,false)?
+    contains_case(r#"{"minContains":10,"maxContains":0}"#,r#"[1]"#,true)?
+    contains_case(r#"{"minContains":-0.0,"contains":false}"#,r#"[]"#,true)?
+    contains_case(r#"{"minContains":2e0,"contains":true}"#,r#"[1,2]"#,true)?
+    contains_case(r#"{"minContains":18446744073709551616,"contains":true}"#,r#"[1,2]"#,false)?
+    contains_case(r#"{"maxContains":18446744073709551616,"contains":true}"#,r#"[1,2]"#,true)?
+    contains_case(r#"{"maxContains":1e400,"contains":true}"#,r#"[1,2]"#,true)?
+    contains_case(r#"{"minContains":1e400,"contains":true}"#,r#"[1,2]"#,false)?
+    contains_case(r#"{"minContains":2,"contains":{"const":9007199254740993}}"#,r#"[9007199254740993,9007199254740993.0]"#,true)?
+    contains_case(r#"{"minContains":2,"contains":{"const":9007199254740993}}"#,r#"[9007199254740993,9007199254740992]"#,false)?
+    contains_case(r#"{"contains":{"const":1},"minContains":2}"#,r#"[true,1]"#,false)?
+    contains_case(r#"{"contains":{"const":0},"minContains":2}"#,r#"[0,-0.0]"#,true)?
+    contains_case(r#"{"contains":{"const":{"a":1,"b":2}},"minContains":2}"#,r#"[{"b":2,"a":1},{"a":1.0,"b":2}]"#,true)?
+    contains_case(r#"{"contains":{"const":1e400},"minContains":2}"#,r#"[10e399,1e400]"#,true)?
+    contains_case(r#"{"contains":{"const":1e-400},"maxContains":1}"#,r#"[0,1e-400]"#,true)?
+    contains_case(r#"{"contains":{"multipleOf":0.1},"minContains":2}"#,r#"[0.3,0.40000000000000000000001]"#,false)?
+    contains_case(r#"{"contains":{"multipleOf":0.1},"minContains":2}"#,r#"[-0.3,0.4]"#,true)?
+    contains_case(r#"{"contains":{"type":"string","maxLength":1},"minContains":2}"#,r#"["雪","😀","é"]"#,true)?
+    contains_case(r#"{"contains":{"type":"string","maxLength":1},"minContains":2}"#,r#"["😀","é"]"#,false)?
+    contains_case(r#"{"allOf":[{"contains":{"const":1}}],"minContains":2}"#,r#"[1]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"allOf":[{"maxContains":0}]}"#,r#"[1]"#,true)?
+    contains_case(r#"{"$defs":{"N":{"contains":{"const":1}}},"$ref":"\u0023/$defs/N","maxContains":0}"#,r#"[1]"#,true)?
+    contains_case(r#"{"$defs":{"N":{"const":1}},"contains":{"$ref":"\u0023/$defs/N"},"minContains":2}"#,r#"[1,1]"#,true)?
+    contains_case(r#"{"prefixItems":[{"const":1}],"items":false,"contains":{"const":1}}"#,r#"[1]"#,true)?
+    contains_case(r#"{"contains":{"const":1},"minContains":2,"uniqueItems":true}"#,r#"[1,1]"#,false)?
+    contains_case(r#"{"items":{"type":"integer"},"contains":{"const":1},"maxContains":1}"#,r#"[1,"other"]"#,false)?
+}
+
+test "contains builder and full preflight reject malformed or unsupported subcontracts" {
+    let schema=Schema.with_contains(Schema.typed(.Array),Schema.typed(.Integer))?
+    assert schema.encode()==r#"{"type":"array","contains":{"type":"integer"}}"#
+    validate(schema,wood.json.parse(r#"["x",1]"#)?,10000u64)?
+    for raw in ["null","[]","\"x\"","0"] {
+        let text="{\"contains\":$raw}"
+        let invalid=try {validate(Schema.parse(text)?,.Null,10000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path=="/contains",_=>?,
+        }
+        assert invalid
+    }
+    for keyword in ["minContains","maxContains"] {
+        for raw in ["-1","0.5","1e-20","false","null","\"1\"","[]","{}"] {
+            let text="{\"$keyword\":$raw}"
+            let invalid=try {validate(Schema.parse(text)?,.Null,10000u64)?;false} catch {
+                ValidationError.InvalidSchema{schema_path}=>schema_path=="/$keyword",_=>?,
+            }
+            assert invalid
+        }
+    }
+    let hidden=try {validate(Schema.parse(r#"{"anyOf":[true,{"contains":{"pattern":"x"},"minContains":0}]}"#)?,.Null,10000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/anyOf/1/contains/pattern",_=>?,
+    }
+    assert hidden
+    let no_annotation=try {validate(Schema.parse(r#"{"contains":true,"unevaluatedItems":false}"#)?,.Null,10000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/unevaluatedItems",_=>?,
+    }
+    assert no_annotation
+    let unresolved=try {validate(Schema.parse(r#"{"contains":{"$ref":"\u0023/$defs/missing"},"minContains":0}"#)?,wood.json.parse("[]")?,10000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/contains/$$ref",_=>?,
+    }
+    assert unresolved
+}
+
+test "contains count diagnostics report the array, explicit bound, and canonical reference path" {
+    let s=Schema.parse(r#"{"properties":{"a/b~":{"contains":{"const":1}}}}"#)?
+    let no_match=try {validate(s,wood.json.parse(r#"{"a/b~":[false]}"#)?,10000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/a~1b~0"&&schema_path=="/properties/a~1b~0/contains"&&keyword=="contains",_=>?,
+    }
+    assert no_match
+    let bounded=Schema.parse(r#"{"$defs":{"Array":{"contains":{"const":1},"minContains":2,"maxContains":2}},"properties":{"a/b~":{"$ref":"\u0023/$defs/Array"}}}"#)?
+    let too_few=try {validate(bounded,wood.json.parse(r#"{"a/b~":[1,2]}"#)?,10000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/a~1b~0"&&schema_path=="/$$defs/Array/minContains"&&keyword=="minContains",_=>?,
+    }
+    assert too_few
+    let too_many=try {validate(bounded,wood.json.parse(r#"{"a/b~":[1,1,1]}"#)?,10000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/a~1b~0"&&schema_path=="/$$defs/Array/maxContains"&&keyword=="maxContains",_=>?,
+    }
+    assert too_many
+    validate(bounded,wood.json.parse(r#"{"a/b~":[1,2,1]}"#)?,10000u64)?
+}
+
+test "contains child nonmatches spend shared budget and errors are not negated" {
+    let items=std.buf.new<std.json.Value>()
+    for i in 0u64..50u64 {items.push(std.json.Value.from_u64(i))}
+    let array=std.json.Value.List{items:move items}
+    for raw in [
+        r#"{"contains":{"const":-1}}"#,
+        r#"{"not":{"contains":{"const":-1}}}"#,
+        r#"{"anyOf":[{"contains":{"const":-1}},true]}"#,
+        r#"{"contains":{"type":"integer"},"maxContains":100}"#
+    ] {
+        let exhausted=try {validate(Schema.parse(raw)?,array,250u64)?;false} catch {
+            ValidationError.Limit=>true,_=>?,
+        }
+        assert exhausted
+    }
+    validate(Schema.parse(r#"{"contains":true}"#)?,array,500u64)?
+    validate(Schema.parse(r#"{"contains":false,"minContains":0}"#)?,array,500u64)?
+    // Isolate evaluation (after admission) to show the no-max fast paths
+    // do not inspect every element. Full admission is separately budgeted.
+    let fast=Schema.parse(r#"{"contains":true}"#)?
+    let budget=100u64
+    assert evaluate(fast.as_value(),array,"","",mut budget)?.is_none()
+    let optional=Schema.parse(r#"{"contains":false,"minContains":0}"#)?
+    let budget=120u64
+    assert evaluate(optional.as_value(),array,"","",mut budget)?.is_none()
+    validate(Schema.parse(r#"{"contains":{"type":"integer"},"maxContains":100}"#)?,array,100000u64)?
+    // A recursive schema which never reaches a terminal condition fails
+    // as Limit when its application is required, not as "no matched item".
+    let cycle=Schema.parse(r#"{"$defs":{"Cycle":{"$ref":"\u0023/$defs/Cycle"}},"not":{"contains":{"$ref":"\u0023/$defs/Cycle"}}}"#)?
+    let exhausted=try {validate(cycle,wood.json.parse("[1]")?,1000000u64)?;false} catch {
+        ValidationError.Limit=>true,_=>?,
+    }
+    assert exhausted
+}

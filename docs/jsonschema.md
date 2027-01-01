@@ -104,6 +104,7 @@ match or a structured `ValidationError`. The supported constraints are:
 - Inclusive `minimum` and `maximum`, exact `multipleOf`, `enum` and `const`.
 - `minItems`/`maxItems`, `minProperties`/`maxProperties`,
   `minLength`/`maxLength`, and exact `uniqueItems`.
+- Match-count applicator `contains`, with `minContains` and `maxContains`.
 - Logical applicators `allOf`, `anyOf`, `oneOf`, `not`.
 - Bounded local `$ref` to the root (`#`) or named root `$defs` entries.
 - Non-asserting `title`, `description`, `$comment`, `default`, `examples`.
@@ -251,6 +252,39 @@ pinned jsonschema 4.26.0 array applicators, using exact input numbers and
 Fraction for the separate multipleOf assertion. The tool fixture builds
 and validates a tuple and tail through the same portable validator.
 
+### Array match counts
+
+`contains` applies one subschema to the entire array's individual elements,
+independently of positional and tail schemas. It requires one match by default;
+a same-object `minContains` replaces that minimum (zero is valid) and
+`maxContains` optionally caps the count. The bound keywords require exact
+nonnegative mathematical integers, including integral decimal forms and
+values beyond u64 within existing admitted numeric limits. Without a
+sibling `contains`, both count constraints have no assertion effect;
+non-array instances are unaffected. Their schema value shapes and all
+nested subschemas are still checked during full preflight. Count bounds
+inside another applicator or reference target do not change the current
+schema object's count. `Schema.with_contains` provides typed construction;
+bounds can be supplied through `with_keyword`.
+
+Candidate nonmatches are ordinary evaluator results; each attempted
+comparison consumes the shared work budget, and resource/unsupported errors
+are never counted as failure-to-match. With no annotations collected,
+evaluation may end when the minimum is reached with no maximum, the maximum
+is exceeded, or an admitted array cannot reach the required minimum.
+A mismatch reports the actual array instance pointer and the explicit
+bound's canonical schema location; the default minimum reports `contains`.
+There is no evaluated-index annotation output or unevaluatedItems support.
+
+75 selected official vectors from the pinned [contains.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/contains.json)
+exclude older tuple dialect and unsupported conditional cases. Another
+31 Wood controls exercise exact numeric counts, zero bounds, absent
+contains, sibling/reference scope and shared work. The optional
+`python3 scripts/check-jsonschema-contains.py` checks all 106 literal
+cases through pinned jsonschema 4.26.0's contains applicator with exact
+integer/Decimal inputs and Fraction for any multipleOf assertion. The
+portable tool fixture verifies these semantics without host dependencies.
+
 ### Exact decimal multiples
 
 `multipleOf` follows [Draft 2020-12 Validation §6.2.1](https://json-schema.org/draft/2020-12/json-schema-validation#section-6.2.1).
@@ -306,7 +340,7 @@ provider restrictions, or implicit service validation are introduced.
 
 ## Verification
 
-Blood 0.0.30: 40 current scoped native tests across `pkg/jsonschema`
+Blood 0.0.30: 46 current scoped native tests across `pkg/jsonschema`
 and `examples/jsonschema-wasm`, check and lint (0 findings). The current
 `wasm32-unknown-unknown` tool smoke returned 1 through Wasmtime 52.0.1
 and Node WebAssembly with no host imports. The separate Service Window

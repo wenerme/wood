@@ -120,10 +120,11 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
             },
             "prefixItems" => preflight_choices(root,x,p,mut budget)?,
             "items" => preflight(root,x,p,mut budget)?,
+            "contains" => preflight(root,x,p,mut budget)?,
             "additionalProperties" => preflight(root,x,p,mut budget)?,
             "minimum" => {if !(x is .Number{..}) {fail .InvalidSchema{schema_path:p}}},
             "maximum" => {if !(x is .Number{..}) {fail .InvalidSchema{schema_path:p}}},
-            "minItems" | "maxItems" | "minProperties" | "maxProperties" | "minLength" | "maxLength" => {
+            "minItems" | "maxItems" | "minProperties" | "maxProperties" | "minLength" | "maxLength" | "minContains" | "maxContains" => {
                 let _=cardinality_bound(x,p,mut budget)?
             },
             "uniqueItems" => {
@@ -318,6 +319,12 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                     }
                 }
             },
+            "contains" => {
+                if evaluate_contains(root,schema,x,value,sp,ip,depth,mut budget)? is .Some(f) {
+                    return .Some(f)
+                }
+            },
+            "minContains" | "maxContains" => {}, // Applied only with adjacent contains.
             "minimum" => {
                 if value is .Number{value:n} {if x is .Number{value:b} {spend(mut budget,n.text.len()+b.text.len())?;if compare_decimal(decimal(n.text)?,decimal(b.text)?)<0i64 {return mismatch(ip,p,k)}}}
             },

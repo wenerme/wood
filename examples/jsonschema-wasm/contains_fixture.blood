@@ -1,0 +1,28 @@
+namespace wood.examples.jsonschema_wasm
+
+// Tool expects between two and three numbers of a particular exact value.
+// Match counts apply independently of positional constraints and other items.
+priv fn contains_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"type":"array","$defs":{"Sample":{"const":9007199254740993}},"prefixItems":[{"type":"integer"}],"contains":{"$ref":"\u0023/$defs/Sample"},"minContains":2,"maxContains":3}"#)?
+    wood.jsonschema.validate(schema,std.json.Value.parse(r#"[9007199254740993,9007199254740992,9007199254740993.0]"#)?,100000u64)?
+    let few=try {wood.jsonschema.validate(schema,std.json.Value.parse(r#"[9007199254740993,9007199254740992]"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path==""&&schema_path=="/minContains"&&keyword=="minContains",
+        _=>?,
+    }
+    if !few{return false}
+    let many=try {wood.jsonschema.validate(schema,std.json.Value.parse(r#"[9007199254740993,9007199254740993,9007199254740993,9007199254740993]"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path==""&&schema_path=="/maxContains"&&keyword=="maxContains",
+        _=>?,
+    }
+    if !many{return false}
+    let none=wood.jsonschema.Schema.parse(r#"{"maxContains":0,"contains":{"const":1},"minContains":0}"#)?
+    wood.jsonschema.validate(none,std.json.Value.parse(r#"[0,false]"#)?,10000u64)?
+    let bounded=wood.jsonschema.Schema.parse(r#"{"not":{"contains":{"const":-1}}}"#)?
+    let list=std.buf.new<std.json.Value>()
+    for i in 0u64..50u64 {list.push(std.json.Value.from_u64(i))}
+    let items=std.json.Value.List{items:move list}
+    try {wood.jsonschema.validate(bounded,items,250u64)?;false} catch {
+        wood.jsonschema.ValidationError.Limit=>true,_=>?,
+    }
+}
+test "portable tool match-count bounds with wide numbers and Limit" {assert contains_fixture()?}
