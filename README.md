@@ -21,14 +21,15 @@ Bootstrap downloads the pinned released compiler and optional Wasmtime host, val
 | Directory | Responsibility |
 |---|---|
 | apps/wood | Native CLI. I/O and composition root. |
-| pkg/core | Portable retry policy, typed errors, service/layer, tests and benchmark. |
-| pkg/api | Transport-independent API type/registry, provider metadata and typed capability service. |
+| pkg/retry | Portable retry policy, typed errors, service/layer, tests and benchmark. |
+| pkg/api/schema | Transport-independent API type/registry, provider metadata and endpoint bindings. |
+| pkg/ai | Model identity and small replaceable model capability contract. |
 | pkg/api/openai | OpenAI protocol metadata, Chat and Responses wire schemas and fixtures. |
 | pkg/api/anthropic, pkg/api/google, pkg/api/jina | Concrete native protocol and provider metadata; schemas are planned. |
 | pkg/api/openrouter | Provider bindings to compatible existing wire protocols and explicit Responses state policy. |
 | pkg/api/catalog | Composition of protocol definitions and a separate provider catalog. |
 | pkg/api/wire | Shared strict JSON, field presence, exact integers and typed field access. |
-| pkg/api/sse | Incremental bounded SSE framing, independent of HTTP. |
+| pkg/sse | Incremental bounded SSE framing, independent of HTTP. |
 | pkg/api/genmsg | Open Responses-inspired items, messages, tools, usage, semantic events and service contract. |
 | pkg/api/genmsg/adapter/openai | Typed projections of OpenAI Chat/Responses request and response schemas, plus Responses events. |
 | pkg/api/genmsg/collect | Pure semantic stream collector with lifecycle and terminal checks. |
@@ -61,7 +62,7 @@ The root justfile is the development and CI entry point. It invokes small script
 
 ## First vertical slice
 
-A reusable, capability-free retry policy calculates bounded exponential delays, using zero-based attempts: 250ms at 0, 2000ms at 3, capped at 30s. Invalid bounds fail with a typed error; arithmetic saturates without overflow. A typed RetryPolicy service exposes the bounds; the Standard layer is selected at the application's composition root, and tests replace it with a deterministic test layer. The native CLI accepts an unsigned attempt and prints milliseconds; invalid input exits 2. The WASM example exports wood_retry_delay_ms(u32) -> u32 and has no host imports.
+A reusable, capability-free retry policy calculates bounded exponential delays, using zero-based attempts: 250ms at 0, 2000ms at 3, capped at 30s. Invalid bounds fail with a typed error; arithmetic saturates without overflow. A typed wood.retry.Policy service exposes the bounds; the Standard layer is selected at the application's composition root, and tests replace it with a deterministic test layer. The native CLI accepts an unsigned attempt and prints milliseconds; invalid input exits 2. The WASM example exports wood_retry_delay_ms(u32) -> u32 and has no host imports.
 
 The compiled CLI and WASM use the same reusable package; no host capabilities are granted to it. The CLI declares Env and Stdio only; the WASM wrapper declares only a named FFI export, with no imported FFI or dependency grants.
 
@@ -77,7 +78,7 @@ See [protocol architecture, coverage and compatibility](docs/protocols.md). Wire
 
 ## Engineering
 
-Blood-native workspace/package manifests and the generated lock are the source of truth. Use full qualified names, cohesive reusable libraries, explicit APIs and capabilities. Read [engineering conventions](docs/architecture.md), [compatibility](docs/compatibility.md), and [roadmap](docs/roadmap.md). Upstream references are pinned in [.agents/docs/blood-upstream.md](.agents/docs/blood-upstream.md). Significant decisions are tracked in [.agents/adr](.agents/adr).
+Blood-native workspace/package manifests and the generated lock are the source of truth. Reusable public namespaces are wood.<domain>; the root wood is project identity, not a miscellaneous namespace. See [packages](docs/packages.md). Use full qualified names, cohesive reusable libraries, explicit APIs and capabilities. Read [engineering conventions](docs/architecture.md), [compatibility](docs/compatibility.md), and [roadmap](docs/roadmap.md). Upstream references are pinned in [.agents/docs/blood-upstream.md](.agents/docs/blood-upstream.md). Significant decisions are tracked in [.agents/adr](.agents/adr).
 
 CI builds from a clean checkout and exercises native and WASM execution (initial Linux and macOS jobs both passed in [run 53126655624](https://github.com/wenerme/wood/actions/runs/53126655624)). Local validation and hosted CI status are intentionally distinguished.
 

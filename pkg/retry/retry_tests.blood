@@ -1,0 +1,31 @@
+namespace wood.retry
+
+priv layer Policy.Test: Policy {
+    fn bounds() -> Bounds {
+        Bounds { initial_ms: 10, maximum_ms: 25 }
+    }
+}
+
+test "zero based retry saturates at configured maximum" {
+    let bounds = Bounds { initial_ms: 250, maximum_ms: 30000 }
+    assert delay_ms(bounds, 0)? == 250
+    assert delay_ms(bounds, 3)? == 2000
+    assert delay_ms(bounds, 100)? == 30000
+}
+
+test "reject invalid bounds" {
+    let outcome = try delay_ms(Bounds { initial_ms: 0, maximum_ms: 10 }, 0)
+    assert outcome.is_err()
+}
+
+test "large values do not overflow" {
+    let bounds = Bounds { initial_ms: std.u64.MAX - 1, maximum_ms: std.u64.MAX }
+    assert delay_ms(bounds, std.u64.MAX)? == std.u64.MAX
+}
+
+test "explicit dependency replacement" {
+    provide { Policy.Test } {
+        assert scheduled_delay_ms(0)? == 10
+        assert scheduled_delay_ms(2)? == 25
+    }
+}

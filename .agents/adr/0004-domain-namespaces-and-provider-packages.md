@@ -1,5 +1,5 @@
 # ADR 0004: Domain paths and provider-specific API packages
-Status: Accepted, 2027-01-01. Refines package naming in ADRs 0001–0003.
+Status: Superseded in public namespace naming by ADR 0006, 2027-01-01. Refines package naming in ADRs 0001–0003.
 
 The owner prefers durable domain paths without the repository-name prefix. Use `pkg/core` and `pkg/api`, not `pkg/wood_core` or `pkg/wood_api`. Blood 0.0.30 supports nested workspace members and dotted package names: `pkg/api/openai` is `api.openai`. All member manifests remain explicit, including capabilities and dependency grants.
 

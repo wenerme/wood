@@ -1,34 +1,34 @@
-namespace wood_protocol_wasm
+namespace wood.examples.protocol_wasm
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, api.wire.WireError, api.RegistryError, api.sse.DecodeError, api.genmsg.collect.CollectError } {
-    let registry = api.catalog.builtin_registry()?
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, wood.api.wire.WireError, wood.api.schema.RegistryError, wood.sse.DecodeError, wood.api.genmsg.collect.CollectError } {
+    let registry = wood.api.catalog.builtin_registry()?
     assert registry.resolve("openai-chat-completions").is_some()
     let chat = "{\"model\":\"fixture\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}],\"temperature\":0,\"future\":{\"null\":null}}"
-    let req = api.openai.decode_chat_request(chat)?
+    let req = wood.api.openai.decode_chat_request(chat)?
     assert req.encode() == chat
-    assert api.wire.field_u64(req.wire(), "temperature")? == .Set { value: 0 }
+    assert wood.api.wire.field_u64(req.wire(), "temperature")? == .Set { value: 0 }
     let event = "{\"type\":\"response.future_example.delta\",\"payload\":{\"unknown\":1e1000,\"zero\":0}}"
-    let observed = api.openai.decode_responses_event(event)?
+    let observed = wood.api.openai.decode_responses_event(event)?
     assert observed.encode() == event
     let .Unknown { wire } = observed.kind()? else { assert false; return }
     assert wire == "response.future_example.delta"
     // Exercise the same schema adapter and SSE collector in WASI.
-    let projected = api.genmsg.adapter.openai.chat_request(req)?
+    let projected = wood.api.genmsg.adapter.openai.chat_request(req)?
     assert projected.model == .Set { value: "fixture" }
-    let d = api.sse.Decoder.new(2048, 4096)
+    let d = wood.sse.Decoder.new(2048, 4096)
     let bytes = std.text.into_bytes("event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":1,\"response\":{\"id\":\"r-wasm\",\"object\":\"response\",\"status\":\"completed\",\"output\":[]}}\n\ndata: [DONE]\n\n")
     let frames = d.push(bytes.view_of())?
-    let events = Vec.new<api.genmsg.Event>()
+    let events = Vec.new<wood.api.genmsg.Event>()
     let done = false
     for frame in frames {
-        match api.genmsg.adapter.openai.responses_sse(frame)? {
+        match wood.api.genmsg.adapter.openai.responses_sse(frame)? {
             .Event { event } => events.push(move event),
             .Done => { done = true },
         }
     }
     d.finish()
     assert done
-    let collected = api.genmsg.collect.collect(move events)?
+    let collected = wood.api.genmsg.collect.collect(move events)?
     assert collected.response.id == "r-wasm"
     std.sys.Stdio.write_out("Wood protocol WASM passed\n")?
 }

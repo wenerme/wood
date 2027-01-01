@@ -1,0 +1,20 @@
+namespace wood.api.schema
+
+test "registry rejects duplicate names" {
+    let defs = Vec.new<Definition>()
+    let d = Definition { api_type: Type { name: "x" }, title: "X", family: Family { name: "test" }, capability: .None, aliases: [], endpoints: [] }
+    defs.push(d.clone())
+    defs.push(move d)
+    let result = try Registry.new(move defs)
+    assert result.is_err()
+}
+
+test "registry resolves explicit alias and rejects cross-definition collision" {
+    let canonical = Definition { api_type: Type { name: "native" }, title: "Native", family: Family { name: "fixture" }, capability: .None, aliases: ["alias"], endpoints: [] }
+    let registry = Registry.new([canonical.clone()])?
+    let .Some(found) = registry.resolve("alias") else { assert false; return }
+    assert found.api_type.name == "native"
+    let colliding = Definition { api_type: Type { name: "alias" }, title: "Collision", family: Family { name: "fixture" }, capability: .None, aliases: [], endpoints: [] }
+    let result = try Registry.new([canonical, colliding])
+    assert result.is_err()
+}

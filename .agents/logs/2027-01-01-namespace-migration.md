@@ -1,0 +1,5 @@
+# Namespace migration M0–M1
+
+Baseline main 3e3efaa: exact Blood 0.0.30 local doctor/check/test (34/34), prior hosted Linux/macOS CI passed run 53133071079. Verified local aggregation and nested workspace probe separately: native executable/check/one test passed, package/namespace mismatch works locally but fetched namespaces must be manifest name or child per pinned compiler source. Duplicate public symbols, private cross-namespace access and undeclared transitive dependency refused. Chose independent publish-compatible names and semantic domains.
+
+Migrated to wood.retry/wood.api.schema/wood.ai/wood.sse, all existing provider/Genmsg modules under wood.api.*, distinct wood.cli, examples under wood.examples. All manifests and callers updated; no wire ID, fixture, FFI export or executable name changed. Actual local just ci on pinned Blood 0.0.30, Clang 19.1.7, Wasmtime 52.0.1, Just 1.40.0: 34/34 tests, 35/35 original contract fixtures, Native CLI, both freestanding and WASI builds/host executions passed; lock unchanged. Hosted status must be separately checked.

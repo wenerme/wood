@@ -29,7 +29,7 @@ The root justfile delegates to thin scripts and Blood; use blood guide and blood
 
 ## Creating packages
 
-Use blood new pkg/<name> --name <name> --lib or blood new apps/<name> --name <name> from a verified toolchain. Use unprefixed domain library directories and dotted names for nested packages (e.g. pkg/api/openai is api.openai), descriptive app directories, flat source layout, sibling *_tests.blood. Edit package.blood to explicitly declare src, caps, test_caps and deps. Workspace members glob apps/*, pkg/**, examples/*; nested packages should own manifests at a real boundary. Add dependencies by native workspace name with explicit narrow grants, then run blood pkg lock, inspect package.lock, and run CI. Avoid empty scaffolds.
+Use blood new pkg/<name> --name wood.<name> --lib or blood new apps/<name> --name wood.<app_namespace> from a verified toolchain. Use unprefixed domain library directories and dotted names for nested packages (e.g. pkg/api/openai is wood.api.openai), descriptive app directories, flat source layout, sibling *_tests.blood. Edit package.blood to explicitly declare src, caps, test_caps and deps. Workspace members glob apps/*, pkg/**, examples/*; nested packages should own manifests at a real boundary. Add dependencies by native workspace name with explicit narrow grants, then run blood pkg lock, inspect package.lock, and run CI. Avoid empty scaffolds.
 
 ## Dependencies and compiler upgrades
 

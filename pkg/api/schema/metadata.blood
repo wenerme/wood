@@ -1,17 +1,17 @@
-namespace api
+namespace wood.api.schema
 
 // Open identifiers. The built-in catalog is not an exhaustive enum or a codec list.
 @derive(std.Eq)
-pub struct ApiType { pub name: str }
+pub struct Type { pub name: str }
 
 @derive(std.Eq)
-pub struct ApiFamily { pub name: str }
+pub struct Family { pub name: str }
 
 @derive(std.Eq)
-pub struct ModelCapability { pub name: str }
+pub struct Capability { pub name: str }
 
 @derive(std.Eq)
-pub struct ApiEndpointDef {
+pub struct Endpoint {
     pub operation: str
     pub path: str
     pub methods: Option<Vec<str>>
@@ -21,17 +21,17 @@ pub struct ApiEndpointDef {
 }
 
 @derive(std.Eq)
-pub struct ApiTypeDef {
-    pub api_type: ApiType
+pub struct Definition {
+    pub api_type: Type
     pub title: str
-    pub family: ApiFamily
-    pub capability: Option<ModelCapability>
+    pub family: Family
+    pub capability: Option<Capability>
     pub aliases: Vec<str>
-    pub endpoints: Vec<ApiEndpointDef>
+    pub endpoints: Vec<Endpoint>
 }
 
 @derive(std.Eq)
-pub struct ProviderMetadata {
+pub struct Provider {
     pub id: str
     pub kind: str
     pub title: str
@@ -39,27 +39,9 @@ pub struct ProviderMetadata {
 
 // A provider-specific endpoint uses a protocol; it does not define a new one.
 @derive(std.Eq)
-pub struct ProviderProtocolDef {
-    pub api_type: ApiType
-    pub endpoint: ApiEndpointDef
-}
-
-@derive(std.Eq)
-pub struct ModelRef {
-    pub provider_id: str
-    pub model_id: str
-}
-
-@derive(std.Eq)
-pub struct ModelMetadata {
-    pub model: ModelRef
-    pub capabilities: Vec<ModelCapability>
-}
-
-@derive(std.Eq)
-pub struct ServiceMetadata {
-    pub id: str
-    pub capability: ModelCapability
+pub struct ProviderEndpoint {
+    pub api_type: Type
+    pub endpoint: Endpoint
 }
 
 @derive(Copy, std.Eq)
@@ -68,11 +50,11 @@ pub enum RegistryError {
     DuplicateName
 }
 
-pub struct ApiRegistry {
-    priv definitions: Vec<ApiTypeDef>
+pub struct Registry {
+    priv definitions: Vec<Definition>
 }
 
-priv fn definition_matches(definition: ApiTypeDef, name: str) -> bool {
+priv fn definition_matches(definition: Definition, name: str) -> bool {
     if definition.api_type.name == name {
         return true
     }
@@ -86,7 +68,7 @@ priv fn definition_matches(definition: ApiTypeDef, name: str) -> bool {
     false
 }
 
-pub fn ApiRegistry.new(move definitions: Vec<ApiTypeDef>) -> ApiRegistry fails { RegistryError } {
+pub fn Registry.new(move definitions: Vec<Definition>) -> Registry fails { RegistryError } {
     let i = 0u64
     while i < definitions.len() {
         let d = definitions[i]
@@ -119,10 +101,10 @@ pub fn ApiRegistry.new(move definitions: Vec<ApiTypeDef>) -> ApiRegistry fails {
         }
         i = i + 1
     }
-    ApiRegistry { definitions: move definitions }
+    Registry { definitions: move definitions }
 }
 
-pub fn ApiRegistry.resolve(registry: ApiRegistry, name: str) -> Option<ApiTypeDef> {
+pub fn Registry.resolve(registry: Registry, name: str) -> Option<Definition> {
     let i = 0u64
     while i < registry.definitions.len() {
         if definition_matches(registry.definitions[i], name) {
@@ -133,16 +115,16 @@ pub fn ApiRegistry.resolve(registry: ApiRegistry, name: str) -> Option<ApiTypeDe
     .None
 }
 
-pub fn ApiRegistry.len(registry: ApiRegistry) -> u64 {
+pub fn Registry.len(registry: Registry) -> u64 {
     registry.definitions.len()
 }
 
-pub fn post_endpoint(operation: str, path: str, streaming: Option<bool>) -> ApiEndpointDef {
-    ApiEndpointDef { operation: operation.clone(), path: path.clone(), methods: .Some(["POST"]), transport: .None, streaming: streaming }
+pub fn post_endpoint(operation: str, path: str, streaming: Option<bool>) -> Endpoint {
+    Endpoint { operation: operation.clone(), path: path.clone(), methods: .Some(["POST"]), transport: .None, streaming: streaming }
 }
 
-pub fn define_protocol(move api_type: ApiType, title: str, move family: ApiFamily, move capability: ModelCapability, move endpoints: Vec<ApiEndpointDef>) -> ApiTypeDef {
-    ApiTypeDef {
+pub fn define_protocol(move api_type: Type, title: str, move family: Family, move capability: Capability, move endpoints: Vec<Endpoint>) -> Definition {
+    Definition {
         api_type: move api_type,
         title: title.clone(),
         family: move family,
