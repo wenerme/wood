@@ -146,3 +146,14 @@ jsonschema-reference:
     python3 scripts/check-jsonschema-prefix.py
     python3 scripts/check-jsonschema-contains.py
     python3 scripts/check-jsonschema-dependencies.py
+    python3 scripts/check-jsonschema-conditional.py
+
+# Optional pinned Wode format/optimizer references. Pass the verified
+# ts-pattern 5.9.2 dist/index.cjs path documented in the tool READMEs.
+search-format-reference ts_pattern:
+    node tools/peg-wode-search-format/prepare-reference.mjs
+    TS_PATTERN_MODULE="{{ts_pattern}}" node tools/peg-wode-search-format/oracle.mjs
+
+search-normalize-reference ts_pattern:
+    node tools/peg-wode-search-normalize/prepare-reference.mjs
+    TS_PATTERN_MODULE="{{ts_pattern}}" node tools/peg-wode-search-normalize/oracle.mjs
