@@ -6,6 +6,33 @@ priv enum ContextCommand {
     List
     @cli.Command(help: "Show the selected context")
     Current
+    @cli.Command(help: "Inspect an effective nonsecret context setting")
+    Get {
+        @cli.Command(positional: true)
+        key: str
+    }
+    @cli.Command(help: "Set a nonsecret setting on the selected context")
+    Set {
+        @cli.Command(positional: true)
+        key: str
+        @cli.Command(positional: true)
+        value: str
+    }
+    @cli.Command(help: "Remove a setting override from the selected context")
+    Unset {
+        @cli.Command(positional: true)
+        key: str
+    }
+    @cli.Command(help: "Create an empty context without selecting it")
+    Create {
+        @cli.Command(positional: true)
+        name: str
+    }
+    @cli.Command(help: "Remove a named context other than the current one")
+    Remove {
+        @cli.Command(positional: true)
+        name: str
+    }
     @cli.Command(help: "Persist the current context")
     Use {
         @cli.Command(positional: true)
@@ -196,7 +223,7 @@ priv fn run_service(command: ServiceCommand, catalog: wood.service.Catalog, sele
     }
 }
 
-priv fn run_context(command: ContextCommand, document: wood.config.Document, selected: wood.config.SelectedContext) -> u8 needs { wood.cli.io.Stdio, wood.config.Store } fails { wood.cli.io.Error, wood.config.Error, wood.config.StoreError } {
+priv fn run_context(command: ContextCommand, document: wood.config.Document, selected: wood.config.SelectedContext, environment:std.sys.EnvMap) -> u8 needs { wood.cli.io.Stdio, wood.config.Store } fails { wood.cli.io.Error, wood.config.Error, wood.config.StoreError } {
     match command {
         .List => {
             let names = Vec.new<str>()
@@ -204,6 +231,25 @@ priv fn run_context(command: ContextCommand, document: wood.config.Document, sel
             line(std.json.encode(names))?
         },
         .Current => { line(selected.name)? },
+        .Get { key } => {return get_context_setting(selected,environment,key)?},
+        .Set { key,value } => {return edit_context_setting(document,selected,key,.Set{value:value.clone()})?},
+        .Unset { key } => {return edit_context_setting(document,selected,key,.Unset)?},
+        .Create { name } => {
+            let next = document.create_context(name) catch {
+                wood.config.Error.DuplicateProfile => { return usage_error("context already exists")? },
+                _ => ?,
+            }
+            wood.config.save(next)?
+            line(name)?
+        },
+        .Remove { name } => {
+            let next = document.remove_context(name) catch {
+                wood.config.Error.CannotRemoveCurrent => { return usage_error("cannot remove the current context")? },
+                _ => ?,
+            }
+            wood.config.save(next)?
+            line(name)?
+        },
         .Use { name } => {
             let next = document.with_context(name)?
             wood.config.save(next)?
@@ -261,7 +307,7 @@ pub fn run_selected(args: Vec<str>, environment: std.sys.EnvMap, catalog: wood.s
             .Context { action } => {
                 let document = wood.config.load()?
                 let selected = document.select(wood.config.Selection { flag: flag.clone(), environment: environment.get("WOCTL_CONTEXT") })?
-                run_context(action, document, selected)?
+                run_context(action, document, selected, environment)?
             },
             .Service { action } => {
                 let selected = match selection {
@@ -286,7 +332,7 @@ pub fn run_selected(args: Vec<str>, environment: std.sys.EnvMap, catalog: wood.s
             wood.cli.io.write_text(if code == 0u8 { .Stdout } else { .Stderr }, if message.ends_with("\n") { message } else { "$message\n" })?
             code
         },
-        wood.config.Error.InvalidName | wood.config.Error.DuplicateProfile | wood.config.Error.DuplicateKey | wood.config.Error.UnknownContext => usage_error("invalid or unknown context")?,
+        wood.config.Error.InvalidName | wood.config.Error.DuplicateProfile | wood.config.Error.DuplicateKey | wood.config.Error.UnknownContext | wood.config.Error.CannotRemoveCurrent => usage_error("invalid or unknown context")?,
         wood.config.StoreError.Unavailable | wood.config.StoreError.Corrupt | wood.config.StoreError.Conflict => {
             wood.cli.io.write_text(.Stderr, "context storage failed\n")?
             1u8

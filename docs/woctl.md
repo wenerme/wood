@@ -107,16 +107,39 @@ The native app's optional `WOCTL_CONFIG` selects a JSON file, for example:
 {"current_context":"local","defaults":[],"profiles":[{"name":"local","entries":[]},{"name":"work","entries":[{"key":"backend","value":"local"}]}]}
 ```
 
-`WOCTL_CONFIG=/path/to/contexts.json target/woctl context use work` validates
-then atomically replaces an explicit file. No path is created or mutated
-without that variable; without one, context use reports unavailable.
+`WOCTL_CONFIG=/path/to/contexts.json target/woctl context create work` adds
+an empty profile without changing the persisted current context. `context use
+work` explicitly selects it; `context remove work` removes a non-current
+profile only (switch away first). Duplicate creation, unknown or invalid names,
+and removal of the persisted current context are refused without writing. An
+ephemeral `--context`/environment selection does not change which profile is
+persisted as current. The native host validates then atomically replaces the
+explicit file. No path is created or mutated without `WOCTL_CONFIG`.
+Configure a named loopback service without hand-editing the document:
+
+```sh
+woctl context create fixture
+woctl --context fixture context set backend remote
+woctl --context fixture context set remote_url http://127.0.0.1:12345
+woctl --context fixture context set remote_service demo
+woctl --context fixture context get backend
+```
+
+`context get KEY` reports effective value/provenance or absence; `set` edits only
+the selected profile, `unset` removes the override, and `set backend ''` is an
+explicit empty override (not removal). Only the three known nonsecret settings
+are admitted. Unsafe values and arbitrary keys are refused without printing
+serialized configuration or credential values. Ordinary setting commands never
+perform network I/O. See [configuration](config.md) for precise precedence and
+browser persistence restrictions.
+
 Missing configured files initialize local on load; malformed, oversized
 or inaccessible existing files fail closed. A native filesystem adapter
 limits reads to 1MiB, uses no-follow regular-file reads and atomic writes;
 concurrent writers are not a transactional CAS. Do not store credentials
 in profile JSON. See [configuration](config.md).
 The browser demo uses readonly local unless a caller supplies an explicit
-JSON snapshot or storage layer. Context switches stage a new snapshot through
+JSON snapshot or storage layer. Context creation, selection and removal stage a new snapshot through
 Blood's Store; the host may commit it after successful completion. Its opt-in
 Storage adapter permits only non-secret profile metadata and local/remote
 backend identifiers, never arbitrary profile values, environment or stdin.
@@ -288,7 +311,7 @@ chunks until EOF, with a separate exact-limit EOF probe. Invalid encoding,
 malformed/trailing JSON and overflow fail before invoking the service, with
 no replay. This is buffered JSON execution, not incremental service output;
 the native cat pre-EOF behavior is distinct. The asynchronous browser remote host
-accepts an explicit bounded Uint8Array stdin via an additive guest export;
+accepts an explicit bounded `Uint8Array` stdin via an additive guest export;
 it does not parse the JSON in JavaScript or forward incidental UI editor input.
 See [browser remote Fetch](browser-remote-fetch.md).
 

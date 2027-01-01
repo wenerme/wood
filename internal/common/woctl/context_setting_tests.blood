@@ -1,0 +1,77 @@
+namespace common.woctl
+
+priv fn setting_document() -> wood.config.Document {
+    wood.config.Document { current_context:"local", defaults:[wood.config.Entry{key:"backend",value:"local"}], profiles:[
+        wood.config.Profile{name:"local",entries:[]},
+        wood.config.Profile{name:"work",entries:[wood.config.Entry{key:"backend",value:"remote"},wood.config.Entry{key:"remote_url",value:"http://127.0.0.1:43210"}]},
+        wood.config.Profile{name:"unsafe",entries:[wood.config.Entry{key:"remote_url",value:"https://fixture:never-log@invalid.test/path"}]},
+    ]}
+}
+priv layer wood.config.Store.SettingFixture(action:str): wood.config.Store {
+    fn load() -> wood.config.Document {setting_document()}
+    fn save(document:wood.config.Document) fails {wood.config.StoreError} {
+        assert document.current_context=="local" && document.defaults.len()==1u64
+        assert document.defaults[0].value=="local" && document.profiles[0].entries.is_empty()
+        assert document.profiles[2].entries[0].value=="https://fixture:never-log@invalid.test/path"
+        if action=="set" {
+            assert document.profiles[1].entries[0].key=="backend" && document.profiles[1].entries[0].value==""
+            assert document.profiles[1].entries[1].key=="remote_url"
+        }else if action=="unset" {
+            assert document.profiles[1].entries.len()==1u64 && document.profiles[1].entries[0].key=="remote_url"
+        }else{assert false;fail .Unavailable}
+    }
+}
+priv layer wood.service.Runtime.SettingNeverCalled: wood.service.Runtime {
+    fn describe(_name:str)->wood.service.Schema fails {wood.service.Error}{assert false;fail .Unavailable}
+    fn call(_request:wood.service.Call)->std.json.Value fails {wood.service.Error}{assert false;fail .Unavailable}
+}
+priv fn setting_buffer()->wood.cli.io.BufferConfig {
+    wood.cli.io.BufferConfig{input:[],read_chunk_bytes:1u64,stdout_limit:8192u64,stderr_limit:8192u64}
+}
+
+test "context get reports effective provenance and safe values, never arbitrary configuration" {
+    let environment=std.sys.EnvMap.from_in(.Exact,[("WOCTL_CONTEXT","local"),("WOCTL_BACKEND","local")])?
+    provide {wood.cli.io.Stdio.Buffered(setting_buffer()),wood.config.Store.SettingFixture("reject"),wood.service.Runtime.SettingNeverCalled} {
+        assert run(["--context","work","context","get","backend"],environment,local_catalog(),"local")?==0u8
+        let captured=wood.cli.io.Capture.snapshot()
+        assert std.bytes.to_str(captured.stdout.view_of())?=="{\"context\":\"work\",\"key\":\"backend\",\"present\":true,\"source\":\"environment\",\"value\":\"local\"}\n"
+        assert captured.stderr.is_empty()
+    }
+    provide {wood.cli.io.Stdio.Buffered(setting_buffer()),wood.config.Store.SettingFixture("reject"),wood.service.Runtime.SettingNeverCalled} {
+        let empty=std.sys.EnvMap.empty_in(.Exact)
+        assert run(["--context","work","context","get","remote_service"],empty,local_catalog(),"local")?==0u8
+        assert run(["--context","unsafe","context","get","remote_url"],empty,local_catalog(),"local")?==2u8
+        assert run(["context","get","token"],empty,local_catalog(),"local")?==2u8
+        let captured=wood.cli.io.Capture.snapshot()
+        assert std.bytes.to_str(captured.stdout.view_of())?=="{\"context\":\"work\",\"key\":\"remote_service\",\"present\":false}\n"
+        let errors=std.bytes.to_str(captured.stderr.view_of())?
+        assert errors=="context setting value cannot be displayed\nunsupported context setting\n"
+        assert !errors.contains("never-log")
+    }
+}
+
+test "context set and unset modify selected profile only and no-op/invalid edits never save" {
+    let environment=std.sys.EnvMap.from_in(.Exact,[("WOCTL_CONTEXT","local"),("WOCTL_BACKEND","local")])?
+    provide {wood.cli.io.Stdio.Buffered(setting_buffer()),wood.config.Store.SettingFixture("set"),wood.service.Runtime.SettingNeverCalled} {
+        assert run(["--context","work","context","set","backend",""],environment,local_catalog(),"local")?==0u8
+        let captured=wood.cli.io.Capture.snapshot()
+        assert std.bytes.to_str(captured.stdout.view_of())?=="{\"context\":\"work\",\"key\":\"backend\",\"changed\":true}\n"
+    }
+    provide {wood.cli.io.Stdio.Buffered(setting_buffer()),wood.config.Store.SettingFixture("unset"),wood.service.Runtime.SettingNeverCalled} {
+        assert run(["--context","work","context","unset","backend"],environment,local_catalog(),"local")?==0u8
+        assert std.bytes.to_str(wood.cli.io.Capture.snapshot().stdout.view_of())?=="{\"context\":\"work\",\"key\":\"backend\",\"changed\":true}\n"
+    }
+    provide {wood.cli.io.Stdio.Buffered(setting_buffer()),wood.config.Store.SettingFixture("reject"),wood.service.Runtime.SettingNeverCalled} {
+        assert run(["--context","work","context","set","backend","remote"],environment,local_catalog(),"local")?==0u8
+        assert run(["--context","work","context","unset","remote_service"],environment,local_catalog(),"local")?==0u8
+        assert run(["context","set","token","never-log"],environment,local_catalog(),"local")?==2u8
+        assert run(["context","set","remote_url","https://user:never-log@invalid.test/"],environment,local_catalog(),"local")?==2u8
+        assert run(["context","set","backend","never-log"],environment,local_catalog(),"local")?==2u8
+        let capture=wood.cli.io.Capture.snapshot()
+        let stdout=std.bytes.to_str(capture.stdout.view_of())?
+        let stderr=std.bytes.to_str(capture.stderr.view_of())?
+        assert stdout.contains(r#"{"context":"work","key":"backend","changed":false}"#)
+        assert stdout.contains(r#"{"context":"work","key":"remote_service","changed":false}"#)
+        assert !stdout.contains("never-log")&&!stderr.contains("never-log")
+    }
+}

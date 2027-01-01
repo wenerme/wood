@@ -87,7 +87,7 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
             return {'name':name,'entries':[{'key':'backend','value':'remote'},
               {'key':'remote_url','value':endpoint},{'key':'remote_service','value':'demo'}]}
         config.write_text(json.dumps({'current_context':'local','defaults':[], 'profiles':[
-          {'name':'local','entries':[]},profile('loopback',url),
+          {'name':'local','entries':[]},
           profile('invalid-http','http://example.test:80'),profile('invalid-tls',url.replace('http:','https:')),
           profile('invalid-authority',url+'@example.test')]}))
         env = {'WOCTL_CONFIG':str(config), 'WOCTL_REMOTE_AUTHORIZATION':secret}
@@ -99,6 +99,13 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
             if code == 0: assert not p.stderr,(args,p.stderr)
             else: assert not p.stdout and p.stderr,(args,p.stdout,p.stderr)
             return p.stdout
+        # Build the usable profile entirely through product CLI commands,
+        # not manual file edits. Settings must not contact the endpoint.
+        assert run('context','create','loopback',auth=False)==b'loopback\n'
+        for key,value in [('backend','remote'),('remote_url',url),('remote_service','demo')]:
+            assert json.loads(run('--context','loopback','context','set',key,value,auth=False))=={'context':'loopback','key':key,'changed':True}
+            assert json.loads(run('--context','loopback','context','get',key,auth=False))=={'context':'loopback','key':key,'present':True,'source':'profile','value':value}
+        assert not requests
         assert json.loads(run('service','list')) == ['retry'] and not requests
         assert json.loads(run('--context','loopback','service','list')) == ['demo'] and not requests
         details = json.loads(run('--context','loopback','service','list','--details'))

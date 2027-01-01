@@ -155,3 +155,62 @@ test "host save receives the complete unmodified document with explicit empty va
         save(d)?
     }
 }
+
+test "context lifecycle creates and removes immutable snapshots without changing selection or copying profile settings" {
+    let base=configured()
+    let before=std.json.encode(base)
+    let next=base.create_context("work.US-2")?
+    assert std.json.encode(base)==before
+    assert next.current_context=="local" && next.profiles.len()==3u64
+    assert next.profiles[2].name=="work.US-2" && next.profiles[2].entries.is_empty()
+    assert next.select(Selection{flag:.Some("work.US-2"),environment:.None})?.resolve("timeout",.None,.None)?.is_some()
+    let new_selection=next.select(Selection{flag:.Some("work.US-2"),environment:.None})?
+    expected(new_selection.resolve("timeout",.None,.None)?,"30",.Default)
+    let removed=next.remove_context("work.US-2")?
+    assert std.json.encode(removed)==before && next.profiles.len()==3u64
+    let other=next.remove_context("remote-1")?
+    assert other.current_context=="local" && other.profiles.len()==2u64 && other.profiles[1].name=="work.US-2"
+    let new_current=next.with_context("work.US-2")?
+    let removed_old=new_current.remove_context("local")?
+    assert removed_old.current_context=="work.US-2" && removed_old.select(Selection.current())?.name=="work.US-2"
+}
+test "context lifecycle refuses conflicts, invalid names and deletion of persistent current context" {
+    let doc=configured()
+    let duplicate=try doc.create_context("local")
+    assert duplicate is .Err(.DuplicateProfile)
+    let invalid=try doc.create_context("../escape")
+    assert invalid is .Err(.InvalidName)
+    let absent=try doc.remove_context("missing")
+    assert absent is .Err(.UnknownContext)
+    let current=try doc.remove_context("local")
+    assert current is .Err(.CannotRemoveCurrent)
+    let invalid_remove=try doc.remove_context("../escape")
+    assert invalid_remove is .Err(.InvalidName)
+    assert doc.profiles.len()==2u64 && doc.current_context=="local"
+}
+
+test "edit_profile preserves entry order and explicit empty overrides, reports no-op, never changes selection" {
+    let base=configured()
+    let before=std.json.encode(base)
+    let change=base.edit_profile("remote-1","timeout",.Set{value:""})?
+    assert change.changed && std.json.encode(base)==before
+    assert change.document.current_context=="local"
+    assert change.document.profiles[1].entries[0].key=="endpoint"
+    assert change.document.profiles[1].entries[1].key=="timeout"
+    let selection=Selection{flag:.Some("remote-1"),environment:.None}
+    expected(resolve(change.document,selection,"timeout",.None,.None)?,"",.Profile)
+    let same=change.document.edit_profile("remote-1","timeout",.Set{value:""})?
+    assert !same.changed && std.json.encode(same.document)==std.json.encode(change.document)
+    let added=same.document.edit_profile("remote-1","backend",.Set{value:"remote"})?
+    assert added.changed && added.document.profiles[1].entries[2].key=="backend"
+    let removed=added.document.edit_profile("remote-1","timeout",.Unset)?
+    assert removed.changed && removed.document.profiles[1].entries[1].key=="backend"
+    expected(resolve(removed.document,selection,"timeout",.None,.None)?,"30",.Default)
+    let absent=removed.document.edit_profile("remote-1","timeout",.Unset)?
+    assert !absent.changed && std.json.encode(absent.document)==std.json.encode(removed.document)
+    assert resolve(absent.document,selection,"missing",.None,.None)?.is_none()
+    let wrong=try base.edit_profile("missing","backend",.Unset)
+    assert wrong is .Err(.UnknownContext)
+    let invalid=try base.edit_profile("local","../invalid",.Set{value:"x"})
+    assert invalid is .Err(.InvalidName)
+}

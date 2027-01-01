@@ -172,3 +172,108 @@ test('buffered catalog lists configured remote IDs without opening a remote requ
   assert.equal(detailed.stderr.length,0);
   assert.equal(detailed.configUpdate,undefined);
 });
+
+test('native and browser context lifecycle uses the same snapshots, metadata-only storage and refusal semantics',async()=>{
+  const {createBrowserConfigStore}=await import('./config-store.mjs');
+  const dir=await mkdtemp(join(tmpdir(),'wood-context-lifecycle-'));
+  try{
+    const file=join(dir,'profiles.json');
+    const initial={current_context:'local',defaults:[{key:'backend',value:'local'}],profiles:[{name:'local',entries:[]},{name:'old',entries:[{key:'backend',value:'remote'}]}]};
+    await writeFile(file,JSON.stringify(initial));
+    let value=JSON.stringify(initial),writes=0;
+    const store=createBrowserConfigStore({getItem:()=>value,setItem:(_key,next)=>{writes++;value=next;}});
+    const cli=await loadWoodCli(module);
+    const mutate=(args,expectCode,env={})=>{
+      const guest=cli.run(args,{env,configStore:store});
+      const proc=spawnSync(native,args,{env:{...env,WOCTL_CONFIG:file}});
+      assert.equal(proc.error,undefined);
+      assert.equal(guest.exitCode,expectCode,args.join(' '));
+      assert.equal(proc.status,expectCode,args.join(' '));
+      assert.deepEqual(guest.stdout,new Uint8Array(proc.stdout));
+      assert.deepEqual(guest.stderr,new Uint8Array(proc.stderr));
+      return guest;
+    };
+    const created=mutate(['context','create','new.US-1'],0,{WOCTL_CONTEXT:'old'});
+    const expected={...initial,profiles:[...initial.profiles,{name:'new.US-1',entries:[]}]};
+    assert.deepEqual(created.configUpdate,expected);
+    assert.deepEqual(JSON.parse(value),expected);assert.deepEqual(JSON.parse(await readFile(file,'utf8')),expected);
+    assert.equal(writes,1);
+    const before=value,nativeBefore=await readFile(file,'utf8');
+    for(const args of [['context','create','new.US-1'],['context','create','../bad'],['context','remove','local'],['context','remove','missing']]){
+      assert.equal(mutate(args,2).configUpdate,undefined);
+      assert.equal(value,before);assert.equal(await readFile(file,'utf8'),nativeBefore);
+    }
+    assert.equal(writes,1);
+    assert.deepEqual(cli.run(['context','create','overflow'],{configStore:store,stdoutCapacity:1}),{abiError:'output-limit'});
+    assert.deepEqual(cli.run(['context','remove','new.US-1'],{configStore:store,configCapacity:1}),{abiError:'output-limit'});
+    assert.equal(writes,1);
+    const secret={...expected,defaults:[{key:'token',value:'never-persist'}]};
+    assert.deepEqual(cli.run(['context','create','secret'],{config:secret,configStore:store}),{abiError:'config-storage-failure'});
+    assert.equal(value,before);assert.equal(writes,1);
+    const removed=mutate(['--context','new.US-1','context','remove','new.US-1'],0,{WOCTL_CONTEXT:'old'});
+    assert.deepEqual(removed.configUpdate,initial);assert.equal(writes,2);
+    assert.deepEqual(JSON.parse(value),initial);assert.deepEqual(JSON.parse(await readFile(file,'utf8')),initial);
+    const reloaded=await loadWoodCli(module);
+    assert.equal(text(reloaded.run(['context','current'],{configStore:store}).stdout),'local\n');
+    assert.deepEqual(JSON.parse(text(reloaded.run(['context','list'],{configStore:store}).stdout)),['local','old']);
+    assert.equal(reloaded.run(['context','create','unsaved']).exitCode,1); // legacy readonly guest
+  }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('nonsecret profile setting edits preserve source precedence, explicit empty and native/browser snapshots',async()=>{
+  const {createBrowserConfigStore}=await import('./config-store.mjs');
+  const dir=await mkdtemp(join(tmpdir(),'wood-context-settings-'));
+  try{
+    const file=join(dir,'profiles.json');
+    const initial={current_context:'local',defaults:[{key:'backend',value:'local'}],profiles:[{name:'local',entries:[]},{name:'work',entries:[]}]};
+    await writeFile(file,JSON.stringify(initial));
+    let value=JSON.stringify(initial),writes=0;
+    const store=createBrowserConfigStore({getItem:()=>value,setItem:(_key,next)=>{writes++;value=next;}});
+    const cli=await loadWoodCli(module), args=(action,...values)=>['--context','work','context',action,...values];
+    const run=(argv,code=0,env={})=>{
+      const guest=cli.run(argv,{env,configStore:store});
+      const proc=spawnSync(native,argv,{env:{...env,WOCTL_CONFIG:file}});
+      assert.equal(proc.error,undefined);assert.equal(guest.exitCode,code);assert.equal(proc.status,code);
+      assert.deepEqual(guest.stdout,new Uint8Array(proc.stdout));assert.deepEqual(guest.stderr,new Uint8Array(proc.stderr));
+      return guest;
+    };
+    const output=r=>JSON.parse(text(r.stdout));
+    assert.deepEqual(output(run(args('get','backend'))),{context:'work',key:'backend',present:true,source:'default',value:'local'});
+    assert.deepEqual(output(run(args('get','remote_service'))),{context:'work',key:'remote_service',present:false});
+    assert.equal(writes,0);
+    let edited=run(args('set','backend',''));
+    assert.deepEqual(output(edited),{context:'work',key:'backend',changed:true});
+    const empty={...initial,profiles:[initial.profiles[0],{name:'work',entries:[{key:'backend',value:''}]}]};
+    assert.deepEqual(edited.configUpdate,empty);assert.deepEqual(JSON.parse(value),empty);assert.deepEqual(JSON.parse(await readFile(file,'utf8')),empty);
+    assert.deepEqual(output(run(args('get','backend'))),{context:'work',key:'backend',present:true,source:'profile',value:''});
+    assert.deepEqual(output(run(args('get','backend'),0,{WOCTL_CONTEXT:'local',WOCTL_BACKEND:'remote'})),{context:'work',key:'backend',present:true,source:'environment',value:'remote'});
+    assert.deepEqual(output(run(args('get','backend'),0,{WOCTL_BACKEND:''})),{context:'work',key:'backend',present:true,source:'environment',value:''});
+    assert.equal(run(args('set','backend','')).configUpdate,undefined);assert.equal(writes,1);
+    const before=value,nativeBefore=await readFile(file,'utf8');
+    for(const argv of [args('get','token'),args('set','token','never-log'),args('unset','token'),args('set','remote_url','https://user:never-log@invalid.test/'),args('set','backend','never-log')]){
+      const failed=run(argv,2);assert.equal(failed.stdout.length,0);assert.ok(!text(failed.stderr).includes('never-log'));assert.equal(value,before);assert.equal(await readFile(file,'utf8'),nativeBefore);
+    }
+    assert.deepEqual(cli.run(args('set','backend','remote'),{configStore:store,stdoutCapacity:1}),{abiError:'output-limit'});
+    assert.deepEqual(cli.run(args('set','backend','remote'),{configStore:store,configCapacity:1}),{abiError:'output-limit'});
+    assert.equal(value,before);assert.equal(writes,1);
+    edited=run(args('unset','backend'));
+    assert.deepEqual(output(edited),{context:'work',key:'backend',changed:true});
+    assert.deepEqual(edited.configUpdate,initial);assert.deepEqual(JSON.parse(value),initial);assert.equal(writes,2);
+    assert.deepEqual(output(run(args('get','backend'))),{context:'work',key:'backend',present:true,source:'default',value:'local'});
+    assert.equal(run(args('unset','backend')).configUpdate,undefined);assert.equal(writes,2);
+    // Remote IDs/endpoints are valid in explicit staged snapshots, but never
+    // silently broaden the metadata-only persistent browser storage policy.
+    const endpoint='http://127.0.0.1:43210';
+    const staged=cli.run(args('set','remote_url',endpoint),{config:initial});
+    assert.equal(staged.exitCode,0);
+    assert.deepEqual(output(cli.run(args('get','remote_url'),{config:staged.configUpdate})),{context:'work',key:'remote_url',present:true,source:'profile',value:endpoint});
+    const service=cli.run(args('set','remote_service','fixture'),{config:staged.configUpdate});
+    assert.equal(service.exitCode,0);
+    assert.deepEqual(output(cli.run(args('get','remote_service'),{config:service.configUpdate})),{context:'work',key:'remote_service',present:true,source:'profile',value:'fixture'});
+    assert.deepEqual(cli.run(args('set','remote_url',endpoint),{configStore:store}),{abiError:'config-storage-failure'});
+    assert.equal(writes,2);
+    const unsafe={...initial,profiles:[initial.profiles[0],{name:'work',entries:[{key:'remote_url',value:'https://user:never-log@invalid.test'}]}]};
+    const hidden=cli.run(args('get','remote_url'),{config:unsafe});
+    assert.equal(hidden.exitCode,2);assert.equal(hidden.stdout.length,0);assert.ok(!text(hidden.stderr).includes('never-log'));
+  }finally{await rm(dir,{recursive:true,force:true});}
+});

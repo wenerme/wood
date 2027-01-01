@@ -1,0 +1,52 @@
+namespace common.woctl
+
+// Product setting policy is intentionally separate from generic wood.config.
+// No arbitrary keys, credentials, host paths or URL query/userinfo are shown.
+priv fn known_setting(key:str)->bool {key=="backend"||key=="remote_url"||key=="remote_service"}
+priv fn safe_setting(key:str,value:str)->bool {
+    if value.is_empty(){return known_setting(key)}
+    match key {
+        "backend"=>value=="local"||value=="remote",
+        "remote_url"=>loopback_endpoint(value),
+        "remote_service"=>wood.config.valid_name(value),
+        _=>false,
+    }
+}
+priv fn setting_source(source:wood.config.Source)->str {
+    match source {.Flag=>"flag",.Environment=>"environment",.Profile=>"profile",.Default=>"default"}
+}
+priv fn get_context_setting(selected:wood.config.SelectedContext,environment:std.sys.EnvMap,key:str)->u8
+    needs {wood.cli.io.Stdio} fails {wood.cli.io.Error,wood.config.Error} {
+    if !known_setting(key){return usage_error("unsupported context setting")?}
+    let override:Option<str> = if key=="backend"{environment.get("WOCTL_BACKEND")}else{.None}
+    let resolved=selected.resolve(key,.None,override)?
+    let out=std.json.object()
+    out.push("context",.Str{value:selected.name.clone()})
+    out.push("key",.Str{value:key.clone()})
+    out.push("present",.Bool{value:resolved.is_some()})
+    if resolved is .Some(value){
+        // Even allowlisted keys may contain hand-edited secret/invalid data.
+        // Refuse to display the unsafe value rather than echoing it.
+        if !safe_setting(key,value.value){return usage_error("context setting value cannot be displayed")?}
+        out.push("source",.Str{value:setting_source(value.source)})
+        out.push("value",.Str{value:value.value.clone()})
+    }
+    line(out.finish().encode())?
+    0u8
+}
+priv fn edit_context_setting(document:wood.config.Document,selected:wood.config.SelectedContext,key:str,edit:wood.config.EntryEdit)->u8
+    needs {wood.cli.io.Stdio,wood.config.Store} fails {wood.cli.io.Error,wood.config.Error,wood.config.StoreError} {
+    if !known_setting(key){return usage_error("unsupported context setting")?}
+    if edit is .Set{value} {
+        if !safe_setting(key,value){return usage_error("invalid context setting value")?}
+    }
+    let change=document.edit_profile(selected.name,key,edit)?
+    if change.changed{wood.config.save(change.document)?}
+    // Return the outcome, not the setting value (or an entire profile).
+    let out=std.json.object()
+    out.push("context",.Str{value:selected.name.clone()})
+    out.push("key",.Str{value:key.clone()})
+    out.push("changed",.Bool{value:change.changed})
+    line(out.finish().encode())?
+    0u8
+}

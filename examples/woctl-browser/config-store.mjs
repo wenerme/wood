@@ -6,7 +6,7 @@ const exact = (object, fields) => object !== null && typeof object === 'object' 
   && Object.keys(object).length === fields.length && fields.every(key => Object.hasOwn(object, key));
 const name = value => typeof value === 'string' && value.length <= 128 && identifier.test(value) && !/[\r\n]/.test(value);
 const backendEntry = entry => exact(entry, ['key','value']) && entry.key === 'backend'
-  && (entry.value === 'local' || entry.value === 'remote');
+  && (entry.value === 'local' || entry.value === 'remote' || entry.value === '');
 const backendEntries = entries => Array.isArray(entries)
   && (entries.length === 0 || (entries.length === 1 && backendEntry(entries[0])));
 

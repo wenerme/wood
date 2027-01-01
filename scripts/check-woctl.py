@@ -39,6 +39,42 @@ with tempfile.TemporaryDirectory() as temp:
     assert run("context","use","demo").stdout == b"demo\n"
     assert json.loads(config.read_text())["current_context"] == "demo"
     assert run("context","current").stdout == b"demo\n"
+    before=json.loads(config.read_text())
+    assert run("context","create","new.US-1").stdout == b"new.US-1\n"
+    created=json.loads(config.read_text())
+    assert created == {**before,"profiles":before["profiles"]+[{"name":"new.US-1","entries":[]}]}
+    assert run("context","current").stdout == b"demo\n"
+    assert run("--context","new.US-1","context","current",extra={"WOCTL_CONTEXT":"local"}).stdout == b"new.US-1\n"
+    saved=config.read_bytes()
+    for args,message in [(('context','create','new.US-1'),b'context already exists'),(('context','remove','demo'),b'cannot remove the current context'),(('context','remove','missing'),b'invalid or unknown context'),(('context','create','../bad'),b'invalid or unknown context')]:
+        failure=run(*args,code=2)
+        assert not failure.stdout and message in failure.stderr and config.read_bytes()==saved
+    assert run("--context","new.US-1","context","remove","new.US-1").stdout == b"new.US-1\n"
+    assert json.loads(config.read_text())==before
+    assert run("context","current").stdout == b"demo\n"
+    assert not run("context","create","unsaved",code=1,extra={"WOCTL_CONFIG":""}).stdout
+    settings_before=json.loads(config.read_text())
+    assert json.loads(run("--context","local","context","get","backend").stdout)=={"context":"local","key":"backend","present":False}
+    assert json.loads(run("--context","local","context","set","backend","").stdout)=={"context":"local","key":"backend","changed":True}
+    assert json.loads(run("--context","local","context","get","backend").stdout)=={"context":"local","key":"backend","present":True,"source":"profile","value":""}
+    assert json.loads(run("--context","local","context","get","backend",extra={"WOCTL_BACKEND":"remote"}).stdout)=={"context":"local","key":"backend","present":True,"source":"environment","value":"remote"}
+    saved=config.read_bytes()
+    assert json.loads(run("--context","local","context","set","backend","").stdout)["changed"] is False
+    assert config.read_bytes()==saved
+    for args in [("context","get","token"),("context","set","token","never-log"),("context","unset","token"),("context","set","remote_url","https://user:never-log@invalid.test"),("context","set","backend","never-log")]:
+        failed=run(*args,code=2)
+        assert not failed.stdout and b"never-log" not in failed.stderr and config.read_bytes()==saved
+    assert json.loads(run("--context","local","context","unset","backend").stdout)["changed"] is True
+    assert json.loads(config.read_text())==settings_before
+    saved=config.read_bytes()
+    assert json.loads(run("--context","local","context","unset","backend").stdout)["changed"] is False
+    assert config.read_bytes()==saved
+    unsafe=json.loads(saved);unsafe['profiles'][0]['entries'].append({'key':'remote_url','value':'https://user:never-log@invalid.test'})
+    config.write_text(json.dumps(unsafe))
+    unsafe_bytes=config.read_bytes()
+    hidden=run("--context","local","context","get","remote_url",code=2)
+    assert not hidden.stdout and b"never-log" not in hidden.stderr and config.read_bytes()==unsafe_bytes
+    config.write_bytes(saved)
     assert json.loads(run("service","list").stdout) == ["retry"]
     schema=json.loads(run("service","describe","retry").stdout)
     assert schema["operations"][0]["name"] == "delay"

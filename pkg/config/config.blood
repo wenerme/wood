@@ -52,6 +52,7 @@ pub enum Error {
     DuplicateProfile
     DuplicateKey
     UnknownContext
+    CannotRemoveCurrent
 }
 
 // Match Wode's explicit configuration name grammar. In particular, a context
@@ -141,4 +142,68 @@ pub fn resolve(d: Document, selection: Selection, key: str, flag: Option<str>, e
 pub fn Document.with_context(d: Document, name: str) -> Document fails { Error } {
     let selected = d.select(Selection{flag:.Some(name.clone()),environment:.None})?
     Document{current_context:selected.name.clone(),defaults:d.defaults.clone(),profiles:d.profiles.clone()}
+}
+
+/// Create an empty named profile without changing the persistent selection.
+/// The original snapshot and all unrelated entries remain untouched.
+pub fn Document.create_context(d: Document, name: str) -> Document fails { Error } {
+    d.validate()?
+    if !valid_name(name) { fail .InvalidName }
+    let profiles = d.profiles.clone()
+    for profile in profiles {
+        if profile.name == name { fail .DuplicateProfile }
+    }
+    profiles.push(Profile{name:name.clone(),entries:[]})
+    Document{current_context:d.current_context.clone(),defaults:d.defaults.clone(),profiles:move profiles}
+}
+
+/// Remove only a named non-current profile. No implicit context switch or
+/// fallback occurs; callers explicitly save this new snapshot if desired.
+pub fn Document.remove_context(d: Document, name: str) -> Document fails { Error } {
+    let _ = d.select(Selection{flag:.Some(name.clone()),environment:.None})?
+    if name == d.current_context { fail .CannotRemoveCurrent }
+    let profiles = Vec.new<Profile>()
+    for profile in d.profiles {
+        if profile.name != name { profiles.push(profile.clone()) }
+    }
+    Document{current_context:d.current_context.clone(),defaults:d.defaults.clone(),profiles:move profiles}
+}
+
+/// Explicit profile-only mutation; empty strings are Set values, not Unset.
+pub enum EntryEdit { Set { value:str }, Unset }
+pub struct ProfileChange { pub document:Document, pub changed:bool }
+
+/// Validate the complete original snapshot and edit one existing profile.
+/// Replacement retains position; addition appends; removal preserves the
+/// order of every other entry. No default or selection is changed.
+pub fn Document.edit_profile(d:Document,name:str,key:str,edit:EntryEdit)->ProfileChange fails {Error} {
+    d.validate()?
+    if !valid_name(name)||!valid_name(key){fail .InvalidName}
+    let profiles=Vec.new<Profile>()
+    let found_profile=false
+    let changed=false
+    for profile in d.profiles {
+        if profile.name!=name {profiles.push(profile.clone());continue}
+        found_profile=true
+        let entries=Vec.new<Entry>()
+        let found_key=false
+        for entry in profile.entries {
+            if entry.key!=key {entries.push(entry.clone());continue}
+            found_key=true
+            match edit {
+                .Set{value}=>{
+                    if entry.value!=value{changed=true}
+                    entries.push(Entry{key:key.clone(),value:value.clone()})
+                },
+                .Unset=>{changed=true},
+            }
+        }
+        if !found_key && edit is .Set{value} {
+            entries.push(Entry{key:key.clone(),value:value.clone()})
+            changed=true
+        }
+        profiles.push(Profile{name:profile.name.clone(),entries:move entries})
+    }
+    if !found_profile{fail .UnknownContext}
+    ProfileChange{document:Document{current_context:d.current_context.clone(),defaults:d.defaults.clone(),profiles:move profiles},changed}
 }
