@@ -21,17 +21,17 @@ priv fn response_content_kind(wire: str) -> ResponseContentKind {
     .Unknown { wire: wire.clone() }
 }
 
-priv fn validate_response_content(v: std.json.Value) fails { WireError } {
-    optional_content(v, "content")?
-    match wire_field(v, "content")? {
+priv fn validate_response_content(v: std.json.Value) fails { api.wire.WireError } {
+    api.wire.optional_content(v, "content")?
+    match api.wire.wire_field(v, "content")? {
         .Set { value } => {
             if value.is_array() {
                 for i in 0u64..value.len() {
                     let .Some(p) = value.at_view(i) else { fail .OutOfRange { field: "content" } }
                     let part = p.to_owned()
-                    match response_content_kind(required_string(part, "type")?) {
-                        .InputText | .OutputText => { let _ = required_string(part, "text")? },
-                        .Refusal => { let _ = required_string(part, "refusal")? },
+                    match response_content_kind(api.wire.required_string(part, "type")?) {
+                        .InputText | .OutputText => { let _ = api.wire.required_string(part, "text")? },
+                        .Refusal => { let _ = api.wire.required_string(part, "refusal")? },
                         .Unknown { .. } => {},
                     }
                 }
@@ -85,12 +85,12 @@ priv fn event_kind(wire: str) -> ResponsesEventKind {
     .Unknown { wire: wire.clone() }
 }
 
-priv fn validate_input_item(v: std.json.Value) fails { WireError } {
-    require_object(v)?
+priv fn validate_input_item(v: std.json.Value) fails { api.wire.WireError } {
+    api.wire.require_object(v)?
     // Easy input messages can omit type and supply role. Do not inject defaults.
-    match field_string(v, "type")? {
+    match api.wire.field_string(v, "type")? {
         .Unchanged => {
-            let _ = required_string(v, "role")?
+            let _ = api.wire.required_string(v, "role")?
             validate_response_content(v)?
         },
         .Clear => fail .WrongType { field: "type", expected: "string" },
@@ -98,76 +98,76 @@ priv fn validate_input_item(v: std.json.Value) fails { WireError } {
     }
 }
 
-priv fn validate_item_variant(v: std.json.Value, wire: str, output: bool) fails { WireError } {
+priv fn validate_item_variant(v: std.json.Value, wire: str, output: bool) fails { api.wire.WireError } {
     match item_kind(wire) {
         .Message => {
-            let _ = required_string(v, "role")?
-            if output { let _ = required_kind(v, "content", .Array)? }
+            let _ = api.wire.required_string(v, "role")?
+            if output { let _ = api.wire.required_kind(v, "content", .Array)? }
             validate_response_content(v)?
         },
         .FunctionCall => {
-            let _ = required_string(v, "call_id")?
-            let _ = required_string(v, "name")?
-            let _ = required_string(v, "arguments")?
+            let _ = api.wire.required_string(v, "call_id")?
+            let _ = api.wire.required_string(v, "name")?
+            let _ = api.wire.required_string(v, "arguments")?
         },
         .FunctionCallOutput => {
-            let _ = required_string(v, "call_id")?
-            optional_content(v, "output")?
+            let _ = api.wire.required_string(v, "call_id")?
+            api.wire.optional_content(v, "output")?
         },
         .Reasoning => {
-            optional_kind(v, "summary", .Array)?
-            let _ = field_string(v, "encrypted_content")?
+            api.wire.optional_kind(v, "summary", .Array)?
+            let _ = api.wire.field_string(v, "encrypted_content")?
         },
         .Unknown { .. } => {}, // Keep all provider-specific data.
     }
-    let _ = field_string(v, "id")?
-    let _ = field_string(v, "status")?
+    let _ = api.wire.field_string(v, "id")?
+    let _ = api.wire.field_string(v, "status")?
 }
 
-priv fn validate_output_item(v: std.json.Value) fails { WireError } {
-    require_object(v)?
-    let wire = required_string(v, "type")?
+priv fn validate_output_item(v: std.json.Value) fails { api.wire.WireError } {
+    api.wire.require_object(v)?
+    let wire = api.wire.required_string(v, "type")?
     validate_item_variant(v, wire, true)?
 }
 
-priv fn validate_responses_usage(v: std.json.Value) fails { WireError } {
-    require_counts(v, ["input_tokens", "output_tokens", "total_tokens"])?
-    match wire_field(v, "input_tokens_details")? {
-        .Set { value } => validate_counts(value, ["cached_tokens", "cache_write_tokens"])?,
+priv fn validate_responses_usage(v: std.json.Value) fails { api.wire.WireError } {
+    api.wire.require_counts(v, ["input_tokens", "output_tokens", "total_tokens"])?
+    match api.wire.wire_field(v, "input_tokens_details")? {
+        .Set { value } => api.wire.validate_counts(value, ["cached_tokens", "cache_write_tokens"])?,
         _ => {},
     }
-    match wire_field(v, "output_tokens_details")? {
-        .Set { value } => validate_counts(value, ["reasoning_tokens"])?,
+    match api.wire.wire_field(v, "output_tokens_details")? {
+        .Set { value } => api.wire.validate_counts(value, ["reasoning_tokens"])?,
         _ => {},
     }
 }
 
-priv fn validate_response(v: std.json.Value) fails { WireError } {
-    check_protocol(v, "response")?
-    let _ = required_string(v, "id")?
-    let _ = field_string(v, "model")?
-    let _ = field_u64(v, "created_at")?
-    let _ = field_string(v, "status")?
-    let output = required_kind(v, "output", .Array)?
+priv fn validate_response(v: std.json.Value) fails { api.wire.WireError } {
+    api.wire.check_protocol(v, "response")?
+    let _ = api.wire.required_string(v, "id")?
+    let _ = api.wire.field_string(v, "model")?
+    let _ = api.wire.field_u64(v, "created_at")?
+    let _ = api.wire.field_string(v, "status")?
+    let output = api.wire.required_kind(v, "output", .Array)?
     for i in 0u64..output.len() {
         let .Some(item) = output.at_view(i) else { fail .OutOfRange { field: "output" } }
         validate_output_item(item.to_owned())?
     }
-    optional_kind(v, "error", .Object)?
-    optional_kind(v, "incomplete_details", .Object)?
-    optional_kind(v, "reasoning", .Object)?
-    match wire_field(v, "usage")? {
+    api.wire.optional_kind(v, "error", .Object)?
+    api.wire.optional_kind(v, "incomplete_details", .Object)?
+    api.wire.optional_kind(v, "reasoning", .Object)?
+    match api.wire.wire_field(v, "usage")? {
         .Set { value } => validate_responses_usage(value)?,
         _ => {},
     }
 }
 
-pub fn decode_responses_request(text: str) -> ResponsesRequest fails { std.json.Bad, WireError } {
-    let value = parse_object(text)?
+pub fn decode_responses_request(text: str) -> ResponsesRequest fails { std.json.Bad, api.wire.WireError } {
+    let value = api.wire.parse_object(text)?
     // Model/input can be omitted for certain server-side prompt/context modes.
-    let _ = field_string(value, "model")?
-    optional_content(value, "input")?
-    match wire_field(value, "input")? {
+    let _ = api.wire.field_string(value, "model")?
+    api.wire.optional_content(value, "input")?
+    match api.wire.wire_field(value, "input")? {
         .Set { value: input } => {
             if input.is_array() {
                 for i in 0u64..input.len() {
@@ -178,89 +178,89 @@ pub fn decode_responses_request(text: str) -> ResponsesRequest fails { std.json.
         },
         _ => {},
     }
-    let _ = field_string(value, "instructions")?
-    let _ = field_string(value, "previous_response_id")?
-    let _ = field_u64(value, "max_output_tokens")?
-    optional_kind(value, "reasoning", .Object)?
-    optional_kind(value, "text", .Object)?
-    optional_kind(value, "tools", .Array)?
-    optional_kind(value, "store", .Bool)?
-    optional_kind(value, "stream", .Bool)?
+    let _ = api.wire.field_string(value, "instructions")?
+    let _ = api.wire.field_string(value, "previous_response_id")?
+    let _ = api.wire.field_u64(value, "max_output_tokens")?
+    api.wire.optional_kind(value, "reasoning", .Object)?
+    api.wire.optional_kind(value, "text", .Object)?
+    api.wire.optional_kind(value, "tools", .Array)?
+    api.wire.optional_kind(value, "store", .Bool)?
+    api.wire.optional_kind(value, "stream", .Bool)?
     ResponsesRequest { value: move value }
 }
 
 pub fn ResponsesRequest.wire(v: ResponsesRequest) -> std.json.Value { v.value.clone() }
 pub fn ResponsesRequest.encode(v: ResponsesRequest) -> str { v.value.encode() }
-pub fn ResponsesRequest.input(v: ResponsesRequest) -> std.FieldPatch<std.json.Value> fails { WireError } { wire_field(v.value, "input")? }
-pub fn ResponsesRequest.model(v: ResponsesRequest) -> std.FieldPatch<str> fails { WireError } { field_string(v.value, "model")? }
+pub fn ResponsesRequest.input(v: ResponsesRequest) -> std.FieldPatch<std.json.Value> fails { api.wire.WireError } { api.wire.wire_field(v.value, "input")? }
+pub fn ResponsesRequest.model(v: ResponsesRequest) -> std.FieldPatch<str> fails { api.wire.WireError } { api.wire.field_string(v.value, "model")? }
 
-pub fn decode_responses_response(text: str) -> ResponsesResponse fails { std.json.Bad, WireError } {
-    let value = parse_object(text)?
+pub fn decode_responses_response(text: str) -> ResponsesResponse fails { std.json.Bad, api.wire.WireError } {
+    let value = api.wire.parse_object(text)?
     validate_response(value)?
     ResponsesResponse { value: move value }
 }
 pub fn ResponsesResponse.wire(v: ResponsesResponse) -> std.json.Value { v.value.clone() }
 pub fn ResponsesResponse.encode(v: ResponsesResponse) -> str { v.value.encode() }
-pub fn ResponsesResponse.status(v: ResponsesResponse) -> std.FieldPatch<str> fails { WireError } { field_string(v.value, "status")? }
-pub fn ResponsesResponse.item(v: ResponsesResponse, i: u64) -> ResponseItem fails { WireError } {
-    ResponseItem { value: array_at(v.value, "output", i)? }
+pub fn ResponsesResponse.status(v: ResponsesResponse) -> std.FieldPatch<str> fails { api.wire.WireError } { api.wire.field_string(v.value, "status")? }
+pub fn ResponsesResponse.item(v: ResponsesResponse, i: u64) -> ResponseItem fails { api.wire.WireError } {
+    ResponseItem { value: api.wire.array_at(v.value, "output", i)? }
 }
 pub fn ResponseItem.wire(v: ResponseItem) -> std.json.Value { v.value.clone() }
-pub fn ResponseItem.part(v: ResponseItem, i: u64) -> ResponseContentPart fails { WireError } { ResponseContentPart { value: array_at(v.value, "content", i)? } }
-pub fn ResponseContentPart.kind(v: ResponseContentPart) -> ResponseContentKind fails { WireError } { response_content_kind(required_string(v.value, "type")?) }
+pub fn ResponseItem.part(v: ResponseItem, i: u64) -> ResponseContentPart fails { api.wire.WireError } { ResponseContentPart { value: api.wire.array_at(v.value, "content", i)? } }
+pub fn ResponseContentPart.kind(v: ResponseContentPart) -> ResponseContentKind fails { api.wire.WireError } { response_content_kind(api.wire.required_string(v.value, "type")?) }
 pub fn ResponseContentPart.wire(v: ResponseContentPart) -> std.json.Value { v.value.clone() }
-pub fn ResponseItem.kind(v: ResponseItem) -> ResponseItemKind fails { WireError } { item_kind(required_string(v.value, "type")?) }
+pub fn ResponseItem.kind(v: ResponseItem) -> ResponseItemKind fails { api.wire.WireError } { item_kind(api.wire.required_string(v.value, "type")?) }
 
-pub fn ResponsesResponse.usage(v: ResponsesResponse) -> std.FieldPatch<ResponsesUsage> fails { WireError } {
-    match wire_field(v.value, "usage")? {
+pub fn ResponsesResponse.usage(v: ResponsesResponse) -> std.FieldPatch<ResponsesUsage> fails { api.wire.WireError } {
+    match api.wire.wire_field(v.value, "usage")? {
         .Unchanged => .Unchanged,
         .Clear => .Clear,
         .Set { value } => .Set { value: ResponsesUsage { value: move value } },
     }
 }
 pub fn ResponsesUsage.wire(v: ResponsesUsage) -> std.json.Value { v.value.clone() }
-pub fn ResponsesUsage.input_tokens(v: ResponsesUsage) -> std.FieldPatch<u64> fails { WireError } { field_u64(v.value, "input_tokens")? }
-pub fn ResponsesUsage.output_tokens(v: ResponsesUsage) -> std.FieldPatch<u64> fails { WireError } { field_u64(v.value, "output_tokens")? }
-pub fn ResponsesUsage.total_tokens(v: ResponsesUsage) -> std.FieldPatch<u64> fails { WireError } { field_u64(v.value, "total_tokens")? }
+pub fn ResponsesUsage.input_tokens(v: ResponsesUsage) -> std.FieldPatch<u64> fails { api.wire.WireError } { api.wire.field_u64(v.value, "input_tokens")? }
+pub fn ResponsesUsage.output_tokens(v: ResponsesUsage) -> std.FieldPatch<u64> fails { api.wire.WireError } { api.wire.field_u64(v.value, "output_tokens")? }
+pub fn ResponsesUsage.total_tokens(v: ResponsesUsage) -> std.FieldPatch<u64> fails { api.wire.WireError } { api.wire.field_u64(v.value, "total_tokens")? }
 
-priv fn item_event_fields(v: std.json.Value, content: bool) fails { WireError } {
-    let _ = required_string(v, "item_id")?
-    let _ = required_u64(v, "output_index")?
-    if content { let _ = required_u64(v, "content_index")? }
+priv fn item_event_fields(v: std.json.Value, content: bool) fails { api.wire.WireError } {
+    let _ = api.wire.required_string(v, "item_id")?
+    let _ = api.wire.required_u64(v, "output_index")?
+    if content { let _ = api.wire.required_u64(v, "content_index")? }
 }
 
-pub fn decode_responses_event(text: str) -> ResponsesEvent fails { std.json.Bad, WireError } {
-    let v = parse_object(text)?
-    let tag = required_string(v, "type")?
-    let _ = field_u64(v, "sequence_number")?
+pub fn decode_responses_event(text: str) -> ResponsesEvent fails { std.json.Bad, api.wire.WireError } {
+    let v = api.wire.parse_object(text)?
+    let tag = api.wire.required_string(v, "type")?
+    let _ = api.wire.field_u64(v, "sequence_number")?
     match event_kind(tag) {
         .OutputItemAdded | .OutputItemDone => {
-            let _ = required_u64(v, "output_index")?
-            validate_output_item(required_kind(v, "item", .Object)?)?
+            let _ = api.wire.required_u64(v, "output_index")?
+            validate_output_item(api.wire.required_kind(v, "item", .Object)?)?
         },
         .OutputTextDelta => {
             item_event_fields(v, true)?
-            let _ = required_string(v, "delta")?
+            let _ = api.wire.required_string(v, "delta")?
         },
         .OutputTextDone => {
             item_event_fields(v, true)?
-            let _ = required_string(v, "text")?
+            let _ = api.wire.required_string(v, "text")?
         },
         .FunctionArgumentsDelta => {
             item_event_fields(v, false)?
-            let _ = required_string(v, "delta")?
+            let _ = api.wire.required_string(v, "delta")?
         },
         .FunctionArgumentsDone => {
             item_event_fields(v, false)?
-            let _ = required_string(v, "arguments")?
+            let _ = api.wire.required_string(v, "arguments")?
         },
         .Completed | .Failed | .Incomplete => {
-            validate_response(required_kind(v, "response", .Object)?)?
+            validate_response(api.wire.required_kind(v, "response", .Object)?)?
         },
         .Error => {
-            let _ = required_string(v, "message")?
-            let _ = field_string(v, "code")?
-            let _ = field_string(v, "param")?
+            let _ = api.wire.required_string(v, "message")?
+            let _ = api.wire.field_string(v, "code")?
+            let _ = api.wire.field_string(v, "param")?
         },
         .Unknown { .. } => {},
     }
@@ -269,4 +269,4 @@ pub fn decode_responses_event(text: str) -> ResponsesEvent fails { std.json.Bad,
 
 pub fn ResponsesEvent.wire(v: ResponsesEvent) -> std.json.Value { v.value.clone() }
 pub fn ResponsesEvent.encode(v: ResponsesEvent) -> str { v.value.encode() }
-pub fn ResponsesEvent.kind(v: ResponsesEvent) -> ResponsesEventKind fails { WireError } { event_kind(required_string(v.value, "type")?) }
+pub fn ResponsesEvent.kind(v: ResponsesEvent) -> ResponsesEventKind fails { api.wire.WireError } { event_kind(api.wire.required_string(v.value, "type")?) }

@@ -1,0 +1,9 @@
+# 2027-01-01: domain packages, pure wire, genmsg and task runner
+
+Owner direction: no wood-prefix in pkg; concrete API families live under pkg/api; establish shared wire, short generate-message capability, tools, semantic SSE and collection, using Open Responses as reference. Just is the primary task runner.
+
+- Layout commit 3ee54b6 moved domains to core and api, extracted concrete api.openai/anthropic/google/jina/openrouter and catalog. Hosted Linux/macOS CI both passed, run 53132214366. Metadata-only packages intentionally do not claim wire codec coverage.
+- Shared api.wire uses the existing validated JSON/FieldPatch/exact-integer implementation. All added genmsg, adapter, collector and SSE packages declare caps: [].
+- Adapter projects native Chat/Responses requests and responses into typed input, ordered items, messages, tool definitions/calls/results, distinct usage and choice/trajectory semantics. Raw source and per-item payloads remain available. Cross-wire emission refuses unsupported targets. Responses semantic events and SSE framing collect through a real terminal response; no fabricated terminal or tool execution.
+- Actual local Just 1.40.0, Blood 0.0.30, Clang 19.1.7, Wasmtime 52.0.1: just check, just lint (zero findings), just test (34/34), just run retry-delay 3 (2000), just ci (35/35 original JSON fixtures, native CLI and freestanding/WASI examples passed). One-byte-at-a-time SSE-to-terminal test covers Unicode, framing and event lifecycle; native test covers unknowns, raw provenance, typed arguments, alternatives and explicit loss boundary. Linux and macOS hosted CI is separately inspected.
+- Compatibility: not full Open Responses compliance; native-to-IR projection only, no outbound cross-protocol conversion, Chat chunk aggregation, exhaustive item/content lifecycle or actual HTTP/API calls. See docs/genmsg.md and ADR 0005.

@@ -1,0 +1,253 @@
+namespace api.genmsg.adapter.openai
+
+priv fn source(protocol: str, v: std.json.Value) -> api.genmsg.Source {
+    api.genmsg.Source { protocol: api.ApiType { name: protocol.clone() }, wire: v.clone() }
+}
+priv fn notes() -> Vec<api.genmsg.ProjectionNote> {
+    [api.genmsg.ProjectionNote { path: "/", reason: "Projection is representative; unmapped native fields stay in source, not in normalized fields." }]
+}
+priv fn at(v: std.json.Value, i: u64) -> std.json.Value fails { api.wire.WireError } {
+    let .Some(item) = v.at_view(i) else { fail .OutOfRange { field: "array" } }
+    item.to_owned()
+}
+
+priv fn parts(v: std.json.Value) -> std.FieldPatch<Vec<api.genmsg.Part>> fails { api.wire.WireError } {
+    match api.wire.wire_field(v, "content")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set { value } => {
+            let result = Vec.new<api.genmsg.Part>()
+            if value.is_str() {
+                let .Some(text) = value.as_str() else { fail .WrongType { field: "content", expected: "string" } }
+                result.push(.Text { text: move text, raw: value.clone() })
+            } else if value.is_array() {
+                for i in 0u64..value.len() {
+                    let part = at(value, i)?
+                    let kind = api.wire.required_string(part, "type")?
+                    if kind == "text" || kind == "input_text" || kind == "output_text" {
+                        result.push(.Text { text: api.wire.required_string(part, "text")?, raw: move part })
+                    } else if kind == "refusal" {
+                        result.push(.Refusal { text: api.wire.required_string(part, "refusal")?, raw: move part })
+                    } else {
+                        result.push(.Opaque { kind: move kind, raw: move part })
+                    }
+                }
+            } else { fail .WrongType { field: "content", expected: "string or array" } }
+            .Set { value: move result }
+        }
+    }
+}
+
+priv fn message(v: std.json.Value) -> api.genmsg.Item fails { api.wire.WireError } {
+    .Message { message: api.genmsg.Message {
+        id: api.wire.field_string(v, "id")?, status: api.wire.field_string(v, "status")?,
+        role: api.wire.required_string(v, "role")?, content: parts(v)?, raw: v.clone()
+    } }
+}
+
+priv fn chat_items(v: std.json.Value) -> Vec<api.genmsg.Item> fails { api.wire.WireError } {
+    let result = Vec.new<api.genmsg.Item>()
+    let role = api.wire.required_string(v, "role")?
+    if role == "tool" {
+        result.push(.ToolResult { result: api.genmsg.ToolResult {
+            item_id: .Unchanged, status: .Unchanged, call_id: api.wire.required_string(v, "tool_call_id")?, output: api.wire.wire_field(v, "content")?, raw: v.clone()
+        } })
+        return result
+    }
+    result.push(message(v)?)
+    if api.wire.wire_field(v, "tool_calls")? is .Set { value: calls } {
+        for i in 0u64..calls.len() {
+            let raw = at(calls, i)?
+            let kind = api.wire.required_string(raw, "type")?
+            if kind == "function" {
+                let f = api.wire.required_kind(raw, "function", .Object)?
+                result.push(.ToolCall { call: api.genmsg.ToolCall {
+                    item_id: .Unchanged, call_id: api.wire.required_string(raw, "id")?,
+                    name: api.wire.required_string(f, "name")?, arguments: api.wire.required_string(f, "arguments")?,
+                    status: .Unchanged, raw: move raw
+                } })
+            } else { result.push(.Opaque { kind: move kind, id: .Unchanged, status: .Unchanged, raw: move raw }) }
+        }
+    }
+    result
+}
+
+priv fn response_item(v: std.json.Value) -> api.genmsg.Item fails { api.wire.WireError } {
+    let kind = api.wire.field_string(v, "type")?
+    match kind {
+        .Unchanged => message(v)?,
+        .Clear => fail .WrongType { field: "type", expected: "string" },
+        .Set { value } => {
+            if value == "message" { return message(v)? }
+            if value == "function_call" {
+                return .ToolCall { call: api.genmsg.ToolCall {
+                    item_id: api.wire.field_string(v, "id")?, call_id: api.wire.required_string(v, "call_id")?,
+                    name: api.wire.required_string(v, "name")?, arguments: api.wire.required_string(v, "arguments")?,
+                    status: api.wire.field_string(v, "status")?, raw: v.clone()
+                } }
+            }
+            if value == "function_call_output" {
+                return .ToolResult { result: api.genmsg.ToolResult {
+                    item_id: api.wire.field_string(v, "id")?, status: api.wire.field_string(v, "status")?, call_id: api.wire.required_string(v, "call_id")?, output: api.wire.wire_field(v, "output")?, raw: v.clone()
+                } }
+            }
+            if value == "reasoning" { return .Reasoning { id: api.wire.field_string(v, "id")?, status: api.wire.field_string(v, "status")?, raw: v.clone() } }
+            .Opaque { kind: move value, id: api.wire.field_string(v, "id")?, status: api.wire.field_string(v, "status")?, raw: v.clone() }
+        }
+    }
+}
+
+priv fn tools(v: std.json.Value, chat: bool) -> std.FieldPatch<Vec<api.genmsg.ToolDefinition>> fails { api.wire.WireError } {
+    match api.wire.wire_field(v, "tools")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set { value } => {
+            let result = Vec.new<api.genmsg.ToolDefinition>()
+            for i in 0u64..value.len() {
+                let raw = at(value, i)?
+                let kind = api.wire.required_string(raw, "type")?
+                if kind == "function" {
+                    let f = if chat { api.wire.required_kind(raw, "function", .Object)? } else { raw.clone() }
+                    result.push(.Function {
+                        name: api.wire.required_string(f, "name")?, description: api.wire.field_string(f, "description")?,
+                        parameters: api.wire.wire_field(f, "parameters")?, strict: api.wire.field_bool(f, "strict")?, raw: move raw
+                    })
+                } else { result.push(.Opaque { kind: move kind, raw: move raw }) }
+            }
+            .Set { value: move result }
+        }
+    }
+}
+
+pub fn chat_request(v: api.openai.ChatRequest) -> api.genmsg.Request fails { api.wire.WireError } {
+    let raw = v.wire()
+    let messages = api.wire.required_kind(raw, "messages", .Array)?
+    let items = Vec.new<api.genmsg.Item>()
+    for i in 0u64..messages.len() {
+        let projected = chat_items(at(messages, i)?)?
+        for item in move projected { items.push(move item) }
+    }
+    api.genmsg.Request {
+        model: api.wire.field_string(raw, "model")?, input: .Set { value: .Items { items: move items } },
+        instructions: .Unchanged, previous_response_id: .Unchanged, max_output_tokens: api.wire.field_u64(raw, "max_completion_tokens")?,
+        stream: api.wire.field_bool(raw, "stream")?, store: api.wire.field_bool(raw, "store")?, tools: tools(raw, true)?,
+        source: source("openai-chat-completions", raw), notes: notes()
+    }
+}
+
+pub fn responses_request(v: api.openai.ResponsesRequest) -> api.genmsg.Request fails { api.wire.WireError } {
+    let raw = v.wire()
+    let input: std.FieldPatch<api.genmsg.Input> = match v.input()? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set { value } => {
+            if value.is_str() {
+                let .Some(text) = value.as_str() else { fail .WrongType { field: "input", expected: "string" } }
+                .Set { value: .Text { text: move text } }
+            } else {
+                let items = Vec.new<api.genmsg.Item>()
+                for i in 0u64..value.len() { items.push(response_item(at(value, i)?)?) }
+                .Set { value: .Items { items: move items } }
+            }
+        }
+    }
+    api.genmsg.Request {
+        model: v.model()?, input: move input, instructions: api.wire.field_string(raw, "instructions")?, previous_response_id: api.wire.field_string(raw, "previous_response_id")?,
+        max_output_tokens: api.wire.field_u64(raw, "max_output_tokens")?, stream: api.wire.field_bool(raw, "stream")?, store: api.wire.field_bool(raw, "store")?, tools: tools(raw, false)?,
+        source: source("openai-responses", raw), notes: notes()
+    }
+}
+
+priv fn usage(v: std.json.Value, chat: bool) -> std.FieldPatch<api.genmsg.Usage> fails { api.wire.WireError } {
+    match api.wire.wire_field(v, "usage")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set { value } => .Set { value: api.genmsg.Usage {
+            input_tokens: api.wire.field_u64(value, if chat { "prompt_tokens" } else { "input_tokens" })?,
+            output_tokens: api.wire.field_u64(value, if chat { "completion_tokens" } else { "output_tokens" })?,
+            total_tokens: api.wire.field_u64(value, "total_tokens")?, raw: move value
+        } },
+    }
+}
+
+pub fn chat_response(v: api.openai.ChatResponse) -> api.genmsg.Response fails { api.wire.WireError } {
+    let raw = v.wire()
+    let choices = api.wire.required_kind(raw, "choices", .Array)?
+    let groups = Vec.new<api.genmsg.OutputGroup>()
+    for i in 0u64..choices.len() {
+        let c = at(choices, i)?
+        groups.push(api.genmsg.OutputGroup {
+            choice_index: .Some(api.wire.required_u64(c, "index")?), finish_reason: api.wire.field_string(c, "finish_reason")?,
+            items: chat_items(api.wire.required_kind(c, "message", .Object)?)?, raw: move c
+        })
+    }
+    api.genmsg.Response {
+        id: api.wire.required_string(raw, "id")?, model: api.wire.field_string(raw, "model")?, status: .Unchanged,
+        output: move groups, error: .Unchanged, incomplete_details: .Unchanged, usage: usage(raw, true)?, source: source("openai-chat-completions", raw), notes: notes()
+    }
+}
+
+pub fn responses_response(v: api.openai.ResponsesResponse) -> api.genmsg.Response fails { api.wire.WireError } {
+    let raw = v.wire()
+    let output = api.wire.required_kind(raw, "output", .Array)?
+    let items = Vec.new<api.genmsg.Item>()
+    for i in 0u64..output.len() { items.push(response_item(at(output, i)?)?) }
+    api.genmsg.Response {
+        id: api.wire.required_string(raw, "id")?, model: api.wire.field_string(raw, "model")?, status: v.status()?,
+        output: [api.genmsg.OutputGroup { choice_index: .None, finish_reason: .Unchanged, items: move items, raw: output }],
+        error: api.wire.wire_field(raw, "error")?, incomplete_details: api.wire.wire_field(raw, "incomplete_details")?,
+        usage: usage(raw, false)?, source: source("openai-responses", raw), notes: notes()
+    }
+}
+
+pub fn responses_event(v: api.openai.ResponsesEvent) -> api.genmsg.Event fails { std.json.Bad, api.wire.WireError } {
+    let raw = v.wire()
+    let tag = api.wire.required_string(raw, "type")?
+    let kind: api.genmsg.EventKind = match v.kind()? {
+        .OutputItemAdded => .ItemAdded { index: api.wire.required_u64(raw, "output_index")?, item: response_item(api.wire.required_kind(raw, "item", .Object)?)? },
+        .OutputItemDone => .ItemDone { index: api.wire.required_u64(raw, "output_index")?, item: response_item(api.wire.required_kind(raw, "item", .Object)?)? },
+        .OutputTextDelta => .TextDelta {
+            item_id: api.wire.required_string(raw, "item_id")?, output_index: api.wire.required_u64(raw, "output_index")?,
+            content_index: api.wire.required_u64(raw, "content_index")?, delta: api.wire.required_string(raw, "delta")?
+        },
+        .OutputTextDone => .TextDone {
+            item_id: api.wire.required_string(raw, "item_id")?, output_index: api.wire.required_u64(raw, "output_index")?,
+            content_index: api.wire.required_u64(raw, "content_index")?, text: api.wire.required_string(raw, "text")?
+        },
+        .FunctionArgumentsDelta => .ArgumentsDelta {
+            item_id: api.wire.required_string(raw, "item_id")?, output_index: api.wire.required_u64(raw, "output_index")?,
+            delta: api.wire.required_string(raw, "delta")?
+        },
+        .FunctionArgumentsDone => .ArgumentsDone {
+            item_id: api.wire.required_string(raw, "item_id")?, output_index: api.wire.required_u64(raw, "output_index")?,
+            arguments: api.wire.required_string(raw, "arguments")?
+        },
+        .Completed | .Failed | .Incomplete => {
+            let status = if tag == "response.completed" { "completed" } else if tag == "response.failed" { "failed" } else { "incomplete" }
+            let terminal = api.wire.required_kind(raw, "response", .Object)?
+            let response = responses_response(api.openai.decode_responses_response(terminal.encode())?)?
+            if response.status is .Set { value } {
+                if value != status { fail .WrongProtocol { expected: status.clone() } }
+            }
+            .Terminal { status: move status, response: move response }
+        },
+        .Error => .Error { raw: raw.clone() },
+        .Unknown { wire } => .Opaque { kind: move wire, raw: raw.clone() },
+    }
+    api.genmsg.Event { sequence: api.wire.field_u64(raw, "sequence_number")?, kind: move kind, source: source("openai-responses", raw) }
+}
+
+pub enum ResponsesFrame {
+    Event { event: api.genmsg.Event }
+    Done
+}
+
+pub fn responses_sse(frame: api.sse.Frame) -> ResponsesFrame fails { std.json.Bad, api.wire.WireError } {
+    // SSE transport sentinel is not JSON. Terminal response remains required
+    // by the collector; [DONE] alone must never fabricate a completion.
+    if frame.data == "[DONE]" { return .Done }
+    let decoded = api.openai.decode_responses_event(frame.data)?
+    let tag = api.wire.required_string(decoded.wire(), "type")?
+    if frame.explicit_event && frame.event != tag { fail .WrongProtocol { expected: move tag } }
+    .Event { event: responses_event(decoded)? }
+}

@@ -1,0 +1,140 @@
+namespace api.genmsg.collect
+
+@derive(Copy, std.Eq)
+pub enum CollectError {
+    ProtocolChanged
+    NonmonotonicSequence
+    DuplicateItem
+    UnknownItem
+    ItemAfterDone
+    MismatchedItem
+    FragmentAfterDone
+    ConflictingDone
+    EventAfterTerminal
+    MissingTerminal
+    OpenItemAtCompletion
+    OpenFragmentAtCompletion
+}
+
+pub struct Fragment {
+    pub output_index: u64
+    pub content_index: Option<u64>
+    pub value: str
+    pub done: bool
+}
+
+priv struct Track {
+    pub index: u64
+    pub id: std.FieldPatch<str>
+    pub done: bool
+}
+
+pub struct Collected {
+    pub response: api.genmsg.Response
+    pub events: Vec<api.genmsg.Event>
+    pub fragments: Vec<Fragment>
+    pub opaque_events: u64
+    pub error_events: u64
+}
+
+priv fn item_id(item: api.genmsg.Item) -> std.FieldPatch<str> {
+    match item {
+        .Message { message } => message.id.clone(),
+        .ToolCall { call } => call.item_id.clone(),
+        .ToolResult { result } => result.item_id.clone(),
+        .Reasoning { id, .. } | .Opaque { id, .. } => id.clone(),
+    }
+}
+
+priv fn locate(items: Vec<Track>, index: u64) -> Option<u64> {
+    for i in 0u64..items.len() { if items[i].index == index { return .Some(i) } }
+    .None
+}
+
+priv fn active(items: Vec<Track>, index: u64, id: str) fails { CollectError } {
+    let .Some(i) = locate(items, index) else { fail .UnknownItem }
+    let item = items[i]
+    if item.done { fail .ItemAfterDone }
+    if item.id is .Set { value } {
+        if value != id { fail .MismatchedItem }
+    }
+}
+
+priv fn extend(mut fragments: Vec<Fragment>, output: u64, content: Option<u64>, value: str, done: bool) fails { CollectError } {
+    for i in 0u64..fragments.len() {
+        let f = fragments[i]
+        if f.output_index == output && f.content_index == content {
+            if f.done { fail .FragmentAfterDone }
+            let text = f.value.clone()
+            if done {
+                if text != value { fail .ConflictingDone }
+            } else { text.push(value) }
+            fragments[i] = Fragment { output_index: output, content_index: content, value: move text, done: done }
+            return
+        }
+    }
+    fragments.push(Fragment { output_index: output, content_index: content, value: value.clone(), done: done })
+}
+
+// A bounded caller owns the event list. No tool execution, I/O or retries.
+// The terminal native response is authoritative; fragments are independently
+// accumulated and checked against done events, never used to invent a terminal.
+pub fn collect(move events: Vec<api.genmsg.Event>) -> Collected fails { CollectError } {
+    let items = Vec.new<Track>()
+    let fragments = Vec.new<Fragment>()
+    let response: Option<api.genmsg.Response> = .None
+    let last_sequence: Option<u64> = .None
+    let opaque_events = 0u64
+    let error_events = 0u64
+    let protocol: Option<str> = .None
+    for e in events {
+        if response.is_some() { fail .EventAfterTerminal }
+        if protocol is .Some(name) {
+            if name != e.source.protocol.name { fail .ProtocolChanged }
+        } else { protocol = .Some(e.source.protocol.name.clone()) }
+        if e.sequence is .Set { value: sequence } {
+            if last_sequence is .Some(last) { if sequence <= last { fail .NonmonotonicSequence } }
+            last_sequence = .Some(sequence)
+        }
+        match e.kind {
+            .ItemAdded { index, item } => {
+                if locate(items, index).is_some() { fail .DuplicateItem }
+                items.push(Track { index: index, id: item_id(item), done: false })
+            },
+            .ItemDone { index, item } => {
+                let .Some(i) = locate(items, index) else { fail .UnknownItem }
+                let previous = items[i]
+                if previous.done { fail .ItemAfterDone }
+                if previous.id != item_id(item) { fail .MismatchedItem }
+                items[i] = Track { index: index, id: previous.id.clone(), done: true }
+            },
+            .TextDelta { item_id, output_index, content_index, delta } => {
+                active(items, output_index, item_id)?
+                extend(mut fragments, output_index, .Some(content_index), delta, false)?
+            },
+            .TextDone { item_id, output_index, content_index, text } => {
+                active(items, output_index, item_id)?
+                extend(mut fragments, output_index, .Some(content_index), text, true)?
+            },
+            .ArgumentsDelta { item_id, output_index, delta } => {
+                active(items, output_index, item_id)?
+                extend(mut fragments, output_index, .None, delta, false)?
+            },
+            .ArgumentsDone { item_id, output_index, arguments } => {
+                active(items, output_index, item_id)?
+                extend(mut fragments, output_index, .None, arguments, true)?
+            },
+            .Terminal { status, response: terminal } => {
+                if status == "completed" {
+                    for item in items { if !item.done { fail .OpenItemAtCompletion } }
+                    for fragment in fragments { if !fragment.done { fail .OpenFragmentAtCompletion } }
+                }
+                response = .Some(terminal.clone())
+            },
+            .Opaque { .. } => { opaque_events = opaque_events + 1 },
+            .Error { .. } => { error_events = error_events + 1 },
+        }
+    }
+    let .Some(terminal) = response else { fail .MissingTerminal }
+    Collected { response: move terminal, events: move events, fragments: move fragments, opaque_events: opaque_events, error_events: error_events }
+}

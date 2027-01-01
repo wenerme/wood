@@ -1,3 +1,5 @@
+set positional-arguments
+
 default:
     @just --list
 
@@ -13,20 +15,23 @@ check:
 lint:
     ./scripts/wood lint
 
-test:
-    ./scripts/wood test
+test *args:
+    ./scripts/wood test "$@"
 
 build:
     ./scripts/wood build
 
 run *args:
-    ./scripts/wood run {{args}}
+    ./scripts/wood run "$@"
 
 bench:
     ./scripts/wood bench
 
 contracts:
     ./scripts/wood contracts
+
+wode-reference:
+    ./scripts/verify-wode-reference.sh pkg/api/openai/fixtures
 
 wasm:
     ./scripts/wood wasm-test

@@ -1,0 +1,103 @@
+namespace api.genmsg
+
+// The capability IR is inspired by Open Responses, not its wire schema.
+// The original provider document stays authoritative for round trips.
+pub struct Source {
+    pub protocol: api.ApiType
+    pub wire: std.json.Value
+}
+
+pub struct ProjectionNote {
+    pub path: str
+    pub reason: str
+}
+
+@derive(Copy, std.Eq)
+pub enum ProjectionError {
+    UnsupportedTarget
+}
+
+pub fn Source.native_json(source: Source, target: api.ApiType) -> str fails { ProjectionError } {
+    if source.protocol != target { fail .UnsupportedTarget }
+    source.wire.encode()
+}
+
+pub enum Part {
+    Text { text: str, raw: std.json.Value }
+    Refusal { text: str, raw: std.json.Value }
+    Opaque { kind: str, raw: std.json.Value }
+}
+
+pub struct Message {
+    pub id: std.FieldPatch<str>
+    pub status: std.FieldPatch<str>
+    pub role: str
+    pub content: std.FieldPatch<Vec<Part>>
+    pub raw: std.json.Value
+}
+
+pub enum Item {
+    Message { message: Message }
+    ToolCall { call: ToolCall }
+    ToolResult { result: ToolResult }
+    Reasoning { id: std.FieldPatch<str>, status: std.FieldPatch<str>, raw: std.json.Value }
+    Opaque { kind: str, id: std.FieldPatch<str>, status: std.FieldPatch<str>, raw: std.json.Value }
+}
+
+pub enum Input {
+    Text { text: str }
+    Items { items: Vec<Item> }
+}
+
+pub struct Request {
+    pub model: std.FieldPatch<str>
+    pub input: std.FieldPatch<Input>
+    pub instructions: std.FieldPatch<str>
+    pub previous_response_id: std.FieldPatch<str>
+    pub max_output_tokens: std.FieldPatch<u64>
+    pub stream: std.FieldPatch<bool>
+    pub store: std.FieldPatch<bool>
+    pub tools: std.FieldPatch<Vec<ToolDefinition>>
+    pub source: Source
+    pub notes: Vec<ProjectionNote>
+}
+
+pub struct OutputGroup {
+    // A Responses document has one ordered trajectory, not a Chat choice.
+    pub choice_index: Option<u64>
+    pub finish_reason: std.FieldPatch<str>
+    pub items: Vec<Item>
+    pub raw: std.json.Value
+}
+
+pub struct Usage {
+    pub input_tokens: std.FieldPatch<u64>
+    pub output_tokens: std.FieldPatch<u64>
+    pub total_tokens: std.FieldPatch<u64>
+    pub raw: std.json.Value
+}
+
+pub struct Response {
+    pub id: str
+    pub model: std.FieldPatch<str>
+    pub status: std.FieldPatch<str>
+    pub output: Vec<OutputGroup>
+    pub error: std.FieldPatch<std.json.Value>
+    pub incomplete_details: std.FieldPatch<std.json.Value>
+    pub usage: std.FieldPatch<Usage>
+    pub source: Source
+    pub notes: Vec<ProjectionNote>
+}
+
+// Service contract only. A future provider/client layer supplies the effect.
+@derive(Copy, std.Eq)
+pub enum GenerateError {
+    Unsupported
+    Unavailable
+}
+pub service GenerateMessage {
+    fn generate(request: Request) -> Response fails { GenerateError };
+}
+pub fn generate(request: Request) -> Response needs { GenerateMessage } fails { GenerateError } {
+    GenerateMessage.generate(request)?
+}

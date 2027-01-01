@@ -25,15 +25,15 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Install Linux linker
+      - name: Install Linux build tools
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang lld
-      - name: Install macOS LLVM linker
+          sudo apt-get install -y --no-install-recommends clang lld just
+      - name: Install macOS build tools
         if: runner.os == 'macOS'
         run: |
-          brew install llvm lld
+          brew install llvm lld just
           printf '%s\n' "$(brew --prefix llvm)/bin" "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
           printf 'BLOOD_CC=%s/bin/clang\n' "$(brew --prefix llvm)" >> "$GITHUB_ENV"
       - name: Cache public release archives
@@ -42,11 +42,11 @@ jobs:
           path: .wood/downloads
           key: wood-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('workspace.blood', 'scripts/checksums.sha256', 'scripts/wasmtime.version') }}
       - name: Install verified toolchains
-        run: ./scripts/bootstrap --wasmtime
+        run: just bootstrap
       - name: Verify clean checkout
         run: |
           export BLOOD_CACHE_DIR="$RUNNER_TEMP/wood-blood-cache"
           export XDG_CACHE_HOME="$RUNNER_TEMP/wood-host-cache"
-          ./scripts/wood ci
+          just ci
           git diff --exit-code
           test -z "$(git status --porcelain)"

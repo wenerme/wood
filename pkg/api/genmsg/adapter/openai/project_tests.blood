@@ -1,0 +1,126 @@
+namespace api.genmsg.adapter.openai
+
+test "chat request projection keeps optional fields tools and native loss boundary" {
+    let text = "{\"model\":\"fixture\",\"messages\":[{\"role\":\"user\",\"content\":\"go\"}],\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"strict\":false,\"parameters\":{\"type\":\"object\"}}}],\"future\":null}"
+    let projected = chat_request(api.openai.decode_chat_request(text)?)?
+    assert projected.model == .Set { value: "fixture" }
+    let .Set { value: .Items { items } } = projected.input else { assert false; return }
+    let .Message { message } = items[0] else { assert false; return }
+    assert message.role == "user"
+    let .Set { value: parts } = message.content else { assert false; return }
+    let .Text { text: content, .. } = parts[0] else { assert false; return }
+    assert content == "go"
+    let .Set { value: tools } = projected.tools else { assert false; return }
+    let .Function { name, strict, .. } = tools[0] else { assert false; return }
+    assert name == "lookup"
+    assert strict == .Set { value: false }
+    assert projected.source.native_json(api.ApiType { name: "openai-chat-completions" })? == text
+    let cross = try projected.source.native_json(api.ApiType { name: "openai-responses" })
+    assert cross.is_err()
+    assert projected.notes.len() > 0
+}
+
+test "Responses input absence null and text do not collapse" {
+    let missing = responses_request(api.openai.decode_responses_request("{}")?)?
+    let null = responses_request(api.openai.decode_responses_request("{\"input\":null}")?)?
+    let text = responses_request(api.openai.decode_responses_request("{\"input\":\"\"}")?)?
+    assert missing.input is .Unchanged
+    assert null.input is .Clear
+    let .Set { value: .Text { text: value } } = text.input else { assert false; return }
+    assert value == ""
+}
+
+test "chat alternatives stay distinct and tool arguments remain string" {
+    let native = api.openai.decode_chat_response("{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"type\":\"function\",\"id\":\"call-a\",\"function\":{\"name\":\"f\",\"arguments\":\"{\"}}]},\"finish_reason\":\"tool_calls\"},{\"index\":1,\"message\":{\"role\":\"assistant\",\"content\":\"other\"},\"finish_reason\":\"future\"}],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":3,\"total_tokens\":5,\"completion_tokens_details\":{\"reasoning_tokens\":1}}}")?
+    let projected = chat_response(native)?
+    assert projected.output.len() == 2
+    assert projected.output[0].choice_index == .Some(0)
+    assert projected.output[1].choice_index == .Some(1)
+    assert projected.status == .Unchanged
+    assert projected.output[1].finish_reason == .Set { value: "future" }
+    let .ToolCall { call } = projected.output[0].items[1] else { assert false; return }
+    assert call.call_id == "call-a"
+    assert call.arguments == "{"
+    let .Set { value: usage } = projected.usage else { assert false; return }
+    assert usage.total_tokens == .Set { value: 5 }
+}
+
+test "Responses item semantics preserve opaque reasoning and provider extensions" {
+    let raw = "{\"id\":\"r\",\"object\":\"response\",\"output\":[{\"type\":\"reasoning\",\"id\":\"why\",\"encrypted_content\":\"opaque\"},{\"type\":\"function_call\",\"id\":\"item\",\"call_id\":\"call\",\"name\":\"f\",\"arguments\":\"{}\"},{\"type\":\"vendor:extra\",\"foo\":1.00e+2}]}"
+    let projected = responses_response(api.openai.decode_responses_response(raw)?)?
+    assert projected.output[0].choice_index.is_none()
+    let .Reasoning { raw: reasoning, .. } = projected.output[0].items[0] else { assert false; return }
+    assert api.wire.required_string(reasoning, "encrypted_content")? == "opaque"
+    let .ToolCall { call } = projected.output[0].items[1] else { assert false; return }
+    assert call.item_id == .Set { value: "item" }
+    assert call.call_id == "call"
+    let .Opaque { kind, raw: extra, .. } = projected.output[0].items[2] else { assert false; return }
+    assert kind == "vendor:extra"
+    assert extra.encode() == "{\"type\":\"vendor:extra\",\"foo\":1.00e+2}"
+    assert projected.source.native_json(api.ApiType { name: "openai-responses" })? == raw
+}
+
+priv fn event(text: str) -> api.genmsg.Event fails { std.json.Bad, api.wire.WireError } {
+    responses_event(api.openai.decode_responses_event(text)?)?
+}
+
+test "SSE to semantic events to strict terminal collector" {
+    let d = api.sse.Decoder.new(4096, 4096)
+    let document = "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"m\",\"role\":\"assistant\",\"content\":[]}}\n\n"
+    document.push("data: {\"type\":\"response.output_text.delta\",\"sequence_number\":2,\"item_id\":\"m\",\"output_index\":0,\"content_index\":0,\"delta\":\"hel\"}\n\n")
+    document.push("data: {\"type\":\"acme:trace\",\"sequence_number\":3,\"future\":null}\n\n")
+    document.push("data: {\"type\":\"response.output_text.delta\",\"sequence_number\":4,\"item_id\":\"m\",\"output_index\":0,\"content_index\":0,\"delta\":\"lo\"}\n\n")
+    document.push("data: {\"type\":\"response.output_text.done\",\"sequence_number\":5,\"item_id\":\"m\",\"output_index\":0,\"content_index\":0,\"text\":\"hello\"}\n\n")
+    document.push("data: {\"type\":\"response.output_item.done\",\"sequence_number\":6,\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"m\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello\"}]}}\n\n")
+    document.push("data: {\"type\":\"response.completed\",\"sequence_number\":7,\"response\":{\"id\":\"r\",\"object\":\"response\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"id\":\"m\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello\"}]}]}}\n\n")
+    document.push("data: [DONE]\n\n")
+    let bytes = std.text.into_bytes(move document)
+    let result = Vec.new<api.genmsg.Event>()
+    let sentinels = 0u64
+    for byte in bytes.view_of() {
+        let frames = d.push([byte])?
+        for frame in frames {
+            match responses_sse(frame)? {
+                .Event { event } => result.push(move event),
+                .Done => { sentinels = sentinels + 1 },
+            }
+        }
+    }
+    d.finish()
+    assert sentinels == 1
+    let collected = api.genmsg.collect.collect(move result)?
+    assert collected.response.id == "r"
+    assert collected.opaque_events == 1
+    assert collected.events.len() == 7
+    assert collected.fragments.len() == 1
+    assert collected.fragments[0].value == "hello"
+    assert collected.fragments[0].done
+}
+
+test "collector rejects duplicate sequence, missing terminal, mismatched SSE tag and argument done" {
+    let first = event("{\"type\":\"response.output_item.added\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"f\",\"call_id\":\"c\",\"name\":\"tool\",\"arguments\":\"\"}}")?
+    let delta = event("{\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":2,\"output_index\":0,\"item_id\":\"f\",\"delta\":\"{\"}")?
+    let done = event("{\"type\":\"response.function_call_arguments.done\",\"sequence_number\":3,\"output_index\":0,\"item_id\":\"f\",\"arguments\":\"[]\"}")?
+    let duplicate = try api.genmsg.collect.collect([first.clone(), first.clone()])
+    assert duplicate.is_err()
+    let incomplete = try api.genmsg.collect.collect([first.clone(), delta.clone()])
+    assert incomplete.is_err()
+    let conflict = try api.genmsg.collect.collect([move first, move delta, move done])
+    assert conflict.is_err()
+    let mismatch: Option<ResponsesFrame> = try responses_sse(api.sse.Frame { event: "other", explicit_event: true, data: "{\"type\":\"acme:trace\"}", last_event_id: "" })
+    assert mismatch.is_none()
+}
+
+test "Responses state and error are not inferred or omitted by projection" {
+    let req = responses_request(api.openai.decode_responses_request("{\"previous_response_id\":null,\"max_output_tokens\":0,\"stream\":false,\"store\":null}")?)?
+    assert req.previous_response_id == .Clear
+    assert req.max_output_tokens == .Set { value: 0 }
+    assert req.stream == .Set { value: false }
+    assert req.store == .Clear
+    let native = api.openai.decode_responses_response("{\"id\":\"r\",\"object\":\"response\",\"status\":\"failed\",\"output\":[],\"error\":{\"code\":\"unknown\",\"message\":\"test\"},\"incomplete_details\":null}")?
+    let output = responses_response(native)?
+    assert output.status == .Set { value: "failed" }
+    let .Set { value: error } = output.error else { assert false; return }
+    assert api.wire.required_string(error, "code")? == "unknown"
+    assert output.incomplete_details == .Clear
+}

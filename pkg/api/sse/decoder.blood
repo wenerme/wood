@@ -1,0 +1,115 @@
+namespace api.sse
+
+// Transport framing only. Does not interpret JSON, event names or [DONE].
+pub struct Frame {
+    pub event: str
+    pub explicit_event: bool
+    pub data: str
+    pub last_event_id: str
+}
+
+@derive(Copy, std.Eq)
+pub enum DecodeError {
+    InvalidUtf8
+    LineLimit
+    EventLimit
+    Closed
+}
+
+pub struct Decoder {
+    priv line: Vec<u8>
+    priv data: str
+    priv has_data: bool
+    priv event: str
+    priv last_event_id: str
+    priv retry_ms: Option<u64>
+    priv first_line: bool
+    priv skip_lf: bool
+    priv closed: bool
+    priv max_line_bytes: u64
+    priv max_event_bytes: u64
+}
+
+pub fn Decoder.new(max_line_bytes: u64, max_event_bytes: u64) -> Decoder {
+    Decoder {
+        line: [], data: "", has_data: false, event: "", last_event_id: "", retry_ms: .None,
+        first_line: true, skip_lf: false, closed: false, max_line_bytes: max_line_bytes, max_event_bytes: max_event_bytes
+    }
+}
+
+pub fn Decoder.retry_ms(d: Decoder) -> Option<u64> { d.retry_ms }
+
+priv fn complete_line(mut d: Decoder, mut frames: Vec<Frame>) fails { DecodeError } {
+    let line = d.line.clone().into_str() catch { std.Malformed { .. } => fail .InvalidUtf8 }
+    d.line = []
+    if d.first_line {
+        d.first_line = false
+        let prefixed: Option<str> = try std.text.strip_prefix(line, "﻿")
+        if prefixed is .Some(value) { line = move value }
+    }
+    if line.len() == 0 {
+        if d.has_data {
+            frames.push(Frame { event: if d.event.len() == 0 { "message" } else { d.event.clone() }, explicit_event: d.event.len() > 0, data: d.data.clone(), last_event_id: d.last_event_id.clone() })
+        }
+        d.event = ""; d.data = ""; d.has_data = false
+        return
+    }
+    if line.starts_with(":") { return }
+    let field = line.clone()
+    let value = ""
+    let split: Option<std.text.Pair> = try std.text.split_once(line, ":")
+    if split is .Some(pair) {
+        field = pair.before.clone()
+        value = pair.after.clone()
+        let stripped: Option<str> = try std.text.strip_prefix(value, " ")
+        if stripped is .Some(s) { value = move s }
+    }
+    if field == "data" {
+        let separator = if d.has_data { 1u64 } else { 0u64 }
+        if d.data.len() > d.max_event_bytes || separator > d.max_event_bytes - d.data.len() || value.len() > d.max_event_bytes - d.data.len() - separator {
+            fail .EventLimit
+        }
+        if d.has_data { d.data.push("\n") }
+        d.data.push(value)
+        d.has_data = true
+    } else if field == "event" {
+        d.event = move value
+    } else if field == "id" {
+        let has_nul = false
+        for i in 0u64..value.len() { if value.byte(i) == 0u8 { has_nul = true } }
+        if !has_nul { d.last_event_id = move value }
+    } else if field == "retry" {
+        let digits = value.len() > 0
+        for i in 0u64..value.len() { if value.byte(i) < 48u8 || value.byte(i) > 57u8 { digits = false } }
+        if digits {
+            let parsed: Option<u64> = try std.text.parse_u64(value)
+            if parsed.is_some() { d.retry_ms = parsed }
+        }
+    }
+}
+
+// Arbitrarily split UTF-8 byte chunks, including CRLF across chunk boundaries.
+// The caller must stop using this decoder after a failure.
+pub fn Decoder.push(mut d: Decoder, bytes: [u8]) -> Vec<Frame> fails { DecodeError } {
+    if d.closed { fail .Closed }
+    let frames = Vec.new<Frame>()
+    for byte in bytes {
+        if d.skip_lf {
+            d.skip_lf = false
+            if byte == 10u8 { continue }
+        }
+        if byte == 10u8 || byte == 13u8 {
+            complete_line(mut d, mut frames)?
+            if byte == 13u8 { d.skip_lf = true }
+        } else {
+            if d.line.len() >= d.max_line_bytes { fail .LineLimit }
+            d.line.push(byte)
+        }
+    }
+    frames
+}
+
+// The SSE standard discards an event not terminated by a blank line.
+pub fn Decoder.finish(mut d: Decoder) {
+    d.line = []; d.data = ""; d.has_data = false; d.event = ""; d.closed = true
+}

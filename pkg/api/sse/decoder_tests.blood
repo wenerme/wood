@@ -1,0 +1,36 @@
+namespace api.sse
+
+test "byte split CRLF unicode multiline event id retry and sentinel" {
+    let d = Decoder.new(2048, 2048)
+    let wire = std.text.into_bytes("﻿:comment\r\nid: a\r\nretry: 15\r\nevent: custom\r\ndata: 雪\r\ndata: second\r\n\r\ndata: [DONE]\n\ndata: unfinished")
+    let frames = Vec.new<Frame>()
+    for byte in wire.view_of() {
+        let batch = d.push([byte])?
+        for frame in move batch { frames.push(move frame) }
+    }
+    d.finish()
+    assert frames.len() == 2
+    assert frames[0].event == "custom"
+    assert frames[0].explicit_event
+    assert frames[0].data == "雪\nsecond"
+    assert frames[0].last_event_id == "a"
+    assert frames[1].data == "[DONE]"
+    assert !frames[1].explicit_event
+    assert frames[1].last_event_id == "a"
+    assert d.retry_ms() == .Some(15)
+    let closed = try d.push([10u8])
+    assert closed.is_err()
+}
+
+test "limit and invalid UTF8 refusal" {
+    let line = Decoder.new(2, 5)
+    let bad_line = try line.push([1u8, 2u8, 3u8])
+    assert bad_line.is_err()
+    let invalid = Decoder.new(10, 10)
+    let bad_utf8 = try invalid.push([255u8, 10u8])
+    assert bad_utf8.is_err()
+    let event = Decoder.new(20, 2)
+    let bytes = std.text.into_bytes("data: abc\n\n")
+    let too_large = try event.push(bytes.view_of())
+    assert too_large.is_err()
+}
