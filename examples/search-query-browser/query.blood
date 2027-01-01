@@ -1,0 +1,217 @@
+namespace wood.examples.search_query_browser
+
+@derive(Copy)
+priv enum EncodeError { OutputLimit }
+priv fn put_byte(mut output:[u8],mut used:u64,value:u8) fails {EncodeError}{
+    if used>=output.len(){fail .OutputLimit}
+    output[used]=value;used=used+1u64
+}
+priv fn put_ascii(mut output:[u8],mut used:u64,text:str) fails {EncodeError}{
+    if used>output.len()||text.len()>output.len()-used{fail .OutputLimit}
+    for i in 0u64..text.len(){output[used+i]=text.byte(i)}
+    used=used+text.len()
+}
+/// JSON numeric UTF16 encoding, no conversion through a UTF8 string.
+priv fn put_unit(mut output:[u8],mut used:u64,unit:u16) fails {EncodeError}{
+    let value=unit.to_u32()
+    let place=10000u32;let started=false
+    while place>0u32{
+        let digit=(value/place)%10u32
+        if started||digit>0u32||place==1u32{
+            put_byte(mut output,mut used,(digit+48u32).to_u8())?
+            started=true
+        }
+        place=place/10u32
+    }
+}
+priv fn utf16_le(bytes:[u8])->Vec<u16>{
+    let result=Vec.with_capacity<u16>(bytes.len()/2u64)
+    let i=0u64
+    while i<bytes.len(){result.push(bytes[i].to_u16()+bytes[i+1u64].to_u16()*256u16);i=i+2u64}
+    move result
+}
+@export("wood_peg_query_abi_version")
+pub fn abi_version()->u32{1u32}
+/// The tagged representation is exactly the development oracle's normalized
+/// value, not a public generic Capture nor a JSON serialization of the AST.
+/// Text is always a list of raw UTF16 units; binary64 is four u16 words.
+priv fn comma(mut output:[u8],mut used:u64) fails {EncodeError}{put_byte(mut output,mut used,44u8)?}
+priv fn list_start(mut output:[u8],mut used:u64) fails {EncodeError}{put_ascii(mut output,mut used,"{\"kind\":\"list\",\"items\":[")?}
+priv fn list_end(mut output:[u8],mut used:u64) fails {EncodeError}{put_ascii(mut output,mut used,"]}")?}
+priv fn text_value(mut output:[u8],mut used:u64,units:Vec<u16>) fails {EncodeError}{
+    put_ascii(mut output,mut used,"{\"kind\":\"text\",\"units\":[")?
+    for i in 0u64..units.len(){if i>0u64{comma(mut output,mut used)?};put_unit(mut output,mut used,units[i])?}
+    list_end(mut output,mut used)?
+}
+priv fn ascii_value(mut output:[u8],mut used:u64,value:str) fails {EncodeError}{
+    text_value(mut output,mut used,std.utf16.utf8_to_utf16(value))?
+}
+priv fn integer(mut output:[u8],mut used:u64,value:u16) fails {EncodeError}{
+    put_ascii(mut output,mut used,"{\"kind\":\"integer\",\"value\":")?
+    put_unit(mut output,mut used,value)?
+    put_byte(mut output,mut used,125u8)?
+}
+priv fn tagged(mut output:[u8],mut used:u64,tag:str) fails {EncodeError}{
+    list_start(mut output,mut used)?
+    ascii_value(mut output,mut used,tag)?
+    comma(mut output,mut used)?
+}
+priv fn format_flag(mut output:[u8],mut used:u64,format:Option<str>) fails {EncodeError}{
+    list_start(mut output,mut used)?
+    if format is .Some(value){ascii_value(mut output,mut used,value)?}
+    list_end(mut output,mut used)?
+}
+priv fn flags(mut output:[u8],mut used:u64,a:bool,a_name:str,b:bool,b_name:str) fails {EncodeError}{
+    list_start(mut output,mut used)?
+    if a{ascii_value(mut output,mut used,a_name)?}
+    if b{if a{comma(mut output,mut used)?};ascii_value(mut output,mut used,b_name)?}
+    list_end(mut output,mut used)?
+}
+priv fn literal(mut output:[u8],mut used:u64,node:wood.lang.search.Literal) fails {EncodeError}{
+    tagged(mut output,mut used,"literal")?
+    let format:Option<str>=match node{
+        .Text{value}=>{text_value(mut output,mut used,value.utf16())?;.None},
+        .Number{value}=>{
+            tagged(mut output,mut used,"f64")?
+            let bits=value.bits()
+            integer(mut output,mut used,(bits>>48u64).to_u16())?
+            comma(mut output,mut used)?
+            integer(mut output,mut used,((bits>>32u64)&65535u64).to_u16())?
+            comma(mut output,mut used)?
+            integer(mut output,mut used,((bits>>16u64)&65535u64).to_u16())?
+            comma(mut output,mut used)?
+            integer(mut output,mut used,(bits&65535u64).to_u16())?
+            list_end(mut output,mut used)?
+            .None
+        },
+        .Date{raw,format}=>{
+            ascii_value(mut output,mut used,raw)?
+            .Some(if format==.Date{"date"}else{"date-time"})
+        },
+    }
+    comma(mut output,mut used)?
+    format_flag(mut output,mut used,format)?
+    list_end(mut output,mut used)?
+}
+priv fn bound(mut output:[u8],mut used:u64,endpoint:Option<wood.lang.search.Literal>) fails {EncodeError}{
+    match endpoint{
+        .None=>put_ascii(mut output,mut used,"{\"kind\":\"undefined\"}")?,
+        .Some(value)=>literal(mut output,mut used,value)?,
+    }
+}
+priv fn range_value(mut output:[u8],mut used:u64,value:wood.lang.search.Range) fails {EncodeError}{
+    tagged(mut output,mut used,"range")?
+    bound(mut output,mut used,value.minimum)?
+    comma(mut output,mut used)?
+    bound(mut output,mut used,value.maximum)?
+    if value.form is .Interval{minimum_exclusive,maximum_exclusive}{
+        comma(mut output,mut used)?
+        integer(mut output,mut used,if minimum_exclusive{1u16}else{0u16})?
+        comma(mut output,mut used)?
+        integer(mut output,mut used,if maximum_exclusive{1u16}else{0u16})?
+    }
+    list_end(mut output,mut used)?
+}
+priv fn compare_operator(op:wood.lang.search.CompareOp)->str{
+    match op{.Eq=>"eq",.Ne=>"ne",.Gt=>"gt",.Gte=>"gte",.Lt=>"lt",.Lte=>"lte"}
+}
+priv fn comparison(mut output:[u8],mut used:u64,node:wood.lang.search.Comparison) fails {EncodeError}{
+    tagged(mut output,mut used,"compare")?
+    ascii_value(mut output,mut used,node.field.as_str())?
+    comma(mut output,mut used)?
+    let qualified=match node.condition{
+        .Match{value}=>{
+            ascii_value(mut output,mut used,"match")?;comma(mut output,mut used)?
+            literal(mut output,mut used,value)?;false
+        },
+        .Compare{operator,value}=>{
+            ascii_value(mut output,mut used,compare_operator(operator))?;comma(mut output,mut used)?
+            literal(mut output,mut used,value)?;false
+        },
+        .MentionQualifier{value}=>{
+            ascii_value(mut output,mut used,"match")?;comma(mut output,mut used)?
+            tagged(mut output,mut used,"literal")?;text_value(mut output,mut used,value.utf16())?
+            comma(mut output,mut used)?;format_flag(mut output,mut used,.None)?;list_end(mut output,mut used)?
+            true
+        },
+        .Mention{operator,value}=>{
+            ascii_value(mut output,mut used,if operator==.Eq{"eq"}else{"ne"})?;comma(mut output,mut used)?
+            tagged(mut output,mut used,"literal")?;ascii_value(mut output,mut used,value.as_str())?
+            comma(mut output,mut used)?;format_flag(mut output,mut used,.Some("mention"))?;list_end(mut output,mut used)?
+            false
+        },
+        .Range{value}=>{
+            ascii_value(mut output,mut used,"range")?;comma(mut output,mut used)?
+            range_value(mut output,mut used,value)?;false
+        },
+    }
+    comma(mut output,mut used)?
+    flags(mut output,mut used,qualified,"mention",node.negative,"negative")?
+    list_end(mut output,mut used)?
+}
+priv fn expressions(mut output:[u8],mut used:u64,items:Vec<wood.lang.search.Expr>) fails {EncodeError}{
+    list_start(mut output,mut used)?
+    for i in 0u64..items.len(){if i>0u64{comma(mut output,mut used)?};expr(mut output,mut used,items[i])?}
+    list_end(mut output,mut used)?
+}
+priv fn expr(mut output:[u8],mut used:u64,node:wood.lang.search.Expr) fails {EncodeError}{
+    match node{
+        .Comment{value}=>{
+            tagged(mut output,mut used,"comment")?;text_value(mut output,mut used,value.utf16())?;list_end(mut output,mut used)?
+        },
+        .Group{items}=>{
+            tagged(mut output,mut used,"parentheses")?;expressions(mut output,mut used,items)?;list_end(mut output,mut used)?
+        },
+        .Keyword{value,negative,exact}=>{
+            tagged(mut output,mut used,"keyword")?;text_value(mut output,mut used,value.utf16())?
+            comma(mut output,mut used)?;flags(mut output,mut used,negative,"negative",exact,"exact")?;list_end(mut output,mut used)?
+        },
+        .Logical{operator,items}=>{
+            tagged(mut output,mut used,"logical")?;ascii_value(mut output,mut used,if operator==.And{"and"}else{"or"})?
+            comma(mut output,mut used)?;expressions(mut output,mut used,items)?;list_end(mut output,mut used)?
+        },
+        .Not{operand}=>{
+            tagged(mut output,mut used,"not")?;expr(mut output,mut used,operand.view())?;list_end(mut output,mut used)?
+        },
+        .Compare{value}=>comparison(mut output,mut used,value)?,
+    }
+}
+priv fn error_name(value:wood.lang.search.ParseError)->str{
+    match value{
+        .StepLimit=>"step-limit",.DepthLimit=>"depth-limit",.InputLimit=>"input-limit",.InvalidLimits=>"invalid-limits",
+        .NoMatch=>"no-match",.CaptureInvariant=>"capture-invariant",
+    }
+}
+priv fn error_out(mut output:[u8],mut used:u64,message:str) fails {EncodeError}{
+    put_ascii(mut output,mut used,"{\"kind\":\"error\",\"error\":\"")?
+    put_ascii(mut output,mut used,message)?
+    put_ascii(mut output,mut used,"\"}")?
+}
+priv fn encode_outcome(mut output:[u8],mut used:u64,outcome:Result<wood.lang.search.Query,wood.lang.search.ParseError>) fails {EncodeError}{
+    match outcome{
+        .Ok{value}=>{
+            put_ascii(mut output,mut used,"{\"kind\":\"accepted\",\"value\":")?
+            expressions(mut output,mut used,value.items)?
+            put_byte(mut output,mut used,125u8)?
+        },
+        .Err{error}=>error_out(mut output,mut used,error_name(error))?,
+    }
+}
+/// Compatible with the existing v1 host transport; only Main is admitted.
+/// Typed errors are not rejections. No parser replay after output overflow.
+@export("wood_peg_query_run")
+pub fn run(input:[u8],start:[u8],has_start:u32,max_steps:u32,max_depth:u32,max_input_units:u32,mut output:[u8],mut out_length:u32)->i32{
+    out_length=0u32
+    if input.len()>2097152u64||start.len()>8192u64||output.len()>65536u64{return -1}
+    if input.len()%2u64!=0u64||start.len()%2u64!=0u64||has_start>1u32||(has_start==0u32&&start.len()!=0u64){return -1}
+    let used=0u64
+    if has_start==1u32&&utf16_le(start)!=[77u16,97u16,105u16,110u16]{
+        error_out(mut output,mut used,"invalid-start-rule") catch {EncodeError.OutputLimit=>return -2}
+    }else{
+        let limits=wood.lang.search.Limits{max_steps:max_steps.to_u64(),max_depth:max_depth.to_u64(),max_input_units:max_input_units.to_u64()}
+        let outcome:Result<wood.lang.search.Query,wood.lang.search.ParseError> = try wood.lang.search.parse_units(utf16_le(input),limits)
+        encode_outcome(mut output,mut used,outcome) catch {EncodeError.OutputLimit=>return -2}
+    }
+    out_length=used.to_u32()
+    0i32
+}
