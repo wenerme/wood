@@ -1,0 +1,93 @@
+namespace wood.examples.peg_query_browser
+
+@derive(Copy)
+priv enum EncodeError { OutputLimit }
+priv fn put_byte(mut output:[u8],mut used:u64,value:u8) fails {EncodeError}{
+    if used>=output.len(){fail .OutputLimit}
+    output[used]=value;used=used+1u64
+}
+priv fn put_ascii(mut output:[u8],mut used:u64,text:str) fails {EncodeError}{
+    if used>output.len()||text.len()>output.len()-used{fail .OutputLimit}
+    for i in 0u64..text.len(){output[used+i]=text.byte(i)}
+    used=used+text.len()
+}
+/// JSON numeric UTF16 encoding, no conversion through a UTF8 string.
+priv fn put_unit(mut output:[u8],mut used:u64,unit:u16) fails {EncodeError}{
+    let value=unit.to_u32()
+    let place=10000u32;let started=false
+    while place>0u32{
+        let digit=(value/place)%10u32
+        if started||digit>0u32||place==1u32{
+            put_byte(mut output,mut used,(digit+48u32).to_u8())?
+            started=true
+        }
+        place=place/10u32
+    }
+}
+priv fn put_capture(mut output:[u8],mut used:u64,value:wood.examples.peg_class_generated.Capture) fails {EncodeError}{
+    match value{
+        .Text{units}=>{
+            put_ascii(mut output,mut used,"{\"kind\":\"text\",\"units\":[")?
+            for i in 0u64..units.len(){if i>0u64{put_byte(mut output,mut used,44u8)?};put_unit(mut output,mut used,units[i])?}
+            put_ascii(mut output,mut used,"]}")?
+        },
+        .List{items}=>{
+            put_ascii(mut output,mut used,"{\"kind\":\"list\",\"items\":[")?
+            for i in 0u64..items.len(){if i>0u64{put_byte(mut output,mut used,44u8)?};put_capture(mut output,mut used,items[i])?}
+            put_ascii(mut output,mut used,"]}")?
+        },
+        .Null=>put_ascii(mut output,mut used,"{\"kind\":\"null\"}")?,
+        .Undefined=>put_ascii(mut output,mut used,"{\"kind\":\"undefined\"}")?,
+    }
+}
+priv fn error_name(error:wood.examples.peg_class_generated.RecognitionError)->str{
+    match error{
+        .StepLimit=>"step-limit",
+        .DepthLimit=>"depth-limit",
+        .InputLimit=>"input-limit",
+        .InvalidStartRule=>"invalid-start-rule",
+        .InvalidLimits=>"invalid-limits",
+        .NonProgress=>"non-progress",
+    }
+}
+priv fn encode_outcome(mut output:[u8],mut used:u64,outcome:Result<Option<wood.examples.peg_class_generated.Capture>,wood.examples.peg_class_generated.RecognitionError>) fails {EncodeError}{
+    match outcome{
+        .Ok{value:.Some(value)}=>{
+            put_ascii(mut output,mut used,"{\"kind\":\"accepted\",\"value\":")?
+            put_capture(mut output,mut used,value)?
+            put_ascii(mut output,mut used,"}")?
+        },
+        .Ok{value:.None}=>put_ascii(mut output,mut used,"{\"kind\":\"rejected\"}")?,
+        .Err{error}=>{
+            put_ascii(mut output,mut used,"{\"kind\":\"error\",\"error\":\"")?
+            put_ascii(mut output,mut used,error_name(error))?
+            put_ascii(mut output,mut used,"\"}")?
+        },
+    }
+}
+priv fn utf16_le(bytes:[u8])->Vec<u16>{
+    let result=Vec.with_capacity<u16>(bytes.len()/2u64)
+    let i=0u64
+    while i<bytes.len(){result.push(bytes[i].to_u16()+bytes[i+1u64].to_u16()*256u16);i=i+2u64}
+    move result
+}
+@export("wood_peg_query_abi_version")
+pub fn abi_version()->u32{1u32}
+/// ABI v1: caller-provided, disjoint valid memory slices and initialized
+/// mutable length scalar. UTF16LE bytes may include unpaired surrogates.
+/// 0: full envelope; -1: invalid ABI request; -2: output capacity exceeded.
+/// On any negative status length is zero, and partial bytes are not a result.
+@export("wood_peg_query_run")
+pub fn run(input:[u8],start:[u8],has_start:u32,max_steps:u32,max_depth:u32,max_input_units:u32,mut output:[u8],mut out_length:u32)->i32{
+    out_length=0u32
+    if input.len()>2097152u64||start.len()>8192u64||output.len()>1048576u64{return -1}
+    if input.len()%2u64!=0u64||start.len()%2u64!=0u64||has_start>1u32||(has_start==0u32&&start.len()!=0u64){return -1}
+    let text=utf16_le(input)
+    let name:Option<Vec<u16>>=if has_start==0u32{.None}else{.Some(utf16_le(start))}
+    let limits=wood.examples.peg_class_generated.RecognitionLimits{max_steps:max_steps.to_u64(),max_depth:max_depth.to_u64(),max_input_units:max_input_units.to_u64()}
+    let outcome:Result<Option<wood.examples.peg_class_generated.Capture>,wood.examples.peg_class_generated.RecognitionError> = try wood.examples.peg_class_generated.parse_capture_with(text,name,limits)
+    let used=0u64
+    encode_outcome(mut output,mut used,outcome) catch {EncodeError.OutputLimit=>return -2}
+    out_length=used.to_u32()
+    0i32
+}

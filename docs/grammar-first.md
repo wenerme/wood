@@ -198,3 +198,20 @@ source provenance. Native is faster than Node Peggy for the accepted cases
 in these two small suites, but the observed rates are not a general
 performance guarantee. Actual host interoperation per query and generated
 MiniQuery semantics are separate future measurements.
+
+
+Version-2 scoped bindings support direct named action children and semantic
+predicates that consume a supported lexical prefix. Each manifest declares
+the exact expected label order, with explicit rejection of unsupported
+nesting, pluck and shared ownership. The first [real Wode rule-family proof](../tools/peg-wode-string/README.md)
+uses an unchanged 719-byte five-rule string/escape closure from the pinned
+Search grammar, separately compiled Blood hooks and 475 independent Peggy
+cases. This is not a claim that the complete Wode MiniQuery grammar is
+generated or supported.
+
+The [per-query freestanding bridge](../tools/peg-query-browser/README.md)
+moves raw UTF-16 through a bounded explicit ABI and returns tagged captures
+encoded by Blood. The Node/Bun whole-call benchmark includes allocation,
+copy, capture, encoding, decoding and cleanup; its ~30 microsecond accepted
+median is distinct from guest-internal kernel timing. Hosted browser
+verification is an independent gate.

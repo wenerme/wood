@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PEG query</title>
+<style>
+body{font:16px system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width:48rem;color:#222}
+textarea,pre{box-sizing:border-box;width:100%;font:14px ui-monospace,monospace;border:1px solid #aaa;border-radius:.5rem;padding:.8rem}
+pre{min-height:6rem;white-space:pre-wrap;overflow-wrap:anywhere;background:#f7f7f7}
+.controls{display:flex;gap:.7rem;align-items:center;margin:.7rem 0}
+button,select{font:inherit;padding:.45rem .7rem}
+</style>
+<h1>PEG query</h1>
+<p id="status" role="status">Loading…</p>
+<label for="input">Input</label>
+<textarea id="input" rows="4">class:a</textarea>
+<div class="controls">
+<label for="start">Start</label>
+<select id="start"><option value="">Default</option><option>nested</option><option>empty</option></select>
+<button id="run" disabled>Run</button>
+</div>
+<pre id="output" aria-live="polite"></pre>
+<script type="module">
+import {loadPegQuery} from "./host.mjs";
+const input=document.querySelector("#input"),start=document.querySelector("#start");
+const run=document.querySelector("#run"),status=document.querySelector("#status"),output=document.querySelector("#output");
+try {
+  const response=await fetch("./peg-query.wasm");
+  if(!response.ok)throw new Error("Could not load compiled PEG module");
+  const engine=await loadPegQuery(await response.arrayBuffer());
+  status.textContent="Ready";
+  run.disabled=false;
+  run.onclick=()=>{
+    try{
+      const result=engine.query(input.value,{start:start.value||undefined});
+      output.textContent=JSON.stringify(result,null,2);
+      status.textContent="Ready";
+    }catch(error){status.textContent="Guest unavailable";output.textContent=String(error);run.disabled=true;}
+  };
+}catch(error){status.textContent="Load failed";output.textContent=String(error);}
+</script>
+</html>
