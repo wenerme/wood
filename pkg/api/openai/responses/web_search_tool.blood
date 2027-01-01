@@ -1,0 +1,83 @@
+namespace wood.api.openai.responses
+
+@derive(Copy)
+pub enum WebSearchToolVersion { Current, V20250826 }
+pub fn WebSearchToolVersion.wire(v:WebSearchToolVersion)->str{match v{.Current=>"web_search",.V20250826=>"web_search_2025_08_26"}}
+priv fn web_search_version(s:str)->Option<WebSearchToolVersion>{
+    match s{"web_search"=>.Some(.Current),"web_search_2025_08_26"=>.Some(.V20250826),_=>.None}
+}
+/// Stable web search declaration, not a search implementation.
+pub struct WebSearchTool {
+    pub version:WebSearchToolVersion = .Current
+    pub external_web_access:std.FieldPatch<bool> = .Unchanged
+    pub filters:std.FieldPatch<WebSearchFilters> = .Unchanged
+    pub image_settings:std.FieldPatch<WebSearchImageSettings> = .Unchanged
+    pub search_content_types:std.FieldPatch<Vec<WebSearchContentType>> = .Unchanged
+    pub search_context_size:std.FieldPatch<WebSearchContextSize> = .Unchanged
+    pub user_location:std.FieldPatch<WebSearchLocation> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+priv fn web_search_tool_keys()->Vec<str>{["type","external_web_access","filters","image_settings","search_content_types","search_context_size","user_location"]}
+pub fn WebSearchTool.new()->WebSearchTool{WebSearchTool{version:.Current}}
+pub fn WebSearchTool.from_value(v:std.json.Value)->WebSearchTool fails {wood.api.wire.WireError}{
+    let .Some(version)=web_search_version(wood.api.wire.required_string(v,"type")?) else {fail .WrongProtocol{expected:"stable web search tool"}}
+    let keys=web_search_tool_keys()
+    WebSearchTool{version,external_web_access:wood.api.wire.field_bool(v,"external_web_access")?,
+        filters:match read_shape(v,"filters",.Object)?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:WebSearchFilters.from_value(value)?}},
+        image_settings:match read_shape(v,"image_settings",.Object)?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:WebSearchImageSettings.from_value(value)?}},
+        search_content_types:read_web_content_types(v)?,search_context_size:read_web_context_size(v)?,user_location:read_web_location(v)?,
+        extensions:wood.api.wire.Extensions.from_object(v,keys)?,
+    }
+}
+pub fn WebSearchTool.to_value(v:WebSearchTool)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:v.version.wire()});emit_bool(mut b,"external_web_access",v.external_web_access)
+    match v.filters{.Unchanged=>{},.Clear=>{b.push("filters",.Null)},.Set{value}=>{b.push("filters",value.to_value()?)}}
+    match v.image_settings{.Unchanged=>{},.Clear=>{b.push("image_settings",.Null)},.Set{value}=>{b.push("image_settings",value.to_value()?)}}
+    emit_web_content_types(mut b,v.search_content_types);emit_web_context_size(mut b,v.search_context_size);emit_web_location(mut b,v.user_location)?
+    let keys=web_search_tool_keys();v.extensions.merge(b.finish(),keys)?
+}
+pub fn WebSearchTool.decode(text:str)->WebSearchTool fails {std.json.Bad,wood.api.wire.WireError}{WebSearchTool.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn WebSearchTool.encode(v:WebSearchTool)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+/// Opt-in SDK input shape. No provider model, domain, location or search policy validation.
+pub fn WebSearchTool.validate_param_shape(v:WebSearchTool) fails {wood.api.wire.WireError}{
+    if v.external_web_access is .Clear{fail .WrongType{field:"external_web_access",expected:"boolean"}}
+    if v.image_settings is .Clear{fail .WrongType{field:"image_settings",expected:"object"}}
+    if v.search_content_types is .Clear{fail .WrongType{field:"search_content_types",expected:"array"}}
+    if v.search_context_size is .Clear{fail .WrongType{field:"search_context_size",expected:"string"}}
+    if v.user_location is .Set{value}{value.validate_param_shape(false)?}
+}
+
+@derive(Copy)
+pub enum WebSearchPreviewVersion { Current, V20250311 }
+pub fn WebSearchPreviewVersion.wire(v:WebSearchPreviewVersion)->str{match v{.Current=>"web_search_preview",.V20250311=>"web_search_preview_2025_03_11"}}
+priv fn web_search_preview_version(s:str)->Option<WebSearchPreviewVersion>{
+    match s{"web_search_preview"=>.Some(.Current),"web_search_preview_2025_03_11"=>.Some(.V20250311),_=>.None}
+}
+/// Preview differs from stable: no supported filter/image-setting controls and
+/// search_content_types is response-only according to the pinned SDK.
+pub struct WebSearchPreviewTool {
+    pub version:WebSearchPreviewVersion = .Current
+    pub search_content_types:std.FieldPatch<Vec<WebSearchContentType>> = .Unchanged
+    pub search_context_size:std.FieldPatch<WebSearchContextSize> = .Unchanged
+    pub user_location:std.FieldPatch<WebSearchLocation> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+priv fn web_search_preview_keys()->Vec<str>{["type","search_content_types","search_context_size","user_location"]}
+pub fn WebSearchPreviewTool.new()->WebSearchPreviewTool{WebSearchPreviewTool{version:.Current}}
+pub fn WebSearchPreviewTool.from_value(v:std.json.Value)->WebSearchPreviewTool fails {wood.api.wire.WireError}{
+    let .Some(version)=web_search_preview_version(wood.api.wire.required_string(v,"type")?) else {fail .WrongProtocol{expected:"preview web search tool"}}
+    let keys=web_search_preview_keys()
+    WebSearchPreviewTool{version,search_content_types:read_web_content_types(v)?,search_context_size:read_web_context_size(v)?,user_location:read_web_location(v)?,extensions:wood.api.wire.Extensions.from_object(v,keys)?}
+}
+pub fn WebSearchPreviewTool.to_value(v:WebSearchPreviewTool)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:v.version.wire()})
+    emit_web_content_types(mut b,v.search_content_types);emit_web_context_size(mut b,v.search_context_size);emit_web_location(mut b,v.user_location)?
+    let keys=web_search_preview_keys();v.extensions.merge(b.finish(),keys)?
+}
+pub fn WebSearchPreviewTool.decode(text:str)->WebSearchPreviewTool fails {std.json.Bad,wood.api.wire.WireError}{WebSearchPreviewTool.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn WebSearchPreviewTool.encode(v:WebSearchPreviewTool)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+pub fn WebSearchPreviewTool.validate_param_shape(v:WebSearchPreviewTool) fails {wood.api.wire.WireError}{
+    if !(v.search_content_types is .Unchanged){fail .WrongProtocol{expected:"preview search_content_types is response-only"}}
+    if v.search_context_size is .Clear{fail .WrongType{field:"search_context_size",expected:"string"}}
+    if v.user_location is .Set{value}{value.validate_param_shape(true)?}
+}

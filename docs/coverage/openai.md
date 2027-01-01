@@ -181,3 +181,17 @@ metadata; no search, page access, network call, tool execution or image
 loading is involved. Declaration controls remain a separate unimplemented
 slice; coverage claims exclude unasserted thumbnail dimensions and
 individual optional query value or unasserted status literals.
+
+WebSearch declaration controls now model separate stable and preview tool
+DTOs, including both pinned versioned tags for each. Stable supports
+external_web_access, domain filters, image settings, search content types,
+context size and approximate user location. Preview owns only content types,
+context size and location; content types are retained on wire decode but
+the opt-in SDK input shape check rejects that response-only field. Stable
+location's type can be omitted while preview's input shape requires it;
+explicit null, zero, false, unknown enum values and extension objects are
+preserved by tolerant codecs. No defaults are invented, and there is no
+domain allowlist enforcement, location lookup, fetching, search or image
+loading. Preview location nested controls reuse the same representation;
+only independently asserted sites receive coverage claims. Offline Native/
+freestanding WASM demonstrates direct stable request construction and replay.

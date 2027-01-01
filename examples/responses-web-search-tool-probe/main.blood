@@ -1,0 +1,21 @@
+namespace wood.examples.responses_web_search_tool_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let tool=wood.api.openai.responses.WebSearchTool.new()
+    tool.external_web_access=.Set{value:false}
+    tool.filters=.Set{value:wood.api.openai.responses.WebSearchFilters{allowed_domains:.Set{value:["example.invalid"]}}}
+    tool.image_settings=.Set{value:wood.api.openai.responses.WebSearchImageSettings{caption:.Set{value:false},max_results:.Set{value:0}}}
+    tool.search_content_types=.Set{value:[.Text,.Image]};tool.search_context_size=.Set{value:.Medium}
+    tool.user_location=.Set{value:wood.api.openai.responses.WebSearchLocation.approximate()}
+    tool.validate_param_shape()?
+    let req=wood.api.openai.responses.CreateRequest.new();req.tools=.Set{value:[.WebSearch{value:tool}]}
+    let golden="{\"tools\":[{\"type\":\"web_search\",\"external_web_access\":false,\"filters\":{\"allowed_domains\":[\"example.invalid\"]},\"image_settings\":{\"caption\":false,\"max_results\":0},\"search_content_types\":[\"text\",\"image\"],\"search_context_size\":\"medium\",\"user_location\":{\"type\":\"approximate\"}}]}"
+    if req.encode()?!=golden{return false}
+    let round=wood.api.openai.responses.CreateRequest.decode(golden)?
+    let .Set{value:tools}=round.tools else{return false}
+    let .WebSearch{value:decoded}=tools[0] else{return false}
+    decoded.external_web_access==.Set{value:false}&&decoded.search_context_size is .Set{value:.Medium}&&round.encode()?==golden
+}
+@export("wood_responses_web_search_tool_probe")
+pub fn wood_responses_web_search_tool_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external native stable web search declaration probe"{assert probe()?}

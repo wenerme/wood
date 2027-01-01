@@ -1,0 +1,87 @@
+namespace wood.api.openai.responses
+
+pub enum WebSearchContextSize { Low, Medium, High, Unknown{wire:str} }
+pub fn WebSearchContextSize.from_wire(v:str)->WebSearchContextSize{match v{"low"=>.Low,"medium"=>.Medium,"high"=>.High,_=>.Unknown{wire:v.clone()}}}
+pub fn WebSearchContextSize.wire(v:WebSearchContextSize)->str{match v{.Low=>"low",.Medium=>"medium",.High=>"high",.Unknown{wire}=>wire.clone()}}
+
+pub enum WebSearchContentType { Text, Image, Unknown{wire:str} }
+pub fn WebSearchContentType.from_wire(v:str)->WebSearchContentType{match v{"text"=>.Text,"image"=>.Image,_=>.Unknown{wire:v.clone()}}}
+pub fn WebSearchContentType.wire(v:WebSearchContentType)->str{match v{.Text=>"text",.Image=>"image",.Unknown{wire}=>wire.clone()}}
+
+pub enum WebSearchLocationKind { Approximate, Unknown{wire:str} }
+pub fn WebSearchLocationKind.from_wire(v:str)->WebSearchLocationKind{match v{"approximate"=>.Approximate,_=>.Unknown{wire:v.clone()}}}
+pub fn WebSearchLocationKind.wire(v:WebSearchLocationKind)->str{match v{.Approximate=>"approximate",.Unknown{wire}=>wire.clone()}}
+
+/// Approximate location metadata; never resolve the user's location or perform a search.
+/// Stable tool permits omitted tag; preview declares the tag required.
+pub struct WebSearchLocation {
+    pub kind:std.FieldPatch<WebSearchLocationKind> = .Unchanged
+    pub city:std.FieldPatch<str> = .Unchanged
+    pub country:std.FieldPatch<str> = .Unchanged
+    pub r#region:std.FieldPatch<str> = .Unchanged
+    pub timezone:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn WebSearchLocation.approximate()->WebSearchLocation {WebSearchLocation{kind:.Set{value:.Approximate}}}
+pub fn WebSearchLocation.from_value(v:std.json.Value)->WebSearchLocation fails {wood.api.wire.WireError}{
+    WebSearchLocation{
+        kind:match wood.api.wire.field_string(v,"type")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:WebSearchLocationKind.from_wire(value)}},
+        city:wood.api.wire.field_string(v,"city")?,country:wood.api.wire.field_string(v,"country")?,r#region:wood.api.wire.field_string(v,"region")?,timezone:wood.api.wire.field_string(v,"timezone")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["type","city","country","region","timezone"])?,
+    }
+}
+pub fn WebSearchLocation.to_value(v:WebSearchLocation)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.kind{.Unchanged=>{},.Clear=>{b.push("type",.Null)},.Set{value}=>{b.push("type",.Str{value:value.wire()})}}
+    emit_str(mut b,"city",v.city);emit_str(mut b,"country",v.country);emit_str(mut b,"region",v.r#region);emit_str(mut b,"timezone",v.timezone)
+    v.extensions.merge(b.finish(),["type","city","country","region","timezone"])?
+}
+pub fn WebSearchLocation.validate_param_shape(v:WebSearchLocation,preview:bool) fails {wood.api.wire.WireError}{
+    if preview&&v.kind is .Unchanged{fail .Missing{field:"type"}}
+    if v.kind is .Clear{fail .WrongType{field:"type",expected:"string"}}
+}
+pub struct WebSearchFilters {
+    pub allowed_domains:std.FieldPatch<Vec<str>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn WebSearchFilters.from_value(v:std.json.Value)->WebSearchFilters fails {wood.api.wire.WireError}{
+    WebSearchFilters{allowed_domains:read_strings(v,"allowed_domains")?,extensions:wood.api.wire.Extensions.from_object(v,["allowed_domains"])?}
+}
+pub fn WebSearchFilters.to_value(v:WebSearchFilters)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();emit_strings(mut b,"allowed_domains",v.allowed_domains);v.extensions.merge(b.finish(),["allowed_domains"])?
+}
+pub struct WebSearchImageSettings {
+    pub caption:std.FieldPatch<bool> = .Unchanged
+    pub max_results:std.FieldPatch<u64> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn WebSearchImageSettings.from_value(v:std.json.Value)->WebSearchImageSettings fails {wood.api.wire.WireError}{
+    WebSearchImageSettings{caption:wood.api.wire.field_bool(v,"caption")?,max_results:wood.api.wire.field_u64(v,"max_results")?,extensions:wood.api.wire.Extensions.from_object(v,["caption","max_results"])?}
+}
+pub fn WebSearchImageSettings.to_value(v:WebSearchImageSettings)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();emit_bool(mut b,"caption",v.caption);emit_count(mut b,"max_results",v.max_results);v.extensions.merge(b.finish(),["caption","max_results"])?
+}
+priv fn read_web_content_types(v:std.json.Value)->std.FieldPatch<Vec<WebSearchContentType>> fails {wood.api.wire.WireError}{
+    match read_strings(v,"search_content_types")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            let out=Vec.new<WebSearchContentType>();for s in value{out.push(WebSearchContentType.from_wire(s))};.Set{value:move out}
+        },
+    }
+}
+priv fn emit_web_content_types(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<WebSearchContentType>>){
+    match p{.Unchanged=>{},.Clear=>{b.push("search_content_types",.Null)},.Set{value}=>{
+        let out=std.buf.new<std.json.Value>();for item in value{out.push(.Str{value:item.wire()})};b.push("search_content_types",.List{items:move out})
+    }}
+}
+priv fn read_web_context_size(v:std.json.Value)->std.FieldPatch<WebSearchContextSize> fails {wood.api.wire.WireError}{
+    match wood.api.wire.field_string(v,"search_context_size")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:WebSearchContextSize.from_wire(value)}}
+}
+priv fn emit_web_context_size(mut b:std.json.ObjectBuilder,p:std.FieldPatch<WebSearchContextSize>){
+    match p{.Unchanged=>{},.Clear=>{b.push("search_context_size",.Null)},.Set{value}=>{b.push("search_context_size",.Str{value:value.wire()})}}
+}
+priv fn read_web_location(v:std.json.Value)->std.FieldPatch<WebSearchLocation> fails {wood.api.wire.WireError}{
+    match read_shape(v,"user_location",.Object)?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:WebSearchLocation.from_value(value)?}}
+}
+priv fn emit_web_location(mut b:std.json.ObjectBuilder,p:std.FieldPatch<WebSearchLocation>) fails {wood.api.wire.WireError}{
+    match p{.Unchanged=>{},.Clear=>{b.push("user_location",.Null)},.Set{value}=>{b.push("user_location",value.to_value()?)}}
+}

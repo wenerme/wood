@@ -1,0 +1,65 @@
+namespace wood.api.openai.responses
+
+test "stable web search declaration controls directly compose a native request" {
+    let tool=WebSearchTool.new();tool.version=.V20250826
+    tool.external_web_access=.Set{value:false}
+    tool.filters=.Set{value:WebSearchFilters{allowed_domains:.Set{value:["example.invalid"]}}}
+    tool.image_settings=.Set{value:WebSearchImageSettings{caption:.Set{value:false},max_results:.Set{value:0}}}
+    tool.search_content_types=.Set{value:[.Text,.Image]};tool.search_context_size=.Set{value:.High}
+    let location=WebSearchLocation.approximate()
+    location.city=.Set{value:"fixture city"};location.country=.Set{value:"XX"};location.r#region=.Clear;location.timezone=.Set{value:"Etc/UTC"}
+    tool.user_location=.Set{value:location}
+    let golden="{\"type\":\"web_search_2025_08_26\",\"external_web_access\":false,\"filters\":{\"allowed_domains\":[\"example.invalid\"]},\"image_settings\":{\"caption\":false,\"max_results\":0},\"search_content_types\":[\"text\",\"image\"],\"search_context_size\":\"high\",\"user_location\":{\"type\":\"approximate\",\"city\":\"fixture city\",\"country\":\"XX\",\"region\":null,\"timezone\":\"Etc/UTC\"}}"
+    assert tool.encode()?==golden
+    tool.validate_param_shape()?
+    let req=CreateRequest.new();req.tools=.Set{value:[.WebSearch{value:tool}]}
+    assert req.encode()?=="{\"tools\":[${golden}]}"
+    let decoded=CreateRequest.decode(req.encode()?)?
+    let .Set{value:tools}=decoded.tools else {assert false;return}
+    let .WebSearch{value:replayed}=tools[0] else {assert false;return}
+    assert replayed.version is .V20250826&&replayed.external_web_access==.Set{value:false}
+    let .Set{value:imgs}=replayed.image_settings else {assert false;return}
+    assert imgs.caption==.Set{value:false}&&imgs.max_results==.Set{value:0u64}
+    let .Set{value:filters}=replayed.filters else {assert false;return}
+    let .Set{value:domains}=filters.allowed_domains else {assert false;return};assert domains[0]=="example.invalid"
+    let .Set{value:loc}=replayed.user_location else {assert false;return}
+    assert loc.kind is .Set{value:.Approximate}&&loc.country==.Set{value:"XX"}&&loc.city==.Set{value:"fixture city"}&&loc.r#region is .Clear&&loc.timezone==.Set{value:"Etc/UTC"}
+    let .Set{value:types}=replayed.search_content_types else {assert false;return}
+    assert types[0] is .Text&&types[1] is .Image&&replayed.search_context_size is .Set{value:.High}
+}
+test "web search tool output preserves nullable values and unknown enum or nested extension" {
+    let golden="{\"type\":\"web_search\",\"external_web_access\":null,\"filters\":{\"allowed_domains\":null,\"vendor\":1.00e50},\"image_settings\":{\"caption\":null,\"max_results\":null},\"search_content_types\":[\"future_content\"],\"search_context_size\":\"future_size\",\"user_location\":{\"type\":\"future_location\",\"vendor\":{\"n\":9007199254740993,\"n\":0}},\"vendor\":false}"
+    let response=Response.decode("{\"id\":\"r\",\"object\":\"response\",\"output\":[],\"tools\":[${golden}]}")?
+    let .Set{value:tools}=response.tools else {assert false;return};let .WebSearch{value:t}=tools[0] else {assert false;return}
+    assert t.encode()?==golden&&t.external_web_access is .Clear
+    assert t.search_context_size is .Set{value:.Unknown{..}}
+    let .Set{value:types}=t.search_content_types else {assert false;return};assert types[0] is .Unknown{..}
+    let .Set{value:loc}=t.user_location else {assert false;return};assert loc.kind is .Set{value:.Unknown{..}}
+    assert (try t.validate_param_shape()).is_err()
+    for raw in ["{\"type\":\"web_search\"}","{\"type\":\"web_search\",\"filters\":null,\"user_location\":null}","{\"type\":\"web_search\",\"user_location\":{}}"] {
+        let t2=WebSearchTool.decode(raw)?;assert t2.encode()?==raw;t2.validate_param_shape()?
+    }
+}
+test "preview web search controls and strict input shape differ from stable" {
+    let preview=WebSearchPreviewTool.new();preview.version=.V20250311;preview.search_context_size=.Set{value:.Low};preview.user_location=.Set{value:WebSearchLocation.approximate()}
+    let golden="{\"type\":\"web_search_preview_2025_03_11\",\"search_context_size\":\"low\",\"user_location\":{\"type\":\"approximate\"}}"
+    preview.validate_param_shape()?;assert preview.encode()?==golden
+    let req=CreateRequest.new();req.tools=.Set{value:[.WebSearchPreview{value:preview}]}
+    let decoded=CreateRequest.decode(req.encode()?)?;let .Set{value:tools}=decoded.tools else{assert false;return};let .WebSearchPreview{value:p}=tools[0] else{assert false;return}
+    assert p.version is .V20250311&&p.search_context_size is .Set{value:.Low}
+    let raw="{\"type\":\"web_search_preview\",\"search_content_types\":[\"text\"],\"search_context_size\":\"medium\",\"user_location\":null,\"filters\":{\"future\":true}}"
+    let out=WebSearchPreviewTool.decode(raw)?;assert out.encode()?==raw&&out.user_location is .Clear
+    assert out.search_context_size is .Set{value:.Medium}
+    assert out.extensions.wire().encode()=="{\"filters\":{\"future\":true}}"
+    assert (try out.validate_param_shape()).is_err()
+    let missing=WebSearchPreviewTool.decode("{\"type\":\"web_search_preview\",\"user_location\":{}}")?;assert (try missing.validate_param_shape()).is_err()
+    let explicit=WebSearchPreviewTool.decode("{\"type\":\"web_search_preview\",\"user_location\":null}")?;explicit.validate_param_shape()?
+}
+test "web search known malformed values and extension collisions reject" {
+    for raw in ["{\"type\":\"web_search\",\"external_web_access\":0}","{\"type\":\"web_search\",\"filters\":{\"allowed_domains\":[false]}}","{\"type\":\"web_search\",\"image_settings\":{\"max_results\":-1}}","{\"type\":\"web_search\",\"search_content_types\":[0]}","{\"type\":\"web_search\",\"search_context_size\":true}","{\"type\":\"web_search\",\"user_location\":{\"region\":0}}","{\"type\":\"web_search\",\"image_settings\":{\"caption\":null,\"caption\":true}}"] {
+        let invalid:Option<WebSearchTool> = try WebSearchTool.decode(raw);assert invalid.is_none()
+    }
+    let future:Tool=.Opaque{value:wood.api.wire.parse_object("{\"type\":\"web_search_future\",\"x\":null}")?};assert future.wire()?.encode()=="{\"type\":\"web_search_future\",\"x\":null}"
+    let forged:Tool=.Opaque{value:wood.api.wire.parse_object("{\"type\":\"web_search_2025_08_26\"}")?};assert (try forged.wire()).is_err()
+    let tool=WebSearchTool.new();tool.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"filters\":null}")?,[])?;assert (try tool.encode()).is_err()
+}
