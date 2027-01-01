@@ -1,7 +1,8 @@
 # JSON Schema representation and authoring
 
 `wood.jsonschema` is a capability-free, transport-independent domain for
-constructing and carrying JSON Schema documents. It is not a schema validator
+constructing and carrying JSON Schema documents. Its separate bounded
+structural validator handles an explicit subset, not general JSON Schema,
 and does not impose OpenAI, Anthropic, MCP, or other providers' restrictions.
 
 ## Existing Blood facilities
@@ -91,18 +92,87 @@ returns an owned Option<Value>: `None` is absence, while `Some(Null)`,
   keywords through these methods. No automatic conversion of booleans
   into object constraints is performed.
 
-No reference resolution/fetching, meta-schema or instance validation,
-semantic equivalence checks, URI validation, scope management, default
-application, regex validation, provider restriction checking, generation
-beyond the upstream derive subset, or network/host side effects are
-implemented. Callers own input size budgets and semantic interpretation.
-Future schema evaluation or provider compatibility should have its own
-explicit contracts and tests.
+## Structural validation (explicit subset)
+
+The separate `wood.jsonschema.validate(schema, instance, work_limit)` accepts
+an already admitted `Schema` and a `std.json.Value` and returns unit on a
+match or a structured `ValidationError`. The supported constraints are:
+
+- Boolean schemas and `type` (all seven kinds, or a nonempty union).
+- `properties`, `required`, `additionalProperties` (boolean or schema),
+  and `items` (one schema for all array entries).
+- Inclusive `minimum` and `maximum`, `enum` and `const`.
+- Logical applicators `allOf`, `anyOf`, `oneOf`, `not`.
+- Non-asserting `title`, `description`, `$comment`, `default`, `examples`.
+  The default is never applied and annotations never grant capabilities.
+
+All schema positions are preflighted **before** instance evaluation; even an
+unsupported keyword inside an absent property fails with `Unsupported`. This
+is deliberately stricter than a general dialect implementation that can treat
+unknown vocabulary as annotations. `$schema`, `$ref`, `$defs`, conditional applicators,
+`format`, regex/patterns, tuple arrays and any other keyword are currently
+unsupported. Representation remains able to carry these keywords. Invalid
+keyword shapes return `InvalidSchema`. This is a subset of 2020-12 semantics,
+not a claim of full compliance or meta-schema validation.
+
+`Mismatch` identifies the first failing constraint in deterministic document
+order with an instance JSON Pointer, a schema JSON Pointer and the keyword.
+Missing required fields identify the would-be member pointer. An unpermitted
+extra field identifies that actual member. Boolean `false` uses keyword
+`false` and the containing schema location. `InvalidInstance` rejects skewed
+object buffers, duplicate names and invalid manually assembled numeric text.
+The four logical applicators follow [Draft 2020-12 Core §10.2.1](https://json-schema.org/draft/2020-12/json-schema-core#section-10.2.1):
+all members, at least one, exactly one, and negation respectively. Array
+applicators require a nonempty array of schemas; not requires one schema.
+A conjunction reports its first failed child (including the branch index).
+An unsuccessful alternative or negation reports its owning keyword pointer,
+without pretending one failed branch is the only possible solution. The
+validator returns no annotations or full branch-error trees; it may stop
+evaluating once the Boolean result is determined, but preflight always
+inspects every branch. Nonmatches are ordinary internal branch results, not
+caught errors; attempted branches share one monotonically consumed work
+budget. Unsupported, invalid-schema and limit errors are not negated or
+treated as a non-match. Keywords in different branches do not merge property
+sets: additionalProperties uses only its own schema object's properties.
+No unevaluatedProperties/unevaluatedItems annotation processing is provided.
+
+Malformed JSON text should first be admitted using `wood.json.parse` or the
+caller's existing decoder; the validation API receives an already decoded DOM.
+
+Numerical equality, integer classification and bounds compare exact decimal
+coefficient/exponent forms (including negative zero and integral exponents),
+never f64 or bounded native integers. Object equality ignores member order;
+arrays preserve order and booleans are not numbers. There are explicit
+resource restrictions: DOM depth at most 64, number lexeme at most 4096 bytes,
+absolute exponent at most 1,000,000, and a caller-provided shared work budget
+across admission, preflight and instance checks. Work units account for DOM
+visits, string/number lengths and linear object lookup/comparison; they are
+not exact CPU time or an allocator limit. Expired budgets return `Limit`,
+not a false mismatch. An exact decimal exponent beyond the bound cannot be
+validated by this subset. Consumers still own raw input byte limits and
+strict UTF-8/Unicode admission, which should precede DOM creation.
+
+Independent examples validate a nested agent-tool parameter schema and the
+actual derived `examples/service-window` request/output shape, including its
+u64 bound. Structural acceptance does **not** establish service-specific
+cross-field invariants (e.g. offset ≤ total), nor does discovery or validation
+authorize a call. The service continues to use its own typed decode and
+business validation. Further examples intersect the actual Service Window
+input schema with a narrower bound using allOf and select disjoint tool
+inputs with oneOf. No network, schema resolution, default application,
+provider restrictions, or implicit service validation are introduced.
 
 ## Verification
 
-Blood 0.0.30: 7 native sibling tests, check and lint (0 findings), then
-`wasm32-unknown-unknown` freestanding smoke through Wasmtime 52.0.1.
+Blood 0.0.30: 24 scoped native tests across `pkg/jsonschema`,
+`examples/jsonschema-wasm`, and `examples/service-window`, check and lint
+(0 findings). Both `wasm32-unknown-unknown` freestanding smokes returned 1
+through Wasmtime 52.0.1, with no host imports.
+The optional development-only `python3 scripts/check-jsonschema-applicators.py`
+checks 33 literal Blood golden cases against the pinned independent
+`jsonschema==4.26.0` Draft 2020-12 validator; no dependency is required by
+Wood's Blood packages or ordinary builds.
+
 The exported scalar `wood_jsonschema_smoke` builds and edits a schema
 while retaining an oversized integer lexeme and explicit null, then
 compares independently expected JSON and returns 1 on success. This proves

@@ -1,0 +1,62 @@
+namespace wood.jsonschema
+
+priv fn matches(schema: str, input: str) -> bool fails {Error,std.json.Bad,ValidationError} {
+    let s=Schema.parse(schema)?
+    let v=wood.json.parse(input)?
+    try {validate(s,v,1000000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+}
+
+test "structural properties required items additional properties and escaped paths" {
+    let schema=Schema.parse(r#"{"type":"object","properties":{"a/b~": {"type":"array","items":{"type":"integer"}},"active":{"type":"boolean"}},"required":["a/b~","active"],"additionalProperties":false}"#)?
+    validate(schema,wood.json.parse(r#"{"active":false,"a/b~":[0,1.0,1e2,-2.00]}"#)?,100000u64)?
+    let v=wood.json.parse(r#"{"active":false,"a/b~":[0,1.5]}"#)?
+    let error=try {validate(schema,v,100000u64)?;false} catch {ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/a~1b~0/1"&&schema_path=="/properties/a~1b~0/items/type"&&keyword=="type",_=>?}
+    assert error
+    let absent=try {validate(schema,wood.json.parse(r#"{"active":false}"#)?,100000u64)?;false} catch {ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/a~1b~0"&&schema_path=="/required"&&keyword=="required",_=>?}
+    assert absent
+    let unicode=try {validate(Schema.parse(r#"{"additionalProperties":false}"#)?,wood.json.parse(r#"{"雪/🌿~":0}"#)?,100000u64)?;false} catch {ValidationError.Mismatch{instance_path,..}=>instance_path=="/雪~1🌿~0",_=>?}
+    assert unicode
+    let extra=try {validate(schema,wood.json.parse(r#"{"active":false,"a/b~":[],"extra":0}"#)?,100000u64)?;false} catch {ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/extra"&&schema_path=="/additionalProperties"&&keyword=="additionalProperties",_=>?}
+    assert extra
+    assert matches(r#"{"additionalProperties":{"type":"number"}}"#,r#"{"x":1,"y":0}"#)?
+    assert !matches(r#"{"additionalProperties":{"type":"number"}}"#,r#"{"x":null}"#)?
+    assert matches(r#"{"required":["x"],"items":false}"#,"true")?
+}
+
+test "exact number semantics enum const integer and bounds" {
+    assert !matches(r#"{"const":{"a":9007199254740993,"b":[1e2,-0,true]}}"#,r#"{"b":[100.00,0,false],"a":9007199254740993}"#)?
+    assert matches(r#"{"const":{"a":9007199254740993,"b":[1e2,-0,true]}}"#,r#"{"b":[100.00,0.000,true],"a":9007199254740993.0}"#)?
+    assert !matches(r#"{"const":9007199254740993}"#,"9007199254740992")?
+    assert matches(r#"{"enum":[1e400,-1e-400,null,false,"",[],{}]}"#,"10e399")?
+    assert matches(r#"{"enum":[1e400,-1e-400,null,false,"",[],{}]}"#,"-0.1e-399")?
+    assert !matches(r#"{"enum":[0]}"#,"false")?
+    assert matches(r#"{"type":"integer","minimum":0,"maximum":18446744073709551615}"#,"184467440737095516150e-1")?
+    assert !matches(r#"{"type":"integer","maximum":18446744073709551615}"#,"18446744073709551616")?
+    assert matches(r#"{"type":"integer"}"#,"1e400")?
+    assert !matches(r#"{"type":"integer"}"#,"-1e-400")?
+    assert matches(r#"{"minimum":-1.02,"maximum":-1.001}"#,"-1.01")?
+    assert !matches(r#"{"minimum":-1.02,"maximum":-1.001}"#,"-1.000")?
+    assert matches(r#"{"type":["string","null"]}"#,"null")?
+    assert !matches(r#"{"type":["string","null"]}"#,"0")?
+    assert !matches("false","0")?
+}
+
+test "admission rejects unsupported nested schema even if absent and malformed DOM" {
+    let s=Schema.parse(r#"{"properties":{"x":{"pattern":"[a-z]"}}}"#)?
+    let unsupported=try {validate(s,wood.json.parse("{}")?,100000u64)?;false} catch {ValidationError.Unsupported{schema_path}=>schema_path=="/properties/x/pattern",_=>?}
+    assert unsupported
+    let bad=Schema.parse(r#"{"type":["string","string"]}"#)?
+    let invalid=try {validate(bad,.Null,10000u64)?;false} catch {ValidationError.InvalidSchema{schema_path}=>schema_path=="/type",_=>?}
+    assert invalid
+    let malformed=std.json.Value.Number{value:std.json.Number{text:"1e"}}
+    let invalid_instance=try {validate(Schema.any(),malformed,10000u64)?;false} catch {ValidationError.InvalidInstance{instance_path}=>instance_path=="",_=>?}
+    assert invalid_instance
+    let duplicate=std.json.Value.parse(r#"{"x":0,"x":1}"#)?
+    let duplicated=try {validate(Schema.any(),duplicate,10000u64)?;false} catch {ValidationError.InvalidInstance{instance_path}=>instance_path=="/x",_=>?}
+    assert duplicated
+    let limited=try {validate(Schema.any(),.Null,0u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limited
+    let exponent=wood.json.parse("1e1000001")?
+    let too_big=try {validate(Schema.any(),exponent,100000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert too_big
+}

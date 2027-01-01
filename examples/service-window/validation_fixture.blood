@@ -1,0 +1,39 @@
+namespace wood.examples.service_window
+
+// Schema validation is optional and purely structural. It does not replace
+// typed decode or the cross-field Window invariant, and invokes no Runtime.
+priv fn schema_validation_fixture() -> bool fails {std.json.Bad,wood.service.Error,wood.jsonschema.ValidationError} {
+    let schema=page_schema()?
+    let .Some(op)=schema.find("window") else {return false}
+    for raw in [r#"{"offset":18446744073709551615,"limit":1,"total":18446744073709551615}"#,r#"{"offset":6,"limit":1,"total":5}"#] {
+        wood.jsonschema.validate(op.input_schema,std.json.Value.parse(raw)?,100000u64)?
+    }
+    let bad=std.json.Value.parse(r#"{"offset":0,"limit":1001,"total":5}"#)?
+    let bound=try {wood.jsonschema.validate(op.input_schema,bad,100000u64)?;false} catch {wood.jsonschema.ValidationError.Mismatch{instance_path,keyword,..}=>instance_path=="/limit"&&keyword=="maximum",_=>?}
+    if !bound {return false}
+    let overflow=std.json.Value.parse(r#"{"offset":18446744073709551616,"limit":1,"total":18446744073709551615}"#)?
+    let rejected=try {wood.jsonschema.validate(op.input_schema,overflow,100000u64)?;false} catch {wood.jsonschema.ValidationError.Mismatch{instance_path,keyword,..}=>instance_path=="/offset"&&keyword=="maximum",_=>?}
+    if !rejected {return false}
+    let .Some(output)=op.output_schema else {return false}
+    wood.jsonschema.validate(output,std.json.Value.parse(r#"{"start":0,"end_exclusive":0,"has_more":false}"#)?,100000u64)?
+    true
+}
+test "optional shape validation uses actual typed service schema but not service invariants" {assert schema_validation_fixture()?}
+
+// Compose an existing operation schema with a caller-selected representation
+// constraint, without changing the operation or its authorization boundary.
+priv fn schema_applicator_fixture() -> bool fails {std.json.Bad,wood.service.Error,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let service=page_schema()?
+    let .Some(op)=service.find("window") else {return false}
+    let narrowed=wood.jsonschema.Schema.parse(r#"{"properties":{"limit":{"maximum":10}}}"#)?
+    let combined=wood.jsonschema.Schema.with_all_of(wood.jsonschema.Schema.any(),[op.input_schema.clone(),move narrowed])?
+    wood.jsonschema.validate(combined,std.json.Value.parse(r#"{"offset":0,"limit":10,"total":20}"#)?,100000u64)?
+    let bad=std.json.Value.parse(r#"{"offset":0,"limit":11,"total":20}"#)?
+    // Base contract admits 11; caller-side allOf intersection rejects it.
+    wood.jsonschema.validate(op.input_schema,bad,100000u64)?
+    try {wood.jsonschema.validate(combined,bad,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/limit"&&schema_path=="/allOf/1/properties/limit/maximum"&&keyword=="maximum",
+        _=>?,
+    }
+}
+test "compose existing typed operation schema without mutating it" {assert schema_applicator_fixture()?}

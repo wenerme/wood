@@ -1,0 +1,114 @@
+namespace wood.jsonschema
+
+// Golden booleans are independent Draft 2020-12 assertions. The optional
+// dev-only reference check in scripts/check-jsonschema-applicators.py reads
+// these literal cases and runs Python jsonschema 4.26.0, not Wood's algorithm.
+priv fn golden_case(schema:str, input:str, expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let s=Schema.parse(schema)?
+    let v=wood.json.parse(input)?
+    let actual=try {validate(s,v,100000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    assert actual==expected
+}
+
+test "Draft 2020-12 logical applicator reference cases" {
+    golden_case(r#"{"allOf":[true,true]}"#,r#"null"#,true)?
+    golden_case(r#"{"allOf":[true,false]}"#,r#"null"#,false)?
+    golden_case(r#"{"allOf":[{"type":"integer"},{"minimum":5}]}"#,r#"5"#,true)?
+    golden_case(r#"{"allOf":[{"type":"integer"},{"minimum":5}]}"#,r#"4"#,false)?
+    golden_case(r#"{"anyOf":[false,true,false]}"#,r#"null"#,true)?
+    golden_case(r#"{"anyOf":[false,false]}"#,r#"null"#,false)?
+    golden_case(r#"{"anyOf":[{"type":"integer"},{"type":"number"}]}"#,r#"1"#,true)?
+    golden_case(r#"{"oneOf":[false,true,false]}"#,r#"null"#,true)?
+    golden_case(r#"{"oneOf":[false,false]}"#,r#"null"#,false)?
+    golden_case(r#"{"oneOf":[true,true]}"#,r#"null"#,false)?
+    golden_case(r#"{"oneOf":[{"type":"integer"},{"type":"number"}]}"#,r#"1.0"#,false)?
+    golden_case(r#"{"oneOf":[{"type":"integer"},{"type":"number"}]}"#,r#"1.5"#,true)?
+    golden_case(r#"{"oneOf":[{"type":"integer"},{"type":"number"}]}"#,r#"false"#,false)?
+    golden_case(r#"{"not":true}"#,r#"null"#,false)?
+    golden_case(r#"{"not":false}"#,r#"null"#,true)?
+    golden_case(r#"{"not":{"type":"integer"}}"#,r#"1.0"#,false)?
+    golden_case(r#"{"not":{"type":"integer"}}"#,r#"1.25"#,true)?
+    golden_case(r#"{"not":{"not":{"type":"null"}}}"#,r#"null"#,true)?
+    golden_case(r#"{"not":{"not":{"type":"null"}}}"#,r#"false"#,false)?
+    golden_case(r#"{"type":"object","oneOf":[{"required":["q"]},{"required":["id"]}]}"#,r#"{"q":"雪"}"#,true)?
+    golden_case(r#"{"type":"object","oneOf":[{"required":["q"]},{"required":["id"]}]}"#,r#"{"q":"雪","id":1}"#,false)?
+    golden_case(r#"{"type":"object","oneOf":[{"required":["q"]},{"required":["id"]}]}"#,r#"{}"#,false)?
+    golden_case(r#"{"type":"object","oneOf":[{"required":["q"]},{"required":["id"]}]}"#,r#"false"#,false)?
+    golden_case(r#"{"items":{"not":{"const":null}}}"#,r#"[0,false,{}]"#,true)?
+    golden_case(r#"{"items":{"not":{"const":null}}}"#,r#"[0,null]"#,false)?
+    golden_case(r#"{"allOf":[{"properties":{"x":{"type":"number"}}},{"properties":{"y":{"type":"number"}},"additionalProperties":false}]}"#,r#"{"x":1,"y":2}"#,false)?
+    golden_case(r#"{"allOf":[{"properties":{"x":{"type":"number"}}},{"properties":{"y":{"type":"number"}},"additionalProperties":false}]}"#,r#"{"y":2}"#,true)?
+    golden_case(r#"{"type":"object","properties":{"kind":{"type":"string"},"limit":{"type":"integer"}},"required":["kind","limit"],"additionalProperties":false,"oneOf":[{"properties":{"kind":{"const":"search"},"limit":{"minimum":1,"maximum":100}}},{"properties":{"kind":{"const":"peek"},"limit":{"const":1}}}]}"#,r#"{"kind":"search","limit":25}"#,true)?
+    golden_case(r#"{"type":"object","properties":{"kind":{"type":"string"},"limit":{"type":"integer"}},"required":["kind","limit"],"additionalProperties":false,"oneOf":[{"properties":{"kind":{"const":"search"},"limit":{"minimum":1,"maximum":100}}},{"properties":{"kind":{"const":"peek"},"limit":{"const":1}}}]}"#,r#"{"kind":"peek","limit":1}"#,true)?
+    golden_case(r#"{"type":"object","properties":{"kind":{"type":"string"},"limit":{"type":"integer"}},"required":["kind","limit"],"additionalProperties":false,"oneOf":[{"properties":{"kind":{"const":"search"},"limit":{"minimum":1,"maximum":100}}},{"properties":{"kind":{"const":"peek"},"limit":{"const":1}}}]}"#,r#"{"kind":"peek","limit":2}"#,false)?
+    golden_case(r#"{"type":"object","properties":{"kind":{"type":"string"},"limit":{"type":"integer"}},"required":["kind","limit"],"additionalProperties":false,"oneOf":[{"properties":{"kind":{"const":"search"},"limit":{"minimum":1,"maximum":100}}},{"properties":{"kind":{"const":"peek"},"limit":{"const":1}}}]}"#,r#"{"kind":"other","limit":1}"#,false)?
+    golden_case(r#"{"allOf":[{"anyOf":[{"const":1},{"const":2}]},{"not":{"const":2}}]}"#,r#"1"#,true)?
+    golden_case(r#"{"allOf":[{"anyOf":[{"const":1},{"const":2}]},{"not":{"const":2}}]}"#,r#"2"#,false)?
+}
+
+test "applicator diagnostics report precise conjunction child or aggregate alternative" {
+    let s=Schema.parse(r#"{"properties":{"a/b~":{"allOf":[{"type":"number"},{"minimum":4}]}}}"#)?
+    let v=wood.json.parse(r#"{"a/b~":3}"#)?
+    let detail=try {validate(s,v,100000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/a~1b~0"&&schema_path=="/properties/a~1b~0/allOf/1/minimum"&&keyword=="minimum",
+        _=>?,
+    }
+    assert detail
+    let a=Schema.parse(r#"{"properties":{"x":{"anyOf":[{"type":"number"},{"type":"null"}]}}}"#)?
+    let any=try {validate(a,wood.json.parse(r#"{"x":false}"#)?,100000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/x"&&schema_path=="/properties/x/anyOf"&&keyword=="anyOf",
+        _=>?,
+    }
+    assert any
+    for raw in [r#"{"oneOf":[false,false]}"#,r#"{"oneOf":[true,true]}"#] {
+        let one=try {validate(Schema.parse(raw)?,.Null,100000u64)?;false} catch {
+            ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path==""&&schema_path=="/oneOf"&&keyword=="oneOf",
+            _=>?,
+        }
+        assert one
+    }
+    let not=try {validate(Schema.parse(r#"{"items":{"not":{"const":null}}}"#)?,wood.json.parse("[1,null]")?,100000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/1"&&schema_path=="/items/not"&&keyword=="not",
+        _=>?,
+    }
+    assert not
+}
+
+test "all schema branches are preflighted before short circuit or negation" {
+    for source in [r#"{"anyOf":[true,{"pattern":"x"}]}"#,r#"{"allOf":[false,{"pattern":"x"}]}"#,r#"{"oneOf":[true,true,{"pattern":"x"}]}"#,r#"{"not":{"pattern":"x"}}"#] {
+        let invalid=try {validate(Schema.parse(source)?,.Null,100000u64)?;false} catch {
+            ValidationError.Unsupported{schema_path}=>schema_path=="/anyOf/1/pattern"||schema_path=="/allOf/1/pattern"||schema_path=="/oneOf/2/pattern"||schema_path=="/not/pattern",
+            _=>?,
+        }
+        assert invalid
+    }
+    for source in [r#"{"anyOf":[]}"#,r#"{"allOf":true}"#,r#"{"oneOf":[{},"bad"]}"#,r#"{"not":null}"#] {
+        let invalid=try {validate(Schema.parse(source)?,.Null,100000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path=="/anyOf"||schema_path=="/allOf"||schema_path=="/oneOf/1"||schema_path=="/not",
+            _=>?,
+        }
+        assert invalid
+    }
+}
+
+test "normal nonmatches cannot reset the shared branch work budget" {
+    let s=Schema.parse(r#"{"anyOf":[false,false,true]}"#)?
+    // 11 admission + 10 preflight + 1 input + 10 evaluation work units.
+    // Direct evaluator regression checks failed siblings consume normal work.
+    let value=s.as_value()
+    let budget=10u64
+    assert evaluate(value,.Null,"","",mut budget)?.is_none()
+    assert budget==0u64
+    let fail_budget=try {validate(s,.Null,31u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert fail_budget
+    validate(s,.Null,32u64)?
+    let negated=Schema.parse(r#"{"not":{"allOf":[true,false]}}"#)?
+    // Not may invert a genuine mismatch only, never a resource error.
+    let tight=13u64
+    let limited=try {let _=evaluate(negated.as_value(),.Null,"","",mut tight)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limited
+    let exclusive=Schema.parse(r#"{"oneOf":[true,false]}"#)?
+    let after_first=8u64
+    let uncertain=try {let _=evaluate(exclusive.as_value(),.Null,"","",mut after_first)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert uncertain
+}

@@ -1,0 +1,27 @@
+namespace wood.examples.jsonschema_wasm
+
+// A tool parameter contract with nested typed options and exact numeric enum.
+priv fn structural_fixture() -> bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let s=wood.jsonschema.Schema.parse(r#"{"type":"object","properties":{"query":{"type":"string"},"options":{"type":"object","properties":{"filters":{"type":"array","items":{"type":"object","properties":{"field":{"type":"string"},"value":{"type":["string","null"]}},"required":["field","value"],"additionalProperties":false}},"limit":{"type":"integer","minimum":1,"maximum":100},"mode":{"enum":["exact","fuzzy"]}},"required":["filters","limit","mode"],"additionalProperties":false}},"required":["query","options"],"additionalProperties":false}"#)?
+    let good=std.json.Value.parse(r#"{"query":"搜索","options":{"filters":[{"field":"name","value":null}],"limit":5,"mode":"exact"}}"#)?
+    wood.jsonschema.validate(s,good,100000u64)?
+    let bad=std.json.Value.parse(r#"{"query":"搜索","options":{"filters":[{"field":"name","value":false}],"limit":5,"mode":"exact"}}"#)?
+    try {wood.jsonschema.validate(s,bad,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/options/filters/0/value"&&schema_path=="/properties/options/properties/filters/items/properties/value/type"&&keyword=="type",
+        _=>?,
+    }
+}
+test "independent nested tool schema consumer" {assert structural_fixture()?}
+
+/// A disjoint tool-mode union: select exactly one of text lookup and ID lookup.
+priv fn applicator_fixture() -> bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"type":"object","properties":{"query":{"type":"string"},"id":{"type":"integer"}},"additionalProperties":false,"oneOf":[{"required":["query"]},{"required":["id"]}]}"#)?
+    wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"query":"雪"}"#)?,100000u64)?
+    wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"id":9007199254740993}"#)?,100000u64)?
+    let both=std.json.Value.parse(r#"{"query":"雪","id":1}"#)?
+    try {wood.jsonschema.validate(schema,both,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path==""&&schema_path=="/oneOf"&&keyword=="oneOf",
+        _=>?,
+    }
+}
+test "independent tool selector oneOf" {assert applicator_fixture()?}

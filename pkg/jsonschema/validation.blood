@@ -1,0 +1,332 @@
+namespace wood.jsonschema
+
+/// Distinguishes a non-matching instance from unsupported/malformed schema,
+/// invalid JSON DOM and exhausted validation budget. Paths are JSON Pointers.
+@derive(std.Show)
+pub enum ValidationError {
+    Mismatch { instance_path: str, schema_path: str, keyword: str }
+    InvalidSchema { schema_path: str }
+    Unsupported { schema_path: str }
+    InvalidInstance { instance_path: str }
+    Limit
+}
+
+priv fn spend(mut budget: u64, n: u64) fails { ValidationError } {
+    if n > budget { fail .Limit }
+    budget = budget - n
+}
+priv fn pointer(path: str, member: str) -> str {
+    let result = path.clone()
+    result.push("/")
+    let start=0u64
+    for i in 0u64..member.len() {
+        let c=member.byte(i)
+        if c==126u8 || c==47u8 {
+            result.push(member[start..i])
+            result.push(if c==126u8 {"~0"} else {"~1"})
+            start=i+1u64
+        }
+    }
+    result.push(member[start..member.len()])
+    result
+}
+priv fn malformed(path: str, schema: bool) fails { ValidationError } {
+    if schema { fail .InvalidSchema {schema_path:path.clone()} }
+    fail .InvalidInstance {instance_path:path.clone()}
+}
+priv fn admit_dom(v: std.json.Value, path: str, schema: bool, depth: u64, mut budget: u64) fails { ValidationError } {
+    if depth > 64u64 { fail .Limit }
+    spend(mut budget,1u64)?
+    match v {
+        .Object {keys,values} => {
+            if keys.len() != values.len() { malformed(path,schema)? }
+            let seen = std.Map.new<str,bool>()
+            for i in 0u64..keys.len() {
+                let k = keys.get(i)
+                spend(mut budget,k.len()+1u64)?
+                let p = pointer(path,k)
+                if seen.contains_str(k) { malformed(p,schema)? }
+                seen.insert(k.clone(),true)
+                admit_dom(values.get(i),p,schema,depth+1u64,mut budget)?
+            }
+        },
+        .List {items} => {
+            for i in 0u64..items.len() { admit_dom(items.get(i),pointer(path,std.text.show(i)),schema,depth+1u64,mut budget)? }
+        },
+        .Number {value} => {
+            spend(mut budget,value.text.len())?
+            if !wood.json.valid_number_lexeme(value.text) { malformed(path,schema)? }
+            let _ = decimal(value.text)?
+        },
+        .Str {value} => spend(mut budget,value.len())?,
+        _ => {},
+    }
+}
+priv fn type_name(v: std.json.Value) -> bool {
+    match v {
+        .Str {value} => value=="object"||value=="array"||value=="string"||value=="number"||value=="integer"||value=="boolean"||value=="null",
+        _ => false,
+    }
+}
+priv fn type_matches(v: std.json.Value, name: str) -> bool fails { ValidationError } {
+    match name {
+        "object" => v.is_object(),
+        "array" => v is .List{..},
+        "string" => v is .Str{..},
+        "boolean" => v.is_bool(),
+        "null" => v.is_null(),
+        "number" => v is .Number{..},
+        "integer" => {
+            if v is .Number{value} { let d=decimal(value.text)?; return d.power>=0i64 }
+            false
+        },
+        _ => false,
+    }
+}
+priv fn preflight(v: std.json.Value, path: str, mut budget: u64) fails { ValidationError } {
+    spend(mut budget,1u64)?
+    if v.is_bool() { return }
+    let .Object{keys,values}=v else { fail .InvalidSchema{schema_path:path.clone()} }
+    for i in 0u64..keys.len() {
+        let k=keys.get(i)
+        let x=values.get(i)
+        let p=pointer(path,k)
+        spend(mut budget,k.len()+1u64)?
+        match k {
+            "type" => {
+                if x is .List{items} {
+                    if items.len()==0u64 { fail .InvalidSchema{schema_path:p} }
+                    let seen=std.Map.new<str,bool>()
+                    for j in 0u64..items.len() { let member=items.get(j)
+                        if !type_name(member) { fail .InvalidSchema{schema_path:p} }
+                        let .Str{value}=member else { fail .InvalidSchema{schema_path:p} }
+                        if seen.contains_str(value) { fail .InvalidSchema{schema_path:p} }
+                        seen.insert(value.clone(),true)
+                    }
+                } else if !type_name(x) { fail .InvalidSchema{schema_path:p} }
+            },
+            "properties" => {
+                let .Object{keys:ks,values:vs}=x else { fail .InvalidSchema{schema_path:p} }
+                for j in 0u64..ks.len() {preflight(vs.get(j),pointer(p,ks.get(j)),mut budget)?}
+            },
+            "required" => {
+                let .List{items}=x else { fail .InvalidSchema{schema_path:p} }
+                let seen=std.Map.new<str,bool>()
+                for j in 0u64..items.len() { let item=items.get(j)
+                    let .Str{value}=item else {fail .InvalidSchema{schema_path:p}}
+                    if seen.contains_str(value) {fail .InvalidSchema{schema_path:p}}
+                    seen.insert(value.clone(),true)
+                }
+            },
+            "items" => preflight(x,p,mut budget)?,
+            "additionalProperties" => preflight(x,p,mut budget)?,
+            "minimum" => {if !(x is .Number{..}) {fail .InvalidSchema{schema_path:p}}},
+            "maximum" => {if !(x is .Number{..}) {fail .InvalidSchema{schema_path:p}}},
+            "enum" => {if x is .List{items} {if items.len()==0u64 {fail .InvalidSchema{schema_path:p}}} else {fail .InvalidSchema{schema_path:p}}},
+            "const" => {},
+            "allOf" => preflight_choices(x,p,mut budget)?,
+            "anyOf" => preflight_choices(x,p,mut budget)?,
+            "oneOf" => preflight_choices(x,p,mut budget)?,
+            "not" => preflight(x,p,mut budget)?,
+            "description" => {if !(x is .Str{..}) {fail .InvalidSchema{schema_path:p}}},
+            "title" => {if !(x is .Str{..}) {fail .InvalidSchema{schema_path:p}}},
+            "default" => {},
+            "examples" => {if !(x is .List{..}) {fail .InvalidSchema{schema_path:p}}},
+            "$$comment" => {if !(x is .Str{..}) {fail .InvalidSchema{schema_path:p}}},
+            _ => fail .Unsupported{schema_path:p},
+        }
+    }
+}
+
+priv fn preflight_choices(value: std.json.Value, path: str, mut budget: u64) fails {ValidationError} {
+    let .List{items}=value else {fail .InvalidSchema{schema_path:path.clone()}}
+    if items.len()==0u64 {fail .InvalidSchema{schema_path:path.clone()}}
+    for i in 0u64..items.len() {
+        preflight(items.get(i),pointer(path,std.text.show(i)),mut budget)?
+    }
+}
+
+priv fn equal_json(a: std.json.Value, b: std.json.Value, mut budget: u64) -> bool fails { ValidationError } {
+    spend(mut budget,1u64)?
+    match a {
+        .Null => b.is_null(),
+        .Bool{value} => if b is .Bool{value:other} {value==other} else {false},
+        .Str{value} => if b is .Str{value:other} {spend(mut budget,value.len()+other.len())?;value==other} else {false},
+        .Number{value} => if b is .Number{value:other} {spend(mut budget,value.text.len()+other.text.len())?;compare_decimal(decimal(value.text)?,decimal(other.text)?)==0i64} else {false},
+        .List{items} => {
+            let .List{items:other}=b else {return false}
+            if items.len()!=other.len() {return false}
+            for i in 0u64..items.len() {if !equal_json(items.get(i),other.get(i),mut budget)? {return false}}
+            true
+        },
+        .Object{keys,values} => {
+            let .Object{keys:other,values:other_values}=b else {return false}
+            if keys.len()!=other.len() {return false}
+            for i in 0u64..keys.len() {
+                let name=keys.get(i)
+                spend(mut budget,other.len())?
+                let found=for j in 0u64..other.len() {
+                    spend(mut budget,name.len()+other.get(j).len())?
+                    if other.get(j)==name {
+                        if !equal_json(values.get(i),other_values.get(j),mut budget)? {return false}
+                        break true
+                    }
+                } else {false}
+                if !found {return false}
+            }
+            true
+        },
+    }
+}
+// Account for the linear std.json object lookup including key comparisons.
+priv fn lookup_cost(v: std.json.Value, name: str, mut budget: u64) fails {ValidationError} {
+    if v is .Object{keys,..} {
+        for i in 0u64..keys.len() {
+            let key=keys.get(i)
+            spend(mut budget,key.len()+name.len()+1u64)?
+            if key==name {return}
+        }
+    }
+}
+// A non-match is normal branch data, never a caught error. In particular a
+// failed branch's spent budget cannot be reset by a failure/handler boundary.
+priv struct Nonmatch {
+    pub instance_path:str
+    pub schema_path:str
+    pub keyword:str
+}
+priv fn mismatch(instance_path: str, schema_path: str, keyword: str) -> Option<Nonmatch> {
+    .Some(Nonmatch{instance_path:instance_path.clone(),schema_path:schema_path.clone(),keyword:keyword.clone()})
+}
+priv fn evaluate(schema: std.json.Value, value: std.json.Value, sp: str, ip: str, mut budget: u64) -> Option<Nonmatch> fails { ValidationError } {
+    spend(mut budget,1u64)?
+    if schema is .Bool{value:allowed} {
+        if !allowed {return mismatch(ip,sp,"false")}
+        return .None
+    }
+    let .Object{keys,values}=schema else { fail .InvalidSchema{schema_path:sp.clone()} }
+    for i in 0u64..keys.len() {
+        let k=keys.get(i)
+        let x=values.get(i)
+        let p=pointer(sp,k)
+        spend(mut budget,k.len()+1u64)?
+        match k {
+            "type" => {
+                let matched=false
+                if x is .Str{value:name} { matched=type_matches(value,name)? }
+                else if x is .List{items} {
+                    for j in 0u64..items.len() { if items.get(j) is .Str{value:name} { if type_matches(value,name)? {matched=true;break} } }
+                }
+                if !matched { return mismatch(ip,p,k) }
+            },
+            "required" => {
+                if value is .Object{..} {
+                    if x is .List{items} {
+                        for j in 0u64..items.len() {
+                            if items.get(j) is .Str{value:name} {
+                                lookup_cost(value,name,mut budget)?
+                                if value.get_view(name).is_none() {return mismatch(pointer(ip,name),p,k)}
+                            }
+                        }
+                    }
+                }
+            },
+            "properties" => {
+                if value is .Object{..} {
+                    if x is .Object{keys:props,values:schemas} {
+                        for j in 0u64..props.len() {
+                            let name=props.get(j)
+                            lookup_cost(value,name,mut budget)?
+                            if value.get_view(name) is .Some(member) {if evaluate(schemas.get(j),member,pointer(p,name),pointer(ip,name),mut budget)? is .Some(f) {return .Some(f)}}
+                        }
+                    }
+                }
+            },
+            "additionalProperties" => {
+                if value is .Object{keys:instance_keys,values:instance_values} {
+                    lookup_cost(schema,"properties",mut budget)?
+                    let props=schema.get_view("properties")
+                    for j in 0u64..instance_keys.len() {
+                        let name=instance_keys.get(j)
+                        let known=false
+                        if props is .Some(properties) {if properties is .Object{..} {lookup_cost(properties,name,mut budget)?;known=properties.get_view(name).is_some()}}
+                        if !known {
+                            if x is .Bool{value:false} { return mismatch(pointer(ip,name),p,k) }
+                            if evaluate(x,instance_values.get(j),p,pointer(ip,name),mut budget)? is .Some(f) {return .Some(f)}
+                        }
+                    }
+                }
+            },
+            "items" => {
+                if value is .List{items} {
+                    for j in 0u64..items.len() {if evaluate(x,items.get(j),p,pointer(ip,std.text.show(j)),mut budget)? is .Some(f) {return .Some(f)}}
+                }
+            },
+            "minimum" => {
+                if value is .Number{value:n} {if x is .Number{value:b} {spend(mut budget,n.text.len()+b.text.len())?;if compare_decimal(decimal(n.text)?,decimal(b.text)?)<0i64 {return mismatch(ip,p,k)}}}
+            },
+            "maximum" => {
+                if value is .Number{value:n} {if x is .Number{value:b} {spend(mut budget,n.text.len()+b.text.len())?;if compare_decimal(decimal(n.text)?,decimal(b.text)?)>0i64 {return mismatch(ip,p,k)}}}
+            },
+            "enum" => {
+                let matched=false
+                if x is .List{items} {for j in 0u64..items.len() {if equal_json(value,items.get(j),mut budget)? {matched=true;break}}}
+                if !matched {return mismatch(ip,p,k)}
+            },
+            "const" => {if !equal_json(value,x,mut budget)? {return mismatch(ip,p,k)}},
+            "allOf" => {
+                // Keep the first failing child's more precise diagnostic.
+                if x is .List{items} {
+                    for j in 0u64..items.len() {
+                        if evaluate(items.get(j),value,pointer(p,std.text.show(j)),ip,mut budget)? is .Some(f) {return .Some(f)}
+                    }
+                }
+            },
+            "anyOf" => {
+                let matched=false
+                if x is .List{items} {
+                    for j in 0u64..items.len() {
+                        if evaluate(items.get(j),value,pointer(p,std.text.show(j)),ip,mut budget)?.is_none() {
+                            matched=true
+                            break
+                        }
+                    }
+                }
+                // No branch matched: report the owning keyword, not an
+                // arbitrary child's error that would imply a unique solution.
+                if !matched {return mismatch(ip,p,k)}
+            },
+            "oneOf" => {
+                let matches=0u64
+                if x is .List{items} {
+                    for j in 0u64..items.len() {
+                        if evaluate(items.get(j),value,pointer(p,std.text.show(j)),ip,mut budget)?.is_none() {
+                            matches=matches+1u64
+                            if matches>1u64 {return mismatch(ip,p,k)}
+                        }
+                    }
+                }
+                if matches!=1u64 {return mismatch(ip,p,k)}
+            },
+            "not" => {
+                if evaluate(x,value,p,ip,mut budget)?.is_none() {return mismatch(ip,p,k)}
+            },
+            _ => {}, // Preflight has already admitted only understood keywords.
+        }
+    }
+    .None
+}
+
+/// Validate against the explicitly supported structural subset. This is not a
+/// general dialect validator. Every schema branch is admitted first; even an
+/// unevaluated unsupported keyword causes an error. No defaults or effects.
+/// Work is bounded by the supplied budget and a fixed maximum nesting depth.
+pub fn validate(schema: Schema, instance: std.json.Value, work_limit: u64) fails { ValidationError } {
+    let budget=work_limit
+    admit_dom(schema.as_value(),"",true,0u64,mut budget)?
+    preflight(schema.as_value(),"",mut budget)?
+    admit_dom(instance,"",false,0u64,mut budget)?
+    if evaluate(schema.as_value(),instance,"","",mut budget)? is .Some(f) {
+        fail .Mismatch{instance_path:f.instance_path.clone(),schema_path:f.schema_path.clone(),keyword:f.keyword.clone()}
+    }
+}
