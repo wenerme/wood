@@ -77,7 +77,7 @@ test "Woody PEG nested CLI is explicit and stdin machine results distinguish syn
     assert (try parse_options(["peg","check"])).is_err()
     provide {std.sys.MemFs, std.sys.Stdio.Capture} {
         std.sys.Stdio.Capture.feed_text("start = 'a' { throw Error('never execute'); }")
-        assert run(["peg","check","-"])?==0u8
+        assert run(["peg","check","--syntax-only","--","-"])?==0u8
         assert std.sys.Stdio.Capture.stdout_text()?=="{\"ok\":true,\"validation\":\"syntax-only\",\"rule_count\":1}\n"
         assert std.sys.Stdio.Capture.stderr_text()?==""
     }
@@ -98,10 +98,36 @@ test "Woody PEG nested CLI is explicit and stdin machine results distinguish syn
 test "Woody PEG file input uses injected filesystem and never follows final symlink" {
     provide {std.sys.MemFs, std.sys.Stdio.Capture} {
         std.sys.Fs.write("fixture.peggy",[115u8,116u8,97u8,114u8,116u8,61u8,39u8,97u8,39u8])?
-        assert run(["peg","check","fixture.peggy"])?==0u8
+        assert run(["peg","check","--syntax-only","fixture.peggy"])?==0u8
         assert std.sys.Stdio.Capture.stdout_text()?=="{\"ok\":true,\"validation\":\"syntax-only\",\"rule_count\":1}\n"
         std.sys.Fs.symlink("fixture.peggy","linked.peggy")?
         assert run(["peg","check","linked.peggy"])?==2u8
         assert std.sys.Stdio.Capture.stderr_text()?.contains("\"kind\":\"input\"")
+    }
+}
+
+test "Woody PEG checks local semantic rules formats and generates action-free source" {
+    provide { std.sys.Stdio.Capture, std.sys.MemFs } {
+        std.sys.Stdio.Capture.feed_text("start = missing")
+        assert run(["peg","check","-"])? == 2u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("semantic-error")
+    }
+    provide { std.sys.Stdio.Capture, std.sys.MemFs } {
+        std.sys.Stdio.Capture.feed_text("start='x'")
+        assert run(["peg","fmt","-"])? == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "start = 'x'"
+    }
+    provide { std.sys.Stdio.Capture, std.sys.MemFs } {
+        std.sys.Stdio.Capture.feed_text("start = 'x'")
+        assert run(["peg","generate","--target","blood","--","-"])? == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("pub fn recognize")
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+    provide { std.sys.Stdio.Capture, std.sys.MemFs } {
+        std.sys.Stdio.Capture.feed_text("start = 'x' { throw new Error('never') }")
+        assert run(["peg","generate","-"])? == 2u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("unsupported")
     }
 }

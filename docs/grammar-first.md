@@ -117,3 +117,26 @@ The initial isolated native result was 20/20, 1,269 rules, 16,312
 expression nodes and 22,207 span comparisons. This is evidence for the
 actual corpus, not a general Peggy completeness percentage. Semantic
 checks, matching and generation remain separately unimplemented.
+
+### W3/W4 incremental scope
+
+The local semantic checker is a distinct layer over the typed AST. It diagnoses
+duplicate/undefined rule names, local library resolution gaps, zero-width left
+recursion and potentially non-consuming unbounded repetition; finite repetition
+warnings and an explicit bounded analysis budget are separate. Label scope,
+pluck validity and multi-file import linking remain incomplete. A successful
+local check is not complete Peggy admission.
+
+The initial formatter changes only ASCII horizontal whitespace immediately
+adjacent to rule-definition equals tokens. Every other byte (comments, Unicode
+trivia, line endings, literals, code blocks, and grouping) is preserved. This
+is deliberately a narrow source-preserving formatter, not a full grammar
+pretty-printer.
+
+The action-free [Blood recognizer generator](../tools/peg-generator/README.md)
+uses the typed grammar and local semantic checks, emits standalone source, and
+explicitly rejects unsupported code and recognition semantics. The first
+generated package has no PEG runtime or external dependency. It recognizes
+UTF-16 input without constructing semantic result values; full captures,
+typed action bindings, target coverage, parser diagnostics and runtime
+resource limits are later work. No arbitrary grammar actions are executed.

@@ -1,0 +1,292 @@
+namespace wood.peg
+
+@derive(Copy,std.Eq)
+pub enum CheckKind {
+    DuplicateRule, UndefinedRule, LeftRecursion, InfiniteRepetition, FiniteRepetition,
+    UnknownModule, UnsupportedImports, InvalidAst, AnalysisLimit
+}
+@derive(Copy,std.Eq)
+pub enum CheckSeverity { Error, Warning }
+pub struct CheckDiagnostic {
+    pub kind: CheckKind
+    pub severity: CheckSeverity
+    pub message: str
+    pub span: Span
+    pub related: Option<Span>
+}
+@derive(Copy)
+priv enum CheckEngineError { Limit, Invalid }
+priv fn check_diag(kind: CheckKind, severity: CheckSeverity, message: str, span: Span, related: Option<Span>) -> CheckDiagnostic {
+    CheckDiagnostic {kind, severity, message: message.clone(), span, related}
+}
+/// Preserve UTF16 symbol identity, including escaped surrogate units.
+priv fn name_key(name: LocatedName) -> str {
+    let s = ""
+    for unit in name.units {std.text.push_u64(mut s, unit.to_u64()); s.push(",")}
+    s
+}
+priv fn name_display(g: Grammar, name: LocatedName) -> str {
+    if name.span.start <= name.span.end && name.span.end <= g.source.len() {
+        if g.source.is_char_boundary(name.span.start) && g.source.is_char_boundary(name.span.end) {
+            return g.source[name.span.start..name.span.end].clone()
+        }
+    }
+    "<rule>"
+}
+priv fn spend_check_work(mut work: u64, amount: u64) fails {CheckEngineError} {
+    if amount > 8000000u64 - work {fail .Limit}
+    work = work + amount
+}
+priv fn semantic_children(kind: ExprKind) -> Vec<ExprId> {
+    match kind {
+        .Choice {alternatives} => alternatives.clone(),
+        .Sequence {elements} => elements.clone(),
+        .Named {expression, ..} => [expression],
+        .Action {expression, ..} => [expression],
+        .Labeled {expression, ..} => [expression],
+        .Text {expression} => [expression],
+        .And {expression} => [expression],
+        .Not {expression} => [expression],
+        .Optional {expression} => [expression],
+        .ZeroOrMore {expression} => [expression],
+        .OneOrMore {expression} => [expression],
+        .Group {expression} => [expression],
+        .Repeated {expression, delimiter, ..} => {
+            let out = Vec.new<ExprId>()
+            out.push(expression)
+            if delimiter is .Some(id) {out.push(id)}
+            out
+        },
+        _ => [],
+    }
+}
+priv fn constant_min(bound: RepeatBound) -> u64 {
+    match bound {.Constant {value, ..} => value, _ => 0u64}
+}
+priv fn known_repeat_min(bounds: RepeatBounds) -> u64 {
+    match bounds {.Exact {bound} => constant_min(bound), .Range {min, ..} => constant_min(min)}
+}
+priv fn unbounded_repeat(bounds: RepeatBounds) -> bool {
+    match bounds {.Exact {bound} => bound is .Unbounded, .Range {max, ..} => max is .Unbounded}
+}
+/// Least fixed point of guaranteed input consumption. False means may
+/// match without consumption or inability to establish consumption.
+priv fn consumes_expr(kind: ExprKind, refs: Vec<Option<u64>>, facts: Vec<bool>, g: Grammar, i: u64) -> bool {
+    match kind {
+        .Literal {units, ..} => units.len() > 0u64,
+        .Class {..} => true, .Any => true,
+        .Choice {alternatives} => {for id in alternatives {if !facts[id.index()] {return false}}; true},
+        .Sequence {elements} => {for id in elements {if facts[id.index()] {return true}}; false},
+        .Named {expression, ..} => facts[expression.index()],
+        .Action {expression, ..} => facts[expression.index()],
+        .Labeled {expression, ..} => facts[expression.index()],
+        .Text {expression} => facts[expression.index()],
+        .OneOrMore {expression} => facts[expression.index()],
+        .Group {expression} => facts[expression.index()],
+        .Repeated {expression, bounds, delimiter} => {
+            let min = known_repeat_min(bounds)
+            if min == 0u64 {return false}
+            if facts[expression.index()] {return true}
+            if min > 1u64 {if delimiter is .Some(id) {return facts[id.index()]}}
+            false
+        },
+        .RuleRef {..} => {
+            if refs[i] is .Some(rule) {return facts[g.rules[rule].expression.index()]}
+            false
+        },
+        _ => false,
+    }
+}
+priv fn collect_consumption(g: Grammar, nodes: Vec<Expr>, children: Vec<Vec<ExprId>>, reachable: Vec<bool>, refs: Vec<Option<u64>>, mut work: u64) -> Vec<bool> fails {CheckEngineError} {
+    let n = nodes.len()
+    let facts = Vec.filled<bool>(n, false)
+    // At most n previously false facts can become true. Shared budget may stop earlier.
+    for _step in 0u64..(n+1u64) {
+        let changed = false
+        for i in 0u64..n {
+            if reachable[i] && !facts[i] {
+                spend_check_work(mut work, 1u64 + children[i].len())?
+                if consumes_expr(nodes[i].kind, refs, facts, g, i) {facts[i] = true; changed = true}
+            }
+        }
+        if !changed {return facts}
+    }
+    fail .Limit
+}
+@derive(Copy)
+priv struct LeftEdge {
+    pub rule: u64
+    pub span: Span
+}
+/// Zero-consumption prefix graph. Delimiter is reachable before consumption
+/// only if its repeated body may match empty input.
+priv fn collect_left_graph(g: Grammar, nodes: Vec<Expr>, children: Vec<Vec<ExprId>>, refs: Vec<Option<u64>>, facts: Vec<bool>, mut work: u64) -> Vec<Vec<LeftEdge>> fails {CheckEngineError} {
+    let graph = Vec.new<Vec<LeftEdge>>()
+    let visited = Vec.filled<u64>(nodes.len(), 0u64)
+    for rule in 0u64..g.rules.len() {
+        let stamp = rule + 1u64
+        let pending = Vec.new<ExprId>()
+        pending.push(g.rules[rule].expression)
+        let cursor = 0u64
+        let edges = Vec.new<LeftEdge>()
+        while cursor < pending.len() {
+            let id = pending[cursor]
+            cursor = cursor + 1u64
+            let i = id.index()
+            spend_check_work(mut work, 1u64)?
+            if visited[i] == stamp {continue}
+            visited[i] = stamp
+            spend_check_work(mut work, children[i].len())?
+            match nodes[i].kind {
+                .RuleRef {name} => {if refs[i] is .Some(target) {edges.push(LeftEdge {rule: target, span: name.span})}},
+                .Sequence {elements} => {for child in elements {pending.push(child); if facts[child.index()] {break}}},
+                .Repeated {expression, delimiter, ..} => {pending.push(expression); if !facts[expression.index()] {if delimiter is .Some(child) {pending.push(child)}}},
+                _ => {for child in children[i] {pending.push(child)}},
+            }
+        }
+        graph.push(edges)
+    }
+    graph
+}
+@derive(Copy)
+priv struct LeftFrame {
+    pub rule: u64
+    pub next: u64
+}
+/// Iterative tri-color DFS. Report the first closing reference.
+priv fn report_left_cycle(g: Grammar, graph: Vec<Vec<LeftEdge>>, mut out: Vec<CheckDiagnostic>, mut work: u64) -> bool fails {CheckEngineError} {
+    let color = Vec.filled<u8>(g.rules.len(), 0u8)
+    let stack = Vec.new<LeftFrame>()
+    for root in 0u64..g.rules.len() {
+        if color[root] != 0u8 {continue}
+        color[root] = 1u8
+        stack.push(LeftFrame {rule: root, next: 0u64})
+        while stack.len() > 0u64 {
+            spend_check_work(mut work, 1u64)?
+            let last = stack.len() - 1u64
+            let frame = stack[last]
+            if frame.next >= graph[frame.rule].len() {
+                color[frame.rule] = 2u8
+                let _ = stack.pop() catch {_=>fail .Invalid}
+                continue
+            }
+            let edge = graph[frame.rule][frame.next]
+            stack[last] = LeftFrame {rule: frame.rule, next: frame.next + 1u64}
+            if color[edge.rule] == 1u8 {
+                let name = g.rules[edge.rule].name
+                let display = name_display(g, name)
+                out.push(check_diag(.LeftRecursion, .Error, "Possible infinite loop: left recursion in rule $display", name.span, .Some(edge.span)))
+                return true
+            }
+            if color[edge.rule] == 0u8 {
+                color[edge.rule] = 1u8
+                stack.push(LeftFrame {rule: edge.rule, next: 0u64})
+            }
+        }
+    }
+    false
+}
+priv fn report_repeat(nodes: Vec<Expr>, reachable: Vec<bool>, facts: Vec<bool>, mut out: Vec<CheckDiagnostic>, mut work: u64) fails {CheckEngineError} {
+    for i in 0u64..nodes.len() {
+        if !reachable[i] {continue}
+        spend_check_work(mut work, 1u64)?
+        let node = nodes[i]
+        match node.kind {
+            .ZeroOrMore {expression} => {if !facts[expression.index()] {out.push(check_diag(.InfiniteRepetition, .Error, "Possible infinite loop: repetition may not consume any input", node.span, .None))}},
+            .OneOrMore {expression} => {if !facts[expression.index()] {out.push(check_diag(.InfiniteRepetition, .Error, "Possible infinite loop: repetition may not consume any input", node.span, .None))}},
+            .Repeated {expression, bounds, delimiter} => {
+                let consuming_delimiter = match delimiter {.Some(id) => facts[id.index()], .None => false}
+                if !facts[expression.index()] && !consuming_delimiter {
+                    if unbounded_repeat(bounds) {out.push(check_diag(.InfiniteRepetition, .Error, "Possible infinite loop: unbounded repetition may not consume any input", node.span, .None))}
+                    else {out.push(check_diag(.FiniteRepetition, .Warning, "Expression may not consume input and may match maximum repetition count", node.span, .None))}
+                }
+            },
+            _ => {},
+        }
+    }
+}
+priv fn check_engine(g: Grammar, mut out: Vec<CheckDiagnostic>) fails {CheckEngineError} {
+    let n = g.arena.len()
+    let rule_count = g.rules.len()
+    if n > 65536u64 || rule_count > 4096u64 {fail .Limit}
+    if rule_count == 0u64 {fail .Invalid}
+    if g.imports.len() > 0u64 {
+        out.push(check_diag(.UnsupportedImports, .Error, "Import resolution is not implemented by the local grammar checker", g.imports[0].span, .None))
+        return
+    }
+    let work = 0u64
+    let symbols = std.Map.new<str,u64>()
+    let has_name_error = false
+    for i in 0u64..rule_count {
+        let name = g.rules[i].name
+        let key = name_key(name)
+        spend_check_work(mut work, 1u64 + name.units.len())?
+        if symbols.lookup(key) is .Some(first) {
+            let display = name_display(g, name)
+            out.push(check_diag(.DuplicateRule, .Error, "Rule $display is already defined", name.span, .Some(g.rules[first].name.span)))
+            has_name_error = true
+        } else {symbols.insert(key, i)}
+    }
+    let nodes = Vec.new<Expr>()
+    let children = Vec.new<Vec<ExprId>>()
+    let reachable = Vec.filled<bool>(n, false)
+    for i in 0u64..n {
+        let .Some(node) = g.arena.get(ExprId {index: i}) else {fail .Invalid}
+        let c = semantic_children(node.kind)
+        spend_check_work(mut work, 1u64 + c.len())?
+        for child in c {if child.index() >= i {fail .Invalid}}
+        children.push(c)
+        nodes.push(node)
+    }
+    for rule in g.rules {
+        let i = rule.expression.index()
+        if i >= n {fail .Invalid}
+        reachable[i] = true
+    }
+    let cursor = n
+    while cursor > 0u64 {
+        cursor = cursor - 1u64
+        if reachable[cursor] {
+            spend_check_work(mut work, 1u64 + children[cursor].len())?
+            for child in children[cursor] {reachable[child.index()] = true}
+        }
+    }
+    let refs = Vec.filled<Option<u64>>(n, .None)
+    for i in 0u64..n {
+        if !reachable[i] {continue}
+        spend_check_work(mut work, 1u64)?
+        match nodes[i].kind {
+            .RuleRef {name} => {
+                let key = name_key(name)
+                spend_check_work(mut work, name.units.len())?
+                refs[i] = symbols.lookup(key)
+                if refs[i].is_none() {
+                    let display = name_display(g, name)
+                    out.push(check_diag(.UndefinedRule, .Error, "Rule $display is not defined", name.span, .None))
+                    has_name_error = true
+                }
+            },
+            .LibraryRef {library, ..} => {
+                let display = name_display(g, library)
+                out.push(check_diag(.UnknownModule, .Error, "Unknown module $display", nodes[i].span, .None))
+                has_name_error = true
+            },
+            _ => {},
+        }
+    }
+    if has_name_error {return}
+    let facts = collect_consumption(g, nodes, children, reachable, refs, mut work)?
+    let graph = collect_left_graph(g, nodes, children, refs, facts, mut work)?
+    if report_left_cycle(g, graph, mut out, mut work)? {return}
+    report_repeat(nodes, reachable, facts, mut out, mut work)?
+}
+/// Local structural semantic subset, not full compiler admission. Host
+/// code and label/pluck semantics are not interpreted or validated.
+pub fn Grammar.check(g: Grammar) -> Vec<CheckDiagnostic> {
+    let out = Vec.new<CheckDiagnostic>()
+    check_engine(g, mut out) catch {
+        CheckEngineError.Limit => {out.push(check_diag(.AnalysisLimit, .Error, "Grammar semantic analysis budget exceeded", g.span, .None))},
+        CheckEngineError.Invalid => {out.push(check_diag(.InvalidAst, .Error, "Invalid grammar arena or root", g.span, .None))},
+    }
+    out
+}

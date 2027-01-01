@@ -1,0 +1,42 @@
+namespace wood.peg
+
+priv fn fmt_copy(mut out: std.bytes.Bytes, source: str, start: u64, end: u64) {
+    for i in start..end {out.push_byte(source.byte(i))}
+}
+priv fn fmt_gap(mut out: std.bytes.Bytes, source: str, span: Span) {
+    let simple = for i in span.start..span.end {
+        let b = source.byte(i)
+        if b != 32u8 && b != 9u8 {break false}
+    } else {true}
+    if simple {out.push_byte(32u8)}
+    else {fmt_copy(mut out, source, span.start, span.end)}
+}
+/// Scoped source-preserving formatter. Only normalize ASCII horizontal
+/// whitespace directly beside a rule-definition equals token. Preserve comments,
+/// line breaks, Unicode trivia, host blocks, literals and all other source bytes.
+pub fn format_rule_headers(source: str) -> str fails {ParseError} {
+    let g = parse(source)?
+    let out = std.bytes.Bytes.new()
+    let copied = 0u64
+    for rule in g.rules {
+        let layout = rule.layout
+        let left = layout.before_equals
+        let equals = layout.equals
+        let right = layout.after_equals
+        if copied > left.start || left.start > left.end || left.end != equals.start ||
+            equals.start >= equals.end || equals.end != right.start || right.start > right.end ||
+            right.end > source.len() || equals.end - equals.start != 1u64 {
+            fail .Limit {message: "invalid formatter source spans", span: rule.span}
+        }
+        if source.byte(equals.start) != 61u8 {fail .Limit {message: "missing formatter equals token", span: equals}}
+        fmt_copy(mut out, source, copied, left.start)
+        fmt_gap(mut out, source, left)
+        fmt_copy(mut out, source, equals.start, equals.end)
+        fmt_gap(mut out, source, right)
+        copied = right.end
+    }
+    fmt_copy(mut out, source, copied, source.len())
+    let formatted = out.to_str() catch {_=> fail .Limit {message: "formatter produced invalid UTF-8", span: g.span}}
+    if formatted != source {let _ = parse(formatted)?}
+    formatted
+}

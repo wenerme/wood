@@ -1,0 +1,45 @@
+namespace wood.peg
+
+test "recognizer emits deterministic native source and numeric UTF16 literals" {
+    let g=parse("start = '😀' / &('x' 'y') .")?
+    let a=generate_recognizer(g,"wood.examples.generated")?
+    let b=generate_recognizer(g,"wood.examples.generated")?
+    assert a==b
+    assert a.contains("55357u16")&&a.contains("56832u16")
+    assert a.contains("pub fn recognize(input:Vec<u16>)")
+    assert a.contains("priv fn peg_r0")&&!a.contains("wood.peg.Grammar")
+}
+
+test "action-free recognizer admission rejects host code and unsupported syntax" {
+    for source in ["start='a' {return 1;}", "start=&{true} 'a'", "{const x=1;}\nstart='a'",
+        "start='a'|n|", "start='a'|{return 2;}|", "start='a'|1..2,','|",
+        "start=[a-z]", "start='a'i", "start='a'|2048|"] {
+        let g=parse(source)?
+        let result:Result<str,GenerateError> = try generate_recognizer(g,"example.valid")
+        assert result.is_err()
+        match result{.Err{error:.Unsupported{..}}=>{},_=>assert false}
+    }
+    let g=parse("start='a'")?
+    assert (try generate_recognizer(g,"valid\nnamespace injected")).is_err()
+}
+
+test "recognizer rejects zero-consumption cycles and non-progressing repetition" {
+    for source in ["start=start 'a' / 'b'", "start=next\nnext='' start / 'b'",
+        "start=(&'a' start) / 'b'", "start='' *", "start=(&'a')+",
+        "start=maybe*\nmaybe='x'?", "start='a'|3..1|",
+        "start=missing", "start='a'\nstart='b'"] {
+        let g=parse(source)?
+        assert (try generate_recognizer(g,"example.valid")).is_err()
+    }
+    assert (try generate_recognizer(parse("start='(' start ')' / 'x'")?,"example.valid")).is_ok()
+    assert (try generate_recognizer(parse("start=''|2|")?,"example.valid")).is_ok()
+}
+
+test "recognizer bounds source expansion for manually assembled shared AST edges" {
+    let g=parse("start='x'")?
+    let root=g.rules[0].expression
+    let seq=g.arena.add(g.span,.Sequence{elements:Vec.filled<ExprId>(4097u64,root)})?
+    g.rules[0].expression=seq
+    let result:Result<str,GenerateError> = try generate_recognizer(g,"example.valid")
+    match result{.Err{error:.Unsupported{feature,span}}=>{assert feature=="prototype branch-count limit"&&span==g.span},_=>assert false}
+}

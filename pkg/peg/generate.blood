@@ -1,0 +1,141 @@
+namespace wood.peg
+
+pub enum GenerateError {
+    Unsupported{feature:str,span:Span}
+    Invalid{message:str,span:Span}
+}
+@derive(Copy)
+priv struct RecognitionRepeat {
+    min:u64
+    max:Option<u64>
+}
+priv fn generator_invalid(message:str,span:Span) fails {GenerateError}{fail .Invalid{message:message.clone(),span}}
+priv fn generator_unsupported(feature:str,span:Span) fails {GenerateError}{fail .Unsupported{feature:feature.clone(),span}}
+priv fn generator_rule(g:Grammar,name:LocatedName)->u64 fails {GenerateError}{
+    for i in 0u64..g.rules.len(){if g.rules[i].name.units==name.units{return i}}
+    fail .Invalid{message:"undefined rule reference",span:name.span}
+}
+priv fn generator_expr(g:Grammar,index:u64)->Expr fails {GenerateError}{
+    let .Some(e)=g.arena.get(ExprId{index}) else {fail .Invalid{message:"invalid expression ID",span:g.span}}
+    e
+}
+priv fn generator_bound(bound:RepeatBound,span:Span)->u64 fails {GenerateError}{
+    match bound{
+        .Constant{value,..}=>{if value>1024u64{fail .Unsupported{feature:"repeat bound above prototype limit 1024",span}};value},
+        .ImplicitZero=>0u64,
+        _=>fail .Unsupported{feature:"dynamic or invalid repetition bound",span},
+    }
+}
+priv fn generator_repeat(bounds:RepeatBounds,span:Span)->RecognitionRepeat fails {GenerateError}{
+    match bounds{
+        .Exact{bound}=>{let min=generator_bound(bound,span)?;RecognitionRepeat{min,max:.Some(min)}},
+        .Range{min,max}=>{
+            let lo=generator_bound(min,span)?
+            let hi:Option<u64>=match max{.Unbounded=>.None,_=>.Some(generator_bound(max,span)?)}
+            if hi is .Some(n){if n<lo{fail .Invalid{message:"reversed repetition bounds",span}}}
+            RecognitionRepeat{min:lo,max:hi}
+        },
+    }
+}
+priv fn generator_check_subset(g:Grammar) fails {GenerateError}{
+    if g.rules.len()==0u64{generator_invalid("no start rule",g.span)?}
+    if g.imports.len()>0u64{generator_unsupported("grammar imports",g.span)?}
+    if g.top_level_initializer.is_some()||g.initializer.is_some(){generator_unsupported("host initializer",g.span)?}
+    if g.arena.len()>1024u64||g.rules.len()>128u64{generator_unsupported("prototype grammar size limit",g.span)?}
+    for i in 0u64..g.rules.len(){
+        let r=g.rules[i]
+        let _=generator_expr(g,r.expression.index())?
+    }
+    let literal_units=0u64
+    let branch_count=0u64
+    for i in 0u64..g.arena.len(){
+        let e=generator_expr(g,i)?
+        match e.kind{
+            .Action{..}|.SemanticAnd{..}|.SemanticNot{..}=>generator_unsupported("host action or semantic predicate",e.span)?,
+            .LibraryRef{..}=>generator_unsupported("library rule reference",e.span)?,
+            .Literal{units,ignore_case}=>{if ignore_case{generator_unsupported("case-insensitive literal",e.span)?};if units.len()>4096u64-literal_units{generator_unsupported("prototype literal-unit limit",e.span)?};literal_units=literal_units+units.len()},
+            .Class{..}=>generator_unsupported("character class",e.span)?,
+            .Sequence{elements}=>{if elements.len()>4096u64-branch_count{generator_unsupported("prototype branch-count limit",e.span)?};branch_count=branch_count+elements.len()},
+            .Choice{alternatives}=>{if alternatives.len()>4096u64-branch_count{generator_unsupported("prototype branch-count limit",e.span)?};branch_count=branch_count+alternatives.len()},
+            .RuleRef{name}=>{let _=generator_rule(g,name)?},
+            .Repeated{bounds,delimiter,..}=>{if delimiter.is_some(){generator_unsupported("delimited repetition",e.span)?};let _=generator_repeat(bounds,e.span)?},
+            _=>{},
+        }
+    }
+}
+priv fn generator_safety(g:Grammar) fails {GenerateError}{
+    for diagnostic in g.check(){
+        if diagnostic.severity is .Error{
+            generator_invalid(diagnostic.message,diagnostic.span)?
+        }
+    }
+}
+priv fn generator_namespace(name:str)->bool{
+    if name.len()==0u64{return false}
+    let first=true
+    for i in 0u64..name.len(){
+        let c=name.byte(i)
+        if c==46u8{if first{return false};first=true}
+        else if c>=97u8&&c<=122u8{first=false}
+        else if !first&&(c==95u8||(c>=48u8&&c<=57u8)){}
+        else{return false}
+    }
+    !first
+}
+priv fn generator_id(id:ExprId)->str{std.text.show(id.index())}
+priv fn generator_emit_repeat(mut b:std.text.Builder,expression:ExprId,repeated:RecognitionRepeat){
+    let n=generator_id(expression)
+    let min=std.text.show(repeated.min)
+    b.push_str("    let p=pos;let count=0u64\n")
+    if repeated.max is .Some(max){let hi=std.text.show(max);b.push_str("    while count<${hi}u64{\n")}
+    else{b.push_str("    while true{\n")}
+    b.push_str("        let .Some(next)=peg_e${n}(input,p) else {break}\n")
+    if repeated.max.is_none(){b.push_str("        if next<=p{return .None}\n")}
+    b.push_str("        p=next;count=count+1u64\n    }\n")
+    b.push_str("    if count<${min}u64{.None}else{.Some(p)}\n")
+}
+priv fn generator_emit(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64) fails {GenerateError}{
+    let id=std.text.show(index)
+    b.push_str("priv fn peg_e${id}(input:Vec<u16>,pos:u64)->Option<u64>{\n")
+    match e.kind{
+        .Literal{units,..}=>{
+            let size=std.text.show(units.len())
+            b.push_str("    if pos>input.len()||input.len()-pos<${size}u64{return .None}\n")
+            for k in 0u64..units.len(){let offset=std.text.show(k);let unit=std.text.show(units[k]);b.push_str("    if input[pos+${offset}u64]!=${unit}u16{return .None}\n")}
+            b.push_str("    .Some(pos+${size}u64)\n")
+        },
+        .Any=>b.push_str("    if pos<input.len(){.Some(pos+1u64)}else{.None}\n"),
+        .Sequence{elements}=>{
+            b.push_str("    let p=pos\n")
+            for k in 0u64..elements.len(){let n=generator_id(elements[k]);let slot=std.text.show(k);b.push_str("    let .Some(next${slot})=peg_e${n}(input,p) else {return .None};p=next${slot}\n")}
+            b.push_str("    .Some(p)\n")
+        },
+        .Choice{alternatives}=>{
+            for child in alternatives{let n=generator_id(child);b.push_str("    if peg_e${n}(input,pos) is .Some(next){return .Some(next)}\n")}
+            b.push_str("    .None\n")
+        },
+        .RuleRef{name}=>{let n=std.text.show(generator_rule(g,name)?);b.push_str("    peg_r${n}(input,pos)\n")},
+        .Named{expression,..}|.Group{expression}|.Text{expression}|.Labeled{expression,..}=>{let n=generator_id(expression);b.push_str("    peg_e${n}(input,pos)\n")},
+        .And{expression}=>{let n=generator_id(expression);b.push_str("    if peg_e${n}(input,pos).is_some(){.Some(pos)}else{.None}\n")},
+        .Not{expression}=>{let n=generator_id(expression);b.push_str("    if peg_e${n}(input,pos).is_none(){.Some(pos)}else{.None}\n")},
+        .Optional{expression}=>{let n=generator_id(expression);b.push_str("    if peg_e${n}(input,pos) is .Some(next){.Some(next)}else{.Some(pos)}\n")},
+        .ZeroOrMore{expression}=>generator_emit_repeat(mut b,expression,RecognitionRepeat{min:0,max:.None}),
+        .OneOrMore{expression}=>generator_emit_repeat(mut b,expression,RecognitionRepeat{min:1,max:.None}),
+        .Repeated{expression,bounds,..}=>generator_emit_repeat(mut b,expression,generator_repeat(bounds,e.span)?),
+        _=>generator_unsupported("unsupported recognizer expression",e.span)?,
+    }
+    b.push_str("}\n")
+}
+/// Recognition-only source. API consumes UTF16 code units, matching Peggy's
+/// code-unit terminals; no validation/capture values or runtime dependency.
+pub fn generate_recognizer(g:Grammar,namespace_name:str)->str fails {GenerateError}{
+    if !generator_namespace(namespace_name){generator_invalid("invalid generated namespace",g.span)?}
+    generator_check_subset(g)?
+    generator_safety(g)?
+    let out=std.text.Builder.new()
+    out.push_str("// Generated by wood.peg.generate_recognizer; recognition only.\nnamespace ${namespace_name}\n")
+    for i in 0u64..g.rules.len(){let n=std.text.show(i);let expr=generator_id(g.rules[i].expression);out.push_str("priv fn peg_r${n}(input:Vec<u16>,pos:u64)->Option<u64>{peg_e${expr}(input,pos)}\n")}
+    for i in 0u64..g.arena.len(){generator_emit(mut out,g,generator_expr(g,i)?,i)?}
+    out.push_str("pub fn recognize(input:Vec<u16>)->bool{peg_r0(input,0u64)==.Some(input.len())}\n")
+    out.finish()
+}

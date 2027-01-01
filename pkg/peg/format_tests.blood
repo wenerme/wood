@@ -1,0 +1,47 @@
+namespace wood.peg
+
+priv fn fmt_projection(v: std.json.Value) -> std.json.Value {
+    match v {
+        .Object {keys, values} => {
+            let b = std.json.object()
+            for i in 0u64..keys.len() {
+                let key = keys.get(i)
+                if key!="source" && key!="source_name" && key!="span" && key!="body_span" && key!="label_span" && key!="module_span" {
+                    b.push(key, fmt_projection(values.get(i)))
+                }
+            }
+            b.finish()
+        },
+        .List {items} => {
+            let out = std.buf.new<std.json.Value>()
+            for i in 0u64..items.len() {out.push(fmt_projection(items.get(i)))}
+            .List {items: move out}
+        },
+        _ => v.clone(),
+    }
+}
+priv fn assert_fmt_projection(before: str, after: str) fails {ParseError, PositionError} {
+    let a = parse(before)?
+    let b = parse(after)?
+    assert fmt_projection(a.to_value()?).encode() == fmt_projection(b.to_value()?).encode()
+    assert format_rule_headers(after)? == after
+}
+test "header formatter preserves host code literal and comment bytes" {
+    let source = "{{\n const x = \"{}\";\n}}\n{ const y=0; }\n// header = untouched\nstart\t=\t n:'2' 'a'|n..{ return 4; }, ','| { return x; } // tail\r\nnext \"display = name\"=\t('b')\r\n"
+    let expected = "{{\n const x = \"{}\";\n}}\n{ const y=0; }\n// header = untouched\nstart = n:'2' 'a'|n..{ return 4; }, ','| { return x; } // tail\r\nnext \"display = name\" = ('b')\r\n"
+    assert format_rule_headers(source)? == expected
+    assert_fmt_projection(source, expected)?
+}
+test "complex comments and Unicode line trivia stay byte-identical" {
+    let source = "a/* left = */=/* right = */'x'\r\nb\n=\n('y')\nc = 'z'\n"
+    assert format_rule_headers(source)? == source
+    assert_fmt_projection(source, source)?
+    let mixed = "a/* left */='x'\nb=/* right */'y'"
+    let expected = "a/* left */= 'x'\nb =/* right */'y'"
+    assert format_rule_headers(mixed)? == expected
+    assert_fmt_projection(mixed, expected)?
+}
+test "formatter rejects unparsed input" {
+    assert (try format_rule_headers("a = 'x' /* unterminated")).is_err()
+    assert (try format_rule_headers("import 'dep'\na='x'")).is_err()
+}

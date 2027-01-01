@@ -385,15 +385,20 @@ priv fn choice(mut p:Parser)->ExprId fails {ParseError} {
 }
 priv fn parse_rule(mut p:Parser)->Rule fails {ParseError} {
     let start=p.pos;let rule_name=name(mut p)?
+    let header_end=p.pos
     let _=trivia(mut p)?
-    let display:Option<Vec<u16>>=if has(p,34)||has(p,39){let units=string_units(mut p)?;let _=trivia(mut p)?;.Some(move units)}else{.None}
+    let display:Option<Vec<u16>>=if has(p,34)||has(p,39){let units=string_units(mut p)?;header_end=p.pos;let _=trivia(mut p)?;.Some(move units)}else{.None}
+    let eq_start=p.pos
     require_byte(mut p,61,"expected rule definition '='")?
+    let eq_end=p.pos
     let _=trivia(mut p)?
+    let body_start=p.pos
     let id=choice(mut p)?
     eos(mut p)?
     let expr=match display{.Some(units)=>node(mut p,start,.Named{name:move units,expression:id})?,.None=>id}
-    Rule{name:move rule_name,expression:expr,span:Span{start,end:p.pos}}
+    Rule{name:move rule_name,expression:expr,span:Span{start,end:p.pos},layout:RuleLayout{before_equals:Span{start:header_end,end:eq_start},equals:Span{start:eq_start,end:eq_end},after_equals:Span{start:eq_end,end:body_start}}}
 }
+
 /// Parse the pinned Peggy 5.1.1 syntax subset. Imports and Unicode-property
 /// escapes are rejected explicitly. Semantic validation is a separate stage:
 /// reference existence, reserved labels, left recursion, action language, and execution are

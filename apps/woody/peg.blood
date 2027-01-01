@@ -20,8 +20,40 @@ priv fn diagnostic(source:str,kind:str,message:str,span:Option<wood.peg.Span>,in
 priv fn error_line(source:str,kind:str,message:str,span:Option<wood.peg.Span>,index:Option<wood.peg.SourceIndex>)->u8 needs {std.sys.Stdio} {
     std.sys.Stdio.eprintln(diagnostic(source,kind,message,span,index));2u8
 }
+priv fn check_code(kind:wood.peg.CheckKind)->str {
+    match kind {
+        .DuplicateRule=>"duplicate-rule",.UndefinedRule=>"undefined-rule",.LeftRecursion=>"left-recursion",
+        .InfiniteRepetition=>"infinite-repetition",.FiniteRepetition=>"finite-repetition",
+        .UnknownModule=>"unknown-module",.UnsupportedImports=>"unsupported-imports",
+        .InvalidAst=>"invalid-ast",.AnalysisLimit=>"analysis-limit",
+    }
+}
+priv fn check_span(span:wood.peg.Span)->std.json.Value {
+    let b=std.json.object()
+    b.push("start",.Number{value:std.json.Number{text:std.text.show(span.start)}})
+    b.push("end",.Number{value:std.json.Number{text:std.text.show(span.end)}})
+    b.finish()
+}
+priv fn semantic_diagnostic(source:str,finding:wood.peg.CheckDiagnostic,index:wood.peg.SourceIndex)->str {
+    let b=std.json.object()
+    b.push("format",.Str{value:"wood.peg.diagnostic/1"})
+    b.push("source",.Str{value:source.clone()})
+    b.push("kind",.Str{value:check_code(finding.kind)})
+    b.push("severity",.Str{value:if finding.severity is .Error {"semantic-error"}else{"semantic-warning"}})
+    b.push("message",.Str{value:finding.message.clone()})
+    b.push("span",check_span(finding.span))
+    b.push("span_unit",.Str{value:"utf8_byte"})
+    if finding.related is .Some(span){b.push("related",check_span(span))}
+    let range:Option<wood.peg.SourceRange> = try index.range(finding.span)
+    if range is .Some(r){
+        b.push("line",.Number{value:std.json.Number{text:std.text.show(r.start.line)}})
+        b.push("column",.Number{value:std.json.Number{text:std.text.show(r.start.column)}})
+        b.push("column_unit",.Str{value:"utf16"})
+    }
+    b.finish().encode()
+}
 priv fn run_peg(command:PegCommand)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {std.sys.IoError}{
-    let source=match command{.Ast{source}=>source.clone(),.Check{source}=>source.clone()}
+    let source=match command{.Ast{source}=>source.clone(),.Check{source,..}=>source.clone(),.Fmt{source}=>source.clone(),.Generate{source,..}=>source.clone()}
     let bytes=try {
         if source=="-"{std.sys.Stdio.read_all_bytes(1048577u64)?}
         else{std.sys.Fs.read_regular_bounded_nofollow(source,1048577u64)?}
@@ -36,11 +68,42 @@ priv fn run_peg(command:PegCommand)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {
         wood.peg.ParseError.Unsupported{feature,span}=>{return error_line(source,"unsupported",feature,.Some(span),.Some(wood.peg.SourceIndex.new(text)))},
         wood.peg.ParseError.Limit{message,span}=>{return error_line(source,"limit",message,.Some(span),.Some(wood.peg.SourceIndex.new(text)))},
     }
+    if command is .Fmt {..} {
+        let formatted = wood.peg.format_rule_headers(text) catch {
+            wood.peg.ParseError.Syntax {message, span} => {return error_line(source, "syntax", message, .Some(span), .Some(wood.peg.SourceIndex.new(text)))},
+            wood.peg.ParseError.Unsupported {feature, span} => {return error_line(source, "unsupported", feature, .Some(span), .Some(wood.peg.SourceIndex.new(text)))},
+            wood.peg.ParseError.Limit {message, span} => {return error_line(source, "limit", message, .Some(span), .Some(wood.peg.SourceIndex.new(text)))},
+        }
+        std.sys.Stdio.write_out(formatted)?
+        return 0u8
+    }
+    if command is .Generate {target, namespace_name, ..} {
+        if target != "blood" {return error_line(source, "unsupported", "only target blood is implemented", .None, .None)}
+        let code = wood.peg.generate_recognizer(grammar, namespace_name) catch {
+            wood.peg.GenerateError.Invalid {message, span} => {return error_line(source, "generation", message, .Some(span), .Some(wood.peg.SourceIndex.new(text)))},
+            wood.peg.GenerateError.Unsupported {feature, span} => {return error_line(source, "unsupported", feature, .Some(span), .Some(wood.peg.SourceIndex.new(text)))},
+        }
+        std.sys.Stdio.write_out(code)?
+        return 0u8
+    }
     if command is .Ast{..}{
         let encoded=grammar.encode() catch {wood.peg.PositionError.ReversedSpan | wood.peg.PositionError.OutOfBounds | wood.peg.PositionError.NotByteBoundary | wood.peg.PositionError.SplitSurrogate | wood.peg.PositionError.InvalidUtf8=>{return error_line(source,"ast","could not encode grammar AST",.None,.None)}}
         std.sys.Stdio.write_out("$encoded\n")?
     }else{
-        let b=std.json.object();b.push("ok",.Bool{value:true});b.push("validation",.Str{value:"syntax-only"});b.push("rule_count",.Number{value:std.json.Number{text:std.text.show(grammar.rules.len())}})
+        let mode = "syntax-only"
+        if command is .Check {syntax_only, ..} {
+            if !syntax_only {
+                mode = "local-semantic-subset"
+                let index = wood.peg.SourceIndex.new(text)
+                let has_error = false
+                for finding in grammar.check() {
+                    if finding.severity is .Error {has_error = true}
+                    std.sys.Stdio.eprintln(semantic_diagnostic(source,finding,index))
+                }
+                if has_error {return 2u8}
+            }
+        }
+        let b=std.json.object();b.push("ok",.Bool{value:true});b.push("validation",.Str{value:move mode});b.push("rule_count",.Number{value:std.json.Number{text:std.text.show(grammar.rules.len())}})
         let encoded=b.finish().encode();std.sys.Stdio.write_out("$encoded\n")?
     }
     0u8

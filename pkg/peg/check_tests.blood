@@ -1,0 +1,64 @@
+namespace wood.peg
+
+test "semantic checker diagnoses duplicate and undefined names with source spans" {
+    let duplicate = parse("start = 'a'\nstart = 'b'")?.check()
+    assert duplicate.len() == 1u64 && duplicate[0].kind == .DuplicateRule && duplicate[0].severity == .Error
+    assert duplicate[0].span == Span {start: 12, end: 17}
+    assert duplicate[0].related == .Some(Span {start: 0, end: 5})
+    let missing = parse("start = undefined")?.check()
+    assert missing.len() == 1u64 && missing[0].kind == .UndefinedRule
+    assert missing[0].span == Span {start: 8, end: 17}
+    assert parse("start = other\nother = 'a'")?.check().len() == 0u64
+}
+test "semantic checker detects direct indirect and zero-width prefix left recursion" {
+    let direct = parse("start = start")?.check()
+    assert direct.len() == 1u64 && direct[0].kind == .LeftRecursion
+    assert direct[0].span == Span {start: 0, end: 5}
+    assert direct[0].related == .Some(Span {start: 8, end: 13})
+    let indirect = parse("start = stop\nstop = start")?.check()
+    assert indirect.len() == 1u64 && indirect[0].kind == .LeftRecursion
+    assert indirect[0].related == .Some(Span {start: 20, end: 25})
+    for grammar in ["start = '' '' '' start","start = 'a'? start","start = &'a' start","start = ''|.., start|"] {
+        let findings = parse(grammar)?.check()
+        assert findings.len() == 1u64 && findings[0].kind == .LeftRecursion
+    }
+    for grammar in ["start = 'a' start / 'b'","start = 'a' '' '' start","start = 'a'+ start","start = 'a'|.., start|","start = ('a' / 'b') start"] {
+        assert parse(grammar)?.check().len() == 0u64
+    }
+}
+test "semantic checker distinguishes unbounded nullable repetition and finite warnings" {
+    let star = parse("start = ('')*")?.check()
+    assert star.len() == 1u64 && star[0].kind == .InfiniteRepetition
+    assert star[0].span == Span {start: 8, end: 13}
+    let ranged = parse("start = ('')|..|")?.check()
+    assert ranged.len() == 1u64 && ranged[0].kind == .InfiniteRepetition
+    let bounded = parse("start = ('')|0..3|")?.check()
+    assert bounded.len() == 1u64 && bounded[0].kind == .FiniteRepetition && bounded[0].severity == .Warning
+    for grammar in ["start = ('')|.., 'a'|","start = 'a'*","start = a*\na = 'b'","start = ('a' / 'b')*"] {
+        assert parse(grammar)?.check().len() == 0u64
+    }
+    let nullable_ref = parse("start = a*\na = ''")?.check()
+    assert nullable_ref.len() == 1u64 && nullable_ref[0].kind == .InfiniteRepetition
+}
+test "work limit fails closed and scratch nodes do not become grammar roots" {
+    let g = parse("start = 'x'")?
+    let orphan = g.arena.add(Span {start: 0, end: 0}, .RuleRef {name: LocatedName.new("missing", Span {start: 0, end: 0})})?
+    assert g.arena.get(orphan).is_some()
+    assert g.check().len() == 0u64
+    let rule = g.rules[0].clone()
+    g.rules = Vec.filled<Rule>(4097u64, rule)
+    let blocked = g.check()
+    assert blocked.len() == 1u64 && blocked[0].kind == .AnalysisLimit && blocked[0].severity == .Error
+}
+test "semantic analysis handles forward rule chains without recursive stack" {
+    let grammar = "start = a0*\n"
+    for i in 0u64..500u64 {
+        grammar.push("a")
+        std.text.push_u64(mut grammar, i)
+        grammar.push(" = a")
+        std.text.push_u64(mut grammar, i + 1u64)
+        grammar.push("\n")
+    }
+    grammar.push("a500 = 'x'")
+    assert parse(grammar)?.check().len() == 0u64
+}

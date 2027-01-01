@@ -91,3 +91,7 @@ peg-reference wode peggy:
 # Actual Woody syntax AST comparison to pinned Peggy and Wode sources.
 peg-native wode peggy: build-woody
     node scripts/check-peg-native.mjs target/woody "{{wode}}" "{{peggy}}"
+
+# Verify the checked-in standalone action-free recognizer and native/WASM outputs.
+peg-generated-check scratch:
+    ./tools/peg-generator/verify.sh "{{scratch}}"

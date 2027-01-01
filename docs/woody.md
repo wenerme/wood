@@ -47,3 +47,15 @@ code text and source identity. Input is limited to 1 MiB, strict UTF-8. JSON
 stdout is clean, failures are typed structured JSON stderr. Check currently
 means syntax-only; no semantic validation, execution, or parser generation.
 File I/O is declared only in the Woody native app, not the portable peg package.
+
+    woody peg check grammar.peggy
+    woody peg check --syntax-only grammar.peggy
+    woody peg fmt grammar.peggy
+    woody peg generate grammar.peggy --target blood
+
+The default check now performs the documented local semantic subset; pass
+--syntax-only for syntax admission alone. The scoped formatter writes the
+result to stdout without editing the file. The Blood generator emits
+standalone action-free recognition source on stdout; unsupported targets
+or semantics are explicit errors. It does not compile or execute the
+generated source automatically. See the documented limitations.
