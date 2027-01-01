@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Direct portable Chat codec size/execution probes, reusing scripts/size."""
+from __future__ import annotations
+
+import argparse
+import gzip
+import os
+from pathlib import Path
+import runpy
+import shutil
+import tempfile
+
+ROOT = Path(__file__).resolve().parent.parent
+SIZE = ROOT / "scripts/size"
+MEMBERS = ("pkg/api/openai", "pkg/api/schema", "pkg/api/wire", "pkg/json", "pkg/jsonschema")
+CASE_NAMES = (
+    "openai-chat-raw-roundtrip", "openai-chat-typed-roundtrip",
+    "openai-chat-raw-extensions", "openai-chat-typed-extensions",
+)
+WORKSPACE = 'Workspace { members:["pkg/api/openai","pkg/api/schema","pkg/api/wire","pkg/json","pkg/jsonschema","apps/*"], toolchain:"0.0.30" }\n'
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("scratch", type=Path, help="parent for a new isolated workspace and shared cache")
+    p.add_argument("--output", type=Path, help="report JSON (default: new scratch workspace/report.json)")
+    p.add_argument("--prepare-only", action="store_true", help="materialize exact probe sources; no compiler execution")
+    args = p.parse_args()
+    args.scratch.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="wood-chat-closure.", dir=args.scratch)).resolve()
+    output = args.output or work / "report.json"
+    api = runpy.run_path(str(SIZE))
+    cases_by_name = {c.name: c for c in api["CASES"]}
+    cases = [cases_by_name[n] for n in CASE_NAMES]
+    for member in MEMBERS:
+        shutil.copytree(ROOT / member, work / member)
+    (work / "workspace.blood").write_text(WORKSPACE)
+    app = work / "apps/sizeprobe"
+    app.mkdir(parents=True)
+    sources = work / "sources"
+    sources.mkdir()
+    for case in cases:
+        for target in ("native", "wasm"):
+            stem = f"{case.name}-{target}"
+            (sources / f"{stem}.blood").write_text(api["source"](case, target))
+            (sources / f"{stem}.package").write_text(api["manifest"](case, target))
+    print(f"Prepared {work}", flush=True)
+    if args.prepare_only:
+        return
+    blood, wasm, compiler, wasm_version = api["tools"]()
+    if not compiler.startswith("blood 0.0.30 "):
+        raise RuntimeError("this direct closure baseline is pinned to Blood 0.0.30; review workspace before upgrading")
+    if not wasm:
+        raise RuntimeError("pinned Wasmtime is required")
+    env = dict(os.environ)
+    for key in ("BLOOD_CACHE_DIR", "BLOOD_DB", "BLOOD_OBJ_CACHE", "BLOOD_PKG_CACHE"):
+        env.pop(key, None)
+    cache, tmp = work / "cache", work / "tmp"
+    cache.mkdir()
+    tmp.mkdir()
+    env.update(BLOOD_TOOLCHAIN="local", BLOOD_NO_VERDICT_CACHE="1", BLOOD_JOBS="1",
+               BLOOD_CPU="generic", XDG_CACHE_HOME=str(cache), TMPDIR=str(tmp))
+    sha, require = api["sha"], api["require"]
+    report = {
+        "complete": False,
+        "scope": "direct exact portable provider closure; shared warm cache; artifact/execution probe only; not full cold/warm benchmark",
+        "revision": require(["git", "rev-parse", "HEAD"], cwd=ROOT),
+        "dirty": bool(require(["git", "status", "--porcelain"], cwd=ROOT)),
+        "compiler": compiler, "wasmtime": wasm_version,
+        "clang": require([env.get("BLOOD_CC", "clang"), "--version"], env=env).splitlines()[0],
+        "wasm_linker": require([env.get("BLOOD_WASM_LD", "wasm-ld"), "--version"], env=env).splitlines()[0],
+        "package_sources": list(MEMBERS), "jobs": 1, "cpu": "generic",
+        "pkg_sha256_manifest_digest": api["pkg_digest"](work),
+        "workspace_sha256": sha((work / "workspace.blood").read_bytes()),
+        "size_script_sha256": sha(SIZE.read_bytes()),
+        "results": [],
+    }
+    try:
+        for case in cases:
+            for target in ("native", "wasm"):
+                if shutil.disk_usage(work).free < 1024**3:
+                    raise RuntimeError("less than 1 GiB free; stop direct size probes")
+                stem = f"{case.name}-{target}"
+                source, manifest = sources / f"{stem}.blood", sources / f"{stem}.package"
+                shutil.copy2(source, app / "main.blood")
+                shutil.copy2(manifest, app / "package.blood")
+                artifact = work / (stem + (".wasm" if target == "wasm" else ""))
+                entry = f'{api["PROBE"]}.{api["EXPORT"] if target == "wasm" else "main"}'
+                cmd = [blood, "--frozen", "build", entry, "--release", "-o", artifact.name]
+                if target == "wasm":
+                    cmd += ["--target", "wasm32-unknown-unknown", "--emit", "cdylib"]
+                require(cmd, cwd=work, env=env, timeout=900)
+                raw = artifact.read_bytes()
+                execution = api["execute"](case, target, artifact, wasm, env)
+                row = {"case": case.name, "target": target, "source_sha256": sha(source.read_bytes()),
+                       "package_sha256": sha(manifest.read_bytes()), "artifact_sha256": sha(raw),
+                       "artifact_bytes": len(raw), "execution": execution,
+                       "command": ["blood", *cmd[1:]]}
+                if target == "wasm":
+                    row["imports"] = api["wasm_import_count"](raw)
+                    if row["imports"] != 0:
+                        raise RuntimeError("freestanding probe has imports")
+                    row["gzip_bytes"] = len(gzip.compress(raw, compresslevel=9, mtime=0))
+                report["results"].append(row)
+                print(f"{stem}: {len(raw)} bytes; both input variants verified", flush=True)
+                api["save_report"](output, report)
+        report["complete"] = True
+    finally:
+        api["save_report"](output, report)
+    print(f"Report: {output}")
+
+
+if __name__ == "__main__":
+    main()

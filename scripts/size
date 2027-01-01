@@ -34,6 +34,38 @@ class Case:
     result: int
     minimal: bool = False
     extra: str = ""
+    zero_argument_result: int | None = None
+
+
+def chat_roundtrip_case(name: str, *, typed: bool, extensions: bool) -> Case:
+    # Exact canonical order is deliberate: both current provider paths must
+    # return every input byte for these fixtures. This is stricter than their
+    # general semantic round-trip contract and not a universal guarantee.
+    # Do not use json.dumps(object) for the wire payload: duplicate unknown
+    # member pairs and number lexemes are intentional independent evidence.
+    def fixture(model: str) -> str:
+        image_extension = ',"future":0,"future":1.00e50' if extensions else ""
+        message_extension = ',"message_extension":false' if extensions else ""
+        root_extension = (',"vendor":{"big":9007199254740993,"n":1.00e50},'
+                          '"vendor":{"next":null}') if extensions else ""
+        return ('{"model":"' + model + '","messages":[{"role":"user","content":['
+                '{"type":"text","text":"hello"},'
+                '{"type":"image_url","image_url":{"url":"https://example.invalid/a"'
+                + image_extension + '}}],"name":null' + message_extension
+                + '}],"stream":false,"store":null,"max_completion_tokens":0,'
+                '"seed":-9007199254740993' + root_extension + '}')
+
+    even, odd = fixture("even"), fixture("odd")
+    decode = "wood.api.openai.chat.Request.decode(input)?" if typed else "wood.api.openai.decode_chat_request(input)?"
+    encode = "decoded.encode()?" if typed else "decoded.encode()"
+    model = "decoded.model" if typed else "decoded.model()?"
+    return Case(name, ("wood.api.openai",), f"""let input = if n % 2u32 == 0 {{ {json.dumps(even)} }} else {{ {json.dumps(odd)} }}
+    try {{
+        let decoded = {decode}
+        let encoded = {encode}
+        if encoded != input {{ return 255u32 }}
+        {model}.len().to_u32()
+    }} catch {{ _ => 255u32 }}""", len("odd"), zero_argument_result=len("even"))
 
 
 CASES = (
@@ -94,6 +126,10 @@ priv struct ProbeInput { text: str }
         let decoded = wood.api.openai.decode_chat_request(input)?
         decoded.encode().len().to_u32() % 100u32
     }} catch {{ _ => 255u32 }}""", len(ODD_JSON) % 100),
+    chat_roundtrip_case("openai-chat-raw-roundtrip", typed=False, extensions=False),
+    chat_roundtrip_case("openai-chat-typed-roundtrip", typed=True, extensions=False),
+    chat_roundtrip_case("openai-chat-raw-extensions", typed=False, extensions=True),
+    chat_roundtrip_case("openai-chat-typed-extensions", typed=True, extensions=True),
     Case("several-families", ("wood.api.openai", "wood.api.anthropic", "wood.api.google", "wood.api.jina"), """let selected = n % 4u32
     let definition = if selected == 0 { wood.api.openai.chat_completions_def() } else if selected == 1 {
         wood.api.anthropic.messages_def()
@@ -211,13 +247,27 @@ def execute(case, target, artifact, wasm, env, edit=0):
         result = run([artifact, "argument"], env=env, timeout=30)
         if result.returncode != expected:
             raise RuntimeError(f"{case.name}: native result {result.returncode}, expected {expected}\n{result.stderr}")
-        return {"status": "verified", "result": expected}
+        verified = {"status": "verified", "result": expected}
+        if case.zero_argument_result is not None:
+            zero_expected = case.zero_argument_result + edit
+            zero = run([artifact], env=env, timeout=30)
+            if zero.returncode != zero_expected:
+                raise RuntimeError(f"{case.name}: native zero-argument result {zero.returncode}, expected {zero_expected}\n{zero.stderr}")
+            verified["zero_argument_result"] = zero_expected
+        return verified
     if not wasm:
         return {"status": "unavailable", "reason": "pinned Wasmtime not found"}
     actual = require([wasm, "run", "--invoke", EXPORT, artifact, "1"], env=env, timeout=30)
     if actual != str(expected):
         raise RuntimeError(f"{case.name}: Wasmtime result {actual!r}, expected {expected}")
-    return {"status": "verified", "result": expected}
+    verified = {"status": "verified", "result": expected}
+    if case.zero_argument_result is not None:
+        zero_expected = case.zero_argument_result + edit
+        zero = require([wasm, "run", "--invoke", EXPORT, artifact, "0"], env=env, timeout=30)
+        if zero != str(zero_expected):
+            raise RuntimeError(f"{case.name}: Wasmtime zero-argument result {zero!r}, expected {zero_expected}")
+        verified["zero_argument_result"] = zero_expected
+    return verified
 
 
 def wasm_import_count(raw):
