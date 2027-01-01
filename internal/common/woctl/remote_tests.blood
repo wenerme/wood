@@ -103,3 +103,44 @@ test "remote buffered stdin admits one strict JSON document before request const
     let .Some(payload)=post.request.body else {assert false;return}
     assert payload==std.bytes.of_str(r#"{"toolName":"dynamic","input":null}"#)
 }
+
+priv fn diagnostic_response(definition:bool)->wood.req.Response {
+    let text=if definition {r#"{"tools":{"serverOnly":{"inputSchema":{"type":"object","future":"private-fixture-value","future":1}}}}"#} else {r#"{"nested":{"x":"private-fixture-value","x":1}}"#}
+    wood.req.Response{status:200u16,headers:[],body:std.bytes.of_str(text)}
+}
+priv service DiagnosticRequestCount {fn count()->u64;}
+priv layer wood.req.Transport.DiagnosticFixture(definition:bool):wood.req.Transport,DiagnosticRequestCount {
+    let counter:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0u64)
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError} {
+        std.sync.Shared.with_mutex<u64,()>(counter,|mut n:u64|{n=n+1u64;assert n==1u64})
+        if definition {
+            assert request.method=="GET" && request.url=="https://offline.test/service/retry/schema" && request.body.is_none()
+        } else {
+            assert request.method=="POST" && request.url=="https://offline.test/service/retry/call"
+        }
+        diagnostic_response(definition)
+    }
+    fn count()->u64 {std.sync.Shared.with_mutex<u64,u64>(counter,|mut n:u64|->u64{n})}
+}
+test "native and stepped remote CLI emit identical safe diagnostics for admitted response boundary errors" {
+    let env=std.sys.EnvMap.empty_in(.Exact)
+    for definition in [false,true] {
+        let expected=if definition {"service discovery failed: invalid definition\n"} else {"service invocation failed: invalid output\n"}
+        provide {wood.cli.io.Stdio.Buffered(test_buffer()),wood.config.Store.RemoteFixture,wood.service.remote.Endpoint.WoctlFixture,wood.req.Transport.DiagnosticFixture(definition),wood.service.Runtime.Remote} {
+            let code=if definition {run(["service","describe","retry"],env,local_catalog(),"remote")?} else {run(["service","call","retry","serverOnly"],env,local_catalog(),"remote")?}
+            assert code==1u8 && DiagnosticRequestCount.count()==1u64
+            let native=wood.cli.io.Capture.snapshot()
+            let stderr=std.bytes.to_str(native.stderr.view_of())?
+            assert native.stdout.is_empty() && stderr==expected && !stderr.contains("private-fixture-value")
+            let goal:wood.service.remote.Goal=if definition {.Describe{name:"retry"}} else {.Call{body:wood.service.Call{service:"retry",operation:"serverOnly",input:wood.json.parse("{}")?},context:wood.service.remote.Context.new()}}
+            let s=wood.service.remote.Session.new(wood.service.remote.Config.new("https://offline.test",.None),goal)?
+            let .Some(pending)=s.pending() else {assert false;return}
+            assert pending.id==1u64 && pending.request.method==(if definition {"GET"} else {"POST"})
+            assert s.issue(1u64) && s.resume(1u64,.Some(diagnostic_response(definition)))
+            let .Some(outcome)=s.outcome() else {assert false;return}
+            let stepped=remote_output(outcome)
+            assert stepped.code==code && stepped.stdout=="" && stepped.stderr==stderr
+            assert s.pending().is_none() && s.finish()
+        }
+    }
+}

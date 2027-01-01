@@ -51,3 +51,30 @@ test "invalid remote operation is refused before a stepped discovery request exi
         assert s.is_none()
     }
 }
+
+test "stepped remote preserves invalid result and invalid projected definition as distinct terminal outcomes" {
+    let c=Config.new("http://127.0.0.1:8000",.None)
+    let call=Session.new(c,.Call{body:wood.service.Call{service:"demo",operation:"echo",input:.Null},context:Context.new()})?
+    let .Some(post)=call.pending() else {assert false;return}
+    assert post.id==1u64 && post.request.method=="POST"
+    assert call.issue(1u64)
+    assert call.resume(1u64,.Some(session_response(200u16,r#"{"nested":{"x":0,"x":1}}"#)))
+    assert call.outcome() is .Some(.InvalidOutput) && call.pending().is_none()
+    assert !call.resume(1u64,.Some(session_response(200u16,"{}")))
+    assert call.finish() && call.outcome().is_none()
+    let body=r#"{"tools":{"echo":{"inputSchema":{"type":"object","future":0,"future":1}}}}"#
+    let d=Discovery.from_value(wood.json.parse(body)?)?
+    let projection:Option<wood.service.Schema>=try d.to_service_schema("demo")
+    assert projection.is_none()
+    let discover=Session.new(c,.Describe{name:"demo"})?
+    let .Some(get)=discover.pending() else {assert false;return}
+    assert get.id==1u64 && get.request.method=="GET"
+    assert discover.issue(1u64) && discover.resume(1u64,.Some(session_response(200u16,body)))
+    assert discover.outcome() is .Some(.InvalidDefinition) && discover.pending().is_none()
+    assert discover.finish()
+    for bad in [session_response(403u16,"private response"),session_response(200u16,r#"{"tools":{"echo":{"inputSchema":null}}}"#),session_response(200u16,"{")] {
+        let generic=Session.new(c,.Describe{name:"demo"})?
+        assert generic.issue(1u64) && generic.resume(1u64,.Some(bad.clone()))
+        assert generic.outcome() is .Some(.Failed{describe:true}) && generic.pending().is_none()
+    }
+}

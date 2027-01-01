@@ -11,6 +11,8 @@ priv enum Phase { Describe, Preflight, Call }
 pub enum Outcome {
     Described { schema: wood.service.Schema }
     Called { value: std.json.Value }
+    InvalidOutput
+    InvalidDefinition
     Failed { describe: bool }
 }
 pub struct PendingRequest { pub id: u64, pub request: wood.req.Request }
@@ -62,13 +64,14 @@ priv fn failed(mut s:Session) {
     let describe = s.goal is .Describe { .. }
     terminal(mut s,.Failed{describe})
 }
-priv fn consume(mut s:Session,response:wood.req.Response) fails { Error,wood.req.RequestError,wood.req.ResponseError,wood.api.wire.WireError,wood.jsonschema.Error,wood.service.Error } {
+priv fn consume(mut s:Session,response:wood.req.Response) fails { Error,wood.req.RequestError,wood.req.ResponseError,wood.api.wire.WireError,wood.service.Error } {
     let value=response_value(response)?
     let goal=s.goal.clone()
     match (s.phase,goal) {
         (.Describe,.Describe{name}) => {
             let discovery=Discovery.from_value(value)?
-            let schema=discovery.to_service_schema(name)?
+            let projected:Option<wood.service.Schema> = try discovery.to_service_schema(name)
+            let .Some(schema)=projected else {terminal(mut s,.InvalidDefinition);return}
             terminal(mut s,.Described{schema})
         },
         (.Preflight,.Call{body,context}) => {
@@ -79,7 +82,13 @@ priv fn consume(mut s:Session,response:wood.req.Response) fails { Error,wood.req
             s.state=.Ready
             s.request=.Some(request)
         },
-        (.Call,.Call{..}) => { wood.service.validate_result(value)?; terminal(mut s,.Called{value}) },
+        (.Call,.Call{..}) => {
+            wood.service.validate_result(value) catch {
+                wood.service.Error.InvalidOutput => {terminal(mut s,.InvalidOutput);return},
+                _ => ?,
+            }
+            terminal(mut s,.Called{value})
+        },
         _ => { failed(mut s) },
     }
 }

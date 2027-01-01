@@ -464,3 +464,10 @@ only if the input schema explicitly has a unique top-level string array
 There is no nested/conditional inference, no input/output schema payload,
 no synthesized request example, no permission grant or invocation.
 It requires one explicit discovery; cannot combine with --method or --schema.
+
+Native remote invocation and the stepped host return the same fixed
+diagnostics for invalid admitted output DOM and failed common schema
+projection. Malformed wire, HTTP status, transport and failed preflight
+remain generic and scrubbed. These are structural failures, not a remote
+provider's error payload or authorization inference; cancellation and
+request counts are unchanged.

@@ -290,3 +290,35 @@ test('compact remote operations discovers one dynamic contract without schema pa
   assert.deepEqual(full.operations[0].outputSchema,wire.tools[tool].outputSchema);
   assert.deepEqual(methods,['GET','GET']);
 });
+
+test('stepped remote reports known result and schema projection errors without leaking provider data',async()=>{
+  let mode='output';const methods=[];
+  const marker='private-fixture-value';
+  const remote=await loadWoodCliRemote(module,{endpoint,fetchImpl:async(url,options)=>{
+    methods.push(options.method);
+    if(mode==='output'){
+      assert.equal(options.method,'POST');assert.equal(url,endpoint+'/service/fixture/call');
+      return response('{"nested":{"x":"'+marker+'","x":1}}');
+    }
+    if(mode==='definition'){
+      assert.equal(options.method,'GET');assert.equal(url,endpoint+'/service/fixture/schema');assert.equal(options.body,undefined);
+      return response('{"tools":{"'+tool+'":{"inputSchema":{"type":"object","future":"'+marker+'","future":1}}}}');
+    }
+    if(mode==='status')return response(marker,403);
+    if(mode==='wire')return response('{"tools":{"'+tool+'":{"inputSchema":null}}}');
+    throw new TypeError(marker);
+  }});
+  const check=async(args,expected)=>{
+    const result=failed(await remote.run(args,{config:config()}));
+    assert.equal(text(result.stderr),expected);assert.ok(!text(result.stderr).includes(marker));
+    return result;
+  };
+  await check(call(),'service invocation failed: invalid output\n');
+  assert.deepEqual(methods,['POST']);
+  mode='definition';await check(describe,'service discovery failed: invalid definition\n');
+  assert.deepEqual(methods,['POST','GET']);
+  mode='status';await check(call(),'service invocation failed\n');
+  mode='wire';await check(describe,'service discovery failed\n');
+  mode='transport';assert.equal((await check(call(),'service invocation failed\n')).transportError,'fetch-failed');
+  assert.deepEqual(methods,['POST','GET','POST','GET','POST']);
+});
