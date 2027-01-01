@@ -6,6 +6,9 @@ default:
 bootstrap:
     ./scripts/bootstrap --wasmtime
 
+fetch:
+    ./scripts/wood fetch
+
 doctor:
     ./scripts/wood doctor
 

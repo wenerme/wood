@@ -10,6 +10,7 @@ Blood 0.0.30 is pinned in workspace.blood. The released compiler contains a matc
 - Optional Wasmtime 52.0.1, pinned archive hashes in scripts/checksums.sha256; bootstrap --wasmtime installs it. It is only a host for executing the WASM example.
 
     just bootstrap
+    just fetch
     just doctor
 
 The bootstrap script validates cached releases against pinned official hashes every time, extracts release-matched tools locally, and never installs into system paths. Install compiler/linker prerequisites separately. If using a locally installed Blood, use BLOOD_BIN; it must report exactly the workspace version. BLOOD_CC selects a Clang executable. WASMTIME_BIN overrides the optional host. Blood's package cache must be outside the checkout; BLOOD_CACHE_DIR can point to a user-controlled external directory. CI only caches public release archives, not private package data or compiled project output.
@@ -25,7 +26,7 @@ The bootstrap script validates cached releases against pinned official hashes ev
     just wasm-test
     just ci
 
-The root justfile delegates to thin scripts and Blood; use blood guide and blood <verb> -h for actual flags. No mandatory package manager besides Blood. The CI recipe checks frozen dependency resolution, native tests and real CLI behavior, plus the scalar Wasmtime calls and the WASI protocol/adapter/SSE example. It checks the lock remains byte-identical. Clean only removes generated target and .blood, not shared caches or toolchains.
+The root justfile delegates to thin scripts and Blood; use blood guide and blood <verb> -h for actual flags. No mandatory package manager besides Blood. On a clean cache, Blood 0.0.30 cannot hydrate provenance receipts with `--frozen pkg fetch`. `just fetch` fetches the checked-in locked packages, compares the lock byte-for-byte before continuing, and verifies with frozen fetch. All subsequent check/test/build run frozen. The CI recipe checks frozen dependency resolution, native tests and real CLI behavior, plus the scalar Wasmtime calls and the WASI protocol/adapter/SSE example. It checks the lock remains byte-identical. Clean only removes generated target and .blood, not shared caches or toolchains.
 
 ## Creating packages
 
@@ -39,4 +40,4 @@ Inspect blood pkg search, blood pkg show and blood pkg graph before adding depen
 
 Run just wasm. Builds a freestanding wasm32-unknown-unknown cdylib with an explicit scalar export. No JS build tooling or browser dependencies. To test with any compatible host, call wood_retry_delay_ms(3) and expect 2000. Wasmtime's scalar invoke flags currently carry an experimental notice; no host APIs are required. Extend WASM at separate boundary packages rather than granting host capabilities to portable domain code.
 
-For protocol changes, run just contracts (Python 3 standard library only) and just wasm. The optional Wode reference comparison is documented in docs/protocols.md; Node is not needed for native Blood development or CI.
+For protocol changes, run just contracts (Python 3 standard library only) and just wasm. The optional Wode reference comparison is documented in docs/protocols.md; Node is not needed for ordinary Blood development or the local native/WASM CI recipe; the Linux Actions browser-host/Chromium integration is a separate pinned host-specific gate.

@@ -14,7 +14,7 @@ command=${1:-help}
 case "$command" in
  bootstrap) exec "$root/scripts/bootstrap" "$@" ;;
  clean) rm -rf "$root/target" "$root/.blood"; exit 0 ;;
- help|-h|--help) echo "Usage: scripts/wood bootstrap|doctor|check|lint|test|build|run|woctl|bench|contracts|wasm|wasm-test|wasm-browser|clean|ci [args]"; exit 0 ;;
+ help|-h|--help) echo "Usage: scripts/wood bootstrap|fetch|doctor|check|lint|test|build|run|woctl|bench|contracts|wasm|wasm-test|wasm-browser|clean|ci [args]"; exit 0 ;;
 esac
 local_blood="$root/.wood/toolchains/blood-$version-$blood_host/blood"
 if [ -n "${BLOOD_BIN:-}" ]; then blood_bin=$BLOOD_BIN
@@ -33,6 +33,19 @@ if [ -z "${XDG_CACHE_HOME:-}" ] || ! mkdir -p "$XDG_CACHE_HOME" 2>/dev/null || [
 fi
 export XDG_CACHE_HOME
 blood() { "$blood_bin" --frozen "$@"; }
+# 0.0.30 frozen fetch verifies existing provenance receipts and cannot
+# hydrate a cold cache. Fetch the pinned lock, then refuse any lock drift
+# before starting the actual frozen verification/build/test flow.
+fetch_locked() (
+ [ -f package.lock ] || { echo "Missing committed package.lock" >&2; exit 1; }
+ before=$(mktemp)
+ trap 'rm -f "$before"' EXIT HUP INT TERM
+ cp package.lock "$before"
+ "$blood_bin" pkg fetch
+ cmp package.lock "$before"
+ blood pkg fetch
+ cmp package.lock "$before"
+)
 wasm_version=$(cat scripts/wasmtime.version)
 local_wasm="$root/.wood/toolchains/wasmtime-v$wasm_version-$wasm_host/wasmtime"
 if [ -n "${WASMTIME_BIN:-}" ]; then wasm_bin=$WASMTIME_BIN
@@ -106,6 +119,7 @@ case "$command" in
   printf '%s\n' "$actual"; check_cc
   if [ -n "$wasm_bin" ]; then check_wasm_host; else echo "Wasmtime optional; required for wasm-test/ci."; fi
   blood pkg graph ;;
+ fetch) fetch_locked ;;
  check) blood check --all-errors "$@" ;;
  lint) blood lint "$@" ;;
  test) blood test "$@" ;;
@@ -123,7 +137,8 @@ case "$command" in
   before=$(mktemp)
   trap 'rm -f "$before"' EXIT HUP INT TERM
   cp package.lock "$before"
-  blood pkg fetch
+  fetch_locked
+  cmp package.lock "$before"
   python3 scripts/check-package-boundaries.py --self-test
   blood pkg graph | python3 scripts/check-package-boundaries.py
   BLOOD_BIN="$blood_bin" "$root/scripts/check-native-internal.sh"

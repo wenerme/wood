@@ -9,6 +9,7 @@ Wood follows [Blood](https://github.com/anomalyco/blood) conventions first. [Wod
 Prerequisites: [Just](https://github.com/casey/just) (install with apt or brew), Blood **0.0.30**, Clang 16+ and LLD (Linux ARM64 needs Clang 18+, or Apple Clang 17+ on macOS), a POSIX shell, curl, tar, and SHA-256 tooling. Wasmtime is needed only for WASM execution and the full CI recipe. Python 3 (standard library only) is needed for the independent fixture contract checks in CI.
 
     just bootstrap
+    just fetch
     just doctor
     just ci
     just run retry-delay 3
@@ -54,6 +55,7 @@ Additional apps and packages are created when they have concrete responsibility;
 | Command | Purpose |
 |---|---|
 | just bootstrap | Install verified toolchains |
+| just fetch | Hydrate and verify pinned dependencies; refuse lock drift |
 | just doctor | Check toolchain and inspect dependency graph |
 | just check | Frozen type and ownership checks |
 | just lint | Native lint |
