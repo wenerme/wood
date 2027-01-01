@@ -1,0 +1,44 @@
+namespace wood.service.remote
+priv fn session_response(status:u16,text:str)->wood.req.Response {wood.req.Response{status,headers:[],body:std.bytes.of_str(text)}}
+priv fn session_goal()->Goal {
+    let o=std.json.object()
+    o.push("dryRun",.Bool{value:true})
+    .Call{body:wood.service.Call{service:"demo",operation:"echo",input:o.finish()},context:Context.new()}
+}
+priv fn session_schema()->str {"{\"tools\":{\"echo\":{\"inputSchema\":{},\"annotations\":{\"supportsDryRun\":true}}}}"}
+test "request IDs are one-shot and gated call uses fresh discovery before POST" {
+    let s=Session.new(Config.new("http://127.0.0.1:8000",.None),session_goal())?
+    let .Some(first)=s.pending() else {assert false;return}
+    assert first.id==1u64 && first.request.method=="GET"
+    assert !s.resume(1u64,.Some(session_response(200u16,session_schema())))
+    assert !s.issue(2u64)
+    assert s.issue(1u64)
+    assert !s.issue(1u64) && s.pending().is_none()
+    assert !s.resume(2u64,.Some(session_response(200u16,session_schema())))
+    assert s.resume(1u64,.Some(session_response(200u16,session_schema())))
+    let .Some(second)=s.pending() else {assert false;return}
+    assert second.id==2u64 && second.request.method=="POST"
+    assert second.request.url=="http://127.0.0.1:8000/service/demo/call"
+    assert !s.resume(1u64,.Some(session_response(200u16,"{}")))
+    assert s.issue(2u64)
+    assert !s.resume(1u64,.Some(session_response(200u16,"{}")))
+    assert s.resume(2u64,.Some(session_response(204u16,"")))
+    let .Some(.Called{value})=s.outcome() else {assert false;return}
+    assert value is .Null
+    assert !s.resume(2u64,.Some(session_response(200u16,"{}")))
+    assert s.finish() && !s.finish() && s.outcome().is_none()
+}
+test "failed discovery, redirect, network failure and cancellation do not issue POST" {
+    for status in [200u16,302u16,403u16] {
+        let s=Session.new(Config.new("http://127.0.0.1:8000",.None),session_goal())?
+        assert s.issue(1u64)
+        assert s.resume(1u64,.Some(session_response(status,"{\"tools\":{\"echo\":{\"inputSchema\":{}}}}")))
+        assert s.pending().is_none() && s.outcome() is .Some(.Failed{describe:false})
+    }
+    let s=Session.new(Config.new("http://127.0.0.1:8000",.None),session_goal())?
+    assert s.issue(1u64) && s.resume(1u64,.None)
+    assert s.pending().is_none() && s.outcome() is .Some(.Failed{describe:false})
+    let c=Session.new(Config.new("http://127.0.0.1:8000",.None),session_goal())?
+    assert c.issue(1u64) && c.cancel() && !c.cancel()
+    assert !c.resume(1u64,.Some(session_response(200u16,session_schema()))) && c.outcome().is_none() && c.pending().is_none()
+}

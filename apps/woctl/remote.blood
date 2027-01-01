@@ -1,19 +1,5 @@
 namespace wood.app.woctl
 
-// Initial loopback fixture transport only: no DNS, external cleartext,
-// HTTPS/TLS or URL authority ambiguity. Host controls credential injection.
-priv fn loopback_endpoint(url: str) -> bool {
-    let prefix = "http://127.0.0.1:"
-    if !url.starts_with(prefix) || url.len() <= prefix.len() || url.len() > prefix.len()+5u64 { return false }
-    let port=0u64
-    for i in prefix.len()..url.len() {
-        let b=url.byte(i)
-        if b<48u8 || b>57u8 { return false }
-        port=port*10u64 + (b-48u8).to_u64()
-    }
-    port>0u64 && port<=65535u64
-}
-
 priv layer wood.service.remote.Endpoint.NativeRemote(url: str, service_id: str, authorization: Option<str>): wood.service.remote.Endpoint {
     fn config(name: str) -> wood.service.remote.Config fails { wood.service.Error } {
         if name != service_id { fail .UnknownService }
@@ -40,7 +26,7 @@ priv fn run_remote(args: Vec<str>, env: std.sys.EnvMap, selected: wood.config.Se
     let configured_id = selected.resolve("remote_service",.None,.None) catch { wood.config.Error.InvalidName | wood.config.Error.DuplicateProfile | wood.config.Error.DuplicateKey | wood.config.Error.UnknownContext => { return remote_usage()? } }
     let .Some(endpoint) = configured_url else { return remote_usage()? }
     let .Some(instance) = configured_id else { return remote_usage()? }
-    if !loopback_endpoint(endpoint.value) || !wood.config.valid_name(instance.value) { return remote_usage()? }
+    if !common.woctl.loopback_endpoint(endpoint.value) || !wood.config.valid_name(instance.value) { return remote_usage()? }
     let url = endpoint.value
     let service_id = instance.value
     let authorization = std.sys.Env.var("WOCTL_REMOTE_AUTHORIZATION")

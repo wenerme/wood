@@ -1,0 +1,103 @@
+namespace wood.service.remote
+
+pub enum Goal {
+    Describe { name: str }
+    Call { body: wood.service.Call, context: Context }
+}
+@derive(Copy, std.Eq)
+pub enum SessionState { Ready, Awaiting, Terminal, Finished, Cancelled }
+@derive(Copy, std.Eq)
+priv enum Phase { Describe, Preflight, Call }
+pub enum Outcome {
+    Described { schema: wood.service.Schema }
+    Called { value: std.json.Value }
+    Failed { describe: bool }
+}
+pub struct PendingRequest { pub id: u64, pub request: wood.req.Request }
+pub struct Session {
+    priv config: Config
+    priv goal: Goal
+    priv phase: Phase
+    priv state: SessionState
+    priv id: u64
+    priv request: Option<wood.req.Request>
+    priv result: Option<Outcome>
+}
+priv fn session_new(c: Config, goal: Goal, phase: Phase, request: wood.req.Request) -> Session {
+    Session {config:c.clone(),goal:goal.clone(),phase,state:.Ready,id:1u64,request:.Some(request.clone()),result:.None}
+}
+pub fn Session.new(c: Config, goal: Goal) -> Session fails { wood.service.Error } {
+    if goal is .Call { body, .. } { wood.service.validate_call(body)? }
+    try {
+        match goal {
+            .Describe { name } => session_new(c,goal,.Describe,schema_request(c,name)?),
+            .Call { body, context } => {
+                if needs_preflight(body,context)? { session_new(c,goal,.Preflight,schema_request(c,body.service)?) }
+                else { session_new(c,goal,.Call,call_request(c,body,context,.None)?) }
+            },
+        }
+    } catch { _ => fail wood.service.Error.InvocationFailed {message:"Remote request preparation failed"} }
+}
+pub fn Session.session_state(s: Session) -> SessionState { s.state }
+pub fn Session.pending(s: Session) -> Option<PendingRequest> {
+    if s.state != .Ready { return .None }
+    match s.request { .Some(request) => .Some(PendingRequest{id:s.id,request:request.clone()}), .None => .None }
+}
+pub fn Session.issue(mut s: Session,id:u64) -> bool {
+    if s.state != .Ready || s.id != id || s.request.is_none() { return false }
+    s.state = .Awaiting
+    s.request = .None
+    true
+}
+priv fn terminal(mut s:Session,result:Outcome) {
+    s.request=.None
+    s.result=.Some(result.clone())
+    s.state=.Terminal
+}
+priv fn failed(mut s:Session) {
+    let describe = s.goal is .Describe { .. }
+    terminal(mut s,.Failed{describe})
+}
+priv fn consume(mut s:Session,response:wood.req.Response) fails { Error,wood.req.RequestError,wood.req.ResponseError,wood.api.wire.WireError,wood.jsonschema.Error,wood.service.Error } {
+    let value=response_value(response)?
+    let goal=s.goal.clone()
+    match (s.phase,goal) {
+        (.Describe,.Describe{name}) => {
+            let discovery=Discovery.from_value(value)?
+            let schema=discovery.to_service_schema(name)?
+            terminal(mut s,.Described{schema})
+        },
+        (.Preflight,.Call{body,context}) => {
+            let discovery=Discovery.from_value(value)?
+            let request=call_request(s.config,body,context,.Some(discovery))?
+            s.id=2u64
+            s.phase=.Call
+            s.state=.Ready
+            s.request=.Some(request)
+        },
+        (.Call,.Call{..}) => { wood.service.validate_result(value)?; terminal(mut s,.Called{value}) },
+        _ => { failed(mut s) },
+    }
+}
+pub fn Session.resume(mut s:Session,id:u64,response:Option<wood.req.Response>) -> bool {
+    if s.state != .Awaiting || id != s.id { return false }
+    if response is .Some(value) {
+        let consumed: Option<bool> = try { consume(mut s,value)?; true }
+        if consumed.is_none() { failed(mut s) }
+    } else { failed(mut s) }
+    true
+}
+pub fn Session.outcome(s:Session) -> Option<Outcome> { if s.state == .Terminal { s.result.clone() } else { .None } }
+pub fn Session.finish(mut s:Session) -> bool {
+    if s.state != .Terminal { return false }
+    s.result=.None
+    s.state=.Finished
+    true
+}
+pub fn Session.cancel(mut s:Session) -> bool {
+    if s.state == .Cancelled || s.state == .Finished { return false }
+    s.request=.None
+    s.result=.None
+    s.state=.Cancelled
+    true
+}

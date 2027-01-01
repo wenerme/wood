@@ -254,3 +254,53 @@ pub fn run_selected(args: Vec<str>, environment: std.sys.EnvMap, catalog: wood.s
         _ => ?,
     }
 }
+
+// Initial native/browser remote host policy: explicit IPv4 loopback authority.
+pub fn loopback_endpoint(url: str) -> bool {
+    let prefix = "http://127.0.0.1:"
+    if !url.starts_with(prefix) || url.len() <= prefix.len() || url.len() > prefix.len()+5u64 { return false }
+    let port=0u64
+    for i in prefix.len()..url.len() {
+        let b=url.byte(i)
+        if b<48u8 || b>57u8 { return false }
+        port=port*10u64+(b-48u8).to_u64()
+    }
+    port>0u64 && port<=65535u64
+}
+pub fn start_remote(args:Vec<str>,environment:std.sys.EnvMap,document:wood.config.Document) -> Option<wood.service.remote.Session> {
+    if environment.get("WOCTL_REMOTE_AUTHORIZATION").is_some() { return .None }
+    let parsed:Option<Options> = try wood.cli.parse.parse<Options>(args.clone(),environment.clone())
+    let .Some(options)=parsed else { return .None }
+    let chosen:Option<wood.config.SelectedContext> = try document.select(wood.config.Selection{flag:options.context.clone(),environment:environment.get("WOCTL_CONTEXT")})
+    let .Some(selected)=chosen else { return .None }
+    let remote:Option<bool> = try backend_matches(selected,environment,"remote")
+    if remote != .Some(true) { return .None }
+    let endpoint: Option<Option<wood.config.Resolved>> = try selected.resolve("remote_url",.None,.None)
+    let instance: Option<Option<wood.config.Resolved>> = try selected.resolve("remote_service",.None,.None)
+    let .Some(.Some(url))=endpoint else { return .None }
+    let .Some(.Some(service))=instance else { return .None }
+    if !loopback_endpoint(url.value) || !wood.config.valid_name(service.value) { return .None }
+    let goal:wood.service.remote.Goal = match options.command {
+        .Service { action } => match action {
+            .Describe { name } => { if name!=service.value { return .None }; .Describe{name:name.clone()} },
+            .Call { name,method,input } => {
+                if name!=service.value || input=="-" || input.len()>SERVICE_INPUT_MAX_BYTES { return .None }
+                let parsed_input:Option<std.json.Value> = try wood.json.parse(input)
+                let .Some(value)=parsed_input else { return .None }
+                .Call{body:wood.service.Call{service:name.clone(),operation:method.clone(),input:move value},context:wood.service.remote.Context.new()}
+            },
+            _ => return .None,
+        },
+        _ => return .None,
+    }
+    let session:Option<wood.service.remote.Session> = try wood.service.remote.Session.new(wood.service.remote.Config.new(url.value,.None),goal)
+    session
+}
+pub struct RemoteOutput {pub code:u8,pub stdout:str,pub stderr:str}
+pub fn remote_output(outcome:wood.service.remote.Outcome) -> RemoteOutput {
+    match outcome {
+        .Described{schema} => { let text=service_schema_json(schema).encode(); RemoteOutput{code:0u8,stdout:"$text\n",stderr:""} },
+        .Called{value} => { let text=value.encode(); RemoteOutput{code:0u8,stdout:"$text\n",stderr:""} },
+        .Failed{describe} => RemoteOutput{code:1u8,stdout:"",stderr:if describe {"service discovery failed\n"} else {"service invocation failed\n"}},
+    }
+}

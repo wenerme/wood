@@ -244,8 +244,7 @@ The first actual GitHub Linux Chromium buffered gate passed at
 [run 53152775755](https://github.com/wenerme/wood/actions/runs/53152775755)
 on main 6c413daa; macOS passed native/WASM gates, not Chromium. The
 incremental and storage reload gates run separately; report their actual
-CI results, not only the Node host. General async Fetch and filesystem
-remain follow-up work. JSPI feature detection may be explored; an ordinary
+CI results, not only the Node host. Explicit browser Fetch for configured loopback describe/call now uses a separate request-ID ABI; general asynchronous host operations and filesystem remain follow-up work. See [browser remote Fetch](browser-remote-fetch.md). JSPI feature detection may be explored; an ordinary
 Promise import does not suspend a guest. No claim of transparent Asyncify
 or JSPI integration.
 
@@ -265,9 +264,7 @@ must not treat the sentinel as a literal request body.
 
 ## Next implementation stages
 
-- Audited native TLS and browser Fetch transport, with explicit redirect
-  refusal, bounded streaming body and cancellation; validate actual remote
-  schema/call via browser without rebuilding the shared command core.
+- Native TLS: the optional [AWS-LC fixture](../tools/tls-fixture/README.md) verifies pinned TLS 1.3 on Linux with a disposable CA; the early native wrapper is not production-audited. Keep the default woctl remote literal loopback-only until production policy is explicitly designed. Browser loopback Fetch has bounded response collection, no retries, cancellation and explicit request IDs; real Chromium verification is a separate gate.
 - Generalize the bounded step model beyond binary cat only when a concrete
   streaming command needs input/host operations and two output channels;
   improve cancellation of blocking native reads and cross-tab config CAS if

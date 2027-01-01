@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {readFile} from 'node:fs/promises';
+import {loadWoodCliRemote} from './remote-host.mjs';
+
+const file=process.argv[2]??new URL('../../target/woctl-browser.wasm',import.meta.url);
+const wasm=await readFile(file);
+const module=await WebAssembly.compile(wasm);
+const endpoint='http://127.0.0.1:43210';
+const config=(origin=endpoint)=>({current_context:'remote',defaults:[],profiles:[
+  {name:'local',entries:[]},
+  {name:'remote',entries:[{key:'backend',value:'remote'},{key:'remote_url',value:origin},{key:'remote_service',value:'fixture'}]},
+]});
+const text=bytes=>new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+const response=(body,status=200,headers={})=>new Response(body,{status,headers});
+const tool='server_only_'+Math.random().toString(36).slice(2);
+const discovery=(supportsDryRun=true)=>JSON.stringify({tools:{[tool]:{description:'Remote fixture',inputSchema:{type:'object'},annotations:{supportsDryRun}}}});
+const describe=['service','describe','fixture'];
+const call=(input='{}')=>['service','call','fixture',tool,'--input',input];
+function success(result){assert.equal(result.exitCode,0);assert.equal(text(result.stderr),'');return text(result.stdout);}
+function failed(result){assert.equal(result.exitCode,1);assert.equal(text(result.stdout),'');assert.ok(text(result.stderr).includes('failed'));return result;}
+
+test('actual Blood declarations drive Fetch, dynamic method and lossless bytes; no host parser',async()=>{
+  const calls=[];
+  const remote=await loadWoodCliRemote(module,{endpoint,fetchImpl:async(url,options)=>{
+    calls.push({url,...options});
+    assert.equal(options.redirect,'error');assert.equal(options.credentials,'omit');assert.equal(options.cache,'no-store');
+    assert.equal(options.referrerPolicy,'no-referrer');assert.equal(options.mode,'cors');
+    assert.equal(options.headers.get('authorization'),null);
+    if(options.method==='GET'){
+      assert.equal(url,endpoint+'/service/fixture/schema');assert.equal(options.body,undefined);
+      return response(discovery());
+    }
+    assert.equal(url,endpoint+'/service/fixture/call');
+    assert.equal(options.headers.get('content-type'),'application/json');
+    assert.equal(text(options.body),'{"toolName":"'+tool+'","input":{"n":9007199254740993}}');
+    return response('{"n":9007199254740993}');
+  }});
+  const described=JSON.parse(success(await remote.run(describe,{config:config()})));
+  assert.equal(described.operations[0].name,tool);
+  assert.equal(success(await remote.run(call('{"n":9007199254740993}'),{config:config()})),'{"n":9007199254740993}\n');
+  assert.deepEqual(calls.map(x=>x.method),['GET','POST']);
+  const unsupported=await remote.run(['cat'],{config:config()});assert.equal(unsupported.abiError,'unsupported-command');
+  assert.equal((await remote.run(['service','call','unknown',tool],{config:config()})).abiError,'unsupported-command');
+  assert.equal((await remote.run(call('-'),{config:config()})).abiError,'unsupported-command');
+  assert.equal(calls.length,2);
+});
+
+test('preflight is one GET then at most one POST; denied and failed preflight do not POST',async()=>{
+  let allow=true,bad=false;const methods=[];
+  const remote=await loadWoodCliRemote(module,{endpoint,fetchImpl:async(_url,options)=>{
+    methods.push(options.method);
+    if(options.method==='GET')return response(bad?'not-json':discovery(allow));
+    assert.equal(text(options.body),'{"toolName":"'+tool+'","input":{"dryRun":true}}');
+    return response(null,204);
+  }});
+  assert.equal(success(await remote.run(call('{"dryRun":true}'),{config:config()})),'null\n');
+  assert.deepEqual(methods,['GET','POST']);
+  methods.length=0;allow=false;
+  failed(await remote.run(call('{"dryRun":true}'),{config:config()}));assert.deepEqual(methods,['GET']);
+  methods.length=0;bad=true;
+  failed(await remote.run(call('{"dryRun":true}'),{config:config()}));assert.deepEqual(methods,['GET']);
+});
+
+test('endpoint mismatch, redirect and failed POST never cause a second network request',async()=>{
+  const calls=[];
+  const remote=await loadWoodCliRemote(module,{endpoint,fetchImpl:async(url,options)=>{
+    calls.push({url,method:options.method,authorization:options.headers.get('authorization')});
+    return response(null,302,{location:'http://127.0.0.1:43211/trap'});
+  }});
+  assert.deepEqual(await remote.run(call(),{config:config('http://127.0.0.1:43211'),authorization:'Bearer synthetic-test'}),
+    {abiError:'endpoint-not-allowed'});
+  assert.deepEqual(calls,[]);
+  const redirected=failed(await remote.run(call(),{config:config(),authorization:'Bearer synthetic-test'}));
+  assert.equal(redirected.transportError,'redirect-rejected');
+  assert.deepEqual(calls,[{url:endpoint+'/service/fixture/call',method:'POST',authorization:'Bearer synthetic-test'}]);
+  let post=0;
+  const broken=await loadWoodCliRemote(module,{endpoint,fetchImpl:async()=>{post++;throw new TypeError('private body or URL');}});
+  const failure=failed(await broken.run(call(),{config:config()}));
+  assert.equal(failure.transportError,'fetch-failed');assert.equal(post,1);
+  assert.ok(!text(failure.stderr).includes('private'));
+  await assert.rejects(()=>remote.run(call(),{config:config(),env:{WOCTL_REMOTE_AUTHORIZATION:'synthetic'}}),/host-only/);
+  await assert.rejects(()=>loadWoodCliRemote(module,{endpoint:'http://example.invalid:43210'}),/loopback/);
+});
+
+test('body limit is applied to actual decoded chunks, headers and output overflow; no automatic POST replay',async()=>{
+  let calls=0,cancels=0,mode='chunks';
+  const remote=await loadWoodCliRemote(module,{endpoint,maxResponseBytes:64,fetchImpl:async()=>{
+    calls++;
+    if(mode==='header')return response(new ReadableStream({cancel(){cancels++;}}),200,{'content-length':'65'});
+    if(mode==='small')return response('{"ok":true}');
+    if(mode==='exact')return response('{"v":"'+ 'x'.repeat(56)+'"}',200,{'content-length':'64'});
+    let pulls=0;
+    return response(new ReadableStream({
+      pull(c){pulls++;c.enqueue(new Uint8Array(40));if(pulls>2)c.close();},
+      cancel(){cancels++;},
+    },{highWaterMark:0}));
+  }});
+  assert.equal(failed(await remote.run(call(),{config:config()})).transportError,'response-limit');
+  assert.equal(calls,1);assert.equal(cancels,1);
+  mode='header';assert.equal(failed(await remote.run(call(),{config:config()})).transportError,'response-limit');
+  assert.equal(calls,2);assert.equal(cancels,2);
+  mode='small';assert.deepEqual(await remote.run(call(),{config:config(),stdoutCapacity:1}),{abiError:'output-limit'});
+  assert.equal(calls,3);
+  assert.equal(success(await remote.run(call(),{config:config()})),'{"ok":true}\n');assert.equal(calls,4);
+  mode='exact';assert.equal(success(await remote.run(call(),{config:config()})),'{"v":"'+ 'x'.repeat(56)+'"}\n');assert.equal(calls,5);
+});
+
+test('cancelled in-flight response cannot resume or affect a later invocation',async()=>{
+  let resolveLate,admitFetch,lateCancelled=0,calls=0;
+  const admitted=new Promise(resolve=>{admitFetch=resolve;});
+  const remote=await loadWoodCliRemote(module,{endpoint,fetchImpl:async()=>{
+    calls++;
+    if(calls===1){admitFetch();return new Promise(resolve=>{resolveLate=resolve;});}
+    return response('{"fresh":true}');
+  }});
+  const controller=new AbortController();
+  const stale=remote.run(call(),{config:config(),signal:controller.signal});
+  await admitted;controller.abort();
+  assert.deepEqual(await stale,{abiError:'cancelled'});
+  assert.equal(success(await remote.run(call(),{config:config()})),'{"fresh":true}\n');
+  resolveLate(response(new ReadableStream({cancel(){lateCancelled++;}})));
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(lateCancelled,1);assert.equal(calls,2);
+  const pre=new AbortController();pre.abort();
+  assert.deepEqual(await remote.run(call(),{config:config(),signal:pre.signal}),{abiError:'cancelled'});
+  assert.equal(calls,2);
+});
+
+test('deadline cancels a Fetch that ignores its signal without retries',async()=>{
+  let calls=0,signal;
+  const remote=await loadWoodCliRemote(module,{endpoint,timeoutMs:1000,fetchImpl:(_url,options)=>{
+    calls++;signal=options.signal;return new Promise(()=>{});
+  }});
+  assert.deepEqual(await remote.run(call(),{config:config()}),{abiError:'timeout'});
+  assert.equal(calls,1);assert.equal(signal.aborted,true);
+});

@@ -108,13 +108,19 @@ pub fn describe(name: str) -> Schema needs { Runtime } fails { Error } {
     schema
 }
 
-pub fn invoke(request: Call) -> std.json.Value needs { Runtime } fails { Error } {
+pub fn validate_call(request: Call) fails { Error } {
     if request.service.len() == 0 { fail .UnknownService }
     if request.operation.len() == 0 { fail .UnknownOperation }
     wood.json.validate_dom(request.input) catch { _ => fail .InvalidInput }
     if !unique(request.input) { fail .InvalidInput }
-    let output = Runtime.call(request)?
+}
+pub fn validate_result(output: std.json.Value) fails { Error } {
     wood.json.validate_dom(output) catch { _ => fail .InvalidOutput }
     if !unique(output) { fail .InvalidOutput }
+}
+pub fn invoke(request: Call) -> std.json.Value needs { Runtime } fails { Error } {
+    validate_call(request)?
+    let output = Runtime.call(request)?
+    validate_result(output)?
     output
 }
