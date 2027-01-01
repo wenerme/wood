@@ -1,0 +1,80 @@
+namespace wood.examples.peg_broader_bench_kernel
+priv struct InputCase{units:Vec<u16>,mask:u32,start:u8,accepted:bool}
+@@GROUPS@@
+priv fn cases(group:u32)->Vec<InputCase>{
+    let out=Vec.new<InputCase>()
+    for i in 0u64..@@GROUP_COUNT@@u64{
+        let entries=match i{
+@@GROUP_MATCH@@
+            _=>[],
+        }
+        for c in entries{
+            if (c.mask & (1u32 << group))!=0u32{out.push(c.clone())}
+        }
+    }
+    move out
+}
+priv fn start_name(n:u8)->Option<Vec<u16>>{
+    match n{
+@@STARTS@@
+        _=>.None,
+    }
+}
+priv fn same(a:@@PARSER@@.Capture,b:@@PARSER@@.Capture)->bool{
+    match a{
+        .Text{units}=>{if b is .Text{units:other}{units==other}else{false}},
+        .List{items}=>{
+            let .List{items:other}=b else {return false}
+            if items.len()!=other.len(){return false}
+            for i in 0u64..items.len(){if !same(items[i],other[i]){return false}}
+            true
+        },
+        .Integer{value}=>{if b is .Integer{value:other}{value==other}else{false}},
+        .Null=>b is .Null,
+        .Undefined=>b is .Undefined,
+    }
+}
+priv struct ExtendedCase{input:InputCase,value:Option<@@PARSER@@.Capture>}
+priv fn extended()->Vec<ExtendedCase>{[
+@@EXTENDED@@
+]}
+pub fn verify()->bool{
+    if !@@PARSER@@.oracle_cases()||!@@PARSER@@.resource_cases(){return false}
+    let limits=@@PARSER@@.RecognitionLimits.defaults()
+    for c in extended(){
+        let r:Result<Option<@@PARSER@@.Capture>,@@PARSER@@.RecognitionError> = try @@PARSER@@.parse_capture_with(c.input.units,start_name(c.input.start),limits)
+        let .Ok{value}=r else {return false}
+        match c.value{
+            .None=>{if value.is_some(){return false}},
+            .Some(expected)=>{let .Some(actual)=value else {return false};if !same(expected,actual){return false}},
+        }
+    }
+    true
+}
+priv fn checksum(value:@@PARSER@@.Capture)->u64{
+    match value{
+        .Text{units}=>{let sum=11u64+units.len();for unit in units{sum=sum+unit.to_u64()};sum},
+        .List{items}=>{let sum=17u64+items.len();for item in items{sum=sum+checksum(item)};sum},
+        .Integer{value}=>37u64+value.to_u64(),
+        .Null=>23u64,
+        .Undefined=>29u64,
+    }
+}
+pub fn run(rounds:u32,group:u32)->u64{
+    let selected=cases(group)
+    let sum=0u64
+    let limits=@@PARSER@@.RecognitionLimits.defaults()
+    for _ in 0u32..rounds{
+        for c in selected{
+            let result:Result<Option<@@PARSER@@.Capture>,@@PARSER@@.RecognitionError> = try @@PARSER@@.parse_capture_with(c.units,start_name(c.start),limits)
+            let .Ok{value}=result else {return 18446744073709551615u64}
+            if value.is_some()!=c.accepted{return 18446744073709551615u64}
+            sum=sum+match value{.Some(v)=>checksum(v),.None=>31u64}
+        }
+    }
+    sum
+}
+@export("wood_peg_broader_bench_run")
+pub fn bench_run(rounds:u32,group:u32)->u64{run(rounds,group)}
+@export("wood_peg_broader_bench_verify")
+pub fn bench_verify()->u32{if verify(){1u32}else{0u32}}

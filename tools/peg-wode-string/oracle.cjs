@@ -62,4 +62,27 @@ const output=path.resolve(__dirname,"../../examples/peg-wode-string-generated/ex
 assert.throws(()=>parser.parse("x",{startRule:"unknown"}),/Can't start parsing from rule/);
 if(process.argv[2]==="--write")fs.writeFileSync(output,content);
 else assert.equal(fs.readFileSync(output,"utf8"),content,"capture oracle drift");
-console.log(JSON.stringify({peggy:p.VERSION,cases:unique.length,accepted,rejected}));
+if(process.argv[2]==="--corpus"){
+  function project(v){
+    if(v===undefined)return {kind:"undefined"};
+    if(v===null)return {kind:"null"};
+    if(typeof v==="number"){assert(Number.isSafeInteger(v));return {kind:"integer",value:v};}
+    if(typeof v==="string")return {kind:"text",units:Array.from({length:v.length},(_,i)=>v.charCodeAt(i))};
+    if(Array.isArray(v))return {kind:"list",items:v.map(project)};
+    throw Error("unexpected projection");
+  }
+  // Additional long-input and late-failure cases are benchmark-only; never
+  // alter the tracked 475-case upstream oracle.
+  const long=[];
+  for(const size of [32,128,512]){
+    for(const body of ["a".repeat(size),"\\u0061".repeat(size/8)]){
+      long.push(['"'+body+'"',0],['"'+body,0],['"'+body+'"x',0]);
+    }
+  }
+  const projected=unique.concat(long).map(([text,start])=>{
+    let row={units:Array.from({length:text.length},(_,i)=>text.charCodeAt(i)),start};
+    try{let v=parser.parse(text,{startRule:startNames[start]});return {...row,accepted:true,value:project(v)};}
+    catch(e){if(!(e instanceof parser.SyntaxError))throw e;return {...row,accepted:false};}
+  });
+  console.log(JSON.stringify({peggy:p.VERSION,allowedStarts:startNames,baseCount:unique.length,cases:projected}));
+}else console.log(JSON.stringify({peggy:p.VERSION,cases:unique.length,accepted,rejected}));
