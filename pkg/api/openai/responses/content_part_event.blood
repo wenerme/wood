@@ -1,0 +1,81 @@
+namespace wood.api.openai.responses
+
+/// Native event union differs from final message OutputPart: reasoning_text is
+/// a documented event part. Retain unknown tags without projecting them into
+/// assistant text. OutputText inherits its current permissive annotations and
+/// logprobs fields (nested DTO coverage is separate).
+pub enum ContentPart {
+    Text{value:OutputText}
+    Refusal{value:OutputRefusal}
+    ReasoningText{text:str,extensions:wood.api.wire.Extensions}
+    Unknown{kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn ContentPart.from_value(v:std.json.Value)->ContentPart fails {wood.api.wire.WireError} {
+    let kind=wood.api.wire.required_string(v,"type")?
+    match kind {
+        "output_text"=>.Text{value:decode_output_text_value(v)?},
+        "refusal"=>.Refusal{value:decode_output_refusal_value(v)?},
+        "reasoning_text"=>.ReasoningText{text:wood.api.wire.required_string(v,"text")?,extensions:wood.api.wire.Extensions.from_object(v,["type","text"])?},
+        _=>.Unknown{kind:kind.clone(),extensions:wood.api.wire.Extensions.from_object(v,["type"])?},
+    }
+}
+pub fn ContentPart.to_value(v:ContentPart)->std.json.Value fails {wood.api.wire.WireError} {
+    match v {
+        .Text{value}=>value.wire()?,
+        .Refusal{value}=>value.wire()?,
+        .ReasoningText{text,extensions}=>{
+            let b=std.json.object()
+            b.push("type",.Str{value:"reasoning_text"})
+            b.push("text",.Str{value:text.clone()})
+            extensions.merge(b.finish(),["type","text"])?
+        },
+        .Unknown{kind,extensions}=>{
+            if kind=="output_text" || kind=="refusal" || kind=="reasoning_text" {fail .WrongProtocol{expected:"typed content part"}}
+            let b=std.json.object()
+            b.push("type",.Str{value:kind.clone()})
+            extensions.merge(b.finish(),["type"])?
+        },
+    }
+}
+@derive(Copy)
+pub enum ContentPartEventKind {Added,Done}
+pub fn ContentPartEventKind.from_wire(v:str)->ContentPartEventKind fails {wood.api.wire.WireError} {
+    match v{"response.content_part.added"=>.Added,"response.content_part.done"=>.Done,_=>fail .WrongProtocol{expected:"content part event"}}
+}
+pub fn ContentPartEventKind.wire(v:ContentPartEventKind)->str {match v{.Added=>"response.content_part.added",.Done=>"response.content_part.done"}}
+pub struct ContentPartEvent {
+    pub kind:ContentPartEventKind
+    pub item_id:str
+    pub output_index:u64
+    pub content_index:u64
+    pub sequence_number:u64
+    pub part:ContentPart
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ContentPartEvent.new(kind:ContentPartEventKind,item_id:str,output_index:u64,content_index:u64,sequence_number:u64,part:ContentPart)->ContentPartEvent {
+    ContentPartEvent{kind,item_id:item_id.clone(),output_index,content_index,sequence_number,part:part.clone()}
+}
+priv fn content_part_event_fields()->Vec<str>{["type","item_id","output_index","content_index","sequence_number","part"]}
+pub fn ContentPartEvent.from_value(v:std.json.Value)->ContentPartEvent fails {wood.api.wire.WireError}{
+    ContentPartEvent{
+        kind:ContentPartEventKind.from_wire(wood.api.wire.required_string(v,"type")?)?,
+        item_id:wood.api.wire.required_string(v,"item_id")?,
+        output_index:wood.api.wire.required_u64(v,"output_index")?,
+        content_index:wood.api.wire.required_u64(v,"content_index")?,
+        sequence_number:wood.api.wire.required_u64(v,"sequence_number")?,
+        part:ContentPart.from_value(wood.api.wire.required_kind(v,"part",.Object)?)?,
+        extensions:wood.api.wire.Extensions.from_object(v,content_part_event_fields())?
+    }
+}
+pub fn ContentPartEvent.to_value(v:ContentPartEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:v.kind.wire()})
+    b.push("item_id",.Str{value:v.item_id.clone()})
+    b.push("output_index",count_json(v.output_index))
+    b.push("content_index",count_json(v.content_index))
+    b.push("sequence_number",count_json(v.sequence_number))
+    b.push("part",v.part.to_value()?)
+    v.extensions.merge(b.finish(),content_part_event_fields())?
+}
+pub fn ContentPartEvent.decode(raw:str)->ContentPartEvent fails {std.json.Bad,wood.api.wire.WireError}{ContentPartEvent.from_value(wood.api.wire.parse_object(raw)?)?}
+pub fn ContentPartEvent.encode(v:ContentPartEvent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

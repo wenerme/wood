@@ -28,6 +28,9 @@ SCALARS = {
 }
 
 
+TARGETS = ("create_request", "input_tokens_details", "output_tokens_details")
+
+
 @dataclass(frozen=True)
 class Field:
     name: str
@@ -140,16 +143,21 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if (args.template is None) != (args.output is None):
         parser.error("provide both template and output, or neither")
-    if args.template is None:
-        args.template = here / "create_request.blood.in"
-        args.output = here.parent.parent / "pkg/api/openai/responses/create_request.blood"
+    targets = [(args.template, args.output)] if args.template is not None else [
+        (here / f"{name}.blood.in", here.parent.parent / f"pkg/api/openai/responses/{name}.blood")
+        for name in TARGETS
+    ]
     try:
-        content = generate(args.template.read_text(encoding="utf-8")).encode("utf-8")
+        # Validate all templates before writing any generated artifact.
+        rendered = [(out, generate(template.read_text(encoding="utf-8")).encode("utf-8"))
+                    for template, out in targets]
         if args.check:
-            if args.output.read_bytes() != content:
-                raise ValueError(f"generated codec drift: {args.output}")
+            drift = [str(out) for out, content in rendered if out.read_bytes() != content]
+            if drift:
+                raise ValueError("generated codec drift: " + ", ".join(drift))
         else:
-            args.output.write_bytes(content)
+            for out, content in rendered:
+                out.write_bytes(content)
     except (OSError, ValueError) as exc:
         parser.exit(1, f"codec-gen: {exc}\n")
     return 0

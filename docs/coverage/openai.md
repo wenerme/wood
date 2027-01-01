@@ -157,3 +157,12 @@ error events have distinct terminal outcomes and never synthesize a final
 response. Non-function events are retained but not reconstructed.
 Caller budgets bound admitted frame bytes/count, output slots, and argument
 size; failure poisons the collector and no retries or execution occur.
+
+The native Responses content-part added/done events now retain typed text,
+refusal and reasoning-text variants independently of final message output
+parts; unknown variant data is preserved. Refusal delta/done have distinct
+wire payload keys and do not synthesize a final result. The pinned SDK
+inventory records 34 additional field/variant sites in both typed-read and
+typed-construct dimensions, independently compiled with exact fixture
+assertions. Nested output-text annotation/logprob DTOs remain opaque and
+are not included in this new typed coverage.

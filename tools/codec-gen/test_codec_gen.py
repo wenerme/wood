@@ -15,6 +15,40 @@ PRODUCTION = ROOT.parent.parent / "pkg/api/openai/responses/create_request.blood
 
 
 class GeneratorTests(unittest.TestCase):
+    def test_usage_detail_templates_and_all_target_drift(self):
+        for name, keys in [
+            ("input_tokens_details", ["cached_tokens","cache_write_tokens","cache_write_tokens_details"]),
+            ("output_tokens_details", ["reasoning_tokens"]),
+        ]:
+            template = (ROOT / f"{name}.blood.in").read_text()
+            _, fields, _, _ = generate.parse_template(template)
+            self.assertEqual([f.name for f in fields], keys)
+            code = generate.generate(template)
+            self.assertEqual(code, (PRODUCTION.parent / f"{name}.blood").read_text())
+            self.assertIn(f"{name}_keys().view_of()", code)
+            self.assertIn(f"decode_{name}_value", code)
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            tools = base / "tools/codec-gen"
+            out = base / "pkg/api/openai/responses"
+            tools.mkdir(parents=True)
+            out.mkdir(parents=True)
+            script = tools / "generate.py"
+            script.write_bytes((ROOT / "generate.py").read_bytes())
+            for name in generate.TARGETS:
+                (tools / f"{name}.blood.in").write_bytes((ROOT / f"{name}.blood.in").read_bytes())
+                (out / f"{name}.blood").write_bytes((PRODUCTION.parent / f"{name}.blood").read_bytes())
+            cmd = [sys.executable, str(script), "--check"]
+            subprocess.run(cmd, check=True)
+            broken = out / "output_tokens_details.blood"
+            broken.write_bytes(b"stale")
+            snapshots = {p: p.read_bytes() for p in out.iterdir()}
+            check = subprocess.run(cmd, capture_output=True)
+            self.assertNotEqual(check.returncode, 0)
+            self.assertIn(b"output_tokens_details.blood", check.stderr)
+            self.assertEqual({p: p.read_bytes() for p in out.iterdir()}, snapshots)
+
+
     def test_checked_in_output_and_complete_single_source_key_order(self):
         name, fields, _, _ = generate.parse_template(TEMPLATE)
         self.assertEqual(name, "CreateRequest")

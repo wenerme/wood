@@ -1,0 +1,49 @@
+namespace wood.api.openai.responses
+
+/// Delta and done have distinct native keys. Refusal text is not output_text
+/// and the done snapshot is not an additional delta.
+pub enum RefusalPayload {
+    Delta{delta:str}
+    Done{refusal:str}
+}
+pub struct RefusalEvent {
+    pub item_id:str
+    pub output_index:u64
+    pub content_index:u64
+    pub sequence_number:u64
+    pub payload:RefusalPayload
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn RefusalEvent.new(item_id:str,output_index:u64,content_index:u64,sequence_number:u64,payload:RefusalPayload)->RefusalEvent{
+    RefusalEvent{item_id:item_id.clone(),output_index,content_index,sequence_number,payload:payload.clone()}
+}
+priv fn refusal_event_fields(payload:RefusalPayload)->Vec<str>{
+    let key=match payload{.Delta{..}=>"delta",.Done{..}=>"refusal"}
+    ["type","item_id","output_index","content_index","sequence_number",key]
+}
+pub fn RefusalEvent.from_value(v:std.json.Value)->RefusalEvent fails {wood.api.wire.WireError}{
+    let payload:RefusalPayload=match wood.api.wire.required_string(v,"type")?{
+        "response.refusal.delta"=>.Delta{delta:wood.api.wire.required_string(v,"delta")?},
+        "response.refusal.done"=>.Done{refusal:wood.api.wire.required_string(v,"refusal")?},
+        _=>fail .WrongProtocol{expected:"refusal event"},
+    }
+    let extensions=wood.api.wire.Extensions.from_object(v,refusal_event_fields(payload))?
+    RefusalEvent{
+        item_id:wood.api.wire.required_string(v,"item_id")?,output_index:wood.api.wire.required_u64(v,"output_index")?,
+        content_index:wood.api.wire.required_u64(v,"content_index")?,sequence_number:wood.api.wire.required_u64(v,"sequence_number")?,
+        payload:move payload,extensions:move extensions
+    }
+}
+pub fn RefusalEvent.to_value(v:RefusalEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    let kind=match v.payload{.Delta{..}=>"response.refusal.delta",.Done{..}=>"response.refusal.done"}
+    b.push("type",.Str{value:kind})
+    b.push("item_id",.Str{value:v.item_id.clone()})
+    b.push("output_index",count_json(v.output_index))
+    b.push("content_index",count_json(v.content_index))
+    b.push("sequence_number",count_json(v.sequence_number))
+    match v.payload{.Delta{delta}=>b.push("delta",.Str{value:delta.clone()}),.Done{refusal}=>b.push("refusal",.Str{value:refusal.clone()})}
+    v.extensions.merge(b.finish(),refusal_event_fields(v.payload))?
+}
+pub fn RefusalEvent.decode(raw:str)->RefusalEvent fails {std.json.Bad,wood.api.wire.WireError}{RefusalEvent.from_value(wood.api.wire.parse_object(raw)?)?}
+pub fn RefusalEvent.encode(v:RefusalEvent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

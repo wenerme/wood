@@ -1,0 +1,83 @@
+namespace wood.api.openai.responses
+
+test "native response refusal content part lifecycle retains exact event payload names" {
+    let added=ContentPartEvent.new(.Added,"msg",1,0,2,.Refusal{value:OutputRefusal.new("")})
+    let delta1=RefusalEvent.new("msg",1,0,3,.Delta{delta:"I "})
+    let delta2=RefusalEvent.new("msg",1,0,4,.Delta{delta:"can't"})
+    let refusal_done=RefusalEvent.new("msg",1,0,5,.Done{refusal:"I can't"})
+    let part_done=ContentPartEvent.new(.Done,"msg",1,0,6,.Refusal{value:OutputRefusal.new("I can't")})
+    let added_wire=r#"{"type":"response.content_part.added","item_id":"msg","output_index":1,"content_index":0,"sequence_number":2,"part":{"type":"refusal","refusal":""}}"#
+    let first_wire=r#"{"type":"response.refusal.delta","item_id":"msg","output_index":1,"content_index":0,"sequence_number":3,"delta":"I "}"#
+    let second_wire=r#"{"type":"response.refusal.delta","item_id":"msg","output_index":1,"content_index":0,"sequence_number":4,"delta":"can't"}"#
+    let done_wire=r#"{"type":"response.refusal.done","item_id":"msg","output_index":1,"content_index":0,"sequence_number":5,"refusal":"I can't"}"#
+    let part_wire=r#"{"type":"response.content_part.done","item_id":"msg","output_index":1,"content_index":0,"sequence_number":6,"part":{"type":"refusal","refusal":"I can't"}}"#
+    assert added.encode()?==added_wire && delta1.encode()?==first_wire && delta2.encode()?==second_wire && refusal_done.encode()?==done_wire && part_done.encode()?==part_wire
+    let first=RefusalEvent.decode(first_wire)?
+    let second=RefusalEvent.decode(second_wire)?
+    let finished=RefusalEvent.decode(done_wire)?
+    assert first.item_id=="msg" && first.output_index==1u64 && first.content_index==0u64 && first.sequence_number==3u64
+    assert finished.item_id=="msg" && finished.output_index==1u64 && finished.content_index==0u64 && finished.sequence_number==5u64
+    let .Delta{delta:a}=first.payload else {assert false;return}
+    let .Delta{delta:b}=second.payload else {assert false;return}
+    let .Done{refusal}=finished.payload else {assert false;return}
+    let joined=a.clone()
+    joined.push(b)
+    assert joined==refusal
+    let item=ContentPartEvent.decode(part_wire)?
+    let .Refusal{value}=item.part else {assert false;return}
+    assert value.refusal==refusal && item.kind is .Done && item.output_index==1u64
+}
+test "native content parts distinguish text reasoning refusal and future event variants" {
+    let text=r#"{"type":"response.content_part.added","item_id":"m","output_index":0,"content_index":2,"sequence_number":0,"part":{"type":"output_text","text":"雪","annotations":[],"logprobs":null,"future":1.00e9}}"#
+    let typed=ContentPartEvent.decode(text)?
+    assert typed.encode()?==text
+    let .Text{value}=typed.part else {assert false;return}
+    assert value.text=="雪" && value.logprobs is .Clear
+    let reasoning=r#"{"type":"response.content_part.done","item_id":"r","output_index":1,"content_index":0,"sequence_number":9007199254740993,"part":{"type":"reasoning_text","text":"opaque provider record","future":0,"future":false},"vendor":null}"#
+    let typed_reasoning=ContentPartEvent.decode(reasoning)?
+    assert typed_reasoning.encode()?==reasoning
+    let .ReasoningText{text:body,extensions}=typed_reasoning.part else {assert false;return}
+    assert body=="opaque provider record" && extensions.wire().encode()==r#"{"future":0,"future":false}"#
+    let future=r#"{"type":"response.content_part.added","item_id":"m","output_index":0,"content_index":0,"sequence_number":1,"part":{"type":"future_part","value":null,"value":false}}"#
+    let opaque=ContentPartEvent.decode(future)?
+    assert opaque.encode()?==future
+    let .Unknown{kind,..}=opaque.part else {assert false;return}
+    assert kind=="future_part"
+    let refusal=r#"{"type":"response.refusal.done","item_id":"m","output_index":0,"content_index":0,"sequence_number":2,"refusal":"","delta":null,"future":false}"#
+    assert RefusalEvent.decode(refusal)?.encode()?==refusal
+}
+test "strict content part and refusal event codecs reject malformed known variants" {
+    for raw in [r#"{"type":"response.content_part.done","item_id":"m","output_index":0,"content_index":0,"sequence_number":0,"part":{"type":"reasoning_text","text":null}}"#,r#"{"type":"response.content_part.added","item_id":"m","output_index":0,"content_index":0,"part":{"type":"refusal","refusal":""}}"#,r#"{"type":"response.content_part.added","item_id":"m","output_index":0,"content_index":-1,"sequence_number":0,"part":{"type":"future"}}"#,r#"{"type":"response.content_part.added","item_id":"m","output_index":0,"content_index":0,"sequence_number":0,"part":{"type":"refusal","refusal":"x","refusal":"y"}}"#] {
+        let result:Option<ContentPartEvent> = try ContentPartEvent.decode(raw)
+        assert result is .None
+    }
+    for raw in [r#"{"type":"response.refusal.done","item_id":"m","output_index":0,"content_index":0,"sequence_number":0,"text":"x"}"#,r#"{"type":"response.refusal.delta","item_id":"m","output_index":0,"content_index":0,"sequence_number":0,"delta":null}"#,r#"{"type":"response.output_text.delta","item_id":"m","output_index":0,"content_index":0,"sequence_number":0,"delta":"x"}"#] {
+        let result:Option<RefusalEvent> = try RefusalEvent.decode(raw)
+        assert result is .None
+    }
+    let invalid=ContentPartEvent.new(.Added,"m",0,0,0,.Unknown{kind:"reasoning_text",extensions:wood.api.wire.Extensions.empty()})
+    let bypass:Option<str> = try invalid.encode()
+    assert bypass is .None
+    let bad=RefusalEvent.new("m",0,0,0,.Done{refusal:"x"})
+    bad.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"refusal":false}"#)?,[])?
+    let collision:Option<str> = try bad.encode()
+    assert collision is .None
+}
+
+test "native content part typed construction covers documented variants" {
+    for kind in [ContentPartEventKind.Added,ContentPartEventKind.Done]{
+        let text=OutputText.new("hello")
+        let t=ContentPartEvent.new(kind,"m",2,3,42,.Text{value:move text})
+        let r=ContentPartEvent.new(kind,"m",2,3,42,.Refusal{value:OutputRefusal.new("")})
+        let reasoning=ContentPartEvent.new(kind,"m",2,3,42,.ReasoningText{text:"fixture",extensions:wood.api.wire.Extensions.empty()})
+        let td=ContentPartEvent.decode(t.encode()?)?
+        let rd=ContentPartEvent.decode(r.encode()?)?
+        let gd=ContentPartEvent.decode(reasoning.encode()?)?
+        let .Text{value}=td.part else {assert false;return}
+        let .Refusal{value:refusal}=rd.part else {assert false;return}
+        let .ReasoningText{text:body,..}=gd.part else {assert false;return}
+        assert value.text=="hello" && refusal.refusal=="" && body=="fixture"
+        assert gd.item_id=="m" && gd.output_index==2u64 && gd.content_index==3u64 && gd.sequence_number==42u64
+        assert gd.kind.wire()==kind.wire()
+    }
+}

@@ -2,7 +2,7 @@
 
 This is a deliberately small development-time generator, not an IDL,
 runtime serializer, or automated provider schema translator. It generates
-the production Responses CreateRequest directly. The original hand codec
+the production Responses CreateRequest and both token-detail DTOs directly. The original hand codec
 at Wood b98f1d419f0478c2fc0215cd8135eb11f4ea958c
 (source blob 1d26647bb5fe14cc083db5f6768694620238912a, reviewed OpenAI SDK
 revision 3b72e6a13e23e746405fd3fe0b30746cda2c5532) contains 35 known fields
@@ -141,3 +141,14 @@ typed external-operation tests remain the principal native and WASM
 behavior gates. No additional DTO families have been migrated by this
 change; required fields and polymorphic shapes still need reviewed
 extension of the generator.
+
+
+The same restricted template language now owns `InputTokensDetails` and
+`OutputTokensDetails`, retaining their existing tolerant read semantics,
+known-field order, opaque cache-write detail and compatibility aliases.
+`python3 tools/codec-gen/generate.py --check` validates all three targets
+before returning; explicit template/output mode is unchanged. Both usage
+DTOs have canonical construction and value/string codecs with defaults.
+The historical CreateRequest-only measurements are not updated by these
+additional generated source files. No new runtime dependency or IDL is
+introduced.

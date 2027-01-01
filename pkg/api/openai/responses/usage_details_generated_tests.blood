@@ -1,0 +1,26 @@
+namespace wood.api.openai.responses
+test "canonical generated usage details retain legacy read and authoring contracts" {
+    let input=InputTokensDetails{cached_tokens:.Set{value:0},cache_write_tokens:.Clear}
+    assert input.encode()?==r#"{"cached_tokens":0,"cache_write_tokens":null}"#
+    let raw=r#"{"cached_tokens":1.00e2,"cache_write_tokens":null,"cache_write_tokens_details":{"ttl_12h_tokens":9007199254740993,"future":false},"future":1.00e2,"future":null}"#
+    let expected=r#"{"cached_tokens":100,"cache_write_tokens":null,"cache_write_tokens_details":{"ttl_12h_tokens":9007199254740993,"future":false},"future":1.00e2,"future":null}"#
+    let typed=InputTokensDetails.decode(raw)?
+    assert typed.cached_tokens==.Set{value:100} && typed.cache_write_tokens is .Clear
+    assert typed.encode()?==expected
+    assert decode_input_tokens_details_value(wood.api.wire.parse_object(raw)?)?.wire()?.encode()==expected
+    let output=OutputTokensDetails.new()
+    assert output.reasoning_tokens is .Unchanged && output.encode()?=="{}"
+    assert OutputTokensDetails.decode(r#"{"reasoning_tokens":null}"#)?.encode()?==r#"{"reasoning_tokens":null}"#
+    let updated=OutputTokensDetails{reasoning_tokens:.Set{value:9007199254740993}}
+    assert updated.encode()?==r#"{"reasoning_tokens":9007199254740993}"#
+}
+test "generated usage details reject malformed known fields and reserved shadowing" {
+    for raw in [r#"{"cached_tokens":-1}"#,r#"{"cached_tokens":0,"cached_tokens":1}"#,r#"{"cache_write_tokens_details":[]}"#] {
+        let bad:Option<InputTokensDetails> = try InputTokensDetails.decode(raw)
+        assert bad is .None
+    }
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"reasoning_tokens":0}"#)?,[])?
+    let forged=OutputTokensDetails{extensions:move ext}
+    let shadow:Option<str> = try forged.encode()
+    assert shadow is .None
+}

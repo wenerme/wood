@@ -19,5 +19,22 @@ pub fn probe()->bool fails {wood.api.openai.responses.FunctionCollectError}{
     kind is .Completed&&final.id=="r"&&track.call_id=="call"&&track.output_index==20u64&&track.arguments=="{}"&&track.arguments_done&&!track.item_done&&track.final_reconciled&&value.encode()=="{\"type\":\"future\",\"sequence_number\":2,\"n\":9007199254740993}"
 }
 @export("wood_responses_function_stream_probe")
-pub fn wood_responses_function_stream_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+pub fn wood_responses_function_stream_probe()->u32{let ok:Option<bool> = try all_probes();if ok==.Some(true){1u32}else{0u32}}
 test "external native Responses function stream probe"{assert probe()?}
+
+priv fn content_event_probe()->bool fails {std.json.Bad,wood.api.wire.WireError} {
+    let event=wood.api.openai.responses.ContentPartEvent.new(.Done,"fixture",0,1,9007199254740993,.ReasoningText{text:"opaque record",extensions:wood.api.wire.Extensions.empty()})
+    let expected=r#"{"type":"response.content_part.done","item_id":"fixture","output_index":0,"content_index":1,"sequence_number":9007199254740993,"part":{"type":"reasoning_text","text":"opaque record"}}"#
+    if event.encode()?!=expected {return false}
+    let decoded=wood.api.openai.responses.ContentPartEvent.decode(expected)?
+    let .ReasoningText{text,..}=decoded.part else {return false}
+    let refusal=wood.api.openai.responses.RefusalEvent.new("fixture",0,1,2,.Done{refusal:""})
+    let raw=refusal.encode()?
+    let observed=wood.api.openai.responses.RefusalEvent.decode(raw)?
+    let .Done{refusal:body}=observed.payload else {return false}
+    let usage=wood.api.openai.responses.InputTokensDetails{cached_tokens:.Set{value:0},cache_write_tokens:.Clear}
+    let output=wood.api.openai.responses.OutputTokensDetails{reasoning_tokens:.Set{value:9007199254740993}}
+    text=="opaque record"&&decoded.sequence_number==9007199254740993u64&&body==""&&usage.encode()?==r#"{"cached_tokens":0,"cache_write_tokens":null}"#&&output.encode()?==r#"{"reasoning_tokens":9007199254740993}"#
+}
+priv fn all_probes()->bool fails {std.json.Bad,wood.api.wire.WireError,wood.api.openai.responses.FunctionCollectError} {probe()?&&content_event_probe()?}
+test "external native content part refusal and generated usage detail probe"{assert content_event_probe()?}
