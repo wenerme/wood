@@ -13,3 +13,5 @@ Verified locally on Linux x86_64 (Debian 13):
 Corrections from actual compiler diagnostics: qualified names instead of use; Copy derivation for value types; exhaustive typed catches; Clang required for native link; Blood rejects package caches inside checkout; Wasmtime needs a writable external cache. No unpublished compiler modifications.
 
 Local validation does not establish macOS/ARM64 hardware or hosted GitHub Actions status; report those separately.
+
+Clean-checkout verification: cloned local initial commit e2bcf01fea8d34d365850bbc12d8c3b2b50572da into a new directory, downloaded and SHA-verified both published archives again, used fresh absolute external Blood/Wasmtime caches, ran scripts/wood ci successfully, and verified git diff and git status were empty. A first trial used a cache path with a dot segment and Blood correctly refused it; rerun used fresh absolute canonical directories. No product or test assertions were weakened.
