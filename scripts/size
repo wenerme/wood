@@ -60,6 +60,28 @@ pub fn unused_request_size(request: wood.api.openai.ChatRequest) -> u32 {
         let schema = wood.jsonschema.Schema.with_property(wood.jsonschema.Schema.typed(.Object), key, wood.jsonschema.Schema.typed(.String))?
         schema.encode().len().to_u32()
     } catch { _ => 255u32 }""", 57),
+    Case("cli-parse", ("wood.cli.parse",), """let value = if n % 2u32 == 0 { "7" } else { "11" }
+    try {
+        let options = wood.cli.parse.parse<ProbeOptions>(["--count", value], std.sys.EnvMap.empty_in(.Exact))?
+        options.count.to_u32()
+    } catch { _ => 255u32 }""", 11, extra="""
+@derive(cli.Command)
+@cli.Command(name: "size-probe", about: "CLI parse probe")
+priv struct ProbeOptions {
+    @cli.Command(short: "n", default: "1")
+    count: u64,
+}
+"""),
+    Case("service-typed", ("wood.service",), """let text = if n % 2u32 == 0 { "even" } else { "odd" }
+    try {
+        let value = wood.service.encode_output(ProbeInput { text })?
+        let input = wood.service.decode_input<ProbeInput>(value)?
+        let operation = wood.service.Operation.typed<ProbeInput,ProbeInput>("echo", .None, true)?
+        (input.text.len() + operation.name.len()).to_u32()
+    } catch { _ => 255u32 }""", 7, extra="""
+@derive(std.Json, std.JsonSchema)
+priv struct ProbeInput { text: str }
+"""),
     Case("openai-metadata", ("wood.api.openai",), """let definition = wood.api.openai.chat_completions_def()
     if n % 2u32 == 0 { definition.api_type.name.len().to_u32() } else { definition.title.len().to_u32() }""", len("OpenAI Chat Completions")),
     Case("openai-schema", ("wood.api.openai",), f"""{INPUT}
@@ -236,8 +258,10 @@ def size_case(case, target, blood, wasm, warm_runs, jobs, cpu, temporary, snapsh
     run_root = temporary / f"{case.name}-{target}"
     work = run_root / "checkout"
     app = work / "apps" / "sizeprobe"
-    app.mkdir(parents=True)
-    shutil.copytree(snapshot / "pkg", work / "pkg")
+    work.mkdir(parents=True)
+    for directory in ("pkg", "apps", "internal", "examples"):
+        shutil.copytree(snapshot / directory, work / directory)
+    app.mkdir()
     # Keep repo's authoritative workspace/toolchain pin and external dependency lock.
     for path in ("workspace.blood", "package.lock"):
         shutil.copy2(snapshot / path, work / path)
@@ -259,6 +283,18 @@ def size_case(case, target, blood, wasm, warm_runs, jobs, cpu, temporary, snapsh
            "--release", "-o", filename]
     if target == "wasm":
         cmd += ["--target", "wasm32-unknown-unknown", "--emit", "cdylib"]
+    # Resolve immutable external sources ahead of timed compilation. Blood
+    # 0.0.30 frozen fetch verifies existing receipts but cannot hydrate them
+    # in a new cache. Do not include network or lock mutation in compile time.
+    locked = (snapshot / "package.lock").read_bytes()
+    start = time.perf_counter_ns()
+    require([blood, "pkg", "fetch"], cwd=work, env=env)
+    if (work / "package.lock").read_bytes() != locked:
+        raise RuntimeError("dependency hydration changed the pinned lock")
+    require([blood, "--frozen", "pkg", "fetch"], cwd=work, env=env)
+    if (work / "package.lock").read_bytes() != locked:
+        raise RuntimeError("frozen dependency verification changed the pinned lock")
+    fetch_ms = (time.perf_counter_ns() - start) / 1_000_000
     cold = build(cmd, work, env, artifact)
     first = artifact.read_bytes()
     warm = []
@@ -306,7 +342,7 @@ def size_case(case, target, blood, wasm, warm_runs, jobs, cpu, temporary, snapsh
         raise RuntimeError("frozen package lock changed")
     return {"case": case.name, "target": target, "deps": list(case.deps), "source_sha256": sha(original.encode()),
             "edited_source_sha256": sha(edited.encode()), "command": cmd,
-            "cold_ms": round(cold, 3), "warm_ms": [round(n, 3) for n in warm],
+            "dependency_hydration_ms": round(fetch_ms, 3), "cold_ms": round(cold, 3), "warm_ms": [round(n, 3) for n in warm],
             "warm_median_ms": round(statistics.median(warm), 3),
             "incremental_ms": round(incremental, 3), "output_sha256": sha(raw),
             "warm_matches_cold": raw == first, "sizes": sizes,
@@ -364,8 +400,8 @@ def main():
         "explicit_wasm_linker": os.environ.get("BLOOD_WASM_LD"),
         "revision": require(["git", "rev-parse", "HEAD"], cwd=ROOT),
         "dirty": bool(require(["git", "status", "--porcelain"], cwd=ROOT)),
-        "scope": "release/default optimizer; independent workspace and cache per case/target; warm same-cache build; incremental entry-only +1 edit; OS page cache not controlled",
-        "unimplemented_cases": ["full codec registry", "native HTTP execution", "TLS"],
+        "scope": "release/default optimizer; independent workspace and cache per case/target; pinned dependency hydration measured separately; warm same-cache build; incremental entry-only +1 edit; OS page cache not controlled",
+        "unmeasured_cases": ["full codec registry", "native HTTP loopback execution", "TLS"],
         "results": [],
     }
     try:
@@ -375,7 +411,9 @@ def main():
             # developer edits the source checkout during the benchmark.
             snapshot = temporary / "snapshot"
             snapshot.mkdir()
-            shutil.copytree(ROOT / "pkg", snapshot / "pkg")
+            for directory in ("pkg", "apps", "internal", "examples"):
+                shutil.copytree(ROOT / directory, snapshot / directory,
+                                ignore=shutil.ignore_patterns("node_modules", ".blood", ".wood", "target", "dist"))
             for manifest_name in ("workspace.blood", "package.lock"):
                 shutil.copy2(ROOT / manifest_name, snapshot / manifest_name)
             report["pkg_sha256_manifest_digest"] = pkg_digest(snapshot)

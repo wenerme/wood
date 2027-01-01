@@ -71,7 +71,7 @@ co-tenant CPU contention are uncontrolled.
   deterministic mtime and optional Brotli quality 11 are measured; missing
   Brotli is null, not zero bytes.
 - Cold/warm/incremental timings are wall time around the compiler invocation,
-  including its normal link/materialization. Cold starts with a fresh cache;
+  including its normal link/materialization. Cold starts with a fresh compiler cache after locked dependency hydration (timed separately);
   warm repeats the same source/build in that cache after removing only the
   output. `--warm-runs N` records every sample and the median. Incremental
   rebuild changes the entry wrapper's actual return by +1, removes its output
@@ -175,3 +175,31 @@ These are later development snapshots based on M4, with the exact package manife
 | jsonschema-author | wasm | 133,362 | 38,283 | 28,941.6 | 144.3 | 2,487.6 |
 
 Separate pinned compiler self-profile namespace probe (single run): cold check 41.79 ms, 8 source batches rechecked; warm 16.75 ms, 0; equivalent body edit 15.56 ms, 1; subsequent warm 3.91 ms. This limited probe supports using domain boundaries, not a universal incremental compilation guarantee.
+
+## woctl foundational size probes
+
+[Measured report](measurements/woctl-foundation.json), base b156785; only the
+measurement script differed from that source checkout. Blood 0.0.30, Clang/LLD
+19.1.7, Wasmtime 52.0.1, Linux x86_64 generic CPU, one compiler job and warm build.
+Both native and freestanding artifacts executed correctly before and after a
+real entry edit, and warm output bytes matched cold. WASM import count was zero.
+
+| Case | Target | Raw B | Stripped / gzip B | Hydrate ms | Cold ms | Warm ms | Edit ms |
+|---|---|---:|---:|---:|---:|---:|---:|
+| cli-parse | native | 590304 | 590296 | 26202 | 19845 | 354 | 2551 |
+| cli-parse | wasm | 852426 | 221392 | 26796 | 57624 | 568 | 618 |
+| service-typed | native | 397832 | 397824 | 28190 | 15318 | 229 | 910 |
+| service-typed | wasm | 433264 | 114149 | 23975 | 43628 | 429 | 6939 |
+
+The parser probe executes one derived typed CLI with one numeric flag and no
+host environment; the service probe exercises a typed schema definition and
+JSON input/output validation, not live network dispatch. These sizes are not
+additive: both may share standard library code in a combined binary.
+Brotli was unavailable. The current HTTP-enabled workspace requires all
+member manifests, including the app's explicit TLS dependency, for locked
+resolution. A pkg-only snapshot can now fail during dependency resolution.
+The benchmark copies actual workspace members (excluding local build/dependency
+directories), hydrates the existing lock, checks byte equality, then frozen
+verifies dependencies before timed compilation. This retains independent caches
+per probe but reports network acquisition separately. No TLS/native HTTP
+execution size claim is made.
