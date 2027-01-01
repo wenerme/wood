@@ -1,0 +1,31 @@
+CURRENT_DATE_TIME = $(('CURRENT_DATE'i / 'CURRENT_TIMESTAMP'i / 'CURRENT_TIME'i) !ident_part)
+ident_start = [A-Za-z_\u0080-\uFFFF]
+ident_part = [A-Za-z_0-9$\u0080-\uFFFF]
+Q_SELECT = 'SELECT'i !ident_part
+Q_WITH = 'WITH'i !ident_part
+Q_RECURSIVE = 'RECURSIVE'i !ident_part
+Q_MATERIALIZED = 'MATERIALIZED'i !ident_part
+Q_NOT = 'NOT'i !ident_part
+Q_AND = 'AND'i !ident_part
+Q_BETWEEN = 'BETWEEN'i !ident_part
+Q_FROM = 'FROM'i !ident_part
+Q_WHERE = 'WHERE'i !ident_part
+Q_GROUP = 'GROUP'i !ident_part
+Q_HAVING = 'HAVING'i !ident_part
+Q_AS = 'AS'i !ident_part
+Q_BY = 'BY'i !ident_part
+Q_DISTINCT = 'DISTINCT'i !ident_part { return 'DISTINCT'; }
+Q_ALL = 'ALL'i !ident_part { return 'ALL'; }
+pattern_operator = op:('LIKE'i / 'GLOB'i / 'REGEXP'i / 'MATCH'i) !ident_part { return op.toUpperCase(); }
+
+// Fixture-only direct literal and boundary probes (not Wode grammar).
+LiteralK = 'k'i
+LiteralS = 's'i
+LiteralI = 'i'i
+LiteralPair = 'kS'i
+LiteralEmpty = ''i
+LiteralControl = '\0'i
+Offset = '😀' 'k'i
+SelectPrefix = Q_SELECT $.*
+PatternPrefix = pattern_operator $.*
+DatePrefix = CURRENT_DATE_TIME $.*

@@ -49,12 +49,13 @@ priv fn generator_check_subset(g:Grammar,allow_semantics:bool) fails {GenerateEr
     let literal_units=0u64
     let branch_count=0u64
     let class_parts=0u64
+    let has_single_i=false
     for i in 0u64..g.arena.len(){
         let e=generator_expr(g,i)?
         match e.kind{
             .Action{..}|.SemanticAnd{..}|.SemanticNot{..}=>{if !allow_semantics{generator_unsupported("host action or semantic predicate",e.span)?}},
             .LibraryRef{..}=>generator_unsupported("library rule reference",e.span)?,
-            .Literal{units,ignore_case}=>{if ignore_case{generator_unsupported("case-insensitive literal",e.span)?};if units.len()>4096u64-literal_units{generator_unsupported("prototype literal-unit limit",e.span)?};literal_units=literal_units+units.len()},
+            .Literal{units,ignore_case}=>{generator_check_literal(units,ignore_case,e.span)?;if ignore_case&&units.len()==1u64{has_single_i=true};if units.len()>4096u64-literal_units{generator_unsupported("prototype literal-unit limit",e.span)?};literal_units=literal_units+units.len()},
             .Class{parts,ignore_case,unicode,..}=>{
                 if parts.len()>4096u64-class_parts{generator_unsupported("prototype class-part limit",e.span)?}
                 class_parts=class_parts+parts.len()
@@ -67,6 +68,7 @@ priv fn generator_check_subset(g:Grammar,allow_semantics:bool) fails {GenerateEr
             _=>{},
         }
     }
+    if has_single_i{generator_literal_choice_guard(g)?}
 }
 priv fn generator_safety(g:Grammar) fails {GenerateError}{
     for diagnostic in g.check(){
@@ -104,12 +106,14 @@ priv fn generator_emit(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64) fails 
     b.push_str("priv fn peg_e${id}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget)->Option<u64> fails {RecognitionError}{\n")
     b.push_str("    peg_charge(depth,mut budget,1u64)?\n")
     match e.kind{
-        .Literal{units,..}=>{
+        .Literal{units,ignore_case}=>{
+            if ignore_case{generator_emit_literal_i(mut b,units)}else{
             let size=std.text.show(units.len())
             b.push_str("    peg_charge(depth,mut budget,${size}u64)?\n")
             b.push_str("    if pos>input.len()||input.len()-pos<${size}u64{return .None}\n")
             for k in 0u64..units.len(){let offset=std.text.show(k);let unit=std.text.show(units[k]);b.push_str("    if input[pos+${offset}u64]!=${unit}u16{return .None}\n")}
             b.push_str("    .Some(pos+${size}u64)\n")
+            }
         },
         .Class{parts,inverted,ignore_case,unicode}=>generator_emit_class(mut b,parts,inverted,ignore_case,unicode,e.span)?,
         .Any=>b.push_str("    if pos<input.len(){.Some(pos+1u64)}else{.None}\n"),

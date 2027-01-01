@@ -1,0 +1,14 @@
+namespace wood.examples.peg_wode_keywords_probe
+pub fn main()->u8 needs {std.sys.Stdio} fails {std.sys.IoError} {
+    let bytes=std.sys.Stdio.read_all_bytes(65536u64)?
+    let text=bytes.to_str() catch {_=>{std.sys.Stdio.eprintln("Wode keywords fixture input is not UTF-8");return 2u8}}
+    let split=for i in 0u64..text.len(){if text.byte(i)==0u8{break i}}else{text.len()}
+    if split==text.len(){std.sys.Stdio.eprintln("Wode keywords fixture requires grammar NUL manifest");return 2u8}
+    let g=wood.peg.parse(text[0u64..split].clone()) catch {_=>{std.sys.Stdio.eprintln("Wode keywords grammar parse failed");return 2u8}}
+    let bindings=wood.peg.decode_scoped_hook_manifest(text[split+1u64..text.len()].clone()) catch {_=>{std.sys.Stdio.eprintln("Wode keywords manifest rejected");return 3u8}}
+    let starts=Vec.new<Vec<u16>>()
+    for name in ["CURRENT_DATE_TIME","Q_SELECT","Q_WITH","Q_RECURSIVE","Q_MATERIALIZED","Q_NOT","Q_AND","Q_BETWEEN","Q_FROM","Q_WHERE","Q_GROUP","Q_HAVING","Q_AS","Q_BY","Q_DISTINCT","Q_ALL","pattern_operator","LiteralK","LiteralS","LiteralI","LiteralPair","LiteralEmpty","LiteralControl","Offset","SelectPrefix","PatternPrefix","DatePrefix"]{starts.push(wood.peg.utf16_units(name))}
+    let parser=wood.peg.generate_scoped_bound_parser(g,"wood.examples.peg_wode_keywords_generated",starts,bindings) catch {_=>{std.sys.Stdio.eprintln("Wode keywords generation failed");return 3u8}}
+    std.sys.Stdio.write_out(parser)?
+    0u8
+}

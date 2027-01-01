@@ -1,0 +1,18 @@
+namespace wood.peg
+test "ASCII insensitive literals use lowercasing rather than regex equivalence" {
+    let k=generate_recognizer(parse("start='kSi'i")?,"example.insensitive")?
+    assert k.contains("8490u16")
+    assert !k.contains("383u16")&&!k.contains("304u16")&&!k.contains("305u16")
+    assert (try generate_parser(parse("start=''i")?,"example.insensitive")).is_ok()
+    assert (try generate_parser(parse("start='k'i / 'zz'i")?,"example.insensitive")).is_ok()
+    assert (try generate_parser(parse("start='k'i / 'S'")?,"example.insensitive")).is_ok()
+    for source in ["start='é'i","start='K'i","start='İ'i","start='ſ'i","start='𐐀'i"]{
+        assert (try generate_recognizer(parse(source)?,"example.insensitive")).is_err()
+    }
+}
+test "singleton insensitive merge risk is rejected through direct and aliased choices" {
+    for source in ["start='k'i / 's'i","start='k'i / [s]i","start=first / second\nfirst='k'i\nsecond='s'i","start=$('k'i) / 's'i","start=('k'i / 'long'i) / 's'i"]{
+        let result:Result<str,GenerateError> = try generate_recognizer(parse(source)?,"example.insensitive")
+        match result{.Err{error:.Unsupported{feature,..}}=>assert feature.contains("case-insensitive literal choice"),_=>assert false}
+    }
+}

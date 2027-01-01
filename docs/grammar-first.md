@@ -241,3 +241,13 @@ values and error tests as the fresh bridge. It eliminates per-query host
 allocation calls at the cost of retained capacity; paired Node/Bun timing
 did not establish a stable speedup. The default fresh-allocation API
 remains unchanged.
+
+
+The [Wode SQLite keyword proof](../tools/peg-wode-keywords/README.md)
+admits ASCII-pattern insensitive literals with Peggy exact original-width
+UTF-16 substring lowercase semantics, including Kelvin sign matching k.
+The generator rejects unsupported non-ASCII patterns and potentially
+ambiguous singleton-literal optimizer merges rather than approximating
+recognition. The fixture reuses exact pinned Wode keyword rule slices and
+compares 782 independent Peggy tagged results; it does not implement a
+complete SQLite grammar.

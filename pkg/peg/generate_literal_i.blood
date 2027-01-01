@@ -1,0 +1,78 @@
+namespace wood.peg
+
+/// Peggy 5.1.1 MATCH_STRING_IC compares the original-width UTF16
+/// substring after default ECMAScript lowercasing, not regex /i.
+/// In Unicode 17.0, non-ASCII input lowercases to an all-ASCII string
+/// only for U+212A (Kelvin sign -> k). Locale-insensitive contextual
+/// Final_Sigma cannot produce ASCII. Reject non-ASCII pattern units.
+priv fn generator_check_literal(units:Vec<u16>,ignore_case:bool,span:Span) fails {GenerateError}{
+    if ignore_case{
+        for unit in units{if unit>127u16{generator_unsupported("non-ASCII case-insensitive literal",span)?}}
+    }
+}
+priv fn generator_emit_literal_i(mut b:std.text.Builder,units:Vec<u16>){
+    let size=std.text.show(units.len())
+    b.push_str("    peg_charge(depth,mut budget,${size}u64)?\n")
+    b.push_str("    if pos>input.len()||input.len()-pos<${size}u64{return .None}\n")
+    for i in 0u64..units.len(){
+        let unit=units[i]
+        let low=if unit>=65u16&&unit<=90u16{unit+32u16}else{unit}
+        let offset=std.text.show(i);let value=std.text.show(low)
+        if low>=97u16&&low<=122u16{
+            let high=std.text.show(low-32u16)
+            b.push_str("    if input[pos+${offset}u64]!=${value}u16&&input[pos+${offset}u64]!=${high}u16")
+            if low==107u16{b.push_str("&&input[pos+${offset}u64]!=8490u16")}
+            b.push_str("{return .None}\n")
+        }else{b.push_str("    if input[pos+${offset}u64]!=${value}u16{return .None}\n")}
+    }
+    b.push_str("    .Some(pos+${size}u64)\n")
+}
+
+// Peggy can merge adjacent singleton literals into regex classes, whose
+// case equivalence differs from string lowercasing (e.g. /[ks]/i excludes
+// Kelvin). Conservatively flag possible singleton i-literal and class
+// merge targets through rule aliases, text wrappers and collapsed choices.
+// No new restriction when the grammar contains no singleton i-literal.
+priv fn generator_literal_choice_guard(g:Grammar) fails {GenerateError}{
+    let n=g.arena.len()
+    let flags=Vec.filled<u8>(n,0u8)
+    let refs=Vec.filled<Option<ExprId>>(n,.None)
+    for i in 0u64..n{
+        let e=generator_expr(g,i)?
+        match e.kind{
+            .Literal{units,ignore_case}=>{if ignore_case&&units.len()==1u64{flags[i]=3u8}},
+            .Class{ignore_case,inverted,..}=>{if ignore_case&&!inverted{flags[i]=2u8}},
+            .RuleRef{name}=>{refs[i]=.Some(g.rules[generator_rule(g,name)?].expression)},
+            _=>{},
+        }
+    }
+    let stable=for _ in 0u64..n+1u64{
+        let changed=false
+        for i in 0u64..n{
+            let e=generator_expr(g,i)?
+            let added:u8=match e.kind{
+                .RuleRef{..}=>{if refs[i] is .Some(id){flags[id.index()]}else{0u8}},
+                .Text{expression}=>flags[expression.index()],
+                .Choice{alternatives}=>{let total=0u8;for child in alternatives{total=total|flags[child.index()]};total},
+                _=>0u8,
+            }
+            let next=flags[i]|added
+            if next!=flags[i]{flags[i]=next;changed=true}
+        }
+        if !changed{break true}
+    }else{false}
+    if !stable{generator_unsupported("case-insensitive literal choice analysis limit",g.span)?}
+    for i in 0u64..n{
+        let e=generator_expr(g,i)?
+        if e.kind is .Choice{alternatives}{
+            let previous=0u8
+            for child in alternatives{
+                let current=flags[child.index()]
+                if (previous&2u8)!=0u8&&(current&2u8)!=0u8&&((previous|current)&1u8)!=0u8{
+                    generator_unsupported("singleton case-insensitive literal choice optimizer interaction",e.span)?
+                }
+                previous=current
+            }
+        }
+    }
+}
