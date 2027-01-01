@@ -1,0 +1,18 @@
+namespace wood.examples.jsonschema_wasm
+
+// The field is a wire string with metadata describing its embedded content.
+// This validator intentionally cannot promise that decoding/parsing succeeds.
+priv fn content_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let encoded=wood.jsonschema.Schema.with_content_encoding(wood.jsonschema.Schema.typed(.String),"base64")?
+    let media=wood.jsonschema.Schema.with_content_media_type(move encoded,"application/json")?
+    let payload=wood.jsonschema.Schema.with_content_schema(move media,wood.jsonschema.Schema.parse(r#"{"type":"object","required":["id"]}"#)?)?
+    let schema=wood.jsonschema.Schema.with_property(wood.jsonschema.Schema.typed(.Object),"payload",move payload)?
+    wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"payload":"%not-base64"}"#)?,100000u64)?
+    wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"payload":"e30="}"#)?,100000u64)?
+    let wire_failed=try {wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"payload":{"id":1}}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/payload"&&schema_path=="/properties/payload/type"&&keyword=="type",
+        _=>?,
+    }
+    wire_failed
+}
+test "portable content annotations preserve wire versus embedded-validation boundary" {assert content_fixture()?}

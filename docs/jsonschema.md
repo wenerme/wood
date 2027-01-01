@@ -110,14 +110,15 @@ match or a structured `ValidationError`. The supported constraints are:
 - Logical applicators `allOf`, `anyOf`, `oneOf`, `not` and conditional
   `if`, `then`, `else`.
 - Bounded local `$ref` to the root (`#`) or named root `$defs` entries.
-- Non-asserting `title`, `description`, `$comment`, `default`, `examples`.
+- Non-asserting `title`, `description`, `$comment`, `default`, `examples`,
+  `contentMediaType`, `contentEncoding`, and `contentSchema`.
   The default is never applied and annotations never grant capabilities.
 
 All schema positions are preflighted **before** instance evaluation; even an
 unsupported keyword inside an absent property fails with `Unsupported`. This
 is deliberately stricter than a general dialect implementation that can treat
 unknown vocabulary as annotations. External and arbitrary-pointer references,
-resource IDs/anchors, nested `$defs`, legacy dependencies, `format`, exclusive numeric bounds,
+resource IDs/anchors, nested `$defs`, legacy dependencies, `format`,
 regex/patterns, legacy array-form items, additionalItems, unevaluatedItems
 and any other keyword are currently
 unsupported. Representation remains able to carry these keywords. Invalid
@@ -353,6 +354,80 @@ cases with the pinned exact-number reference implementation. The portable
 tool example chooses window arguments or search arguments without
 coupling representation to invocation or permission.
 
+### Encoded-content annotations (not payload validation)
+
+`contentMediaType`, `contentEncoding` and `contentSchema` follow [Draft
+2020-12 Validation §8](https://json-schema.org/draft/2020-12/json-schema-validation#section-8).
+They describe string-carried content but impose no assertions on its
+encoding or decoded contents. The authoring layer provides
+`Schema.with_content_media_type`, `Schema.with_content_encoding`, and
+`Schema.with_content_schema`. Their wire values remain in the raw schema;
+the validator does not produce a separate annotation collection.
+
+The strict Wood schema preflight requires string-valued encoding and media
+type names and a valid supported-subset schema for contentSchema, even in
+an unused position or without adjacent contentMediaType. It still does not
+decode Base64, parse embedded JSON, attempt media sniffing, resolve external
+content, or apply contentSchema either to the wire instance or to a payload.
+An absent adjacent contentMediaType does not make contentSchema an
+assertion. Ordinary sibling assertions (e.g. type and minLength) continue
+to constrain the outer instance. Unknown encoding/media names are not
+interpreted or rejected merely for being unknown.
+
+The optional `python3 scripts/check-jsonschema-content.py` compares 45
+literal cases using jsonschema 4.26.0, including all 18 pinned modern
+official vectors in
+[content.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/content.json)
+and 27 Wood controls. Some intentionally invalid Base64 and embedded JSON
+pass the structural schema. This is correct annotation-only semantics,
+**not a claim that their payloads are valid or safe**. Applications that
+need content validation must explicitly admit, decode and validate
+with their own bounded resources. The portable fixture demonstrates this
+distinction using the typed authoring helpers and the public validator.
+
+### Why regular-expression assertions remain unsupported
+
+The pinned Blood 0.0.30 release
+([source revision c28f09053](https://github.com/anomalyco/blood/tree/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/pkg/regex))
+contains an official pure Blood regex package with no caps/FFI, but
+its available recognition grammars are not an ECMAScript Unicode regex
+dialect. The [package declaration](https://raw.githubusercontent.com/anomalyco/blood/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/pkg/regex/package.blood)
+and [README](https://raw.githubusercontent.com/anomalyco/blood/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/pkg/regex/README.md)
+are pinned upstream evidence. In particular:
+
+- [match.blood lines 182–218](https://github.com/anomalyco/blood/blob/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/pkg/regex/match.blood#L182-L218)
+  provides Default/POSIX BRE/POSIX ERE modes, not ECMA.
+- [parse.blood lines 75–97](https://github.com/anomalyco/blood/blob/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/pkg/regex/parse.blood#L75-L97)
+  documents Unicode digit/word/whitespace classes, LF-only dot and
+  unsupported backreferences/positive lookahead in the default engine.
+  [engine/parse_tree.blood lines 795–818](https://github.com/anomalyco/blood/blob/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/pkg/regex/engine/parse_tree.blood#L795-L818)
+  shows that the PCRE backend allows dollar anchoring before one final
+  newline; ECMAScript without multiline mode does not.
+- CompileOptions.max_ops limits AST/instruction **size**, not caller-owned
+  shared search work. The PCRE backend uses independent fixed per-attempt
+  and search-wide ceilings
+  ([pcre.blood lines 7–54](https://github.com/anomalyco/blood/blob/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/pkg/regex/pcre.blood#L7-L54)).
+  Use of a non-fallible matcher may conflate exhausted search with absence
+  of match; the fallible PCRE API surfaces that failure
+  ([pcre.blood lines 657–696](https://github.com/anomalyco/blood/blob/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/pkg/regex/pcre.blood#L657-L696)).
+
+The optional `node scripts/check-jsonschema-regex-reference.mjs` checks
+20 independent ECMAScript /u recognition/syntax controls: dot excludes CR,
+LS and PS yet matches an astral scalar; ECMAScript digit and word classes
+are ASCII; whitespace excludes NEL and includes BOM; terminal dollar
+does not match before newline without multiline; class ampersands remain
+literal; lookahead/backreferences and Unicode property escapes have their
+specified behavior. These are JavaScript reference observations and
+upstream source analysis, not compiled Blood matching evidence.
+
+Do not substitute Default, POSIX or PCRE recognition for arbitrary
+`pattern` or `patternProperties`. The latter would additionally need
+all simultaneously matching subschemas and correct interaction with
+`additionalProperties`. Both remain strict Unsupported at preflight,
+including within non-asserting contentSchema. A future intentionally
+defined ECMA compatibility boundary and measured native/freestanding
+WASM budgets are prerequisites. No custom regex engine is introduced.
+
 ### Object member names
 
 `propertyNames` follows [Draft 2020-12 Core §10.3.2.4](https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.4).
@@ -482,3 +557,9 @@ while retaining an oversized integer lexeme and explicit null, then
 compares independently expected JSON and returns 1 on success. This proves
 portable compiled execution in the tested host; it is not a claim of
 browser integration or full JSON Schema validation.
+
+For callers that must admit an instance before dynamically discovering a
+schema, AdmittedInstance preserves the owned JSON value and remaining
+budget in private fields. admit_instance followed by validate_admitted
+uses the same instance/schema admission and evaluator, while ordinary
+validate retains schema-first error precedence. This is structural only.

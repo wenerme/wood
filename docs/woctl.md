@@ -471,3 +471,12 @@ projection. Malformed wire, HTTP status, transport and failed preflight
 remain generic and scrubbed. These are structural failures, not a remote
 provider's error payload or authorization inference; cancellation and
 request counts are unchanged.
+
+
+Structural service validation admits the raw instance before requesting
+discovery. Duplicate nested object keys, malformed instance DOM and an
+exhausted instance work budget do not cause a GET. Native/local buffered
+commands retain their precise JSON diagnostic and exit code; stepped
+remote admission uses the existing unsupported-command ABI result with
+no request. The remaining admission work budget is consumed by the same
+schema preflight and evaluation, not reset nor rescanned.

@@ -69,3 +69,23 @@ test "validation path diagnostics are bounded and JSON escaped" {
     assert out.stdout==""
     assert out.stderr=="{\"code\":\"schema_mismatch\",\"schemaPath\":\"/foo\\nbar\",\"keyword\":\"type\",\"pathTruncated\":true}\n"
 }
+
+test "ambiguous nested instance and instance budget failure never discover" {
+    let environment=std.sys.EnvMap.empty_in(.Exact)
+    let text=r#"{"a/b":{"~x":"private-value","~x":1}}"#
+    let expected="{\"code\":\"invalid_instance\",\"instancePath\":\"/a~1b/~0x\"}\n"
+    provide {wood.cli.io.Stdio.Buffered(description_buffer()),wood.config.Store.ValidationFixture,wood.service.Runtime.ValidateNeverDiscover} {
+        assert run(["service","validate","demo","serverOnly","--input",text.clone()],environment,local_catalog(),"local")?==2u8
+        assert run(["service","validate","demo","serverOnly","--input","1e1000001"],environment,local_catalog(),"local")?==1u8
+        let captured=wood.cli.io.Capture.snapshot()
+        assert captured.stdout.is_empty()
+        let combined=expected.clone();combined.push("{\"code\":\"validation_limit\"}\n")
+        assert std.bytes.to_str(captured.stderr.view_of())?==combined
+    }
+    let buffer=wood.cli.io.BufferConfig{input:std.bytes.of_str(text),read_chunk_bytes:1u64,stdout_limit:8192u64,stderr_limit:8192u64}
+    provide {wood.cli.io.Stdio.Buffered(buffer),wood.config.Store.ValidationFixture,wood.service.Runtime.ValidateNeverDiscover} {
+        assert run(["service","validate","demo","serverOnly","--input","-"],environment,local_catalog(),"local")?==2u8
+        let captured=wood.cli.io.Capture.snapshot()
+        assert captured.stdin_remaining==0u64 && captured.stdout.is_empty() && std.bytes.to_str(captured.stderr.view_of())?==expected
+    }
+}

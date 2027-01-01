@@ -26,6 +26,7 @@ test('native and freestanding WebAssembly execute the same Blood command definit
     ['service','validate','retry','delay','--input','{"attempt":-1}'],
     ['service','validate','retry','delay'], ['service','validate','retry','missing'],
     ['service','validate','retry','delay','--input','{'],
+    ['service','validate','retry','delay','--input','{"nested":{"a":0,"a":1}}'],
     ['retry-delay','100'], ['retry-delay','invalid'], ['service','call','missing','method'],
     ['--context','unknown','retry-delay','0'], ['env','WOOD_SAMPLE'], ['cat'],
   ];

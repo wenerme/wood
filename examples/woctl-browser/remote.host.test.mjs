@@ -251,16 +251,15 @@ test('explicit remote structural validation discovers once and never sends input
   await diagnostic(validate('{"n":1,"query":"private-value","id":1}'),2,
     {code:'schema_mismatch',instancePath:'',schemaPath:'/oneOf',keyword:'oneOf'});
   await diagnostic(validate('{}','missing'),2,{code:'unknown_operation'});
-  await diagnostic(validate('1e1000001'),1,{code:'validation_limit'});
   inputSchema='{"anyOf":[true,{"pattern":"x"}]}';
   await diagnostic(validate(),1,{code:'unsupported_schema',schemaPath:'/anyOf/1/pattern'});
   inputSchema='{"not":null}';
   await diagnostic(validate(),1,{code:'invalid_schema',schemaPath:'/not'});
-  assert.deepEqual(methods,Array(8).fill('GET'));
-  for(const [args,stdin] of [[validate('{'),undefined],[validate('-'),Buffer.from('{} {}')],[validate('{}',''),undefined]]){
+  assert.deepEqual(methods,Array(7).fill('GET'));
+  for(const [args,stdin] of [[validate('{'),undefined],[validate('-'),Buffer.from('{} {}')],[validate('{}',''),undefined],[validate('1e1000001'),undefined],[validate('{"a/b":{"~x":"private-value","~x":1}}'),undefined],[validate('-'),Buffer.from('{"a/b":{"~x":0,"~x":1}}')]]){
     const result=await remote.run(args,{config:config(),stdin});
     assert.equal(result.abiError,'unsupported-command');
-    assert.equal(methods.length,8);
+    assert.equal(methods.length,7);
   }
 });
 

@@ -161,6 +161,10 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
                 let reference=parse_reference(x,p,mut budget)?
                 check_target(root,reference,p,mut budget)?
             },
+            "contentEncoding" | "contentMediaType" => {
+                if !(x is .Str{..}) {fail .InvalidSchema{schema_path:p}}
+            },
+            "contentSchema" => preflight(root,x,p,mut budget)?,
             "description" => {if !(x is .Str{..}) {fail .InvalidSchema{schema_path:p}}},
             "title" => {if !(x is .Str{..}) {fail .InvalidSchema{schema_path:p}}},
             "default" => {},
@@ -464,6 +468,9 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                     if evaluate_at(root,root,value,"",ip,depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
                 }
             },
+            // These are Draft 2020-12 annotations only. Do not decode or
+            // parse annotated payloads, or apply contentSchema to the instance.
+            "contentEncoding" | "contentMediaType" | "contentSchema" => {},
             _ => {}, // Preflight has already admitted only understood keywords.
         }
     }
@@ -480,6 +487,29 @@ pub fn validate(schema: Schema, instance: std.json.Value, work_limit: u64) fails
     preflight(schema.as_value(),schema.as_value(),"",mut budget)?
     admit_dom(instance,"",false,0u64,mut budget)?
     if evaluate(schema.as_value(),instance,"","",mut budget)? is .Some(f) {
+        fail .Mismatch{instance_path:f.instance_path.clone(),schema_path:f.schema_path.clone(),keyword:f.keyword.clone()}
+    }
+}
+
+/// An immutable instance admitted against the supplied work budget. The
+/// remaining budget belongs to the same validation; the original DOM cannot
+/// be modified by external callers or admitted with forged remaining work.
+pub struct AdmittedInstance {
+    priv value:std.json.Value
+    priv remaining:u64
+}
+pub fn admit_instance(move value:std.json.Value,work_limit:u64)->AdmittedInstance fails {ValidationError} {
+    let budget=work_limit
+    admit_dom(value,"",false,0u64,mut budget)?
+    AdmittedInstance{value:move value,remaining:budget}
+}
+/// Continue validation using only remaining work; every schema branch still
+/// undergoes the original admission and preflight, without rescanning input.
+pub fn validate_admitted(schema:Schema,instance:AdmittedInstance) fails {ValidationError} {
+    let budget=instance.remaining
+    admit_dom(schema.as_value(),"",true,0u64,mut budget)?
+    preflight(schema.as_value(),schema.as_value(),"",mut budget)?
+    if evaluate(schema.as_value(),instance.value,"","",mut budget)? is .Some(f) {
         fail .Mismatch{instance_path:f.instance_path.clone(),schema_path:f.schema_path.clone(),keyword:f.keyword.clone()}
     }
 }

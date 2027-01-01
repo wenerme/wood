@@ -1,0 +1,101 @@
+namespace wood.jsonschema
+
+// Pinned JSON Schema Test Suite 8f7e745 validation/tests/content.json.
+// All 18 modern 2019+ assertion vectors retained; content is annotation only.
+// MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE.
+priv fn content_case(schema:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let s=Schema.parse(schema)?
+    let raw=wood.json.parse(input)?
+    let actual=try {validate(s,raw,1000000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    assert actual==expected
+}
+test "pinned content annotation vectors do not assert payload validity" {
+    content_case(r#"{"contentMediaType":"application/json"}"#,r#""{\"foo\": \"bar\"}""#,true)?
+    content_case(r#"{"contentMediaType":"application/json"}"#,r#""{:}""#,true)?
+    content_case(r#"{"contentMediaType":"application/json"}"#,r#"100"#,true)?
+    content_case(r#"{"contentEncoding":"base64"}"#,r#""eyJmb28iOiAiYmFyIn0K""#,true)?
+    content_case(r#"{"contentEncoding":"base64"}"#,r#""eyJmb28iOi%iYmFyIn0K""#,true)?
+    content_case(r#"{"contentEncoding":"base64"}"#,r#"100"#,true)?
+    content_case(r#"{"contentMediaType":"application/json","contentEncoding":"base64"}"#,r#""eyJmb28iOiAiYmFyIn0K""#,true)?
+    content_case(r#"{"contentMediaType":"application/json","contentEncoding":"base64"}"#,r#""ezp9Cg==""#,true)?
+    content_case(r#"{"contentMediaType":"application/json","contentEncoding":"base64"}"#,r#""{}""#,true)?
+    content_case(r#"{"contentMediaType":"application/json","contentEncoding":"base64"}"#,r#"100"#,true)?
+    content_case(r#"{"contentMediaType":"application/json","contentEncoding":"base64","contentSchema":{"type":"object","required":["foo"],"properties":{"foo":{"type":"string"}}}}"#,r#""eyJmb28iOiAiYmFyIn0K""#,true)?
+    content_case(r#"{"contentMediaType":"application/json","contentEncoding":"base64","contentSchema":{"type":"object","required":["foo"],"properties":{"foo":{"type":"string"}}}}"#,r#""eyJib28iOiAyMCwgImZvbyI6ICJiYXoifQ==""#,true)?
+    content_case(r#"{"contentMediaType":"application/json","contentEncoding":"base64","contentSchema":{"type":"object","required":["foo"],"properties":{"foo":{"type":"string"}}}}"#,r#""eyJib28iOiAyMH0=""#,true)?
+    content_case(r#"{"contentMediaType":"application/json","contentEncoding":"base64","contentSchema":{"type":"object","required":["foo"],"properties":{"foo":{"type":"string"}}}}"#,r#""e30=""#,true)?
+    content_case(r#"{"contentMediaType":"application/json","contentEncoding":"base64","contentSchema":{"type":"object","required":["foo"],"properties":{"foo":{"type":"string"}}}}"#,r#""W10=""#,true)?
+    content_case(r#"{"contentMediaType":"application/json","contentEncoding":"base64","contentSchema":{"type":"object","required":["foo"],"properties":{"foo":{"type":"string"}}}}"#,r#""ezp9Cg==""#,true)?
+    content_case(r#"{"contentMediaType":"application/json","contentEncoding":"base64","contentSchema":{"type":"object","required":["foo"],"properties":{"foo":{"type":"string"}}}}"#,r#""{}""#,true)?
+    content_case(r#"{"contentMediaType":"application/json","contentEncoding":"base64","contentSchema":{"type":"object","required":["foo"],"properties":{"foo":{"type":"string"}}}}"#,r#"100"#,true)?
+}
+
+test "content metadata is not an applicator or decoder" {
+    content_case(r#"{"contentSchema":false}"#,r#""anything""#,true)?
+    content_case(r#"{"contentSchema":false}"#,r#"null"#,true)?
+    content_case(r#"{"contentSchema":false}"#,r#"{"not":"encoded"}"#,true)?
+    content_case(r#"{"contentMediaType":"application/json","contentSchema":false}"#,r#""{}""#,true)?
+    content_case(r#"{"contentMediaType":"application/json","contentSchema":false}"#,r#""{:}""#,true)?
+    content_case(r#"{"contentMediaType":"application/json","contentSchema":false}"#,r#"false"#,true)?
+    content_case(r#"{"contentEncoding":"application-defined","contentMediaType":"application/x-unknown"}"#,r#""not a known encoding""#,true)?
+    content_case(r#"{"contentEncoding":"application-defined","contentMediaType":"application/x-unknown"}"#,r#"{"x":1}"#,true)?
+    content_case(r#"{"contentEncoding":"","contentMediaType":""}"#,r#""""#,true)?
+    content_case(r#"{"type":"string","contentMediaType":"application/json","contentSchema":{"required":["password"]}}"#,r#""{}""#,true)?
+    content_case(r#"{"type":"string","contentMediaType":"application/json","contentSchema":{"required":["password"]}}"#,r#""no""#,true)?
+    content_case(r#"{"type":"string","contentMediaType":"application/json","contentSchema":{"required":["password"]}}"#,r#"null"#,false)?
+    content_case(r#"{"type":"string","contentMediaType":"application/json","contentSchema":{"required":["password"]}}"#,r#"{"password":null}"#,false)?
+    content_case(r#"{"type":"string","contentEncoding":"base64","minLength":2}"#,r#""%""#,false)?
+    content_case(r#"{"type":"string","contentEncoding":"base64","minLength":2}"#,r#""%%""#,true)?
+    content_case(r#"{"not":{"contentSchema":false}}"#,r#""payload""#,false)?
+    content_case(r#"{"not":{"contentSchema":false}}"#,r#"null"#,false)?
+    content_case(r#"{"if":{"contentEncoding":"base64","contentSchema":false},"then":{"const":"raw"},"else":true}"#,r#""raw""#,true)?
+    content_case(r#"{"if":{"contentEncoding":"base64","contentSchema":false},"then":{"const":"raw"},"else":true}"#,r#""not base64""#,false)?
+    content_case(r#"{"properties":{"payload":{"type":"string","contentMediaType":"application/json","contentSchema":false}}}"#,r#"{"payload":"{invalid"}"#,true)?
+    content_case(r#"{"properties":{"payload":{"type":"string","contentMediaType":"application/json","contentSchema":false}}}"#,r#"{"payload":{"a":1}}"#,false)?
+    content_case(r#"{"properties":{"payload":{"type":"string","contentMediaType":"application/json","contentSchema":false}}}"#,r#"{}"#,true)?
+    content_case(r#"{"contentSchema":{"contentEncoding":"base64","contentSchema":false}}"#,r#""raw""#,true)?
+    content_case(r#"{"$defs":{"Payload":{"type":"integer"}},"contentMediaType":"application/json","contentSchema":{"$ref":"\u0023/$defs/Payload"}}"#,r#""abc""#,true)?
+    content_case(r#"{"$defs":{"Payload":{"type":"integer"}},"contentMediaType":"application/json","contentSchema":{"$ref":"\u0023/$defs/Payload"}}"#,r#"null"#,true)?
+    content_case(r#"{"$defs":{"Cycle":{"$ref":"\u0023/$defs/Cycle"}},"contentMediaType":"application/json","contentSchema":{"$ref":"\u0023/$defs/Cycle"}}"#,r#"false"#,true)?
+    content_case(r#"{"$defs":{"Cycle":{"$ref":"\u0023/$defs/Cycle"}},"contentMediaType":"application/json","contentSchema":{"$ref":"\u0023/$defs/Cycle"}}"#,r#""{}""#,true)?
+}
+
+test "content annotation builders preserve metadata and admit actual wire strings independently" {
+    let encoded=Schema.with_content_encoding(Schema.typed(.String),"base64")?
+    let media=Schema.with_content_media_type(move encoded,"application/json")?
+    let schema=Schema.with_content_schema(move media,Schema.parse("false")?)?
+    assert schema.encode()==r#"{"type":"string","contentEncoding":"base64","contentMediaType":"application/json","contentSchema":false}"#
+    validate(schema,wood.json.parse(r#""%%%not-base64""#)?,10000u64)?
+}
+
+test "strict content annotation preflight validates shapes even without strings or active branch" {
+    for key in ["contentEncoding","contentMediaType"] {
+        for raw in ["null","false","1","[]","{}"] {
+            let schema=Schema.parse("{\"if\":true,\"else\":{\"$key\":$raw}}")?
+            let invalid=try {validate(schema,.Null,10000u64)?;false} catch {
+                ValidationError.InvalidSchema{schema_path}=>schema_path=="/else/$key",_=>?,
+            }
+            assert invalid
+        }
+    }
+    for raw in ["null","1","[]","\"x\""] {
+        let invalid=try {validate(Schema.parse("{\"contentSchema\":$raw}")?,.Null,10000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path=="/contentSchema",_=>?,
+        }
+        assert invalid
+    }
+    let unsupported=try {validate(Schema.parse(r#"{"properties":{"payload":{"contentSchema":{"pattern":"a+"}}}}"#)?,wood.json.parse("{}")?,10000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/properties/payload/contentSchema/pattern",_=>?,
+    }
+    assert unsupported
+    let unsupported_map=try {validate(Schema.parse(r#"{"contentSchema":{"patternProperties":{"x":true}}}"#)?,.Null,10000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/contentSchema/patternProperties",_=>?,
+    }
+    assert unsupported_map
+    let unresolved=try {validate(Schema.parse(r#"{"contentSchema":{"$ref":"\u0023/$defs/missing"}}"#)?,.Null,10000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/contentSchema/$$ref",_=>?,
+    }
+    assert unresolved
+    let limit=try {validate(Schema.parse(r#"{"not":{"contentSchema":{"const":"some long metadata"}}}"#)?,.Null,2u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limit
+}

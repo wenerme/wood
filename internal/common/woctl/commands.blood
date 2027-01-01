@@ -246,10 +246,16 @@ priv fn run_service(command: ServiceCommand, catalog: wood.service.Catalog, sele
             // Parse once before discovery, so invalid input has no transport effect.
             try {
                 let value=service_input(input)?
-                discover_for_view(name,.ValidateInput{name:method.clone(),input:move value})?
+                let admitted=wood.jsonschema.admit_instance(move value,SERVICE_VALIDATION_WORK)?
+                discover_for_view(name,.ValidateInput{name:method.clone(),input:move admitted})?
             } catch {
                 std.json.Bad { .. } => usage_error("invalid JSON input")?,
                 wood.cli.io.Error.InputLimit { .. } => usage_error("service JSON input exceeds 1048576 bytes")?,
+                wood.jsonschema.ValidationError.InvalidInstance{instance_path}=>emit_description(validation_error(2u8,"invalid_instance",.Some(instance_path.clone()),.None,.None))?,
+                wood.jsonschema.ValidationError.Limit=>emit_description(validation_error(1u8,"validation_limit",.None,.None,.None))?,
+                wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>emit_description(validation_error(2u8,"schema_mismatch",.Some(instance_path.clone()),.Some(schema_path.clone()),.Some(keyword.clone())))?,
+                wood.jsonschema.ValidationError.InvalidSchema{schema_path}=>emit_description(validation_error(1u8,"invalid_schema",.None,.Some(schema_path.clone()),.None))?,
+                wood.jsonschema.ValidationError.Unsupported{schema_path}=>emit_description(validation_error(1u8,"unsupported_schema",.None,.Some(schema_path.clone()),.None))?,
                 _ => ?,
             }
         },
@@ -429,7 +435,9 @@ pub fn start_remote_with_stdin(args:Vec<str>,environment:std.sys.EnvMap,document
                 if name!=service.value || method.is_empty() || input.len()>SERVICE_INPUT_MAX_BYTES {return .None}
                 let parsed_input:Option<std.json.Value> = if input=="-" {try wood.json.parse_bytes(stdin)}else{try wood.json.parse(input)}
                 let .Some(value)=parsed_input else {return .None}
-                presentation=.ValidateInput{name:method.clone(),input:move value}
+                let checked:Option<wood.jsonschema.AdmittedInstance>=try wood.jsonschema.admit_instance(move value,SERVICE_VALIDATION_WORK)
+                let .Some(admitted)=checked else {return .None}
+                presentation=.ValidateInput{name:method.clone(),input:move admitted}
                 .Describe{name:name.clone()}
             },
             .Call { name,method,input } => {

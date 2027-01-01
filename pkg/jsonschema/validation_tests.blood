@@ -60,3 +60,23 @@ test "admission rejects unsupported nested schema even if absent and malformed D
     let too_big=try {validate(Schema.any(),exponent,100000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
     assert too_big
 }
+
+test "staged instance admission consumes the same total work as ordinary validation" {
+    let schema=Schema.parse(r#"{"type":"object","properties":{"n":{"type":"integer","maximum":3}},"required":["n"]}"#)?
+    let input=wood.json.parse(r#"{"n":2.00}"#)?
+    let successful=false;let exhausted=false
+    for limit in 0u64..512u64 {
+        let direct=try {validate(schema,input,limit)?;true} catch {ValidationError.Limit=>false,_=>?}
+        let staged=try {let instance=admit_instance(input.clone(),limit)?;validate_admitted(schema,instance)?;true} catch {ValidationError.Limit=>false,_=>?}
+        assert direct==staged
+        if staged {successful=true}else{exhausted=true}
+    }
+    assert successful && exhausted
+    let duplicate=wood.json.parse(r#"{"a/b":{"~x":"private-value","~x":1}}"#)?
+    assert (try {let _=admit_instance(duplicate,10000u64)?;false} catch {ValidationError.InvalidInstance{instance_path}=>instance_path=="/a~1b/~0x",_=>?})
+    let admitted=admit_instance(wood.json.parse(r#"{"n":4}"#)?,10000u64)?
+    assert (try {validate_admitted(schema,admitted)?;false} catch {ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/n" && schema_path=="/properties/n/maximum" && keyword=="maximum",_=>?})
+    let unsupported=Schema.parse(r#"{"anyOf":[true,{"pattern":"x"}]}"#)?
+    let checked=admit_instance(.Null,10000u64)?
+    assert (try {validate_admitted(unsupported,checked)?;false} catch {ValidationError.Unsupported{schema_path}=>schema_path=="/anyOf/1/pattern",_=>?})
+}
