@@ -1,0 +1,131 @@
+namespace wood.lang.search
+
+/// Bounded syntax-only comparison normalization. Steps count visited
+/// AST nodes; value units bound cloned text, fields and date spellings.
+@derive(Copy,Eq,Show)
+pub struct NormalizeLimits {
+    pub max_steps:u64
+    pub max_depth:u64
+    pub max_value_units:u64
+}
+pub fn NormalizeLimits.defaults()->NormalizeLimits{
+    NormalizeLimits{max_steps:65536,max_depth:128,max_value_units:1048576}
+}
+@derive(Copy,Eq,Show)
+pub enum NormalizeError {
+    InvalidLimits
+    StepLimit
+    DepthLimit
+    ValueLimit
+    Invariant
+}
+@derive(Copy)
+priv struct NormalizeBudget{
+    remaining_steps:u64
+    max_depth:u64
+    remaining_units:u64
+}
+priv fn normalize_budget(limits:NormalizeLimits)->NormalizeBudget fails {NormalizeError}{
+    if limits.max_steps>1048576u64||limits.max_depth>256u64||limits.max_value_units>1048576u64{fail .InvalidLimits}
+    NormalizeBudget{remaining_steps:limits.max_steps,max_depth:limits.max_depth,remaining_units:limits.max_value_units}
+}
+priv fn normalize_visit(mut budget:NormalizeBudget,depth:u64) fails {NormalizeError}{
+    if depth>budget.max_depth{fail .DepthLimit}
+    if budget.remaining_steps==0u64{fail .StepLimit}
+    budget.remaining_steps=budget.remaining_steps-1u64
+}
+priv fn normalize_charge_units(mut budget:NormalizeBudget,count:u64) fails {NormalizeError}{
+    if count>budget.remaining_units{fail .ValueLimit}
+    budget.remaining_units=budget.remaining_units-count
+}
+priv fn normalize_text(value:Text,mut budget:NormalizeBudget)->Text fails {NormalizeError}{
+    normalize_charge_units(mut budget,value.units.len())?
+    Text.new(value.units.clone())
+}
+priv fn normalize_literal(value:Literal,mut budget:NormalizeBudget)->Literal fails {NormalizeError}{
+    match value{
+        .Text{value:text}=>.Text{value:normalize_text(text,mut budget)?},
+        .Number{value:number}=>.Number{value:number},
+        .Date{raw,format}=>{
+            normalize_charge_units(mut budget,std.text.utf16_count(raw,.Some(budget.remaining_units+1u64)))?
+            .Date{raw:raw.clone(),format}
+        },
+    }
+}
+priv fn normalize_bound(value:Option<Literal>,mut budget:NormalizeBudget)->Option<Literal> fails {NormalizeError}{
+    match value{.None=>.None,.Some(v)=>.Some(normalize_literal(v,mut budget)?)}
+}
+priv fn normalize_range(value:Range,mut budget:NormalizeBudget)->Range fails {NormalizeError}{
+    Range{minimum:normalize_bound(value.minimum,mut budget)?,maximum:normalize_bound(value.maximum,mut budget)?,form:value.form}
+}
+// Exact Wode NEGATE complement table for SQL-style three-valued
+// comparisons. Unknown stays unknown; no field or provider semantics
+// are inferred by this syntax-only pass.
+priv fn negate_compare(op:CompareOp)->CompareOp{
+    match op{.Eq=>.Ne,.Ne=>.Eq,.Gt=>.Lte,.Gte=>.Lt,.Lt=>.Gte,.Lte=>.Gt}
+}
+priv fn negate_equality(op:EqualityOp)->EqualityOp{match op{.Eq=>.Ne,.Ne=>.Eq}}
+priv fn normalize_comparison(value:Comparison,invert:bool,mut budget:NormalizeBudget)->Comparison fails {NormalizeError}{
+    normalize_charge_units(mut budget,value.field.name.len())?
+    let negative=value.negative!=invert
+    let condition:Condition=match value.condition{
+        .Compare{operator,value:literal}=>{
+            .Compare{operator:if negative{negate_compare(operator)}else{operator},value:normalize_literal(literal,mut budget)?}
+        },
+        .Mention{operator,value:mention}=>{
+            normalize_charge_units(mut budget,mention.name.len())?
+            .Mention{operator:if negative{negate_equality(operator)}else{operator},value:mention.clone()}
+        },
+        .Match{value:literal}=>.Match{value:normalize_literal(literal,mut budget)?},
+        .MentionQualifier{value:text}=>.MentionQualifier{value:normalize_text(text,mut budget)?},
+        .Range{value:range}=>.Range{value:normalize_range(range,mut budget)?},
+    }
+    // Match, mention qualifier and range have no Wode complement op.
+    let keep_negative=negative&&!(condition is .Compare{..})&&!(condition is .Mention{..})
+    Comparison{field:value.field.clone(),negative:keep_negative,condition:move condition}
+}
+priv fn normalize_exprs(items:Vec<Expr>,depth:u64,mut budget:NormalizeBudget)->Vec<Expr> fails {NormalizeError}{
+    let result=Vec.new<Expr>()
+    for e in items{result.push(normalize_expr(e,depth,mut budget)?)}
+    move result
+}
+priv fn normalize_non_not(e:Expr,depth:u64,mut budget:NormalizeBudget)->Expr fails {NormalizeError}{
+    match e{
+        .Comment{value}=>.Comment{value:normalize_text(value,mut budget)?},
+        .Keyword{value,negative,exact}=>.Keyword{value:normalize_text(value,mut budget)?,negative,exact},
+        .Group{items}=>.Group{items:normalize_exprs(items,depth+1u64,mut budget)?},
+        .Logical{operator,items}=>.Logical{operator,items:normalize_exprs(items,depth+1u64,mut budget)?},
+        .Compare{value}=>.Compare{value:normalize_comparison(value,false,mut budget)?},
+        .Not{..}=>fail .Invariant,
+    }
+}
+/// Restore an original chain when its terminal node is not a Compare.
+/// The chain's nodes are already visited/charged and max_depth bounds
+/// both traversals; no reassociation or double-negation folding here.
+priv fn restore_not_chain(move value:Expr,count:u64)->Expr{
+    if count==0u64{return move value}
+    restore_not_chain(.Not{operand:Box.new(move value)},count-1u64)
+}
+priv fn normalize_not_chain(e:Expr,depth:u64,count:u64,mut budget:NormalizeBudget)->Expr fails {NormalizeError}{
+    normalize_visit(mut budget,depth)?
+    match e{
+        .Not{operand}=>normalize_not_chain(operand.view(),depth+1u64,count+1u64,mut budget)?,
+        .Compare{value}=>.Compare{value:normalize_comparison(value,count%2u64==1u64,mut budget)?},
+        _=>restore_not_chain(normalize_non_not(e,depth,mut budget)?,count),
+    }
+}
+priv fn normalize_expr(e:Expr,depth:u64,mut budget:NormalizeBudget)->Expr fails {NormalizeError}{
+    normalize_visit(mut budget,depth)?
+    if e is .Not{operand}{
+        normalize_not_chain(operand.view(),depth+1u64,1u64,mut budget)?
+    }else{normalize_non_not(e,depth,mut budget)?}
+}
+/// Apply the comparison-complement and direct NOT-comparison slice of
+/// Wode's optimizeSearchExpr. Preserve Group/Logical/Keyword/Comment
+/// shape, ordering, values and NOT chains ending in non-comparisons.
+/// No formatter/parser readback, field mapping, whole optimizer,
+/// keyword rewrite, group unwrapping, or semantics/evaluation policy.
+pub fn normalize_comparisons(query:Query,limits:NormalizeLimits)->Query fails {NormalizeError}{
+    let budget=normalize_budget(limits)?
+    Query{items:normalize_exprs(query.items,0u64,mut budget)?}
+}

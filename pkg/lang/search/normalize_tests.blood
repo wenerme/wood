@@ -1,0 +1,101 @@
+namespace wood.lang.search
+
+test "comparison normalization applies original Wode complement table and direct NOT parity" {
+    let query=parse_text("-a:=1 NOT b:>2 NOT -c:<=3 NOT owner:@me NOT @AI:\"x\" NOT a:1..* -tag:ok",Limits.defaults())?
+    let normalized=normalize_comparisons(query,NormalizeLimits.defaults())?
+    assert normalized.items.len()==7u64
+    let .Compare{value:a}=normalized.items[0] else{assert false;return}
+    assert !a.negative&&a.condition is .Compare{operator:.Ne,..}
+    let .Compare{value:b}=normalized.items[1] else{assert false;return}
+    assert !b.negative&&b.condition is .Compare{operator:.Lte,..}
+    let .Compare{value:c}=normalized.items[2] else{assert false;return}
+    assert !c.negative&&c.condition is .Compare{operator:.Lte,..}
+    let .Compare{value:owner}=normalized.items[3] else{assert false;return}
+    assert !owner.negative&&owner.condition is .Mention{operator:.Ne,..}
+    let .Compare{value:ai}=normalized.items[4] else{assert false;return}
+    assert ai.negative&&ai.condition is .MentionQualifier{..}
+    let .Compare{value:range}=normalized.items[5] else{assert false;return}
+    assert range.negative&&range.condition is .Range{..}
+    let .Compare{value:tag}=normalized.items[6] else{assert false;return}
+    assert tag.negative&&tag.condition is .Match{..}
+    // Original input is not modified.
+    let .Compare{value:before}=query.items[0] else{assert false;return}
+    assert before.negative&&before.condition is .Compare{operator:.Eq,..}
+    let twice=normalize_comparisons(normalized,NormalizeLimits.defaults())?
+    let budget=format_budget(FormatLimits.defaults())?
+    assert format_equal_exprs(normalized.items,twice.items,mut budget)?
+}
+test "direct NOT chains normalize comparisons but preserve noncomparison chain shape" {
+    let query=parse_text("NOT NOT -n:>1 NOT NOT (n:>1) NOT NOT keyword",Limits.defaults())?
+    let q=normalize_comparisons(query,NormalizeLimits.defaults())?
+    let .Compare{value}=q.items[0] else{assert false;return}
+    assert !value.negative&&value.condition is .Compare{operator:.Lte,..}
+    let .Not{operand:outer}=q.items[1] else{assert false;return}
+    let .Not{operand:inner}=outer.view() else{assert false;return}
+    let .Group{items}=inner.view() else{assert false;return}
+    assert items.len()==1u64&&items[0] is .Compare{..}
+    let .Not{operand:word_outer}=q.items[2] else{assert false;return}
+    let .Not{operand:word_inner}=word_outer.view() else{assert false;return}
+    assert word_inner.view() is .Keyword{..}
+}
+test "normalization preserves group, comment, keyword and logical order; no implicit keyword policy" {
+    let query=parse_text("(a AND -x:>1) /* hi */ (OR)",Limits.defaults())?
+    let q=normalize_comparisons(query,NormalizeLimits.defaults())?
+    assert q.items.len()==3u64
+    let .Group{items}=q.items[0] else{assert false;return}
+    let .Logical{operator,items:children}=items[0] else{assert false;return}
+    assert operator==.And&&children.len()==2u64
+    assert children[0] is .Keyword{..}
+    let .Compare{value}=children[1] else{assert false;return}
+    assert !value.negative&&value.condition is .Compare{operator:.Lte,..}
+    assert q.items[1] is .Comment{..}&&q.items[2] is .Group{..}
+}
+test "normalization keeps exact UTF16 and typed resource failures" {
+    let query=parse_search_units([34u16,55296u16,34u16],Limits.defaults())?
+    let normalized=normalize_comparisons(query,NormalizeLimits.defaults())?
+    let .Keyword{value,exact,..}=normalized.items[0] else{assert false;return}
+    assert exact&&value.utf16()==[55296u16]
+    let tiny=NormalizeLimits{max_steps:100,max_depth:64,max_value_units:0}
+    let value_limit:Result<Query,NormalizeError> = try normalize_comparisons(query,tiny)
+    assert value_limit is .Err{error:.ValueLimit}
+    let nested=parse_text("(a)",Limits.defaults())?
+    let step_limit:Result<Query,NormalizeError> = try normalize_comparisons(nested,NormalizeLimits{max_steps:1,max_depth:64,max_value_units:100})
+    assert step_limit is .Err{error:.StepLimit}
+    let depth_limit:Result<Query,NormalizeError> = try normalize_comparisons(nested,NormalizeLimits{max_steps:100,max_depth:0,max_value_units:100})
+    assert depth_limit is .Err{error:.DepthLimit}
+}
+
+@derive(Copy,Eq)
+priv enum Relation { Less, Equal, Greater, Unknown }
+@derive(Copy,Eq)
+priv enum Truth3 { True, False, Unknown }
+priv fn truth3(value:bool)->Truth3{if value{.True}else{.False}}
+priv fn not3(value:Truth3)->Truth3{
+    match value{.True=>.False,.False=>.True,.Unknown=>.Unknown}
+}
+/// SQL comparison truth table, independent of the optimizer's
+/// complement mapping. Unknown denotes a SQL-null comparison result;
+/// a backend may instead report a typed error for incomparable values.
+/// No provider field/keyword/mention interpretation is introduced.
+priv fn compare_truth(op:CompareOp,relation:Relation)->Truth3{
+    if relation==.Unknown{return .Unknown}
+    match op{
+        .Eq=>truth3(relation==.Equal),
+        .Ne=>truth3(relation!=.Equal),
+        .Gt=>truth3(relation==.Greater),
+        .Gte=>truth3(relation!=.Less),
+        .Lt=>truth3(relation==.Less),
+        .Lte=>truth3(relation!=.Greater),
+    }
+}
+test "Wode complement table preserves SQL three-valued truth for each ordering relation" {
+    let ops:Vec<CompareOp>=[.Eq,.Ne,.Gt,.Gte,.Lt,.Lte]
+    let relations:Vec<Relation>=[.Less,.Equal,.Greater,.Unknown]
+    for op in ops{
+        for relation in relations{
+            assert compare_truth(negate_compare(op),relation)==not3(compare_truth(op,relation))
+        }
+    }
+    assert compare_truth(negate_compare(.Gt),.Unknown)==.Unknown
+    assert negate_equality(.Eq)==.Ne&&negate_equality(.Ne)==.Eq
+}

@@ -39,8 +39,10 @@ changes (including inserted groups or exact-keyword flags) fail closed.
 Finite binary64 number spelling uses the pinned Blood shortest-decimal
 digits and ECMAScript notation with Wode signed-zero behavior. The
 independent 4566-bit-vector probe checks exact spelling. See tools/peg-wode-search-format for the exact
-upstream reference and bounded formatter contract. Optimizer and
-semantic-equivalence formatter mode remain separate requirements.
+upstream reference and bounded formatter contract. The bounded comparison
+normalizer complements direct comparison NOT and preserves all other syntax,
+without rendering/reparsing. Whole optimizer and semantic-equivalence mode
+remain separate. See tools/peg-wode-search-normalize.
 A separate lowering adapter to wood.query.expr may
 support carefully documented comparisons under supplied application
 field and match policies; do not lower all Search syntax implicitly.

@@ -71,3 +71,11 @@ expected finite binary64 bit vectors exercise the public API; this is not
 an exhaustive proof of every possible bit pattern.
 This is not a semantic-equivalence optimizer or a complete MiniQuery formatter.
 See tools/peg-wode-search-format for reproducible evidence.
+
+
+The bounded Search comparison normalizer independently matches 344 original
+Wode optimizer direct-comparison results and 27 shape-preserving compositions
+(18 intentionally differ from the whole Wode optimizer). The reference oracle
+runs 17,808 original test-model meaning checks, 2,976 direct Unknown cases
+and 24 SQL three-valued truth cells. It preserves noncomparison syntax and
+order, does not render/reparse, and does not infer provider-specific semantics.
