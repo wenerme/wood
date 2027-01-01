@@ -36,3 +36,15 @@ and transformations; the rest of input/output block union coverage remains
 partial. No file upload, URL fetch, decoding, provider runtime policy or
 output-image support is implied. Request.system retains its original
 compatibility projection pending separate system-role refinement.
+
+Input-only ToolResultBlockParam supports typed result ID, text or content
+blocks, cache control, is_error, open status, and toolset name. Content includes
+text, image, document, search result and tool reference; browser_state remains
+a named raw compatibility branch, not typed nested coverage. Document source
+supports Base64, text, URL, file and nested text/image forms with citation
+configuration. Native final Block is still independent. The offline workflow
+constructs an assistant ToolUse and matching user ToolResult, preserves explicit
+false/null and unknown nested fields, and rejects malformed known content.
+No actual provider requests or server-tool execution. Thinking, redacted
+thinking, output citations, server tool result families and full stream
+collection remain priorities.

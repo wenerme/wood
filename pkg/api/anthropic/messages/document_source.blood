@@ -1,0 +1,47 @@
+namespace wood.api.anthropic.messages
+
+/// Wire source alternatives; no fetching or decoding external resources.
+pub enum DocumentSource {
+    Base64 {data: str, media_type: str, extensions: wood.api.wire.Extensions}
+    Text {data: str, media_type: str, extensions: wood.api.wire.Extensions}
+    Content {content: DocumentContent, extensions: wood.api.wire.Extensions}
+    Url {url: str, extensions: wood.api.wire.Extensions}
+    File {file_id: str, extensions: wood.api.wire.Extensions}
+    Opaque {kind: str, extensions: wood.api.wire.Extensions}
+}
+pub fn DocumentSource.from_value(v: std.json.Value) -> DocumentSource fails {wood.api.wire.WireError} {
+    let kind = wood.api.wire.required_string(v, "type")?
+    if kind == "base64" {return .Base64 {data: wood.api.wire.required_string(v, "data")?, media_type: wood.api.wire.required_string(v, "media_type")?, extensions: wood.api.wire.Extensions.from_object(v, ["type", "data", "media_type"])?}}
+    if kind == "text" {return .Text {data: wood.api.wire.required_string(v, "data")?, media_type: wood.api.wire.required_string(v, "media_type")?, extensions: wood.api.wire.Extensions.from_object(v, ["type", "data", "media_type"])?}}
+    if kind == "content" {return .Content {content: DocumentContent.from_value(wood.api.wire.required(v, "content")?)?, extensions: wood.api.wire.Extensions.from_object(v, ["type", "content"])?}}
+    if kind == "url" {return .Url {url: wood.api.wire.required_string(v, "url")?, extensions: wood.api.wire.Extensions.from_object(v, ["type", "url"])?}}
+    if kind == "file" {return .File {file_id: wood.api.wire.required_string(v, "file_id")?, extensions: wood.api.wire.Extensions.from_object(v, ["type", "file_id"])?}}
+    .Opaque {kind: move kind, extensions: wood.api.wire.Extensions.from_object(v, ["type"])?}
+}
+priv fn document_data_source(kind: str, data: str, media_type: str, ext: wood.api.wire.Extensions) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("type", .Str {value: kind.clone()})
+    b.push("data", .Str {value: data.clone()})
+    b.push("media_type", .Str {value: media_type.clone()})
+    ext.merge(b.finish(), ["type", "data", "media_type"])?
+}
+pub fn DocumentSource.to_value(v: DocumentSource) -> std.json.Value fails {wood.api.wire.WireError} {
+    match v {
+        .Base64 {data, media_type, extensions} => document_data_source("base64", data, media_type, extensions)?,
+        .Text {data, media_type, extensions} => document_data_source("text", data, media_type, extensions)?,
+        .Content {content, extensions} => {
+            let b = std.json.object()
+            b.push("type", .Str {value: "content"})
+            b.push("content", content.to_value()?)
+            extensions.merge(b.finish(), ["type", "content"])?
+        },
+        .Url {url, extensions} => image_source_string("url", "url", url, extensions)?,
+        .File {file_id, extensions} => image_source_string("file", "file_id", file_id, extensions)?,
+        .Opaque {kind, extensions} => {
+            if kind == "base64" || kind == "text" || kind == "content" || kind == "url" || kind == "file" {fail .WrongProtocol {expected: "typed known document source"}}
+            let b = std.json.object()
+            b.push("type", .Str {value: kind.clone()})
+            extensions.merge(b.finish(), ["type"])?
+        },
+    }
+}

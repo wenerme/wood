@@ -1,0 +1,71 @@
+namespace wood.api.openai.responses
+
+/// Provider-supplied reasoning item. Preserve encrypted content and returned
+/// text verbatim for legitimate continuation; no interpretation of opaque data.
+pub struct ReasoningItem {
+    pub id: str
+    pub summary: Vec<ReasoningSummaryPart>
+    pub content: std.FieldPatch<Vec<ReasoningContentPart>> = .Unchanged
+    pub encrypted_content: std.FieldPatch<str> = .Unchanged
+    pub status: std.FieldPatch<ItemStatus> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ReasoningItem.new(id: str, summary: Vec<ReasoningSummaryPart>) -> ReasoningItem {
+    ReasoningItem {id: id.clone(), summary: summary.clone()}
+}
+priv fn read_reasoning_content(v: std.json.Value) -> std.FieldPatch<Vec<ReasoningContentPart>> fails {wood.api.wire.WireError} {
+    match read_shape(v, "content", .Array)? {
+        .Unchanged => .Unchanged, .Clear => .Clear,
+        .Set {value} => {
+            let parts = Vec.new<ReasoningContentPart>()
+            for i in 0u64..value.len() {
+                let .Some(part) = value.at_view(i) else {fail .OutOfRange {field: "content"}}
+                parts.push(ReasoningContentPart.from_value(part.to_owned())?)
+            }
+            .Set {value: move parts}
+        },
+    }
+}
+pub fn ReasoningItem.from_value(v: std.json.Value) -> ReasoningItem fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v, "type")? != "reasoning" {fail .WrongProtocol {expected: "reasoning"}}
+    let raw = wood.api.wire.required_kind(v, "summary", .Array)?
+    let summary = Vec.new<ReasoningSummaryPart>()
+    for i in 0u64..raw.len() {
+        let .Some(part) = raw.at_view(i) else {fail .OutOfRange {field: "summary"}}
+        summary.push(ReasoningSummaryPart.from_value(part.to_owned())?)
+    }
+    ReasoningItem {
+        id: wood.api.wire.required_string(v, "id")?,
+        summary: move summary,
+        content: read_reasoning_content(v)?,
+        encrypted_content: wood.api.wire.field_string(v, "encrypted_content")?,
+        status: read_item_status(v)?,
+        extensions: wood.api.wire.Extensions.from_object(v, ["type", "id", "summary", "content", "encrypted_content", "status"])?,
+    }
+}
+pub fn ReasoningItem.to_value(v: ReasoningItem) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("type", .Str {value: "reasoning"})
+    b.push("id", .Str {value: v.id.clone()})
+    let summary = std.buf.new<std.json.Value>()
+    for part in v.summary {summary.push(part.to_value()?)}
+    b.push("summary", .List {items: move summary})
+    match v.content {
+        .Unchanged => {},
+        .Clear => {b.push("content", .Null)},
+        .Set {value} => {
+            let parts = std.buf.new<std.json.Value>()
+            for part in value {parts.push(part.to_value()?)}
+            b.push("content", .List {items: move parts})
+        },
+    }
+    emit_str(mut b, "encrypted_content", v.encrypted_content)
+    emit_item_status(mut b, v.status)
+    v.extensions.merge(b.finish(), ["type", "id", "summary", "content", "encrypted_content", "status"])?
+}
+pub fn ReasoningItem.decode(text: str) -> ReasoningItem fails {std.json.Bad, wood.api.wire.WireError} {
+    ReasoningItem.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn ReasoningItem.encode(v: ReasoningItem) -> str fails {wood.api.wire.WireError} {
+    v.to_value()?.encode()
+}

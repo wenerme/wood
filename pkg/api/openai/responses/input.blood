@@ -3,6 +3,8 @@ namespace wood.api.openai.responses
 pub enum InputItem {
     Message {value:InputMessage}
     FunctionCall {value:FunctionCall}
+    FunctionCallOutput {value:FunctionCallOutput}
+    Reasoning {value:ReasoningItem}
     Opaque {value:std.json.Value}
 }
 pub enum Input {
@@ -16,6 +18,8 @@ pub fn decode_input_item_value(v:std.json.Value)->InputItem fails {wood.api.wire
         .Set{value:tag}=>match tag{
             "message"=>.Message{value:decode_input_message_value(v)?},
             "function_call"=>.FunctionCall{value:decode_function_call_value(v)?},
+            "function_call_output"=>.FunctionCallOutput{value:FunctionCallOutput.from_value(v)?},
+            "reasoning"=>.Reasoning{value:ReasoningItem.from_value(v)?},
             _=>.Opaque{value:opaque_item(v)?},
         },
     }
@@ -24,7 +28,9 @@ pub fn InputItem.wire(x:InputItem)->std.json.Value fails {wood.api.wire.WireErro
     match x{
         .Message{value}=>value.wire()?,
         .FunctionCall{value}=>value.wire()?,
-        .Opaque{value}=>opaque_untyped(value,["message","function_call"])?,
+        .FunctionCallOutput{value}=>value.to_value()?,
+        .Reasoning{value}=>value.to_value()?,
+        .Opaque{value}=>opaque_untyped(value,["message","function_call","function_call_output","reasoning"])?,
     }
 }
 pub fn decode_input_value(v:std.json.Value)->Input fails {wood.api.wire.WireError}{

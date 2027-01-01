@@ -6,6 +6,9 @@ pub enum InputBlock {
     Text {value:TextBlock}
     ToolUse {value:ToolUseBlock}
     Image {value:ImageBlockParam}
+    Document {value:DocumentBlockParam}
+    SearchResult {value:SearchResultBlockParam}
+    ToolResult {value:ToolResultBlockParam}
     Opaque {kind:str,extensions:wood.api.wire.Extensions}
 }
 pub fn InputBlock.from_value(v:std.json.Value)->InputBlock fails {wood.api.wire.WireError} {
@@ -13,11 +16,17 @@ pub fn InputBlock.from_value(v:std.json.Value)->InputBlock fails {wood.api.wire.
     if kind=="text" {return .Text{value:TextBlock.from_value(v)?}}
     if kind=="tool_use" {return .ToolUse{value:ToolUseBlock.from_value(v)?}}
     if kind=="image" {return .Image{value:ImageBlockParam.from_value(v)?}}
+    if kind=="document" {return .Document{value:DocumentBlockParam.from_value(v)?}}
+    if kind=="search_result" {return .SearchResult{value:SearchResultBlockParam.from_value(v)?}}
+    if kind=="tool_result" {return .ToolResult{value:ToolResultBlockParam.from_value(v)?}}
     .Opaque{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
 }
 pub fn InputBlock.to_value(v:InputBlock)->std.json.Value fails {wood.api.wire.WireError} {
     match v {
         .Text{value}=>value.to_value()?,.ToolUse{value}=>value.to_value()?,.Image{value}=>value.to_value()?,
-        .Opaque{kind,extensions}=>{if kind=="text" || kind=="tool_use" || kind=="image" {fail .WrongProtocol{expected:"typed known input block"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+        .Document{value}=>value.to_value()?,
+        .SearchResult{value}=>value.to_value()?,
+        .ToolResult{value}=>value.to_value()?,
+        .Opaque{kind,extensions}=>{if kind=="text" || kind=="tool_use" || kind=="image" || kind=="document" || kind=="search_result" || kind=="tool_result" {fail .WrongProtocol{expected:"typed known input block"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
     }
 }

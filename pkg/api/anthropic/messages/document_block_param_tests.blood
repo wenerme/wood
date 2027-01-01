@@ -1,0 +1,19 @@
+namespace wood.api.anthropic.messages
+
+test "typed document supports all five source alternatives and nested media" {
+    for raw in [
+        "{\"type\":\"document\",\"source\":{\"type\":\"base64\",\"data\":\"AA==\",\"media_type\":\"application/pdf\"}}",
+        "{\"type\":\"document\",\"source\":{\"type\":\"text\",\"data\":\"hello\",\"media_type\":\"text/plain\",\"x\":9007199254740993}}",
+        "{\"type\":\"document\",\"source\":{\"type\":\"url\",\"url\":\"https://example.invalid/fixture.pdf\"},\"cache_control\":null}",
+        "{\"type\":\"document\",\"source\":{\"type\":\"file\",\"file_id\":\"fixture\"},\"citations\":{\"enabled\":false},\"context\":\"\",\"title\":null}",
+        "{\"type\":\"document\",\"source\":{\"type\":\"content\",\"content\":\"hello\"}}",
+        "{\"type\":\"document\",\"source\":{\"type\":\"content\",\"content\":[{\"type\":\"text\",\"text\":\"hello\"},{\"type\":\"image\",\"source\":{\"type\":\"file\",\"file_id\":\"f\"}},{\"type\":\"future\",\"x\":1.00e50}]},\"future\":true}",
+    ] {assert DocumentBlockParam.decode(raw)?.encode()? == raw}
+    let doc = DocumentBlockParam.new(.Content {content: .Text {value: "hello"}, extensions: wood.api.wire.Extensions.empty()})
+    doc.citations = .Set {value: CitationsConfig {enabled: .Set {value: false}}}
+    assert doc.encode()? == "{\"type\":\"document\",\"source\":{\"type\":\"content\",\"content\":\"hello\"},\"citations\":{\"enabled\":false}}"
+    for bad in ["{\"type\":\"document\"}", "{\"type\":\"document\",\"source\":{\"type\":\"base64\",\"data\":\"AA==\"}}", "{\"type\":\"document\",\"source\":{\"type\":\"content\",\"content\":[{\"type\":\"document\",\"source\":{}}]}}"] {
+        let invalid: Option<DocumentBlockParam> = try DocumentBlockParam.decode(bad)
+        assert invalid.is_none()
+    }
+}

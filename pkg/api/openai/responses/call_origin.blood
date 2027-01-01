@@ -1,0 +1,77 @@
+namespace wood.api.openai.responses
+
+/// The origin of a function invocation, distinct from a tool declaration.
+pub enum CallOrigin {
+    Direct {extensions: wood.api.wire.Extensions}
+    Program {caller_id: str, extensions: wood.api.wire.Extensions}
+    Unknown {kind: str, extensions: wood.api.wire.Extensions}
+}
+pub fn CallOrigin.direct() -> CallOrigin {
+    .Direct {extensions: wood.api.wire.Extensions.empty()}
+}
+pub fn CallOrigin.program(caller_id: str) -> CallOrigin {
+    .Program {caller_id: caller_id.clone(), extensions: wood.api.wire.Extensions.empty()}
+}
+pub fn CallOrigin.from_value(v: std.json.Value) -> CallOrigin fails {wood.api.wire.WireError} {
+    let kind = wood.api.wire.required_string(v, "type")?
+    if kind == "direct" {return .Direct {extensions: wood.api.wire.Extensions.from_object(v, ["type"])?}}
+    if kind == "program" {
+        return .Program {caller_id: wood.api.wire.required_string(v, "caller_id")?, extensions: wood.api.wire.Extensions.from_object(v, ["type", "caller_id"])?}
+    }
+    .Unknown {kind: move kind, extensions: wood.api.wire.Extensions.from_object(v, ["type"])?}
+}
+pub fn CallOrigin.to_value(v: CallOrigin) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    match v {
+        .Direct {extensions} => {
+            b.push("type", .Str {value: "direct"})
+            extensions.merge(b.finish(), ["type"])?
+        },
+        .Program {caller_id, extensions} => {
+            b.push("type", .Str {value: "program"})
+            b.push("caller_id", .Str {value: caller_id.clone()})
+            extensions.merge(b.finish(), ["type", "caller_id"])?
+        },
+        .Unknown {kind, extensions} => {
+            if kind == "direct" || kind == "program" {fail .WrongProtocol {expected: "typed call origin"}}
+            b.push("type", .Str {value: kind.clone()})
+            extensions.merge(b.finish(), ["type"])?
+        },
+    }
+}
+priv fn read_call_origin(v: std.json.Value) -> std.FieldPatch<CallOrigin> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v, "caller")? {
+        .Unchanged => .Unchanged, .Clear => .Clear,
+        .Set {value} => .Set {value: CallOrigin.from_value(value)?},
+    }
+}
+priv fn emit_call_origin(mut b: std.json.ObjectBuilder, p: std.FieldPatch<CallOrigin>) fails {wood.api.wire.WireError} {
+    match p {
+        .Unchanged => {}, .Clear => {b.push("caller", .Null)},
+        .Set {value} => {b.push("caller", value.to_value()?)},
+    }
+}
+
+/// Open state vocabulary shared by returned and replayed items.
+pub enum ItemStatus { InProgress, Completed, Incomplete, Unknown {wire: str} }
+pub fn ItemStatus.from_wire(s: str) -> ItemStatus {
+    if s == "in_progress" {return .InProgress}
+    if s == "completed" {return .Completed}
+    if s == "incomplete" {return .Incomplete}
+    .Unknown {wire: s.clone()}
+}
+pub fn ItemStatus.wire(v: ItemStatus) -> str {
+    match v {.InProgress => "in_progress", .Completed => "completed", .Incomplete => "incomplete", .Unknown {wire} => wire.clone()}
+}
+priv fn read_item_status(v: std.json.Value) -> std.FieldPatch<ItemStatus> fails {wood.api.wire.WireError} {
+    match wood.api.wire.field_string(v, "status")? {
+        .Unchanged => .Unchanged, .Clear => .Clear,
+        .Set {value} => .Set {value: ItemStatus.from_wire(value)},
+    }
+}
+priv fn emit_item_status(mut b: std.json.ObjectBuilder, p: std.FieldPatch<ItemStatus>) {
+    match p {
+        .Unchanged => {}, .Clear => {b.push("status", .Null)},
+        .Set {value} => {b.push("status", .Str {value: value.wire()})},
+    }
+}

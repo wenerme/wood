@@ -1,0 +1,42 @@
+namespace wood.api.anthropic.messages
+
+test "typed Anthropic multi turn tool use and result loop" {
+    let call = ToolUseBlock.new("toolu_demo", "lookup", wood.api.wire.parse_object("{\"key\":\"a\"}")?)
+    let result = ToolResultBlockParam.new("toolu_demo")
+    result.content = .Set {value: .Text {value: "result"}}
+    result.is_error = .Set {value: false}
+    let req = Request.new("claude", 1024u64, [
+        MessageParam.new(.User, .Text {value: "Find a"}),
+        MessageParam.new(.Assistant, .Blocks {items: [.ToolUse {value: call}]}),
+        MessageParam.new(.User, .Blocks {items: [.ToolResult {value: result}]}),
+    ])
+    let golden = "{\"model\":\"claude\",\"max_tokens\":1024,\"messages\":[{\"role\":\"user\",\"content\":\"Find a\"},{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_demo\",\"name\":\"lookup\",\"input\":{\"key\":\"a\"}}]},{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_demo\",\"content\":\"result\",\"is_error\":false}]}]}"
+    assert req.encode()? == golden
+    let decoded = Request.decode(golden)?
+    let .Blocks {items} = decoded.messages[1].content else {assert false; return}
+    let .ToolUse {value: use_call} = items[0] else {assert false; return}
+    let .Blocks {items: results} = decoded.messages[2].content else {assert false; return}
+    let .ToolResult {value: r} = results[0] else {assert false; return}
+    let .Set {value: .Text {value: answer}} = r.content else {assert false; return}
+    assert r.tool_use_id == use_call.id && answer == "result" && r.is_error == .Set {value: false}
+    assert decoded.encode()? == golden
+}
+test "tool result presence and nested legal content preserve native semantics" {
+    for raw in [
+        "{\"type\":\"tool_result\",\"tool_use_id\":\"t\"}",
+        "{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"cache_control\":null,\"content\":null,\"is_error\":null,\"toolset_name\":null}",
+        "{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":[],\"status\":\"running\"}",
+        "{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":\"\",\"status\":\"future\",\"x\":9007199254740993}",
+        "{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"},{\"type\":\"image\",\"source\":{\"type\":\"file\",\"file_id\":\"f\"}},{\"type\":\"document\",\"source\":{\"type\":\"text\",\"data\":\"hello\",\"media_type\":\"text/plain\"},\"citations\":{\"enabled\":false,\"x\":1},\"title\":null},{\"type\":\"search_result\",\"content\":[{\"type\":\"text\",\"text\":\"hit\"}],\"source\":\"urn:fixture\",\"title\":\"title\"},{\"type\":\"tool_reference\",\"tool_name\":\"lookup\"},{\"type\":\"browser_state\",\"tabs\":[],\"future\":1},{\"type\":\"future_result\",\"x\":false}],\"is_error\":false}",
+    ] {assert ToolResultBlockParam.decode(raw)?.encode()? == raw}
+    let result = ToolResultBlockParam.new("t")
+    let doc = DocumentBlockParam.new(.File {file_id: "f", extensions: wood.api.wire.Extensions.empty()})
+    result.content = .Set {value: .Blocks {items: [.Document {value: doc}, .Text {value: TextBlock.new("ok")}]}}
+    assert result.encode()? == "{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":[{\"type\":\"document\",\"source\":{\"type\":\"file\",\"file_id\":\"f\"}},{\"type\":\"text\",\"text\":\"ok\"}]}"
+    for bad in [
+        "{\"type\":\"tool_result\"}", "{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":{}}",
+        "{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"is_error\":0}",
+        "{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":[{\"type\":\"tool_use\",\"id\":\"a\"}]}",
+        "{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":[{\"type\":\"document\",\"source\":{\"type\":\"url\"}}]}",
+    ] {let rejected: Option<ToolResultBlockParam> = try ToolResultBlockParam.decode(bad); assert rejected.is_none()}
+}

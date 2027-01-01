@@ -1,0 +1,91 @@
+namespace wood.api.openai.responses.consumer_tests
+
+test "Responses public consumer replays typed call and tool result with provider reasoning item" {
+    let prior = "{\"id\":\"resp_1\",\"object\":\"response\",\"output\":[{\"type\":\"reasoning\",\"id\":\"rs_1\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Lookup selected.\"}],\"encrypted_content\":\"opaque-fixture\",\"status\":\"completed\"},{\"type\":\"function_call\",\"call_id\":\"call_1\",\"name\":\"lookup\",\"arguments\":\"{\\\"x\\\":\\\"a\\\"}\",\"id\":\"fc_1\",\"status\":\"completed\",\"caller\":{\"type\":\"direct\"},\"namespace\":\"fixture\",\"async\":false}]}"
+    let response = wood.api.openai.responses.Response.decode(prior)?
+    let .Reasoning {value: reasoning} = response.output[0] else {assert false; return}
+    let .FunctionCall {value: call} = response.output[1] else {assert false; return}
+    assert call.call_id == "call_1" && call.name == "lookup" && call.async_ == .Set {value: false}
+    let .Set {value: .Direct {..}} = call.caller else {assert false; return}
+    let .Text {text, ..} = reasoning.summary[0] else {assert false; return}
+    assert text == "Lookup selected." && reasoning.encrypted_content == .Set {value: "opaque-fixture"}
+    assert response.encode()? == prior
+    let result = wood.api.openai.responses.FunctionCallOutput.new(call.call_id, .Text {text: "{\"answer\":\"a\"}"})
+    result.caller = call.caller.clone()
+    result.name = .Set {value: call.name.clone()}
+    result.namespace_ = call.namespace_.clone()
+    let req = wood.api.openai.responses.CreateRequest.new()
+    req.model = .Set {value: "fixture-model"}
+    req.store = .Set {value: false}
+    req.input = .Set {value: .Items {items: [
+        .Message {value: wood.api.openai.responses.InputMessage.new("user", .Text {text: "Look up a"})},
+        .Reasoning {value: reasoning.clone()}, .FunctionCall {value: call.clone()}, .FunctionCallOutput {value: result},
+    ]}}
+    let expected = "{\"input\":[{\"role\":\"user\",\"content\":\"Look up a\"},{\"type\":\"reasoning\",\"id\":\"rs_1\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Lookup selected.\"}],\"encrypted_content\":\"opaque-fixture\",\"status\":\"completed\"},{\"type\":\"function_call\",\"call_id\":\"call_1\",\"name\":\"lookup\",\"arguments\":\"{\\\"x\\\":\\\"a\\\"}\",\"id\":\"fc_1\",\"status\":\"completed\",\"caller\":{\"type\":\"direct\"},\"namespace\":\"fixture\",\"async\":false},{\"type\":\"function_call_output\",\"call_id\":\"call_1\",\"output\":\"{\\\"answer\\\":\\\"a\\\"}\",\"caller\":{\"type\":\"direct\"},\"name\":\"lookup\",\"namespace\":\"fixture\"}],\"model\":\"fixture-model\",\"store\":false}"
+    assert req.encode()? == expected
+    let parsed = wood.api.openai.responses.CreateRequest.decode(expected)?
+    let .Set {value: .Items {items}} = parsed.input else {assert false; return}
+    let .FunctionCallOutput {value: output} = items[3] else {assert false; return}
+    let .Text {text: answer} = output.output else {assert false; return}
+    assert answer == "{\"answer\":\"a\"}"
+    assert parsed.encode()? == expected
+}
+
+test "function output direction and malformed fields remain explicit" {
+    let input = wood.api.openai.responses.FunctionCallOutput.decode("{\"type\":\"function_call_output\",\"output\":\"\"}")?
+    assert input.id is .Unchanged
+    assert input.call_id is .Unchanged
+    let result = wood.api.openai.responses.FunctionCallOutputItem.new("res_1", .Completed, .Text {text: "ok"})
+    result.call_id = .Set {value: "call_1"}
+    result.created_by = .Clear
+    let expected = "{\"type\":\"function_call_output\",\"call_id\":\"call_1\",\"output\":\"ok\",\"id\":\"res_1\",\"status\":\"completed\",\"created_by\":null}"
+    assert result.encode()? == expected
+    assert wood.api.openai.responses.FunctionCallOutputItem.decode(expected)?.encode()? == expected
+    let absent_id: Option<wood.api.openai.responses.FunctionCallOutputItem> = try wood.api.openai.responses.FunctionCallOutputItem.decode("{\"type\":\"function_call_output\",\"output\":\"\",\"status\":\"completed\"}")
+    assert absent_id.is_none()
+    for bad in ["{\"type\":\"function_call_output\"}", "{\"type\":\"function_call_output\",\"output\":null}", "{\"type\":\"function_call_output\",\"output\":\"x\",\"caller\":{\"type\":\"program\"}}"] {
+        let invalid: Option<wood.api.openai.responses.FunctionCallOutput> = try wood.api.openai.responses.FunctionCallOutput.decode(bad)
+        assert invalid.is_none()
+    }
+}
+
+test "multipart function output includes all four typed media alternatives" {
+    let image = wood.api.openai.responses.InputImage.new()
+    image.file_id = .Set {value: "image-fixture"}
+    let file = wood.api.openai.responses.InputFile.new()
+    file.file_id = .Set {value: "file-fixture"}
+    let audio = wood.api.openai.responses.ToolAudioPart.file("audio-fixture")
+    let format = wood.api.openai.responses.ToolAudioFormat.new("audio/pcm")
+    format.sample_rate = .Set {value: 16000u64}
+    audio.format = .Set {value: format}
+    let result = wood.api.openai.responses.FunctionCallOutput.new("call_2", .Parts {parts: [
+        .Text {value: wood.api.openai.responses.InputText.new("ok")}, .Image {value: image}, .File {value: file},
+        .Audio {value: audio}, .Opaque {value: wood.api.wire.parse_object("{\"type\":\"future_part\",\"n\":9007199254740993}")?},
+    ]})
+    result.caller = .Set {value: wood.api.openai.responses.CallOrigin.program("program_1")}
+    result.id = .Clear
+    let raw = "{\"type\":\"function_call_output\",\"call_id\":\"call_2\",\"output\":[{\"type\":\"input_text\",\"text\":\"ok\"},{\"type\":\"input_image\",\"file_id\":\"image-fixture\"},{\"type\":\"input_file\",\"file_id\":\"file-fixture\"},{\"type\":\"input_audio\",\"file_id\":\"audio-fixture\",\"format\":{\"type\":\"audio/pcm\",\"sample_rate\":16000}},{\"type\":\"future_part\",\"n\":9007199254740993}],\"id\":null,\"caller\":{\"type\":\"program\",\"caller_id\":\"program_1\"}}"
+    assert result.encode()? == raw
+    let parsed = wood.api.openai.responses.FunctionCallOutput.decode(raw)?
+    let .Parts {parts} = parsed.output else {assert false; return}
+    let .Audio {value: a} = parts[3] else {assert false; return}
+    let .Set {value: f} = a.format else {assert false; return}
+    assert a.file_id == .Set {value: "audio-fixture"} && f.sample_rate == .Set {value: 16000u64}
+    assert parsed.id is .Clear
+    assert parsed.encode()? == raw
+}
+
+test "reasoning item retains nested unknown data and rejects malformed known summaries" {
+    let raw = "{\"type\":\"reasoning\",\"id\":\"rs\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Summary\",\"vendor\":false},{\"type\":\"future_summary\",\"n\":9007199254740993}],\"content\":[{\"type\":\"reasoning_text\",\"text\":\"opaque supplied text\"},{\"type\":\"future_content\",\"n\":1.00e50}],\"encrypted_content\":null,\"status\":\"future_status\",\"vendor\":1.00e50,\"vendor\":null}"
+    let r = wood.api.openai.responses.ReasoningItem.decode(raw)?
+    let .Text {extensions, ..} = r.summary[0] else {assert false; return}
+    assert extensions.wire().encode() == "{\"vendor\":false}"
+    let .Unknown {kind, extensions: future} = r.summary[1] else {assert false; return}
+    assert kind == "future_summary" && future.wire().encode() == "{\"n\":9007199254740993}"
+    assert r.encrypted_content is .Clear
+    assert r.encode()? == raw
+    for bad in ["{\"type\":\"reasoning\",\"id\":\"r\"}", "{\"type\":\"reasoning\",\"summary\":[]}", "{\"type\":\"reasoning\",\"id\":\"r\",\"summary\":[{\"type\":\"summary_text\"}]}"] {
+        let invalid: Option<wood.api.openai.responses.ReasoningItem> = try wood.api.openai.responses.ReasoningItem.decode(bad)
+        assert invalid.is_none()
+    }
+}

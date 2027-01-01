@@ -5,12 +5,14 @@ pub struct FunctionCall {
     pub call_id: str
     pub name: str
     pub arguments: str
-    pub id: std.FieldPatch<str>
-    pub status: std.FieldPatch<str>
-    pub caller: std.FieldPatch<std.json.Value>
-    pub extensions: wood.api.wire.Extensions
+    pub id: std.FieldPatch<str> = .Unchanged
+    pub status: std.FieldPatch<ItemStatus> = .Unchanged
+    pub caller: std.FieldPatch<CallOrigin> = .Unchanged
+    pub namespace_: std.FieldPatch<str> = .Unchanged
+    pub async_: std.FieldPatch<bool> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
 }
-priv fn function_call_keys() -> Vec<str> { ["type","call_id","name","arguments","id","status","caller"] }
+priv fn function_call_keys() -> Vec<str> { ["type","call_id","name","arguments","id","status","caller","namespace","async"] }
 pub fn FunctionCall.new(call_id: str, name: str, arguments: str) -> FunctionCall {
     FunctionCall {call_id:call_id.clone(),name:name.clone(),arguments:arguments.clone(),id:.Unchanged,status:.Unchanged,caller:.Unchanged,extensions:wood.api.wire.Extensions.empty()}
 }
@@ -21,8 +23,10 @@ pub fn decode_function_call_value(v:std.json.Value) -> FunctionCall fails {wood.
         name:wood.api.wire.required_string(v,"name")?,
         arguments:wood.api.wire.required_string(v,"arguments")?,
         id:wood.api.wire.field_string(v,"id")?,
-        status:wood.api.wire.field_string(v,"status")?,
-        caller:read_shape(v,"caller",.Object)?,
+        status:read_item_status(v)?,
+        caller:read_call_origin(v)?,
+        namespace_:wood.api.wire.field_string(v,"namespace")?,
+        async_:wood.api.wire.field_bool(v,"async")?,
         extensions:wood.api.wire.Extensions.from_object(v,function_call_keys().view_of())?,
     }
 }
@@ -33,7 +37,14 @@ pub fn FunctionCall.wire(x:FunctionCall) -> std.json.Value fails {wood.api.wire.
     b.push("name",.Str{value:x.name.clone()})
     b.push("arguments",.Str{value:x.arguments.clone()})
     emit_str(mut b,"id",x.id)
-    emit_str(mut b,"status",x.status)
-    emit_shape(mut b,"caller",x.caller,.Object)?
+    emit_item_status(mut b,x.status)
+    emit_call_origin(mut b,x.caller)?
+    emit_str(mut b,"namespace",x.namespace_)
+    emit_bool(mut b,"async",x.async_)
     x.extensions.merge(b.finish(),function_call_keys().view_of())?
 }
+
+pub fn FunctionCall.from_value(v: std.json.Value) -> FunctionCall fails {wood.api.wire.WireError} {decode_function_call_value(v)?}
+pub fn FunctionCall.decode(text: str) -> FunctionCall fails {std.json.Bad, wood.api.wire.WireError} {FunctionCall.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn FunctionCall.to_value(v: FunctionCall) -> std.json.Value fails {wood.api.wire.WireError} {v.wire()?}
+pub fn FunctionCall.encode(v: FunctionCall) -> str fails {wood.api.wire.WireError} {v.to_value()?.encode()}

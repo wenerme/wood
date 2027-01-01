@@ -1,0 +1,60 @@
+namespace wood.api.anthropic.messages
+
+/// Known message block tags that cannot be used as document media content.
+priv fn known_nonmedia_block(kind: str) -> bool {
+    kind == "document" || kind == "search_result" || kind == "tool_reference" || kind == "browser_state" ||
+    kind == "thinking" || kind == "redacted_thinking" || kind == "tool_use" || kind == "tool_result" ||
+    kind == "server_tool_use" || kind == "container_upload" || kind == "web_search_tool_result" ||
+    kind == "web_fetch_tool_result" || kind == "code_execution_tool_result" ||
+    kind == "bash_code_execution_tool_result" || kind == "text_editor_code_execution_tool_result" ||
+    kind == "tool_search_tool_result"
+}
+
+pub enum DocumentContentBlock {
+    Text {value: TextBlock}
+    Image {value: ImageBlockParam}
+    Opaque {kind: str, extensions: wood.api.wire.Extensions}
+}
+pub fn DocumentContentBlock.from_value(v: std.json.Value) -> DocumentContentBlock fails {wood.api.wire.WireError} {
+    let kind = wood.api.wire.required_string(v, "type")?
+    if kind == "text" {return .Text {value: TextBlock.from_value(v)?}}
+    if kind == "image" {return .Image {value: ImageBlockParam.from_value(v)?}}
+    if known_nonmedia_block(kind) {fail .WrongProtocol {expected: "document source text or image"}}
+    .Opaque {kind: move kind, extensions: wood.api.wire.Extensions.from_object(v, ["type"])?}
+}
+pub fn DocumentContentBlock.to_value(v: DocumentContentBlock) -> std.json.Value fails {wood.api.wire.WireError} {
+    match v {
+        .Text {value} => value.to_value()?,
+        .Image {value} => value.to_value()?,
+        .Opaque {kind, extensions} => {
+            if kind == "text" || kind == "image" || known_nonmedia_block(kind) {fail .WrongProtocol {expected: "document source text or image"}}
+            let b = std.json.object()
+            b.push("type", .Str {value: kind.clone()})
+            extensions.merge(b.finish(), ["type"])?
+        },
+    }
+}
+pub enum DocumentContent {
+    Text {value: str}
+    Blocks {items: Vec<DocumentContentBlock>}
+}
+pub fn DocumentContent.from_value(v: std.json.Value) -> DocumentContent fails {wood.api.wire.WireError} {
+    if v.as_str() is .Some(s) {return .Text {value: s.clone()}}
+    if !v.is_array() {fail .WrongType {field: "content", expected: "string or array"}}
+    let items = Vec.new<DocumentContentBlock>()
+    for i in 0u64..v.len() {
+        let .Some(item) = v.at_view(i) else {fail .OutOfRange {field: "content"}}
+        items.push(DocumentContentBlock.from_value(item.to_owned())?)
+    }
+    .Blocks {items: move items}
+}
+pub fn DocumentContent.to_value(v: DocumentContent) -> std.json.Value fails {wood.api.wire.WireError} {
+    match v {
+        .Text {value} => .Str {value: value.clone()},
+        .Blocks {items} => {
+            let b = std.buf.new<std.json.Value>()
+            for item in items {b.push(item.to_value()?)}
+            .List {items: move b}
+        },
+    }
+}

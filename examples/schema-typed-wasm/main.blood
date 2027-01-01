@@ -82,6 +82,19 @@ pub fn responses_typed_smoke()->bool fails {std.json.Bad,wood.api.wire.WireError
     let .Reference{value:item}=items[0] else {return false}
     let counted=wood.api.openai.responses.decode_input_token_count_response("{\"input_tokens\":9007199254740993,\"object\":\"response.input_tokens\"}")?
     if item.id!="item" || counted.input_tokens!=9007199254740993u64 {return false}
+    // A caller-supplied result is directly constructible, including reasoning
+    // metadata returned by the provider, rather than an opaque input item.
+    let call = wood.api.openai.responses.FunctionCall.new("call", "lookup", "{}")
+    let result_item = wood.api.openai.responses.FunctionCallOutput.new("call", .Text {text: "found"})
+    let reasoning = wood.api.openai.responses.ReasoningItem.new("rs", [])
+    reasoning.encrypted_content = .Set {value: "opaque-fixture"}
+    let continuation = wood.api.openai.responses.CreateRequest.new()
+    continuation.input = .Set {value: .Items {items: [
+        .Reasoning {value: reasoning}, .FunctionCall {value: call}, .FunctionCallOutput {value: result_item},
+    ]}}
+    let continuation_raw = "{\"input\":[{\"type\":\"reasoning\",\"id\":\"rs\",\"summary\":[],\"encrypted_content\":\"opaque-fixture\"},{\"type\":\"function_call\",\"call_id\":\"call\",\"name\":\"lookup\",\"arguments\":\"{}\"},{\"type\":\"function_call_output\",\"call_id\":\"call\",\"output\":\"found\"}]}"
+    if continuation.encode()? != continuation_raw {return false}
+    if wood.api.openai.responses.CreateRequest.decode(continuation_raw)?.encode()? != continuation_raw {return false}
     let result=wood.api.openai.responses.decode_response("{\"id\":\"r\",\"object\":\"response\",\"output\":[],\"usage\":{\"input_tokens\":9007199254740993,\"output_tokens\":0,\"total_tokens\":9007199254740993},\"future\":null}")?
     let .Set{value:usage}=result.usage else {return false}
     decoded.store is .Clear && decoded.model==.Set{value:"fixture-model"} && usage.input_tokens==9007199254740993u64 && result.extensions.wire().encode()=="{\"future\":null}"
@@ -98,6 +111,16 @@ pub fn anthropic_typed_smoke() -> bool fails {std.json.Bad,wood.api.wire.WireErr
     let custom=wood.api.anthropic.messages.CustomTool.new("lookup",wood.jsonschema.Schema.typed(.Object))
     custom.strict=.Set{value:false}
     request.tools=.Set{value:[.Custom{tool:custom}]}
+    let call = wood.api.anthropic.messages.ToolUseBlock.new("toolu_fixture", "lookup", std.json.object().finish())
+    request.messages.push(wood.api.anthropic.messages.MessageParam.new(.Assistant, .Blocks {items: [.ToolUse {value: call}]}))
+    let result = wood.api.anthropic.messages.ToolResultBlockParam.new("toolu_fixture")
+    result.is_error = .Set {value: false}
+    result.cache_control = .Set {value: .Ephemeral {ttl: .Set {value: .FiveMinutes}, extensions: wood.api.wire.Extensions.empty()}}
+    let document = wood.api.anthropic.messages.DocumentBlockParam.new(.File {file_id: "doc_fixture", extensions: wood.api.wire.Extensions.empty()})
+    result.content = .Set {value: .Blocks {items: [.Document {value: document}]}}
+    request.messages.push(wood.api.anthropic.messages.MessageParam.new(.User, .Blocks {items: [.ToolResult {value: result}]}))
+    let expected_result = "{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_fixture\",\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"5m\"},\"content\":[{\"type\":\"document\",\"source\":{\"type\":\"file\",\"file_id\":\"doc_fixture\"}}],\"is_error\":false}"
+    if wood.api.anthropic.messages.ToolResultBlockParam.decode(expected_result)?.encode()? != expected_result {return false}
     let decoded=wood.api.anthropic.messages.Request.decode(request.encode()?)?
     let .Set{value:declared}=decoded.tools else {return false}
     let .Custom{tool:t}=declared[0] else {return false}

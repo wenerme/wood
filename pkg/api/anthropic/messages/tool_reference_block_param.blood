@@ -1,0 +1,32 @@
+namespace wood.api.anthropic.messages
+
+/// Native client input tool_reference object; construction has no external effect.
+pub struct ToolReferenceBlockParam {
+    pub tool_name: str
+    pub cache_control: std.FieldPatch<CacheControl> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ToolReferenceBlockParam.new(tool_name: str) -> ToolReferenceBlockParam {
+    ToolReferenceBlockParam {tool_name: tool_name.clone()}
+}
+pub fn ToolReferenceBlockParam.from_value(v: std.json.Value) -> ToolReferenceBlockParam fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v, "type")? != "tool_reference" {fail .WrongProtocol {expected: "tool_reference"}}
+    ToolReferenceBlockParam {
+        tool_name: wood.api.wire.required_string(v, "tool_name")?,
+        cache_control: match value_patch(v, "cache_control", .Object)? {
+            .Unchanged => .Unchanged, .Clear => .Clear,
+            .Set {value} => .Set {value: CacheControl.from_value(value)?},
+        },
+        extensions: wood.api.wire.Extensions.from_object(v, ["type", "tool_name", "cache_control"])?,
+    }
+}
+pub fn ToolReferenceBlockParam.to_value(v: ToolReferenceBlockParam) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("type", .Str {value: "tool_reference"})
+    b.push("tool_name", .Str {value: v.tool_name.clone()})
+    match v.cache_control {
+        .Unchanged => {}, .Clear => {b.push("cache_control", .Null)},
+        .Set {value} => {b.push("cache_control", value.to_value()?)},
+    }
+    v.extensions.merge(b.finish(), ["type", "tool_name", "cache_control"])?
+}

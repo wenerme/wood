@@ -55,3 +55,14 @@ pinned context SDK, while preserving nested tool audio and unrelated future
 extensions. It does not impose account/model admission or execute a count.
 
 Chat legacy functions, named selection, complete assistant history/final function calls and prior audio ID now have typed fields. The offline multi-turn workflow constructs a tool declaration, reads a final call, appends the assistant call and matching typed tool-result message, and re-encodes. This is a protocol fixture, not model/tool execution or full role/stream policy. Typed Chat and Responses operations bind DTOs directly without a text encode/legacy parse cycle. Raw wrapper operations stay compatible.
+
+Responses input FunctionCallOutput and final FunctionCallOutputItem now have
+distinct required-field contracts. Text, image, file, and tool-result audio
+alternatives are typed; prompt cache breakpoint remains named raw. Invocation
+origin is open (direct/program/unknown). The complete offline call/result replay
+uses typed function call, result, and reasoning item, including supplied summary
+and opaque encrypted content. It does not run a tool, interpret opaque reasoning,
+or assert provider eligibility. The final result requires its own id/status; both input and final result
+retain the protocol's optional call_id independently. Legacy raw wrappers retain their
+original validation behavior. Further server-tool, reasoning event lifecycle,
+and streaming collection remain open.

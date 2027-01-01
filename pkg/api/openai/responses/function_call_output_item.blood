@@ -1,0 +1,50 @@
+namespace wood.api.openai.responses
+
+/// Provider-returned result with required ID and status.
+pub struct FunctionCallOutputItem {
+    pub call_id: std.FieldPatch<str> = .Unchanged
+    pub output: FunctionOutput
+    pub id: str
+    pub status: ItemStatus
+    pub caller: std.FieldPatch<CallOrigin> = .Unchanged
+    pub name: std.FieldPatch<str> = .Unchanged
+    pub namespace_: std.FieldPatch<str> = .Unchanged
+    pub created_by: std.FieldPatch<str> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn FunctionCallOutputItem.new(id: str, status: ItemStatus, output: FunctionOutput) -> FunctionCallOutputItem {
+    FunctionCallOutputItem {id: id.clone(), status: status.clone(), output: output.clone()}
+}
+pub fn FunctionCallOutputItem.from_value(v: std.json.Value) -> FunctionCallOutputItem fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v, "type")? != "function_call_output" {fail .WrongProtocol {expected: "function_call_output"}}
+    FunctionCallOutputItem {
+        call_id: wood.api.wire.field_string(v, "call_id")?,
+        output: FunctionOutput.from_value(wood.api.wire.required(v, "output")?)?,
+        id: wood.api.wire.required_string(v, "id")?,
+        status: ItemStatus.from_wire(wood.api.wire.required_string(v, "status")?),
+        caller: read_call_origin(v)?,
+        name: wood.api.wire.field_string(v, "name")?,
+        namespace_: wood.api.wire.field_string(v, "namespace")?,
+        created_by: wood.api.wire.field_string(v, "created_by")?,
+        extensions: wood.api.wire.Extensions.from_object(v, ["type", "call_id", "output", "id", "status", "caller", "name", "namespace", "created_by"])?,
+    }
+}
+pub fn FunctionCallOutputItem.to_value(v: FunctionCallOutputItem) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("type", .Str {value: "function_call_output"})
+    emit_str(mut b, "call_id", v.call_id)
+    b.push("output", v.output.to_value()?)
+    b.push("id", .Str {value: v.id.clone()})
+    b.push("status", .Str {value: v.status.wire()})
+    emit_call_origin(mut b, v.caller)?
+    emit_str(mut b, "name", v.name)
+    emit_str(mut b, "namespace", v.namespace_)
+    emit_str(mut b, "created_by", v.created_by)
+    v.extensions.merge(b.finish(), ["type", "call_id", "output", "id", "status", "caller", "name", "namespace", "created_by"])?
+}
+pub fn FunctionCallOutputItem.decode(text: str) -> FunctionCallOutputItem fails {std.json.Bad, wood.api.wire.WireError} {
+    FunctionCallOutputItem.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn FunctionCallOutputItem.encode(v: FunctionCallOutputItem) -> str fails {wood.api.wire.WireError} {
+    v.to_value()?.encode()
+}

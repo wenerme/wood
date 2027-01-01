@@ -1,0 +1,55 @@
+namespace wood.api.anthropic.messages
+
+/// Native client input search_result object; construction has no external effect.
+pub struct SearchResultBlockParam {
+    pub content: Vec<TextBlock>
+    pub source: str
+    pub title: str
+    pub cache_control: std.FieldPatch<CacheControl> = .Unchanged
+    pub citations: std.FieldPatch<CitationsConfig> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn SearchResultBlockParam.new(source: str, title: str, content: Vec<TextBlock>) -> SearchResultBlockParam {
+    SearchResultBlockParam {source: source.clone(), title: title.clone(), content: content.clone()}
+}
+pub fn SearchResultBlockParam.from_value(v: std.json.Value) -> SearchResultBlockParam fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v, "type")? != "search_result" {fail .WrongProtocol {expected: "search_result"}}
+    let raw = wood.api.wire.required_kind(v, "content", .Array)?
+    let content = Vec.new<TextBlock>()
+    for i in 0u64..raw.len() {
+        let .Some(item) = raw.at_view(i) else {fail .OutOfRange {field: "content"}}
+        content.push(TextBlock.from_value(item.to_owned())?)
+    }
+    SearchResultBlockParam {
+        content: move content,
+        source: wood.api.wire.required_string(v, "source")?,
+        title: wood.api.wire.required_string(v, "title")?,
+        cache_control: match value_patch(v, "cache_control", .Object)? {
+            .Unchanged => .Unchanged, .Clear => .Clear,
+            .Set {value} => .Set {value: CacheControl.from_value(value)?},
+        },
+        citations: match value_patch(v, "citations", .Object)? {
+            .Unchanged => .Unchanged, .Clear => .Clear,
+            .Set {value} => .Set {value: CitationsConfig.from_value(value)?},
+        },
+        extensions: wood.api.wire.Extensions.from_object(v, ["type", "content", "source", "title", "cache_control", "citations"])?,
+    }
+}
+pub fn SearchResultBlockParam.to_value(v: SearchResultBlockParam) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("type", .Str {value: "search_result"})
+    let items = std.buf.new<std.json.Value>()
+    for item in v.content {items.push(item.to_value()?)}
+    b.push("content", .List {items: move items})
+    b.push("source", .Str {value: v.source.clone()})
+    b.push("title", .Str {value: v.title.clone()})
+    match v.cache_control {
+        .Unchanged => {}, .Clear => {b.push("cache_control", .Null)},
+        .Set {value} => {b.push("cache_control", value.to_value()?)},
+    }
+    match v.citations {
+        .Unchanged => {}, .Clear => {b.push("citations", .Null)},
+        .Set {value} => {b.push("citations", value.to_value()?)},
+    }
+    v.extensions.merge(b.finish(), ["type", "content", "source", "title", "cache_control", "citations"])?
+}

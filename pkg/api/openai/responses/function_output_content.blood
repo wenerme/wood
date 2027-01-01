@@ -1,0 +1,113 @@
+namespace wood.api.openai.responses
+
+/// Native tool audio configuration; no interpretation of payload bytes.
+pub struct ToolAudioFormat {
+    pub kind: str
+    pub sample_rate: std.FieldPatch<u64> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ToolAudioFormat.new(kind: str) -> ToolAudioFormat {
+    ToolAudioFormat {kind: kind.clone()}
+}
+pub fn ToolAudioFormat.from_value(v: std.json.Value) -> ToolAudioFormat fails {wood.api.wire.WireError} {
+    ToolAudioFormat {kind: wood.api.wire.required_string(v, "type")?, sample_rate: wood.api.wire.field_u64(v, "sample_rate")?, extensions: wood.api.wire.Extensions.from_object(v, ["type", "sample_rate"])?}
+}
+pub fn ToolAudioFormat.to_value(v: ToolAudioFormat) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("type", .Str {value: v.kind.clone()})
+    emit_count(mut b, "sample_rate", v.sample_rate)
+    v.extensions.merge(b.finish(), ["type", "sample_rate"])?
+}
+/// Tool output audio has a distinct wire contract from direct message audio.
+pub struct ToolAudioPart {
+    pub file_id: std.FieldPatch<str> = .Unchanged
+    pub audio_url: std.FieldPatch<str> = .Unchanged
+    pub format: std.FieldPatch<ToolAudioFormat> = .Unchanged
+    pub prompt_cache_breakpoint: std.FieldPatch<std.json.Value> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ToolAudioPart.file(file_id: str) -> ToolAudioPart {
+    ToolAudioPart {file_id: .Set {value: file_id.clone()}}
+}
+pub fn ToolAudioPart.data_url(audio_url: str) -> ToolAudioPart {
+    ToolAudioPart {audio_url: .Set {value: audio_url.clone()}}
+}
+priv fn validate_tool_audio_source(v: ToolAudioPart) fails {wood.api.wire.WireError} {
+    let has_file = v.file_id is .Set {..}
+    let has_url = v.audio_url is .Set {..}
+    if has_file == has_url {fail .WrongType {field: "input_audio", expected: "exactly one file_id or audio_url"}}
+}
+pub fn ToolAudioPart.from_value(v: std.json.Value) -> ToolAudioPart fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v, "type")? != "input_audio" {fail .WrongProtocol {expected: "input_audio"}}
+    let part = ToolAudioPart {
+        file_id: wood.api.wire.field_string(v, "file_id")?,
+        audio_url: wood.api.wire.field_string(v, "audio_url")?,
+        format: match wood.api.wire.wire_field(v, "format")? {
+            .Unchanged => .Unchanged, .Clear => .Clear,
+            .Set {value} => .Set {value: ToolAudioFormat.from_value(value)?},
+        },
+        prompt_cache_breakpoint: read_shape(v, "prompt_cache_breakpoint", .Object)?,
+        extensions: wood.api.wire.Extensions.from_object(v, ["type", "file_id", "audio_url", "format", "prompt_cache_breakpoint"])?,
+    }
+    validate_tool_audio_source(part)?
+    part
+}
+pub fn ToolAudioPart.to_value(v: ToolAudioPart) -> std.json.Value fails {wood.api.wire.WireError} {
+    validate_tool_audio_source(v)?
+    let b = std.json.object()
+    b.push("type", .Str {value: "input_audio"})
+    emit_str(mut b, "file_id", v.file_id)
+    emit_str(mut b, "audio_url", v.audio_url)
+    match v.format {
+        .Unchanged => {}, .Clear => {b.push("format", .Null)},
+        .Set {value} => {b.push("format", value.to_value()?)},
+    }
+    emit_shape(mut b, "prompt_cache_breakpoint", v.prompt_cache_breakpoint, .Object)?
+    v.extensions.merge(b.finish(), ["type", "file_id", "audio_url", "format", "prompt_cache_breakpoint"])?
+}
+pub enum FunctionOutputPart {
+    Text {value: InputText}
+    Image {value: InputImage}
+    File {value: InputFile}
+    Audio {value: ToolAudioPart}
+    Opaque {value: std.json.Value}
+}
+pub fn FunctionOutputPart.from_value(v: std.json.Value) -> FunctionOutputPart fails {wood.api.wire.WireError} {
+    match wood.api.wire.required_string(v, "type")? {
+        "input_text" => .Text {value: decode_input_text_value(v)?},
+        "input_image" => .Image {value: decode_input_image_value(v)?},
+        "input_file" => .File {value: decode_input_file_value(v)?},
+        "input_audio" => .Audio {value: ToolAudioPart.from_value(v)?},
+        _ => .Opaque {value: opaque_item(v)?},
+    }
+}
+pub fn FunctionOutputPart.to_value(v: FunctionOutputPart) -> std.json.Value fails {wood.api.wire.WireError} {
+    match v {
+        .Text {value} => value.wire()?,
+        .Image {value} => value.wire()?,
+        .File {value} => value.wire()?,
+        .Audio {value} => value.to_value()?,
+        .Opaque {value} => opaque_untyped(value, ["input_text", "input_image", "input_file", "input_audio"])?,
+    }
+}
+pub enum FunctionOutput { Text {text: str}, Parts {parts: Vec<FunctionOutputPart>} }
+pub fn FunctionOutput.from_value(v: std.json.Value) -> FunctionOutput fails {wood.api.wire.WireError} {
+    if v.as_str() is .Some(text) {return .Text {text: text.clone()}}
+    if !v.is_array() {fail .WrongType {field: "output", expected: "string or content array"}}
+    let parts = Vec.new<FunctionOutputPart>()
+    for i in 0u64..v.len() {
+        let .Some(part) = v.at_view(i) else {fail .OutOfRange {field: "output"}}
+        parts.push(FunctionOutputPart.from_value(part.to_owned())?)
+    }
+    .Parts {parts: move parts}
+}
+pub fn FunctionOutput.to_value(v: FunctionOutput) -> std.json.Value fails {wood.api.wire.WireError} {
+    match v {
+        .Text {text} => .Str {value: text.clone()},
+        .Parts {parts} => {
+            let values = std.buf.new<std.json.Value>()
+            for part in parts {values.push(part.to_value()?)}
+            .List {items: move values}
+        },
+    }
+}

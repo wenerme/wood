@@ -1,0 +1,72 @@
+namespace wood.api.anthropic.messages
+
+/// Result payloads differ from message blocks. BrowserState intentionally
+/// remains a named opaque compatibility shape; it is not a browser action.
+pub enum ToolResultContentBlock {
+    Text {value: TextBlock}
+    Image {value: ImageBlockParam}
+    Document {value: DocumentBlockParam}
+    SearchResult {value: SearchResultBlockParam}
+    ToolReference {value: ToolReferenceBlockParam}
+    BrowserState {wire: std.json.Value}
+    Opaque {kind: str, extensions: wood.api.wire.Extensions}
+}
+priv fn browser_state_wire(v: std.json.Value) -> std.json.Value fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v, "type")? != "browser_state" {fail .WrongProtocol {expected: "browser_state"}}
+    wood.api.wire.required_kind(v, "tabs", .Array)?
+    wood.api.wire.optional_kind(v, "state_changes", .Array)?
+    wood.api.wire.optional_kind(v, "cache_control", .Object)?
+    wood.api.wire.Extensions.from_object(v, ["type", "tabs", "state_changes", "cache_control"])?
+    v.clone()
+}
+pub fn ToolResultContentBlock.from_value(v: std.json.Value) -> ToolResultContentBlock fails {wood.api.wire.WireError} {
+    let kind = wood.api.wire.required_string(v, "type")?
+    if kind == "text" {return .Text {value: TextBlock.from_value(v)?}}
+    if kind == "image" {return .Image {value: ImageBlockParam.from_value(v)?}}
+    if kind == "document" {return .Document {value: DocumentBlockParam.from_value(v)?}}
+    if kind == "search_result" {return .SearchResult {value: SearchResultBlockParam.from_value(v)?}}
+    if kind == "tool_reference" {return .ToolReference {value: ToolReferenceBlockParam.from_value(v)?}}
+    if kind == "browser_state" {return .BrowserState {wire: browser_state_wire(v)?}}
+    if known_nonmedia_block(kind) {fail .WrongProtocol {expected: "tool result content"}}
+    .Opaque {kind: move kind, extensions: wood.api.wire.Extensions.from_object(v, ["type"])?}
+}
+pub fn ToolResultContentBlock.to_value(v: ToolResultContentBlock) -> std.json.Value fails {wood.api.wire.WireError} {
+    match v {
+        .Text {value} => value.to_value()?,
+        .Image {value} => value.to_value()?,
+        .Document {value} => value.to_value()?,
+        .SearchResult {value} => value.to_value()?,
+        .ToolReference {value} => value.to_value()?,
+        .BrowserState {wire} => browser_state_wire(wire)?,
+        .Opaque {kind, extensions} => {
+            if kind == "text" || kind == "image" || known_nonmedia_block(kind) {fail .WrongProtocol {expected: "tool result content"}}
+            let b = std.json.object()
+            b.push("type", .Str {value: kind.clone()})
+            extensions.merge(b.finish(), ["type"])?
+        },
+    }
+}
+pub enum ToolResultContent {
+    Text {value: str}
+    Blocks {items: Vec<ToolResultContentBlock>}
+}
+pub fn ToolResultContent.from_value(v: std.json.Value) -> ToolResultContent fails {wood.api.wire.WireError} {
+    if v.as_str() is .Some(s) {return .Text {value: s.clone()}}
+    if !v.is_array() {fail .WrongType {field: "content", expected: "string or array"}}
+    let items = Vec.new<ToolResultContentBlock>()
+    for i in 0u64..v.len() {
+        let .Some(item) = v.at_view(i) else {fail .OutOfRange {field: "content"}}
+        items.push(ToolResultContentBlock.from_value(item.to_owned())?)
+    }
+    .Blocks {items: move items}
+}
+pub fn ToolResultContent.to_value(v: ToolResultContent) -> std.json.Value fails {wood.api.wire.WireError} {
+    match v {
+        .Text {value} => .Str {value: value.clone()},
+        .Blocks {items} => {
+            let items_json = std.buf.new<std.json.Value>()
+            for item in items {items_json.push(item.to_value()?)}
+            .List {items: move items_json}
+        },
+    }
+}

@@ -1,0 +1,62 @@
+namespace wood.api.anthropic.messages
+
+/// Native client input tool_result object; construction has no external effect.
+pub struct ToolResultBlockParam {
+    pub tool_use_id: str
+    pub cache_control: std.FieldPatch<CacheControl> = .Unchanged
+    pub content: std.FieldPatch<ToolResultContent> = .Unchanged
+    pub is_error: std.FieldPatch<bool> = .Unchanged
+    pub status: std.FieldPatch<ToolResultStatus> = .Unchanged
+    pub toolset_name: std.FieldPatch<str> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ToolResultBlockParam.new(tool_use_id: str) -> ToolResultBlockParam {
+    ToolResultBlockParam {tool_use_id: tool_use_id.clone()}
+}
+pub fn ToolResultBlockParam.from_value(v: std.json.Value) -> ToolResultBlockParam fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v, "type")? != "tool_result" {fail .WrongProtocol {expected: "tool_result"}}
+    ToolResultBlockParam {
+        tool_use_id: wood.api.wire.required_string(v, "tool_use_id")?,
+        cache_control: match value_patch(v, "cache_control", .Object)? {
+            .Unchanged => .Unchanged, .Clear => .Clear,
+            .Set {value} => .Set {value: CacheControl.from_value(value)?},
+        },
+        content: match wood.api.wire.wire_field(v, "content")? {
+            .Unchanged => .Unchanged, .Clear => .Clear,
+            .Set {value} => .Set {value: ToolResultContent.from_value(value)?},
+        },
+        is_error: wood.api.wire.field_bool(v, "is_error")?,
+        status: match wood.api.wire.field_string(v, "status")? {
+            .Unchanged => .Unchanged, .Clear => .Clear,
+            .Set {value} => .Set {value: ToolResultStatus.from_wire(value)},
+        },
+        toolset_name: wood.api.wire.field_string(v, "toolset_name")?,
+        extensions: wood.api.wire.Extensions.from_object(v, ["type", "tool_use_id", "cache_control", "content", "is_error", "status", "toolset_name"])?,
+    }
+}
+pub fn ToolResultBlockParam.to_value(v: ToolResultBlockParam) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("type", .Str {value: "tool_result"})
+    b.push("tool_use_id", .Str {value: v.tool_use_id.clone()})
+    match v.cache_control {
+        .Unchanged => {}, .Clear => {b.push("cache_control", .Null)},
+        .Set {value} => {b.push("cache_control", value.to_value()?)},
+    }
+    match v.content {
+        .Unchanged => {}, .Clear => {b.push("content", .Null)},
+        .Set {value} => {b.push("content", value.to_value()?)},
+    }
+    put_bool(mut b, "is_error", v.is_error)
+    match v.status {
+        .Unchanged => {}, .Clear => {b.push("status", .Null)},
+        .Set {value} => {b.push("status", .Str {value: value.wire()})},
+    }
+    put_string(mut b, "toolset_name", v.toolset_name)
+    v.extensions.merge(b.finish(), ["type", "tool_use_id", "cache_control", "content", "is_error", "status", "toolset_name"])?
+}
+pub fn ToolResultBlockParam.decode(text: str) -> ToolResultBlockParam fails {std.json.Bad, wood.api.wire.WireError} {
+    ToolResultBlockParam.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn ToolResultBlockParam.encode(v: ToolResultBlockParam) -> str fails {wood.api.wire.WireError} {
+    v.to_value()?.encode()
+}

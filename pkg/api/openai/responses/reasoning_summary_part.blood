@@ -1,0 +1,32 @@
+namespace wood.api.openai.responses
+
+/// An opaque provider-supplied text record, not a reconstructed rationale.
+pub enum ReasoningSummaryPart {
+    Text {text: str, extensions: wood.api.wire.Extensions}
+    Unknown {kind: str, extensions: wood.api.wire.Extensions}
+}
+pub fn ReasoningSummaryPart.new(text: str) -> ReasoningSummaryPart {
+    .Text {text: text.clone(), extensions: wood.api.wire.Extensions.empty()}
+}
+pub fn ReasoningSummaryPart.from_value(v: std.json.Value) -> ReasoningSummaryPart fails {wood.api.wire.WireError} {
+    let kind = wood.api.wire.required_string(v, "type")?
+    if kind == "summary_text" {
+        return .Text {text: wood.api.wire.required_string(v, "text")?, extensions: wood.api.wire.Extensions.from_object(v, ["type", "text"])?}
+    }
+    .Unknown {kind: move kind, extensions: wood.api.wire.Extensions.from_object(v, ["type"])?}
+}
+pub fn ReasoningSummaryPart.to_value(v: ReasoningSummaryPart) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    match v {
+        .Text {text, extensions} => {
+            b.push("type", .Str {value: "summary_text"})
+            b.push("text", .Str {value: text.clone()})
+            extensions.merge(b.finish(), ["type", "text"])?
+        },
+        .Unknown {kind, extensions} => {
+            if kind == "summary_text" {fail .WrongProtocol {expected: "typed summary_text"}}
+            b.push("type", .Str {value: kind.clone()})
+            extensions.merge(b.finish(), ["type"])?
+        },
+    }
+}

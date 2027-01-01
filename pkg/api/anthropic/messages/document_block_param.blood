@@ -1,0 +1,53 @@
+namespace wood.api.anthropic.messages
+
+/// Native client input document object; construction has no external effect.
+pub struct DocumentBlockParam {
+    pub source: DocumentSource
+    pub cache_control: std.FieldPatch<CacheControl> = .Unchanged
+    pub citations: std.FieldPatch<CitationsConfig> = .Unchanged
+    pub context: std.FieldPatch<str> = .Unchanged
+    pub title: std.FieldPatch<str> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn DocumentBlockParam.new(source: DocumentSource) -> DocumentBlockParam {
+    DocumentBlockParam {source: source.clone()}
+}
+pub fn DocumentBlockParam.from_value(v: std.json.Value) -> DocumentBlockParam fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v, "type")? != "document" {fail .WrongProtocol {expected: "document"}}
+    DocumentBlockParam {
+        source: DocumentSource.from_value(wood.api.wire.required_kind(v, "source", .Object)?)?,
+        cache_control: match value_patch(v, "cache_control", .Object)? {
+            .Unchanged => .Unchanged, .Clear => .Clear,
+            .Set {value} => .Set {value: CacheControl.from_value(value)?},
+        },
+        citations: match value_patch(v, "citations", .Object)? {
+            .Unchanged => .Unchanged, .Clear => .Clear,
+            .Set {value} => .Set {value: CitationsConfig.from_value(value)?},
+        },
+        context: wood.api.wire.field_string(v, "context")?,
+        title: wood.api.wire.field_string(v, "title")?,
+        extensions: wood.api.wire.Extensions.from_object(v, ["type", "source", "cache_control", "citations", "context", "title"])?,
+    }
+}
+pub fn DocumentBlockParam.to_value(v: DocumentBlockParam) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("type", .Str {value: "document"})
+    b.push("source", v.source.to_value()?)
+    match v.cache_control {
+        .Unchanged => {}, .Clear => {b.push("cache_control", .Null)},
+        .Set {value} => {b.push("cache_control", value.to_value()?)},
+    }
+    match v.citations {
+        .Unchanged => {}, .Clear => {b.push("citations", .Null)},
+        .Set {value} => {b.push("citations", value.to_value()?)},
+    }
+    put_string(mut b, "context", v.context)
+    put_string(mut b, "title", v.title)
+    v.extensions.merge(b.finish(), ["type", "source", "cache_control", "citations", "context", "title"])?
+}
+pub fn DocumentBlockParam.decode(text: str) -> DocumentBlockParam fails {std.json.Bad, wood.api.wire.WireError} {
+    DocumentBlockParam.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn DocumentBlockParam.encode(v: DocumentBlockParam) -> str fails {wood.api.wire.WireError} {
+    v.to_value()?.encode()
+}

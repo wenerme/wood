@@ -85,13 +85,14 @@ test "public DTO operations construct direct native JSON and decode typed outcom
 
 test "typed Responses direct binder does not impose legacy input wrapper restrictions" {
     let request=wood.api.openai.responses.CreateRequest.new()
-    request.input=.Set{value:.Items{items:[.Opaque{value:wood.api.wire.parse_object("{\"type\":\"function_call_output\",\"output\":\"ok\"}")?}]}}
+    let result = wood.api.openai.responses.FunctionCallOutput {output: .Text {text: "ok"}}
+    request.input = .Set {value: .Items {items: [.FunctionCallOutput {value: result}]}}
     let operation=prepare_typed_responses(default_client(),wood.req.Options.new(),request)?
     let .Some(body)=operation.body else {assert false;return}
     let actual=body.clone().into_str()?
     assert actual=="{\"input\":[{\"type\":\"function_call_output\",\"output\":\"ok\"}]}"
     // This pinned legacy compatibility decoder requires call_id. The current
-    // typed InputItem opaque preservation is intentional; don't force a
+    // typed input result has an optional call ID; don't force a
     // serializing/reparsing legacy bridge on every typed operation.
     let legacy:Option<wood.api.openai.ResponsesRequest> = try wood.api.openai.decode_responses_request(actual)
     assert legacy.is_none()

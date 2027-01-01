@@ -39,3 +39,11 @@ explicit null/false survive. Model remains path-bound; the raw compatibility
 bridge applies the existing validator. No typed final response or mode-specific
 provider admission claim is made. Google evidence is not summed into OpenAI or
 Anthropic AST declaration counts.
+
+The next typed workflow milestone adds direct Chat operations and tool-result
+continuation, Responses function-output directional DTOs and reasoning replay,
+and Anthropic client tool-result/document/search/reference content. Named raw
+subtrees (including Anthropic browser state and some Responses cache metadata)
+remain partial. External Native and freestanding WASM consumer fixtures verify
+these contracts; no inference or provider-side tool execution is implied. See
+the detailed provider tracks for remaining coverage.
