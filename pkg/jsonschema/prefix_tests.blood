@@ -1,0 +1,186 @@
+namespace wood.jsonschema
+
+// Official raw literal pairs from JSON Schema Test Suite 8f7e745,
+// validation/tests/items.json and the 2020 prefixItems sections of
+// uniqueItems.json. Older array-form items/additionalItems cases excluded.
+// See fixtures/reference/jsonschema-test-suite.LICENSE.
+priv fn prefix_case(schema:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let s=Schema.parse(schema)?
+    let raw=wood.json.parse(input)?
+    let actual=try {validate(s,raw,1000000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    assert actual==expected
+}
+test "pinned Draft 2020-12 prefixItems and items raw fixtures" {
+    prefix_case(r#"{"items":{"type":"integer"}}"#,r#"[1,2,3]"#,true)?
+    prefix_case(r#"{"items":{"type":"integer"}}"#,r#"[1,"x"]"#,false)?
+    prefix_case(r#"{"items":{"type":"integer"}}"#,r#"{"foo":"bar"}"#,true)?
+    prefix_case(r#"{"items":{"type":"integer"}}"#,r#"{"0":"invalid","length":1}"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"integer"},{"type":"string"}]}"#,r#"[1,"foo"]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"integer"},{"type":"string"}]}"#,r#"["foo",1]"#,false)?
+    prefix_case(r#"{"prefixItems":[{"type":"integer"},{"type":"string"}]}"#,r#"[1]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"integer"},{"type":"string"}]}"#,r#"[1,"foo",true]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"integer"},{"type":"string"}]}"#,r#"[]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"integer"},{"type":"string"}]}"#,r#"{"0":"invalid","1":"valid","length":2}"#,true)?
+    prefix_case(r#"{"items":true}"#,r#"[1,"foo",true]"#,true)?
+    prefix_case(r#"{"items":true}"#,r#"[]"#,true)?
+    prefix_case(r#"{"items":false}"#,r#"[1,"foo",true]"#,false)?
+    prefix_case(r#"{"items":false}"#,r#"[]"#,true)?
+    prefix_case(r#"{"prefixItems":[true,false]}"#,r#"[1]"#,true)?
+    prefix_case(r#"{"prefixItems":[true,false]}"#,r#"[1,"foo"]"#,false)?
+    prefix_case(r#"{"prefixItems":[true,false]}"#,r#"[]"#,true)?
+    prefix_case(r#"{"$defs":{"item":{"type":"array","items":false,"prefixItems":[{"$ref":"\u0023/$defs/sub-item"},{"$ref":"\u0023/$defs/sub-item"}]},"sub-item":{"type":"object","required":["foo"]}},"type":"array","items":false,"prefixItems":[{"$ref":"\u0023/$defs/item"},{"$ref":"\u0023/$defs/item"},{"$ref":"\u0023/$defs/item"}]}"#,r#"[[{"foo":null},{"foo":null}],[{"foo":null},{"foo":null}],[{"foo":null},{"foo":null}]]"#,true)?
+    prefix_case(r#"{"$defs":{"item":{"type":"array","items":false,"prefixItems":[{"$ref":"\u0023/$defs/sub-item"},{"$ref":"\u0023/$defs/sub-item"}]},"sub-item":{"type":"object","required":["foo"]}},"type":"array","items":false,"prefixItems":[{"$ref":"\u0023/$defs/item"},{"$ref":"\u0023/$defs/item"},{"$ref":"\u0023/$defs/item"}]}"#,r#"[[{"foo":null},{"foo":null}],[{"foo":null},{"foo":null}],[{"foo":null},{"foo":null}],[{"foo":null},{"foo":null}]]"#,false)?
+    prefix_case(r#"{"$defs":{"item":{"type":"array","items":false,"prefixItems":[{"$ref":"\u0023/$defs/sub-item"},{"$ref":"\u0023/$defs/sub-item"}]},"sub-item":{"type":"object","required":["foo"]}},"type":"array","items":false,"prefixItems":[{"$ref":"\u0023/$defs/item"},{"$ref":"\u0023/$defs/item"},{"$ref":"\u0023/$defs/item"}]}"#,r#"[[{"foo":null},{"foo":null},{"foo":null}],[{"foo":null},{"foo":null}],[{"foo":null},{"foo":null}]]"#,false)?
+    prefix_case(r#"{"$defs":{"item":{"type":"array","items":false,"prefixItems":[{"$ref":"\u0023/$defs/sub-item"},{"$ref":"\u0023/$defs/sub-item"}]},"sub-item":{"type":"object","required":["foo"]}},"type":"array","items":false,"prefixItems":[{"$ref":"\u0023/$defs/item"},{"$ref":"\u0023/$defs/item"},{"$ref":"\u0023/$defs/item"}]}"#,r#"[{"foo":null},[{"foo":null},{"foo":null}],[{"foo":null},{"foo":null}]]"#,false)?
+    prefix_case(r#"{"$defs":{"item":{"type":"array","items":false,"prefixItems":[{"$ref":"\u0023/$defs/sub-item"},{"$ref":"\u0023/$defs/sub-item"}]},"sub-item":{"type":"object","required":["foo"]}},"type":"array","items":false,"prefixItems":[{"$ref":"\u0023/$defs/item"},{"$ref":"\u0023/$defs/item"},{"$ref":"\u0023/$defs/item"}]}"#,r#"[[{},{"foo":null}],[{"foo":null},{"foo":null}],[{"foo":null},{"foo":null}]]"#,false)?
+    prefix_case(r#"{"$defs":{"item":{"type":"array","items":false,"prefixItems":[{"$ref":"\u0023/$defs/sub-item"},{"$ref":"\u0023/$defs/sub-item"}]},"sub-item":{"type":"object","required":["foo"]}},"type":"array","items":false,"prefixItems":[{"$ref":"\u0023/$defs/item"},{"$ref":"\u0023/$defs/item"},{"$ref":"\u0023/$defs/item"}]}"#,r#"[[{"foo":null}],[{"foo":null}]]"#,true)?
+    prefix_case(r#"{"type":"array","items":{"type":"array","items":{"type":"array","items":{"type":"array","items":{"type":"number"}}}}}"#,r#"[[[[1]],[[2],[3]]],[[[4],[5],[6]]]]"#,true)?
+    prefix_case(r#"{"type":"array","items":{"type":"array","items":{"type":"array","items":{"type":"array","items":{"type":"number"}}}}}"#,r#"[[[["1"]],[[2],[3]]],[[[4],[5],[6]]]]"#,false)?
+    prefix_case(r#"{"type":"array","items":{"type":"array","items":{"type":"array","items":{"type":"array","items":{"type":"number"}}}}}"#,r#"[[[1],[2],[3]],[[4],[5],[6]]]"#,false)?
+    prefix_case(r#"{"items":{"type":"null"}}"#,r#"[null]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"null"}]}"#,r#"[null]"#,true)?
+    prefix_case(r#"{"prefixItems":[{},{},{}],"items":false}"#,r#"[]"#,true)?
+    prefix_case(r#"{"prefixItems":[{},{},{}],"items":false}"#,r#"[1]"#,true)?
+    prefix_case(r#"{"prefixItems":[{},{},{}],"items":false}"#,r#"[1,2]"#,true)?
+    prefix_case(r#"{"prefixItems":[{},{},{}],"items":false}"#,r#"[1,2,3]"#,true)?
+    prefix_case(r#"{"prefixItems":[{},{},{}],"items":false}"#,r#"[1,2,3,4]"#,false)?
+    prefix_case(r#"{"allOf":[{"prefixItems":[{"minimum":3}]}],"items":{"minimum":5}}"#,r#"[3,5]"#,false)?
+    prefix_case(r#"{"allOf":[{"prefixItems":[{"minimum":3}]}],"items":{"minimum":5}}"#,r#"[5,5]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"string"}],"items":{"type":"integer"}}"#,r#"["x",2,3]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"string"}],"items":{"type":"integer"}}"#,r#"["x","y"]"#,false)?
+    prefix_case(r#"{"prefixItems":[{}],"items":false}"#,r#"["foo","bar",37]"#,false)?
+    prefix_case(r#"{"prefixItems":[{}],"items":false}"#,r#"[null]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":true}"#,r#"[false,true]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":true}"#,r#"[true,false]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":true}"#,r#"[false,false]"#,false)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":true}"#,r#"[true,true]"#,false)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":true}"#,r#"[false,true,"foo","bar"]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":true}"#,r#"[true,false,"foo","bar"]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":true}"#,r#"[false,true,"foo","foo"]"#,false)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":true}"#,r#"[true,false,"foo","foo"]"#,false)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":true,"items":false}"#,r#"[false,true]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":true,"items":false}"#,r#"[true,false]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":true,"items":false}"#,r#"[false,false]"#,false)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":true,"items":false}"#,r#"[true,true]"#,false)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":true,"items":false}"#,r#"[false,true,null]"#,false)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":false}"#,r#"[false,true]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":false}"#,r#"[true,false]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":false}"#,r#"[false,false]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":false}"#,r#"[true,true]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":false}"#,r#"[false,true,"foo","bar"]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":false}"#,r#"[true,false,"foo","bar"]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":false}"#,r#"[false,true,"foo","foo"]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":false}"#,r#"[true,false,"foo","foo"]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":false,"items":false}"#,r#"[false,true]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":false,"items":false}"#,r#"[true,false]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":false,"items":false}"#,r#"[false,false]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":false,"items":false}"#,r#"[true,true]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":false,"items":false}"#,r#"[false,true,null]"#,false)?
+}
+
+test "Wood positional tail and sibling scope regressions" {
+    prefix_case(r#"{"items":{"type":"integer"},"prefixItems":[{"type":"string"}]}"#,r#"["x",2,3]"#,true)?
+    prefix_case(r#"{"items":{"type":"integer"},"prefixItems":[{"type":"string"}]}"#,r#"["x","y"]"#,false)?
+    prefix_case(r#"{"items":false,"prefixItems":[true]}"#,r#"[]"#,true)?
+    prefix_case(r#"{"items":false,"prefixItems":[true]}"#,r#"[1]"#,true)?
+    prefix_case(r#"{"items":false,"prefixItems":[true]}"#,r#"[1,2]"#,false)?
+    prefix_case(r#"{"prefixItems":[false]}"#,r#"[]"#,true)?
+    prefix_case(r#"{"prefixItems":[false]}"#,r#"[null]"#,false)?
+    prefix_case(r#"{"prefixItems":[true,false],"items":false}"#,r#"[null]"#,true)?
+    prefix_case(r#"{"prefixItems":[true,false],"items":false}"#,r#"[null,null]"#,false)?
+    prefix_case(r#"{"prefixItems":[true],"allOf":[{"items":false}]}"#,r#"[1]"#,false)?
+    prefix_case(r#"{"prefixItems":[true],"allOf":[{"items":false}]}"#,r#"[]"#,true)?
+    prefix_case(r#"{"$defs":{"P":{"prefixItems":[{"type":"string"}]}},"$ref":"\u0023/$defs/P","items":{"type":"integer"}}"#,r#"["x",1]"#,false)?
+    prefix_case(r#"{"$defs":{"P":{"prefixItems":[{"type":"integer"}]}},"$ref":"\u0023/$defs/P","items":{"type":"integer"}}"#,r#"[1,2]"#,true)?
+    prefix_case(r#"{"prefixItems":[true],"items":true,"minItems":2.0}"#,r#"[1]"#,false)?
+    prefix_case(r#"{"prefixItems":[true],"items":true,"minItems":2.0}"#,r#"[1,2]"#,true)?
+    prefix_case(r#"{"prefixItems":[true],"items":true,"maxItems":1}"#,r#"[1,2]"#,false)?
+    prefix_case(r#"{"prefixItems":[true],"items":{"type":"integer"},"uniqueItems":true}"#,r#"[9007199254740992,9007199254740993]"#,true)?
+    prefix_case(r#"{"prefixItems":[true],"items":{"type":"integer"},"uniqueItems":true}"#,r#"[9007199254740993,9007199254740993.0]"#,false)?
+    prefix_case(r#"{"prefixItems":[{"const":1.00}],"items":{"multipleOf":0.1}}"#,r#"[1e0,0.3,0.4]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"const":1.00}],"items":{"multipleOf":0.1}}"#,r#"[1e0,0.3,0.400000000000000000001]"#,false)?
+    prefix_case(r#"{"prefixItems":[{"maxLength":1}],"items":{"type":"string"}}"#,r#"["😀","雪"]"#,true)?
+    prefix_case(r#"{"prefixItems":[{"maxLength":1}],"items":{"type":"string"}}"#,r#"["é","雪"]"#,false)?
+}
+
+test "prefixItems builder composes positional schemas and tail without imposing length" {
+    let array=Schema.with_prefix_items(Schema.typed(.Array),[Schema.typed(.String),Schema.typed(.Integer)])?
+    let array=Schema.with_items(move array,Schema.boolean(false))?
+    assert array.encode()==r#"{"type":"array","prefixItems":[{"type":"string"},{"type":"integer"}],"items":false}"#
+    validate(array,wood.json.parse(r#"["x"]"#)?,100000u64)?
+    let empty=try {let _=Schema.with_prefix_items(Schema.any(),[])?;false} catch {Error.EmptyList=>true,_=>?}
+    assert empty
+}
+
+test "all positional and tail schemas are preflighted, legacy tuple forms stay rejected" {
+    for raw in [r#"{"prefixItems":[]}"#,r#"{"prefixItems":null}"#,r#"{"prefixItems":true}"#,r#"{"prefixItems":{}}"#,r#"{"prefixItems":1}"#] {
+        let invalid=try {validate(Schema.parse(raw)?,.Null,10000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path=="/prefixItems",_=>?,
+        }
+        assert invalid
+    }
+    for raw in [r#"{"prefixItems":[true,null]}"#,r#"{"prefixItems":[true,"bad"]}"#] {
+        let invalid=try {validate(Schema.parse(raw)?,wood.json.parse("[]")?,10000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path=="/prefixItems/1",_=>?,
+        }
+        assert invalid
+    }
+    let unsupported=try {validate(Schema.parse(r#"{"prefixItems":[true,{"pattern":"x"}]}"#)?,wood.json.parse("[]")?,10000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/prefixItems/1/pattern",_=>?,
+    }
+    assert unsupported
+    let missing_ref=try {validate(Schema.parse(r#"{"prefixItems":[{"$ref":"\u0023/$defs/missing"}]}"#)?,wood.json.parse("[]")?,10000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/prefixItems/0/$$ref",_=>?,
+    }
+    assert missing_ref
+    let hidden_tail=try {validate(Schema.parse(r#"{"prefixItems":[true],"items":{"pattern":"x"}}"#)?,wood.json.parse("[]")?,10000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/items/pattern",_=>?,
+    }
+    assert hidden_tail
+    let legacy=try {validate(Schema.parse(r#"{"items":[true]}"#)?,.Null,10000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/items",_=>?,
+    }
+    assert legacy
+    let additional=try {validate(Schema.parse(r#"{"prefixItems":[true],"additionalItems":false}"#)?,.Null,10000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/additionalItems",_=>?,
+    }
+    assert additional
+}
+
+test "positional and tail diagnostics identify actual index and canonical schema" {
+    let s=Schema.parse(r#"{"properties":{"a/b~":{"prefixItems":[{"type":"string"},{"type":"integer"}],"items":{"type":"boolean"}}}}"#)?
+    let prefix=try {validate(s,wood.json.parse(r#"{"a/b~":["雪",false]}"#)?,10000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/a~1b~0/1"&&schema_path=="/properties/a~1b~0/prefixItems/1/type"&&keyword=="type",_=>?,
+    }
+    assert prefix
+    let tail=try {validate(s,wood.json.parse(r#"{"a/b~":["雪",1,"no"]}"#)?,10000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/a~1b~0/2"&&schema_path=="/properties/a~1b~0/items/type"&&keyword=="type",_=>?,
+    }
+    assert tail
+    let closed=Schema.parse(r#"{"items":false,"prefixItems":[true]}"#)?
+    let extra=try {validate(closed,wood.json.parse("[null,1]")?,10000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/1"&&schema_path=="/items"&&keyword=="false",_=>?,
+    }
+    assert extra
+    let referenced=Schema.parse(r#"{"$defs":{"Pos":{"type":"integer"}},"prefixItems":[{"$ref":"\u0023/$defs/Pos"}]}"#)?
+    let ref_error=try {validate(referenced,wood.json.parse("[false]")?,10000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/0"&&schema_path=="/$$defs/Pos/type"&&keyword=="type",_=>?,
+    }
+    assert ref_error
+}
+
+test "positional preflight and tail work share bounded resource errors" {
+    let prefix=Vec.new<Schema>()
+    for _i in 0u64..200u64 {prefix.push(Schema.boolean(true))}
+    let s=Schema.with_prefix_items(Schema.any(),move prefix)?
+    let empty=wood.json.parse("[]")?
+    let limited=try {validate(s,empty,100u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limited
+    let items=std.buf.new<std.json.Value>()
+    for i in 0u64..50u64 {items.push(std.json.Value.from_u64(i))}
+    let array=std.json.Value.List{items:move items}
+    let tail=Schema.parse(r#"{"not":{"prefixItems":[true],"items":{"type":"integer"}}}"#)?
+    let exhausted=try {validate(tail,array,250u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert exhausted
+    validate(Schema.parse(r#"{"prefixItems":[true],"items":{"type":"integer"}}"#)?,array,10000u64)?
+}

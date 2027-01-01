@@ -118,6 +118,7 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
                     seen.insert(value.clone(),true)
                 }
             },
+            "prefixItems" => preflight_choices(root,x,p,mut budget)?,
             "items" => preflight(root,x,p,mut budget)?,
             "additionalProperties" => preflight(root,x,p,mut budget)?,
             "minimum" => {if !(x is .Number{..}) {fail .InvalidSchema{schema_path:p}}},
@@ -289,9 +290,32 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                     }
                 }
             },
+            "prefixItems" => {
+                if value is .List{items} {
+                    if x is .List{items:prefix} {
+                        let count=if items.len()<prefix.len(){items.len()}else{prefix.len()}
+                        for j in 0u64..count {
+                            let index=std.text.show(j)
+                            if evaluate_at(root,prefix.get(j),items.get(j),pointer(p,index),pointer(ip,index),depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
+                        }
+                    }
+                }
+            },
             "items" => {
                 if value is .List{items} {
-                    for j in 0u64..items.len() {if evaluate_at(root,x,items.get(j),p,pointer(ip,std.text.show(j)),depth+1u64,mut budget)? is .Some(f) {return .Some(f)}}
+                    // Only this schema object's prefixItems offsets the
+                    // tail. Do not merge prefixes across allOf/ref/other
+                    // applicators or depend on JSON member iteration order.
+                    lookup_cost(schema,"prefixItems",mut budget)?
+                    let start=0u64
+                    if schema.get_view("prefixItems") is .Some(prefix) {
+                        if prefix is .List{items:schemas} {start=schemas.len()}
+                    }
+                    if start<items.len() {
+                        for j in start..items.len() {
+                            if evaluate_at(root,x,items.get(j),p,pointer(ip,std.text.show(j)),depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
+                        }
+                    }
                 }
             },
             "minimum" => {

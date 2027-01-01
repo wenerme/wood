@@ -1,0 +1,29 @@
+namespace wood.examples.jsonschema_wasm
+
+// Tool-style tuple arguments use distinct positional contracts and an
+// optional homogeneous tail. No annotation or old tuple dialect is required.
+priv fn prefix_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"type":"array","items":{"multipleOf":0.1,"type":"number"},"$defs":{"Label":{"type":"string","maxLength":1}},"prefixItems":[{"$ref":"\u0023/$defs/Label"},{"type":"integer","const":9007199254740993}]}"#)?
+    wood.jsonschema.validate(schema,std.json.Value.parse(r#"["雪",9007199254740993,0.3,0.4]"#)?,100000u64)?
+    wood.jsonschema.validate(schema,std.json.Value.parse(r#"["😀"]"#)?,100000u64)?
+    let invalid=try {wood.jsonschema.validate(schema,std.json.Value.parse(r#"["雪",9007199254740993,0.31]"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/2"&&schema_path=="/items/multipleOf"&&keyword=="multipleOf",
+        _=>?,
+    }
+    if !invalid{return false}
+    let closed=wood.jsonschema.Schema.with_prefix_items(wood.jsonschema.Schema.typed(.Array),
+        [wood.jsonschema.Schema.typed(.String),wood.jsonschema.Schema.typed(.Integer)])?
+    let closed=wood.jsonschema.Schema.with_items(move closed,wood.jsonschema.Schema.boolean(false))?
+    wood.jsonschema.validate(closed,std.json.Value.parse(r#"["x",1]"#)?,100000u64)?
+    let too_many=try {wood.jsonschema.validate(closed,std.json.Value.parse(r#"["x",1,2]"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/2"&&schema_path=="/items"&&keyword=="false",
+        _=>?,
+    }
+    if !too_many{return false}
+    let isolated=wood.jsonschema.Schema.parse(r#"{"allOf":[{"prefixItems":[{"minimum":3}]}],"items":{"minimum":5}}"#)?
+    try {wood.jsonschema.validate(isolated,std.json.Value.parse("[3,5]")?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/0"&&schema_path=="/items/minimum"&&keyword=="minimum",
+        _=>?,
+    }
+}
+test "portable tool positional tuple and tail semantics" {assert prefix_fixture()?}

@@ -100,7 +100,7 @@ match or a structured `ValidationError`. The supported constraints are:
 
 - Boolean schemas and `type` (all seven kinds, or a nonempty union).
 - `properties`, `required`, `additionalProperties` (boolean or schema),
-  and `items` (one schema for all array entries).
+  and `prefixItems` plus `items` for positional and tail schemas.
 - Inclusive `minimum` and `maximum`, exact `multipleOf`, `enum` and `const`.
 - `minItems`/`maxItems`, `minProperties`/`maxProperties`,
   `minLength`/`maxLength`, and exact `uniqueItems`.
@@ -114,7 +114,8 @@ unsupported keyword inside an absent property fails with `Unsupported`. This
 is deliberately stricter than a general dialect implementation that can treat
 unknown vocabulary as annotations. External and arbitrary-pointer references,
 resource IDs/anchors, nested `$defs`, conditional applicators, `format`,
-regex/patterns, tuple arrays and any other keyword are currently
+regex/patterns, legacy array-form items, additionalItems, unevaluatedItems
+and any other keyword are currently
 unsupported. Representation remains able to carry these keywords. Invalid
 keyword shapes return `InvalidSchema`. This is a subset of 2020-12 semantics,
 not a claim of full compliance or meta-schema validation.
@@ -188,8 +189,8 @@ a supplementary emoji is one character, a base plus combining mark is
 two, CRLF is two, and a multi-code-point grapheme may count as several.
 These are neither UTF-8 byte counts nor UTF-16 code-unit counts nor
 grapheme clusters. Non-applicable instance types are unaffected; the
-keyword value is still checked even on an unvisited branch. No regex,
-tuple-array or other new vocabulary is introduced.
+keyword value is still checked even on an unvisited branch. No regex
+or legacy tuple vocabulary is introduced.
 
 `uniqueItems` requires a Boolean schema value; false imposes no assertion.
 True compares later array items with earlier ones using the same exact JSON
@@ -207,14 +208,48 @@ admission still apply, so duplicate object member names are invalid input.
 Selected raw vectors (95 cases) from the pinned [JSON Schema Test Suite
 8f7e745 validation/tests](https://github.com/json-schema-org/JSON-Schema-Test-Suite/tree/8f7e745/validation/tests)
 cover min/max length, items and properties, and uniqueItems with Boolean
-values and item schemas. Cases requiring unsupported prefixItems/tuple
-arrays were not imported. The original MIT license is recorded in
+values and item schemas. Cases requiring prefixItems were originally excluded from this count
+inventory and are tested separately below. Legacy tuple arrays remain
+unsupported. The original MIT license is recorded in
 [fixtures/reference/jsonschema-test-suite.LICENSE](../fixtures/reference/jsonschema-test-suite.LICENSE).
 31 additional Wood cases cover code points vs graphemes, exact large
 numeric equality, >u64 bounds and related controls. The optional
 `python3 scripts/check-jsonschema-cardinality.py` independently checks
 all 126 literal cases with pinned jsonschema 4.26.0, exact Python
 integer/Decimal input; no rounded JavaScript-number oracle is used.
+
+### Positional arrays and tail schemas
+
+`prefixItems` implements the Draft 2020-12 positional subschema applicator.
+It must be a nonempty array of schemas; each present instance item whose
+index has a corresponding schema is evaluated against that schema. Missing
+positions impose no assertion, so `minItems` remains the way to require
+length. The existing `items` schema now evaluates only the remaining
+elements, or all elements when there is no prefix in the same schema
+object. `items: false` closes the tail without requiring every prefix
+position. Non-array instances are unaffected. The `Schema.with_prefix_items`
+builder enforces the nonempty schema list alongside the existing
+`with_items` helper.
+
+The prefix/tail offset is determined solely from adjacent keywords in the
+same schema object, independent of member order. A prefix inside allOf or
+a reference target does not offset the sibling items in an outer schema.
+Preflight always checks every prefix and the tail, even if no instance
+elements occur. Mismatch paths contain the positional schema index or the
+tail schema location and actual instance index. Resource exhaustion
+propagates from all recursive evaluations. No annotations are produced;
+legacy array-form items is invalid, and additionalItems and
+unevaluatedItems remain unsupported.
+
+The pinned [items.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/items.json)
+and 2020-12 prefix sections of [uniqueItems.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/uniqueItems.json)
+provide 65 literal cases (MIT notice above). Another 22 Wood controls
+cover member-order reversal, cross-applicator/reference independence,
+count and exact numeric constraints. The independent development check
+`python3 scripts/check-jsonschema-prefix.py` verifies all 87 through the
+pinned jsonschema 4.26.0 array applicators, using exact input numbers and
+Fraction for the separate multipleOf assertion. The tool fixture builds
+and validates a tuple and tail through the same portable validator.
 
 ### Exact decimal multiples
 
@@ -271,10 +306,11 @@ provider restrictions, or implicit service validation are introduced.
 
 ## Verification
 
-Blood 0.0.30: 31 scoped native tests across `pkg/jsonschema`,
-`examples/jsonschema-wasm`, and `examples/service-window`, check and lint
-(0 findings). Both `wasm32-unknown-unknown` freestanding smokes returned 1
-through Wasmtime 52.0.1, with no host imports.
+Blood 0.0.30: 40 current scoped native tests across `pkg/jsonschema`
+and `examples/jsonschema-wasm`, check and lint (0 findings). The current
+`wasm32-unknown-unknown` tool smoke returned 1 through Wasmtime 52.0.1
+and Node WebAssembly with no host imports. The separate Service Window
+example also has native and freestanding validation fixtures.
 The optional development-only `python3 scripts/check-jsonschema-applicators.py`
 checks 33 literal Blood golden cases against the pinned independent
 `jsonschema==4.26.0` Draft 2020-12 validator; no dependency is required by
