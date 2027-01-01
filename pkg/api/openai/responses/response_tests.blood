@@ -1,0 +1,43 @@
+namespace wood.api.openai.responses
+
+test "typed output and usage retain unknown per-level members and exact timestamps" {
+    let value=decode_response("{\"object\":\"response\",\"id\":\"r\",\"created_at\":1.25e1,\"status\":null,\"output\":[{\"type\":\"message\",\"id\":\"m\",\"role\":\"assistant\",\"phase\":\"final_answer\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\",\"annotations\":[],\"vendor\":1.00e4},{\"type\":\"refusal\",\"refusal\":\"not\"}]},{\"type\":\"function_call\",\"call_id\":\"c\",\"name\":\"f\",\"arguments\":\"{}\"},{\"type\":\"future_item\",\"payload\":{\"n\":9007199254740993}}],\"usage\":{\"input_tokens\":9007199254740993,\"output_tokens\":0,\"total_tokens\":9007199254740993,\"input_tokens_details\":{\"cached_tokens\":0,\"future\":null},\"output_tokens_details\":null,\"vendor_usage\":true},\"future\":null}")?
+    assert value.id=="r"
+    assert value.status is .Clear
+    let .Set{value:time}=value.created_at else {assert false;return}
+    assert time.text=="1.25e1"
+    let .Message{value:message}=value.output[0] else {assert false;return}
+    assert message.phase==.Set{value:"final_answer"}
+    let .Text{value:text}=message.content[0] else {assert false;return}
+    assert text.extensions.wire().encode()=="{\"vendor\":1.00e4}"
+    let .FunctionCall{value:call}=value.output[1] else {assert false;return}
+    assert call.call_id=="c" && call.arguments=="{}"
+    let .Opaque{value:opaque}=value.output[2] else {assert false;return}
+    assert opaque.encode()=="{\"type\":\"future_item\",\"payload\":{\"n\":9007199254740993}}"
+    let .Set{value:usage}=value.usage else {assert false;return}
+    assert usage.input_tokens==9007199254740993u64 && usage.output_tokens==0u64
+    assert usage.output_tokens_details is .Clear
+    let .Set{value:details}=usage.input_tokens_details else {assert false;return}
+    assert details.cached_tokens==.Set{value:0}
+    assert details.cache_write_tokens is .Unchanged
+    assert details.extensions.wire().encode()=="{\"future\":null}"
+    assert usage.extensions.wire().encode()=="{\"vendor_usage\":true}"
+    assert value.extensions.wire().encode()=="{\"future\":null}"
+    let encoded=value.encode()?
+    assert decode_response(encoded)?.encode()?==encoded
+}
+test "response constructor uses owned typed fields and never shadows unknown extension" {
+    let message=OutputMessage.new("assistant",[.Text{value:OutputText.new("yes")}])
+    let response=Response.new("new",[.Message{value:message}])
+    response.usage=.Set{value:Usage.new(1,2,3)}
+    response.status=.Set{value:"completed"}
+    let decoded=decode_response(response.encode()?)?
+    assert decoded.status==.Set{value:"completed"}
+    assert decoded.model is .Unchanged
+    let .Set{value:usage}=decoded.usage else {assert false;return}
+    assert usage.total_tokens==3u64
+    response.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"status\":\"bad\"}")?,[])?
+    assert (try response.encode()).is_err()
+    let duplicate:Option<Response> = try decode_response("{\"id\":\"r\",\"object\":\"response\",\"output\":[],\"created_at\":0,\"created_at\":1}")
+    assert duplicate.is_none()
+}

@@ -1,0 +1,19 @@
+namespace wood.api.anthropic.messages
+// Text/tool use typed now; other known or future provider blocks explicitly opaque.
+pub enum Block { Text {value:TextBlock}, ToolUse {value:ToolUseBlock}, Opaque {kind:str,extensions:wood.api.wire.Extensions} }
+pub fn Block.from_value(v:std.json.Value)->Block fails {wood.api.wire.WireError} {
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="text" {return .Text{value:TextBlock.from_value(v)?}}
+    if kind=="tool_use" {return .ToolUse{value:ToolUseBlock.from_value(v)?}}
+    .Opaque{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn Block.to_value(v:Block)->std.json.Value fails {wood.api.wire.WireError} {
+    match v {
+        .Text{value}=>value.to_value()?,.ToolUse{value}=>value.to_value()?,
+        .Opaque{kind,extensions}=>{
+            if kind=="text" || kind=="tool_use" {fail .WrongProtocol{expected:"typed known block"}}
+            let b=std.json.object();b.push("type",.Str{value:kind.clone()})
+            extensions.merge(b.finish(),["type"])?
+        },
+    }
+}

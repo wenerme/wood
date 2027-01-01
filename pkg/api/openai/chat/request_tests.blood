@@ -1,0 +1,75 @@
+namespace wood.api.openai.chat
+
+test "typed Chat request authors directly and keeps absent null false zero distinct" {
+    let request=Request {model:"chosen",messages:[Message {role:.User,content:.Set {value:.Text {text:"hello"}},extensions:wood.api.wire.Extensions.empty()}],extensions:wood.api.wire.Extensions.empty()}
+    assert encode_request(request)?=="{\"model\":\"chosen\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}"
+    request.stream=.Set {value:false}
+    request.store=.Clear
+    request.max_completion_tokens=.Set {value:0u64}
+    request.reasoning_effort=.Set {value:.Unknown {wire:"future"}}
+    let round=decode_request(encode_request(request)?)?
+    assert round.stream==.Set {value:false}
+    assert round.store is .Clear
+    assert round.max_completion_tokens==.Set {value:0}
+    let .Set {value:effort}=round.reasoning_effort else {assert false;return}
+    let .Unknown {wire}=effort else {assert false;return}
+    assert wire=="future"
+}
+test "decoded typed fields can be edited without dropping nested or top-level extensions" {
+    let text="{\"vendor\":{\"big\":9007199254740993,\"n\":1.00e50},\"model\":\"old\",\"messages\":[{\"role\":\"user\",\"name\":null,\"content\":[{\"type\":\"text\",\"text\":\"雪\",\"prompt_cache_breakpoint\":{\"mode\":\"explicit\"}},{\"type\":\"image_url\",\"image_url\":{\"url\":\"https://example.invalid/a\",\"future\":0}}],\"message_extension\":false}],\"stream\":false}"
+    let req=decode_request(text)?
+    assert req.model=="old"
+    assert req.stream==.Set {value:false}
+    assert wood.api.wire.wire_field(req.extensions.wire(),"model")? is .Unchanged
+    let message=req.messages[0]
+    assert message.role is .User
+    assert message.name is .Clear
+    let .Set {value:content}=message.content else {assert false;return}
+    let .Parts {parts}=content else {assert false;return}
+    let .Text {text:content_text,extensions}=parts[0] else {assert false;return}
+    assert content_text=="雪"
+    assert extensions.wire().encode()=="{\"prompt_cache_breakpoint\":{\"mode\":\"explicit\"}}"
+    let .Opaque {kind,wire}=parts[1] else {assert false;return}
+    assert kind=="image_url" && wire.encode()=="{\"type\":\"image_url\",\"image_url\":{\"url\":\"https://example.invalid/a\",\"future\":0}}"
+    req.model="new"
+    let json=encode_request(req)?
+    assert json=="{\"model\":\"new\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"雪\",\"prompt_cache_breakpoint\":{\"mode\":\"explicit\"}},{\"type\":\"image_url\",\"image_url\":{\"url\":\"https://example.invalid/a\",\"future\":0}}],\"name\":null,\"message_extension\":false}],\"stream\":false,\"vendor\":{\"big\":9007199254740993,\"n\":1.00e50}}"
+}
+test "typed Chat encoding refuses extension collisions even when typed slot omitted" {
+    let req=Request {model:"m",messages:[Message {role:.User,content:.Set {value:.Text {text:"hi"}},extensions:wood.api.wire.Extensions.empty()}],extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"store\":false}")?,[])?}
+    let failure:Option<str> = try encode_request(req)
+    assert failure.is_none()
+    let duplicate:Option<Request> = try decode_request("{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"store\":false,\"store\":true}")
+    assert duplicate.is_none()
+}
+
+test "all documented Chat create top-level names are declared, raw nested shapes are not extensions" {
+    let req=Request {model:"m",messages:[Message{role:.User,content:.Set{value:.Text{text:"x"}},extensions:wood.api.wire.Extensions.empty()}],extensions:wood.api.wire.Extensions.empty()}
+    req.frequency_penalty=.Set{value:std.json.Number{text:"-0.25"}}
+    req.temperature=.Set{value:std.json.Number{text:"0.00"}}
+    req.modalities=.Set{value:["text","future-modality"]}
+    req.seed=.Set{value:std.i64.MIN}
+    req.stop=.Set{value:.Sequence{values:["end", "finish"]}}
+    req.logprobs=.Set{value:false}
+    req.n=.Set{value:0u64}
+    req.user=.Set{value:""}
+    req.parallel_tool_calls=.Clear
+    req.tools=.Set{value:.List{items:std.buf.new<std.json.Value>()}}
+    let round=decode_request(encode_request(req)?)?
+    assert round.seed==.Set{value:std.i64.MIN}
+    assert round.n==.Set{value:0u64} && round.logprobs==.Set{value:false}
+    assert round.parallel_tool_calls is .Clear
+    assert round.user==.Set{value:""}
+    let .Set{value:.Sequence{values}}=round.stop else {assert false;return}
+    assert values[1]=="finish"
+    let .Set{value:temp}=round.temperature else {assert false;return}
+    assert temp.text=="0.00"
+    let .Set{value:mods}=round.modalities else {assert false;return}
+    assert mods[1]=="future-modality"
+    assert round.extensions.wire().encode()=="{}"
+    let parsed=decode_request("{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"seed\":-1e2,\"stop\":null,\"prompt_cache_options\":{},\"future\":0}")?
+    assert parsed.seed==.Set{value:-100i64}
+    assert parsed.stop is .Clear
+    assert parsed.extensions.wire().encode()=="{\"future\":0}"
+    for bad in ["{\"model\":\"m\",\"messages\":[{\"role\":\"user\"}],\"seed\":1.2}","{\"model\":\"m\",\"messages\":[{\"role\":\"user\"}],\"modalities\":[1]}","{\"model\":\"m\",\"messages\":[{\"role\":\"user\"}],\"prompt_cache_options\":false}"] {let invalid:Option<Request> = try decode_request(bad);assert invalid.is_none()}
+}

@@ -1,0 +1,33 @@
+namespace wood.api.openai.responses
+
+// Detail is optional in current media messages, required in an older EasyMessage shape.
+pub struct InputImage {
+    pub detail: std.FieldPatch<str>
+    pub file_id: std.FieldPatch<str>
+    pub image_url: std.FieldPatch<str>
+    pub prompt_cache_breakpoint: std.FieldPatch<std.json.Value>
+    pub extensions: wood.api.wire.Extensions
+}
+priv fn input_image_keys() -> Vec<str> { ["type","detail","file_id","image_url","prompt_cache_breakpoint"] }
+pub fn InputImage.new() -> InputImage {
+    InputImage {detail:.Unchanged,file_id:.Unchanged,image_url:.Unchanged,prompt_cache_breakpoint:.Unchanged,extensions:wood.api.wire.Extensions.empty()}
+}
+pub fn decode_input_image_value(v:std.json.Value) -> InputImage fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v,"type")? != "input_image" {fail .WrongProtocol{expected:"input_image"}}
+    InputImage {
+        detail:wood.api.wire.field_string(v,"detail")?,
+        file_id:wood.api.wire.field_string(v,"file_id")?,
+        image_url:wood.api.wire.field_string(v,"image_url")?,
+        prompt_cache_breakpoint:read_shape(v,"prompt_cache_breakpoint",.Object)?,
+        extensions:wood.api.wire.Extensions.from_object(v,input_image_keys().view_of())?,
+    }
+}
+pub fn InputImage.wire(x:InputImage) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    b.push("type",.Str{value:"input_image"})
+    emit_str(mut b,"detail",x.detail)
+    emit_str(mut b,"file_id",x.file_id)
+    emit_str(mut b,"image_url",x.image_url)
+    emit_shape(mut b,"prompt_cache_breakpoint",x.prompt_cache_breakpoint,.Object)?
+    x.extensions.merge(b.finish(),input_image_keys().view_of())?
+}

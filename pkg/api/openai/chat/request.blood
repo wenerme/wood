@@ -1,0 +1,169 @@
+namespace wood.api.openai.chat
+
+pub enum ReasoningEffort { NoneEffort, Minimal, Low, Medium, High, XHigh, Max, Unknown {wire:str} }
+/// All 37 current Create body names are represented; complex raw shape fields
+/// remain incomplete DTO coverage and are not extension members.
+pub struct Request {
+    pub model:str
+    pub messages:Vec<Message>
+    pub stream:std.FieldPatch<bool> = .Unchanged
+    pub store:std.FieldPatch<bool> = .Unchanged
+    pub max_completion_tokens:std.FieldPatch<u64> = .Unchanged
+    pub reasoning_effort:std.FieldPatch<ReasoningEffort> = .Unchanged
+    pub audio:std.FieldPatch<std.json.Value> = .Unchanged
+    pub frequency_penalty:std.FieldPatch<std.json.Number> = .Unchanged
+    pub function_call:std.FieldPatch<std.json.Value> = .Unchanged
+    pub functions:std.FieldPatch<std.json.Value> = .Unchanged
+    pub logit_bias:std.FieldPatch<std.json.Value> = .Unchanged
+    pub logprobs:std.FieldPatch<bool> = .Unchanged
+    pub max_tokens:std.FieldPatch<u64> = .Unchanged
+    pub metadata:std.FieldPatch<std.json.Value> = .Unchanged
+    pub modalities:std.FieldPatch<Vec<str>> = .Unchanged
+    pub moderation:std.FieldPatch<std.json.Value> = .Unchanged
+    pub n:std.FieldPatch<u64> = .Unchanged
+    pub parallel_tool_calls:std.FieldPatch<bool> = .Unchanged
+    pub prediction:std.FieldPatch<std.json.Value> = .Unchanged
+    pub presence_penalty:std.FieldPatch<std.json.Number> = .Unchanged
+    pub prompt_cache_key:std.FieldPatch<str> = .Unchanged
+    pub prompt_cache_options:std.FieldPatch<std.json.Value> = .Unchanged
+    pub prompt_cache_retention:std.FieldPatch<str> = .Unchanged
+    pub response_format:std.FieldPatch<std.json.Value> = .Unchanged
+    pub safety_identifier:std.FieldPatch<str> = .Unchanged
+    pub seed:std.FieldPatch<i64> = .Unchanged
+    pub service_tier:std.FieldPatch<ServiceTier> = .Unchanged
+    pub stop:std.FieldPatch<Stop> = .Unchanged
+    pub stream_options:std.FieldPatch<std.json.Value> = .Unchanged
+    pub temperature:std.FieldPatch<std.json.Number> = .Unchanged
+    pub tool_choice:std.FieldPatch<std.json.Value> = .Unchanged
+    pub tools:std.FieldPatch<std.json.Value> = .Unchanged
+    pub top_logprobs:std.FieldPatch<u64> = .Unchanged
+    pub top_p:std.FieldPatch<std.json.Number> = .Unchanged
+    pub user:std.FieldPatch<str> = .Unchanged
+    pub verbosity:std.FieldPatch<str> = .Unchanged
+    pub web_search_options:std.FieldPatch<std.json.Value> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+priv fn request_fields() -> Vec<str> { ["model","messages","stream","store","max_completion_tokens","reasoning_effort","audio","frequency_penalty","function_call","functions","logit_bias","logprobs","max_tokens","metadata","modalities","moderation","n","parallel_tool_calls","prediction","presence_penalty","prompt_cache_key","prompt_cache_options","prompt_cache_retention","response_format","safety_identifier","seed","service_tier","stop","stream_options","temperature","tool_choice","tools","top_logprobs","top_p","user","verbosity","web_search_options"] }
+priv fn effort_from_wire(value:str) -> ReasoningEffort {
+    if value=="none" {return .NoneEffort}
+    if value=="minimal" {return .Minimal}
+    if value=="low" {return .Low}
+    if value=="medium" {return .Medium}
+    if value=="high" {return .High}
+    if value=="xhigh" {return .XHigh}
+    if value=="max" {return .Max}
+    .Unknown {wire:value.clone()}
+}
+priv fn effort_wire(value:ReasoningEffort) -> str {
+    match value {
+        .NoneEffort => "none", .Minimal => "minimal", .Low => "low", .Medium => "medium",
+        .High => "high", .XHigh => "xhigh", .Max => "max", .Unknown {wire} => wire.clone(),
+    }
+}
+pub fn decode_request(text:str) -> Request fails {std.json.Bad,wood.api.wire.WireError} {
+    let value=wood.api.wire.parse_object(text)?
+    wood.api.openai.validate_chat_request_value(value)?
+    let messages=Vec.new<Message>()
+    let raw=wood.api.wire.required_kind(value,"messages",.Array)?
+    for i in 0u64..raw.len() {
+        let .Some(item)=raw.at_view(i) else {fail .OutOfRange {field:"messages"}}
+        messages.push(message_from_wire(item.to_owned())?)
+    }
+    let effort:std.FieldPatch<ReasoningEffort> = match wood.api.wire.field_string(value,"reasoning_effort")? {
+        .Unchanged => .Unchanged, .Clear => .Clear,
+        .Set {value:wire} => .Set {value:effort_from_wire(wire)},
+    }
+    let tier:std.FieldPatch<ServiceTier> = match wood.api.wire.field_string(value,"service_tier")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:tier_from_wire(value)}}
+    Request {model:wood.api.wire.required_string(value,"model")?,messages:move messages,
+        stream:wood.api.wire.field_bool(value,"stream")?,store:wood.api.wire.field_bool(value,"store")?,
+        max_completion_tokens:wood.api.wire.field_u64(value,"max_completion_tokens")?,reasoning_effort:move effort,
+        audio:read_shape(value,"audio",.Object)?,
+        frequency_penalty:wood.api.wire.field_number(value,"frequency_penalty")?,
+        function_call:read_union(value,"function_call")?,
+        functions:read_shape(value,"functions",.Array)?,
+        logit_bias:read_shape(value,"logit_bias",.Object)?,
+        logprobs:wood.api.wire.field_bool(value,"logprobs")?,
+        max_tokens:wood.api.wire.field_u64(value,"max_tokens")?,
+        metadata:read_shape(value,"metadata",.Object)?,
+        modalities:read_strings(value,"modalities")?,
+        moderation:read_shape(value,"moderation",.Object)?,
+        n:wood.api.wire.field_u64(value,"n")?,
+        parallel_tool_calls:wood.api.wire.field_bool(value,"parallel_tool_calls")?,
+        prediction:read_shape(value,"prediction",.Object)?,
+        presence_penalty:wood.api.wire.field_number(value,"presence_penalty")?,
+        prompt_cache_key:wood.api.wire.field_string(value,"prompt_cache_key")?,
+        prompt_cache_options:read_shape(value,"prompt_cache_options",.Object)?,
+        prompt_cache_retention:wood.api.wire.field_string(value,"prompt_cache_retention")?,
+        response_format:read_shape(value,"response_format",.Object)?,
+        safety_identifier:wood.api.wire.field_string(value,"safety_identifier")?,
+        seed:wood.api.wire.field_i64(value,"seed")?,
+        service_tier:move tier,
+        stop:stop_read(value)?,
+        stream_options:read_shape(value,"stream_options",.Object)?,
+        temperature:wood.api.wire.field_number(value,"temperature")?,
+        tool_choice:read_union(value,"tool_choice")?,
+        tools:read_shape(value,"tools",.Array)?,
+        top_logprobs:wood.api.wire.field_u64(value,"top_logprobs")?,
+        top_p:wood.api.wire.field_number(value,"top_p")?,
+        user:wood.api.wire.field_string(value,"user")?,
+        verbosity:wood.api.wire.field_string(value,"verbosity")?,
+        web_search_options:read_shape(value,"web_search_options",.Object)?,
+        extensions:wood.api.wire.Extensions.from_object(value,request_fields())?}
+}
+priv fn push_bool(mut obj:std.json.ObjectBuilder,key:str,value:std.FieldPatch<bool>) {
+    match value {
+        .Unchanged => {}, .Clear => {obj.push(key,.Null)},
+        .Set {value:flag} => {obj.push(key,.Bool {value:flag})},
+    }
+}
+pub fn encode_request(request:Request) -> str fails {wood.api.wire.WireError} {
+    let obj=std.json.object()
+    obj.push("model",.Str {value:request.model.clone()})
+    let messages=std.buf.new<std.json.Value>()
+    for message in request.messages {messages.push(message_wire(message)?)}
+    obj.push("messages",.List {items:move messages})
+    push_bool(mut obj,"stream",request.stream)
+    push_bool(mut obj,"store",request.store)
+    match request.max_completion_tokens {
+        .Unchanged => {}, .Clear => {obj.push("max_completion_tokens",.Null)},
+        .Set {value:n} => {obj.push("max_completion_tokens",.Number {value:std.json.Number {text:std.text.show(n)}})},
+    }
+    match request.reasoning_effort {
+        .Unchanged => {}, .Clear => {obj.push("reasoning_effort",.Null)},
+        .Set {value} => {obj.push("reasoning_effort",.Str {value:effort_wire(value)})},
+    }
+    emit_shape(mut obj,"audio",request.audio,.Object)?
+    emit_number(mut obj,"frequency_penalty",request.frequency_penalty)
+    emit_union(mut obj,"function_call",request.function_call)?
+    emit_shape(mut obj,"functions",request.functions,.Array)?
+    emit_shape(mut obj,"logit_bias",request.logit_bias,.Object)?
+    push_bool(mut obj,"logprobs",request.logprobs)
+    emit_u64(mut obj,"max_tokens",request.max_tokens)
+    emit_shape(mut obj,"metadata",request.metadata,.Object)?
+    emit_strings(mut obj,"modalities",request.modalities)
+    emit_shape(mut obj,"moderation",request.moderation,.Object)?
+    emit_u64(mut obj,"n",request.n)
+    push_bool(mut obj,"parallel_tool_calls",request.parallel_tool_calls)
+    emit_shape(mut obj,"prediction",request.prediction,.Object)?
+    emit_number(mut obj,"presence_penalty",request.presence_penalty)
+    push_string(mut obj,"prompt_cache_key",request.prompt_cache_key)
+    emit_shape(mut obj,"prompt_cache_options",request.prompt_cache_options,.Object)?
+    push_string(mut obj,"prompt_cache_retention",request.prompt_cache_retention)
+    emit_shape(mut obj,"response_format",request.response_format,.Object)?
+    push_string(mut obj,"safety_identifier",request.safety_identifier)
+    emit_i64(mut obj,"seed",request.seed)
+    match request.service_tier {.Unchanged=>{},.Clear=>{obj.push("service_tier",.Null)},.Set{value}=>{obj.push("service_tier",.Str{value:tier_wire(value)})}}
+    stop_emit(mut obj,request.stop)
+    emit_shape(mut obj,"stream_options",request.stream_options,.Object)?
+    emit_number(mut obj,"temperature",request.temperature)
+    emit_union(mut obj,"tool_choice",request.tool_choice)?
+    emit_shape(mut obj,"tools",request.tools,.Array)?
+    emit_u64(mut obj,"top_logprobs",request.top_logprobs)
+    emit_number(mut obj,"top_p",request.top_p)
+    push_string(mut obj,"user",request.user)
+    push_string(mut obj,"verbosity",request.verbosity)
+    emit_shape(mut obj,"web_search_options",request.web_search_options,.Object)?
+    let value=request.extensions.merge(obj.finish(),request_fields())?
+    wood.api.openai.validate_chat_request_value(value)?
+    value.encode()
+}

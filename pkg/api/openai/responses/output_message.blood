@@ -1,0 +1,38 @@
+namespace wood.api.openai.responses
+
+pub struct OutputMessage {
+    pub id:std.FieldPatch<str>
+    pub role:str
+    pub status:std.FieldPatch<str>
+    pub phase:std.FieldPatch<str>
+    pub content:Vec<OutputPart>
+    pub extensions:wood.api.wire.Extensions
+}
+priv fn output_message_keys()->Vec<str>{["type","id","role","status","phase","content"]}
+pub fn OutputMessage.new(role:str,content:Vec<OutputPart>)->OutputMessage{
+    OutputMessage{id:.Unchanged,role:role.clone(),status:.Unchanged,phase:.Unchanged,content:content.clone(),extensions:wood.api.wire.Extensions.empty()}
+}
+pub fn decode_output_message_value(v:std.json.Value)->OutputMessage fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")? != "message"{fail .WrongProtocol{expected:"message"}}
+    let content=wood.api.wire.required_kind(v,"content",.Array)?
+    let result=Vec.new<OutputPart>()
+    for i in 0u64..content.len(){
+        let .Some(part)=content.at_view(i) else {fail .OutOfRange{field:"content"}}
+        result.push(decode_output_part_value(part.to_owned())?)
+    }
+    OutputMessage{id:wood.api.wire.field_string(v,"id")?,role:wood.api.wire.required_string(v,"role")?,
+        status:wood.api.wire.field_string(v,"status")?,phase:wood.api.wire.field_string(v,"phase")?,
+        content:move result,extensions:wood.api.wire.Extensions.from_object(v,output_message_keys().view_of())?}
+}
+pub fn OutputMessage.wire(x:OutputMessage)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:"message"})
+    emit_str(mut b,"id",x.id)
+    b.push("role",.Str{value:x.role.clone()})
+    emit_str(mut b,"status",x.status)
+    emit_str(mut b,"phase",x.phase)
+    let items=std.buf.new<std.json.Value>()
+    for part in x.content{items.push(part.wire()?)}
+    b.push("content",.List{items:move items})
+    x.extensions.merge(b.finish(),output_message_keys().view_of())?
+}

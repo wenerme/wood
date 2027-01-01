@@ -1,0 +1,87 @@
+namespace wood.api.openai.responses
+
+// DTO fields own known values; extension-only storage is shared wire infrastructure.
+priv fn read_number(v: std.json.Value,key:str) -> std.FieldPatch<std.json.Number> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v,key)? {
+        .Unchanged=>.Unchanged,
+        .Clear=>.Clear,
+        .Set{value}=>match value {
+            .Number{value:n}=>.Set{value:n.clone()},
+            _=>fail .WrongType{field:key.clone(),expected:"number"},
+        },
+    }
+}
+priv fn read_shape(v:std.json.Value,key:str,kind:std.json.Kind)->std.FieldPatch<std.json.Value> fails {wood.api.wire.WireError} {
+    let p=wood.api.wire.wire_field(v,key)?
+    if p is .Set{value} {if value.kind()!=kind{fail .WrongType{field:key.clone(),expected:std.text.show(kind)}}}
+    p
+}
+priv fn read_union(v:std.json.Value,key:str,kind:std.json.Kind)->std.FieldPatch<std.json.Value> fails {wood.api.wire.WireError} {
+    let p=wood.api.wire.wire_field(v,key)?
+    if p is .Set{value} {if !value.is_str() && value.kind()!=kind{fail .WrongType{field:key.clone(),expected:"string or declared JSON shape"}}}
+    p
+}
+priv fn read_strings(v:std.json.Value,key:str)->std.FieldPatch<Vec<str>> fails {wood.api.wire.WireError} {
+    match read_shape(v,key,.Array)? {
+        .Unchanged=>.Unchanged,
+        .Clear=>.Clear,
+        .Set{value}=>{
+            let out=Vec.new<str>()
+            for i in 0u64..value.len(){
+                let .Some(item)=value.at_view(i) else {fail .OutOfRange{field:key.clone()}}
+                let .Some(s)=item.to_owned().as_str() else {fail .WrongType{field:key.clone(),expected:"string array"}}
+                out.push(s.clone())
+            }
+            .Set{value:move out}
+        },
+    }
+}
+priv fn emit_str(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<str>){
+    match p {.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{b.push(key,.Str{value:value.clone()})}}
+}
+priv fn emit_bool(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<bool>){
+    match p {.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{b.push(key,.Bool{value})}}
+}
+priv fn count_json(n:u64)->std.json.Value{.Number{value:std.json.Number{text:std.text.show(n)}}}
+priv fn emit_count(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<u64>){
+    match p {.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{b.push(key,count_json(value))}}
+}
+priv fn emit_number(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<std.json.Number>){
+    match p {.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{b.push(key,.Number{value:value.clone()})}}
+}
+priv fn emit_shape(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<std.json.Value>,kind:std.json.Kind) fails {wood.api.wire.WireError}{
+    match p {
+        .Unchanged=>{},
+        .Clear=>{b.push(key,.Null)},
+        .Set{value}=>{if value.kind()!=kind{fail .WrongType{field:key.clone(),expected:std.text.show(kind)}};b.push(key,value)},
+    }
+}
+priv fn emit_union(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<std.json.Value>,kind:std.json.Kind) fails {wood.api.wire.WireError}{
+    match p {
+        .Unchanged=>{},
+        .Clear=>{b.push(key,.Null)},
+        .Set{value}=>{if !value.is_str()&&value.kind()!=kind{fail .WrongType{field:key.clone(),expected:"string or declared JSON shape"}};b.push(key,value)},
+    }
+}
+priv fn emit_strings(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<Vec<str>>){
+    match p {
+        .Unchanged=>{},
+        .Clear=>{b.push(key,.Null)},
+        .Set{value}=>{
+            let out=std.buf.new<std.json.Value>()
+            for item in value{out.push(.Str{value:item.clone()})}
+            b.push(key,.List{items:move out})
+        },
+    }
+}
+priv fn opaque_item(v:std.json.Value) -> std.json.Value fails {wood.api.wire.WireError}{
+    wood.json.validate_dom(v) catch {_=>fail .WrongType{field:"$",expected:"valid JSON"}}
+    let _=wood.api.wire.required_string(v,"type")?
+    v.clone()
+}
+
+priv fn opaque_untyped(v:std.json.Value,typed:[str])->std.json.Value fails {wood.api.wire.WireError}{
+    let tag=wood.api.wire.required_string(v,"type")?
+    for known in typed{if known==tag{fail .WrongType{field:"type",expected:"native typed variant"}}}
+    opaque_item(v)?
+}

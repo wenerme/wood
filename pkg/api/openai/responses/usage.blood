@@ -1,0 +1,34 @@
+namespace wood.api.openai.responses
+
+pub struct Usage {
+    pub input_tokens:u64
+    pub output_tokens:u64
+    pub total_tokens:u64
+    pub input_tokens_details:std.FieldPatch<InputTokensDetails>
+    pub output_tokens_details:std.FieldPatch<OutputTokensDetails>
+    pub extensions:wood.api.wire.Extensions
+}
+priv fn usage_keys()->Vec<str>{["input_tokens","output_tokens","total_tokens","input_tokens_details","output_tokens_details"]}
+pub fn Usage.new(input_tokens:u64,output_tokens:u64,total_tokens:u64)->Usage{
+    Usage{input_tokens,output_tokens,total_tokens,input_tokens_details:.Unchanged,output_tokens_details:.Unchanged,extensions:wood.api.wire.Extensions.empty()}
+}
+pub fn decode_usage_value(v:std.json.Value)->Usage fails {wood.api.wire.WireError}{
+    let input:std.FieldPatch<InputTokensDetails> =match read_shape(v,"input_tokens_details",.Object)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:decode_input_tokens_details_value(value)?},
+    }
+    let output:std.FieldPatch<OutputTokensDetails> =match read_shape(v,"output_tokens_details",.Object)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:decode_output_tokens_details_value(value)?},
+    }
+    Usage{input_tokens:wood.api.wire.required_u64(v,"input_tokens")?,output_tokens:wood.api.wire.required_u64(v,"output_tokens")?,
+        total_tokens:wood.api.wire.required_u64(v,"total_tokens")?,input_tokens_details:input,output_tokens_details:output,
+        extensions:wood.api.wire.Extensions.from_object(v,usage_keys().view_of())?}
+}
+pub fn Usage.wire(x:Usage)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("input_tokens",count_json(x.input_tokens))
+    b.push("output_tokens",count_json(x.output_tokens))
+    b.push("total_tokens",count_json(x.total_tokens))
+    match x.input_tokens_details{.Unchanged=>{},.Clear=>{b.push("input_tokens_details",.Null)},.Set{value}=>{b.push("input_tokens_details",value.wire()?)}}
+    match x.output_tokens_details{.Unchanged=>{},.Clear=>{b.push("output_tokens_details",.Null)},.Set{value}=>{b.push("output_tokens_details",value.wire()?)}}
+    x.extensions.merge(b.finish(),usage_keys().view_of())?
+}

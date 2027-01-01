@@ -1,0 +1,52 @@
+namespace wood.api.anthropic.messages
+
+/// Stable Messages body fields; complex raw patches are explicitly partial DTO coverage.
+pub struct Request {
+    pub model:str
+    pub max_tokens:u64
+    pub messages:Vec<MessageParam>
+    pub cache_control:std.FieldPatch<std.json.Value>
+    pub container:std.FieldPatch<std.json.Value>
+    pub diagnostics:std.FieldPatch<std.json.Value>
+    pub inference_geo:std.FieldPatch<str>
+    pub metadata:std.FieldPatch<std.json.Value>
+    pub output_config:std.FieldPatch<std.json.Value>
+    pub service_tier:std.FieldPatch<str>
+    pub speed:std.FieldPatch<str>
+    pub stop_sequences:std.FieldPatch<Vec<str>>
+    pub stream:std.FieldPatch<bool>
+    pub system:std.FieldPatch<Content>
+    pub thinking:std.FieldPatch<std.json.Value>
+    pub tool_choice:std.FieldPatch<std.json.Value>
+    pub tools:std.FieldPatch<std.json.Value>
+    pub extensions:wood.api.wire.Extensions
+}
+priv fn request_keys()->Vec<str> { ["model","max_tokens","messages","cache_control","container","diagnostics","inference_geo","metadata","output_config","service_tier","speed","stop_sequences","stream","system","thinking","tool_choice","tools"] }
+pub fn Request.new(model:str,max_tokens:u64,messages:Vec<MessageParam>)->Request {
+    Request{model:model.clone(),max_tokens,messages:messages.clone(),cache_control:.Unchanged,container:.Unchanged,diagnostics:.Unchanged,inference_geo:.Unchanged,metadata:.Unchanged,output_config:.Unchanged,service_tier:.Unchanged,speed:.Unchanged,stop_sequences:.Unchanged,stream:.Unchanged,system:.Unchanged,thinking:.Unchanged,tool_choice:.Unchanged,tools:.Unchanged,extensions:wood.api.wire.Extensions.empty()}
+}
+pub fn Request.from_value(v:std.json.Value)->Request fails {wood.api.wire.WireError} {
+    let list=wood.api.wire.required_kind(v,"messages",.Array)?
+    let messages=Vec.new<MessageParam>()
+    for i in 0u64..list.len(){let .Some(item)=list.at_view(i) else {fail .OutOfRange{field:"messages"}};messages.push(MessageParam.from_value(item.to_owned())?)}
+    let system:std.FieldPatch<Content> = match wood.api.wire.wire_field(v,"system")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:Content.from_value(value)?}}
+    let keys=request_keys()
+    Request{
+        model:wood.api.wire.required_string(v,"model")?,max_tokens:wood.api.wire.required_u64(v,"max_tokens")?,messages:move messages,
+        cache_control:value_patch(v,"cache_control",.Object)?,container:container_patch(v)?,diagnostics:value_patch(v,"diagnostics",.Object)?,inference_geo:wood.api.wire.field_string(v,"inference_geo")?,metadata:value_patch(v,"metadata",.Object)?,output_config:value_patch(v,"output_config",.Object)?,service_tier:wood.api.wire.field_string(v,"service_tier")?,speed:wood.api.wire.field_string(v,"speed")?,stop_sequences:string_list_patch(v,"stop_sequences")?,stream:wood.api.wire.field_bool(v,"stream")?,system:move system,thinking:value_patch(v,"thinking",.Object)?,tool_choice:value_patch(v,"tool_choice",.Object)?,tools:value_patch(v,"tools",.Array)?,extensions:wood.api.wire.Extensions.from_object(v,keys)?,
+    }
+}
+pub fn Request.decode(text:str)->Request fails {std.json.Bad,wood.api.wire.WireError} {Request.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Request.to_value(v:Request)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("model",.Str{value:v.model.clone()});b.push("max_tokens",number_value(v.max_tokens))
+    let list=std.buf.new<std.json.Value>();for message in v.messages {list.push(message.to_value()?)};b.push("messages",.List{items:move list})
+    put_kind(mut b,"cache_control",v.cache_control,.Object)?
+    if v.container is .Set{value} && !value.is_object() && !value.is_str() {fail .WrongType{field:"container",expected:"string or object"}}
+    put_value(mut b,"container",v.container);put_kind(mut b,"diagnostics",v.diagnostics,.Object)?;put_string(mut b,"inference_geo",v.inference_geo)
+    put_kind(mut b,"metadata",v.metadata,.Object)?;put_kind(mut b,"output_config",v.output_config,.Object)?;put_string(mut b,"service_tier",v.service_tier);put_string(mut b,"speed",v.speed)
+    put_strings(mut b,"stop_sequences",v.stop_sequences);put_bool(mut b,"stream",v.stream)
+    match v.system {.Unchanged=>{},.Clear=>{b.push("system",.Null)},.Set{value}=>{b.push("system",value.to_value()?)}}
+    put_kind(mut b,"thinking",v.thinking,.Object)?;put_kind(mut b,"tool_choice",v.tool_choice,.Object)?;put_kind(mut b,"tools",v.tools,.Array)?
+    let keys=request_keys();v.extensions.merge(b.finish(),keys)?
+}
+pub fn Request.encode(v:Request)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}

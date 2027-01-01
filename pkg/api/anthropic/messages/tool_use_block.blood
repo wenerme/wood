@@ -1,0 +1,22 @@
+namespace wood.api.anthropic.messages
+pub struct ToolUseBlock {
+    pub id:str
+    pub name:str
+    pub input:std.json.Value
+    pub caller:std.FieldPatch<std.json.Value>
+    pub cache_control:std.FieldPatch<std.json.Value>
+    pub toolset_name:std.FieldPatch<str>
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn ToolUseBlock.new(id:str,name:str,input:std.json.Value)->ToolUseBlock {ToolUseBlock{id:id.clone(),name:name.clone(),input:input.clone(),caller:.Unchanged,cache_control:.Unchanged,toolset_name:.Unchanged,extensions:wood.api.wire.Extensions.empty()}}
+pub fn ToolUseBlock.from_value(v:std.json.Value)->ToolUseBlock fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v,"type")? != "tool_use" {fail .WrongProtocol{expected:"tool_use"}}
+    // SDK input is unknown JSON, not an imposed universal object type.
+    let input:std.json.Value = match wood.api.wire.wire_field(v,"input")? {.Set{value}=>value,.Clear=>.Null,.Unchanged=>fail .Missing{field:"input"}}
+    ToolUseBlock{id:wood.api.wire.required_string(v,"id")?,name:wood.api.wire.required_string(v,"name")?,input:move input,caller:value_patch(v,"caller",.Object)?,cache_control:value_patch(v,"cache_control",.Object)?,toolset_name:wood.api.wire.field_string(v,"toolset_name")?,extensions:wood.api.wire.Extensions.from_object(v,["type","id","name","input","caller","cache_control","toolset_name"])?}
+}
+pub fn ToolUseBlock.to_value(v:ToolUseBlock)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("type",.Str{value:"tool_use"});b.push("id",.Str{value:v.id.clone()});b.push("name",.Str{value:v.name.clone()});b.push("input",v.input)
+    put_kind(mut b,"caller",v.caller,.Object)?;put_kind(mut b,"cache_control",v.cache_control,.Object)?;put_string(mut b,"toolset_name",v.toolset_name)
+    v.extensions.merge(b.finish(),["type","id","name","input","caller","cache_control","toolset_name"])?
+}

@@ -1,0 +1,39 @@
+namespace wood.api.openai.responses
+
+
+pub struct FunctionCall {
+    pub call_id: str
+    pub name: str
+    pub arguments: str
+    pub id: std.FieldPatch<str>
+    pub status: std.FieldPatch<str>
+    pub caller: std.FieldPatch<std.json.Value>
+    pub extensions: wood.api.wire.Extensions
+}
+priv fn function_call_keys() -> Vec<str> { ["type","call_id","name","arguments","id","status","caller"] }
+pub fn FunctionCall.new(call_id: str, name: str, arguments: str) -> FunctionCall {
+    FunctionCall {call_id:call_id.clone(),name:name.clone(),arguments:arguments.clone(),id:.Unchanged,status:.Unchanged,caller:.Unchanged,extensions:wood.api.wire.Extensions.empty()}
+}
+pub fn decode_function_call_value(v:std.json.Value) -> FunctionCall fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v,"type")? != "function_call" {fail .WrongProtocol{expected:"function_call"}}
+    FunctionCall {
+        call_id:wood.api.wire.required_string(v,"call_id")?,
+        name:wood.api.wire.required_string(v,"name")?,
+        arguments:wood.api.wire.required_string(v,"arguments")?,
+        id:wood.api.wire.field_string(v,"id")?,
+        status:wood.api.wire.field_string(v,"status")?,
+        caller:read_shape(v,"caller",.Object)?,
+        extensions:wood.api.wire.Extensions.from_object(v,function_call_keys().view_of())?,
+    }
+}
+pub fn FunctionCall.wire(x:FunctionCall) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    b.push("type",.Str{value:"function_call"})
+    b.push("call_id",.Str{value:x.call_id.clone()})
+    b.push("name",.Str{value:x.name.clone()})
+    b.push("arguments",.Str{value:x.arguments.clone()})
+    emit_str(mut b,"id",x.id)
+    emit_str(mut b,"status",x.status)
+    emit_shape(mut b,"caller",x.caller,.Object)?
+    x.extensions.merge(b.finish(),function_call_keys().view_of())?
+}

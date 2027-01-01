@@ -116,8 +116,8 @@ priv fn validate_optional_chat_usage(v: std.json.Value) fails { wood.api.wire.Wi
     }
 }
 
-pub fn decode_chat_request(text: str) -> ChatRequest fails { std.json.Bad, wood.api.wire.WireError } {
-    let value = wood.api.wire.parse_object(text)?
+/// Structural wire admission shared by legacy raw and typed DTO codecs.
+pub fn validate_chat_request_value(value: std.json.Value) fails { wood.api.wire.WireError } {
     let _ = wood.api.wire.required_string(value, "model")?
     let messages = wood.api.wire.required_kind(value, "messages", .Array)?
     if messages.len() == 0 { fail .EmptyArray { field: "messages" } }
@@ -133,6 +133,11 @@ pub fn decode_chat_request(text: str) -> ChatRequest fails { std.json.Bad, wood.
     let _ = wood.api.wire.field_u64(value, "max_completion_tokens")?
     let _ = wood.api.wire.field_u64(value, "n")?
     let _ = wood.api.wire.field_string(value, "reasoning_effort")?
+}
+
+pub fn decode_chat_request(text: str) -> ChatRequest fails { std.json.Bad, wood.api.wire.WireError } {
+    let value = wood.api.wire.parse_object(text)?
+    validate_chat_request_value(value)?
     ChatRequest { value: move value }
 }
 
@@ -153,8 +158,7 @@ pub fn ChatContentPart.wire(v: ChatContentPart) -> std.json.Value { v.value.clon
 pub fn ChatContentPart.kind(v: ChatContentPart) -> ChatContentKind fails { wood.api.wire.WireError } { content_kind(wood.api.wire.required_string(v.value, "type")?) }
 pub fn ChatMessage.tool_calls(v: ChatMessage) -> std.FieldPatch<std.json.Value> fails { wood.api.wire.WireError } { wood.api.wire.wire_field(v.value, "tool_calls")? }
 
-pub fn decode_chat_response(text: str) -> ChatResponse fails { std.json.Bad, wood.api.wire.WireError } {
-    let value = wood.api.wire.parse_object(text)?
+pub fn validate_chat_response_value(value: std.json.Value) fails { wood.api.wire.WireError } {
     wood.api.wire.check_protocol(value, "chat.completion")?
     let _ = wood.api.wire.required_string(value, "id")?
     let _ = wood.api.wire.required_string(value, "model")?
@@ -169,6 +173,11 @@ pub fn decode_chat_response(text: str) -> ChatResponse fails { std.json.Bad, woo
         wood.api.wire.optional_kind(c, "logprobs", .Object)?
     }
     validate_optional_chat_usage(value)?
+}
+
+pub fn decode_chat_response(text: str) -> ChatResponse fails { std.json.Bad, wood.api.wire.WireError } {
+    let value = wood.api.wire.parse_object(text)?
+    validate_chat_response_value(value)?
     ChatResponse { value: move value }
 }
 

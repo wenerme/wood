@@ -1,0 +1,19 @@
+namespace wood.api.openai.chat
+
+/// Chat stop is a string or an ordered string array; null/absence belongs to FieldPatch.
+pub enum Stop { Text {value:str}, Sequence {values:Vec<str>} }
+priv fn stop_read(v:std.json.Value)->std.FieldPatch<Stop> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v,"stop")? {
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{
+            if value.as_str() is .Some(s) {return .Set{value:.Text{value:s.clone()}}}
+            .Set{value:.Sequence{values:read_string_array(value,"stop")?}}
+        },
+    }
+}
+priv fn stop_emit(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Stop>) {
+    match p {.Unchanged=>{},.Clear=>{b.push("stop",.Null)},.Set{value}=>match value{
+        .Text{value:s}=>{b.push("stop",.Str{value:s.clone()})},
+        .Sequence{values}=>{b.push("stop",strings_json(values))},
+    }}
+}

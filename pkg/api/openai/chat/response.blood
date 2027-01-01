@@ -1,0 +1,144 @@
+namespace wood.api.openai.chat
+
+@derive(Copy)
+pub enum ResponseObject { ChatCompletion }
+pub enum AssistantRole { Assistant, Unknown {wire:str} }
+pub enum FinishReason { Stop, Length, ToolCalls, ContentFilter, FunctionCall, Unknown {wire:str} }
+pub enum ServiceTier { Auto, Default, Flex, Scale, Priority, Fast, Unknown {wire:str} }
+/// Final assistant response content is nullable text, not multipart input content.
+pub struct ResponseMessage {
+    pub role:AssistantRole
+    pub content:std.FieldPatch<str> = .Unchanged
+    pub refusal:std.FieldPatch<str> = .Unchanged
+    pub annotations:std.FieldPatch<std.json.Value> = .Unchanged
+    pub audio:std.FieldPatch<std.json.Value> = .Unchanged
+    pub function_call:std.FieldPatch<std.json.Value> = .Unchanged
+    pub tool_calls:std.FieldPatch<std.json.Value> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub struct Choice {
+    pub index:u64
+    pub message:ResponseMessage
+    // The SDK declares a required string; compatible wire presence remains explicit.
+    pub finish_reason:std.FieldPatch<FinishReason> = .Unchanged
+    pub logprobs:std.FieldPatch<std.json.Value> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub struct Usage {
+    pub prompt_tokens:u64
+    pub completion_tokens:u64
+    pub total_tokens:u64
+    pub prompt_tokens_details:std.FieldPatch<PromptTokensDetails> = .Unchanged
+    pub completion_tokens_details:std.FieldPatch<CompletionTokensDetails> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub struct Response {
+    pub id:str
+    pub object:ResponseObject = .ChatCompletion
+    pub created:u64
+    pub model:str
+    pub choices:Vec<Choice>
+    pub usage:std.FieldPatch<Usage> = .Unchanged
+    pub service_tier:std.FieldPatch<ServiceTier> = .Unchanged
+    pub system_fingerprint:std.FieldPatch<str> = .Unchanged
+    pub metadata:std.FieldPatch<std.json.Value> = .Unchanged
+    pub moderation:std.FieldPatch<std.json.Value> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+priv fn response_fields() -> Vec<str> { ["id","object","created","model","choices","usage","service_tier","system_fingerprint","metadata","moderation"] }
+priv fn choice_fields() -> Vec<str> { ["index","message","finish_reason","logprobs"] }
+priv fn response_message_fields() -> Vec<str> { ["role","content","refusal","annotations","audio","function_call","tool_calls"] }
+priv fn usage_fields() -> Vec<str> { ["prompt_tokens","completion_tokens","total_tokens","prompt_tokens_details","completion_tokens_details"] }
+priv fn finish_from_wire(value:str) -> FinishReason {
+    if value=="stop" {return .Stop}
+    if value=="length" {return .Length}
+    if value=="tool_calls" {return .ToolCalls}
+    if value=="content_filter" {return .ContentFilter}
+    if value=="function_call" {return .FunctionCall}
+    .Unknown {wire:value.clone()}
+}
+priv fn finish_wire(value:FinishReason) -> str {
+    match value {.Stop=>"stop", .Length=>"length", .ToolCalls=>"tool_calls", .ContentFilter=>"content_filter", .FunctionCall=>"function_call", .Unknown {wire}=>wire.clone()}
+}
+priv fn tier_from_wire(value:str) -> ServiceTier {
+    if value=="auto" {return .Auto}
+    if value=="default" {return .Default}
+    if value=="flex" {return .Flex}
+    if value=="scale" {return .Scale}
+    if value=="priority" {return .Priority}
+    if value=="fast" {return .Fast}
+    .Unknown {wire:value.clone()}
+}
+priv fn tier_wire(value:ServiceTier) -> str {
+    match value {.Auto=>"auto", .Default=>"default", .Flex=>"flex", .Scale=>"scale", .Priority=>"priority", .Fast=>"fast", .Unknown {wire}=>wire.clone()}
+}
+priv fn response_message_from_wire(value:std.json.Value) -> ResponseMessage fails {wood.api.wire.WireError} {
+    let role=wood.api.wire.required_string(value,"role")?
+    ResponseMessage {role:if role=="assistant" {.Assistant} else {.Unknown {wire:role.clone()}},content:wood.api.wire.field_string(value,"content")?,refusal:wood.api.wire.field_string(value,"refusal")?,annotations:read_shape(value,"annotations",.Array)?,audio:read_shape(value,"audio",.Object)?,function_call:read_shape(value,"function_call",.Object)?,tool_calls:read_shape(value,"tool_calls",.Array)?,extensions:wood.api.wire.Extensions.from_object(value,response_message_fields())?}
+}
+priv fn choice_from_wire(value:std.json.Value) -> Choice fails {wood.api.wire.WireError} {
+    let finish:std.FieldPatch<FinishReason> = match wood.api.wire.field_string(value,"finish_reason")? {.Unchanged=>.Unchanged, .Clear=>.Clear, .Set {value:wire}=>.Set {value:finish_from_wire(wire)}}
+    Choice {index:wood.api.wire.required_u64(value,"index")?,message:response_message_from_wire(wood.api.wire.required_kind(value,"message",.Object)?)?,finish_reason:move finish,logprobs:read_shape(value,"logprobs",.Object)?,extensions:wood.api.wire.Extensions.from_object(value,choice_fields())?}
+}
+priv fn usage_from_wire(value:std.json.Value) -> Usage fails {wood.api.wire.WireError} {
+    let prompt:std.FieldPatch<PromptTokensDetails> = match wood.api.wire.wire_field(value,"prompt_tokens_details")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value:raw}=>.Set{value:PromptTokensDetails.from_value(raw)?}}
+    let completion:std.FieldPatch<CompletionTokensDetails> = match wood.api.wire.wire_field(value,"completion_tokens_details")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value:raw}=>.Set{value:CompletionTokensDetails.from_value(raw)?}}
+    Usage {prompt_tokens:wood.api.wire.required_u64(value,"prompt_tokens")?,completion_tokens:wood.api.wire.required_u64(value,"completion_tokens")?,total_tokens:wood.api.wire.required_u64(value,"total_tokens")?,prompt_tokens_details:move prompt,completion_tokens_details:move completion,extensions:wood.api.wire.Extensions.from_object(value,usage_fields())?}
+}
+pub fn decode_response(text:str) -> Response fails {std.json.Bad,wood.api.wire.WireError} {
+    let value=wood.api.wire.parse_object(text)?
+    wood.api.openai.validate_chat_response_value(value)?
+    let raw=wood.api.wire.required_kind(value,"choices",.Array)?
+    let choices=Vec.new<Choice>()
+    for i in 0u64..raw.len() {
+        let .Some(item)=raw.at_view(i) else {fail .OutOfRange {field:"choices"}}
+        choices.push(choice_from_wire(item.to_owned())?)
+    }
+    let usage:std.FieldPatch<Usage> = match wood.api.wire.wire_field(value,"usage")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set {value:raw}=>.Set {value:usage_from_wire(raw)?}}
+    let tier:std.FieldPatch<ServiceTier> = match wood.api.wire.field_string(value,"service_tier")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set {value:wire}=>.Set {value:tier_from_wire(wire)}}
+    Response {id:wood.api.wire.required_string(value,"id")?,created:wood.api.wire.required_u64(value,"created")?,model:wood.api.wire.required_string(value,"model")?,choices:move choices,usage:move usage,service_tier:move tier,system_fingerprint:wood.api.wire.field_string(value,"system_fingerprint")?,metadata:read_shape(value,"metadata",.Object)?,moderation:read_shape(value,"moderation",.Object)?,extensions:wood.api.wire.Extensions.from_object(value,response_fields())?}
+}
+priv fn push_count(mut obj:std.json.ObjectBuilder,key:str,value:u64) { obj.push(key,.Number {value:std.json.Number {text:std.text.show(value)}}) }
+priv fn response_message_wire(message:ResponseMessage) -> std.json.Value fails {wood.api.wire.WireError} {
+    let obj=std.json.object()
+    let role=match message.role {.Assistant=>"assistant",.Unknown {wire}=>wire.clone()}
+    obj.push("role",.Str {value:move role})
+    push_string(mut obj,"content",message.content)
+    push_string(mut obj,"refusal",message.refusal)
+    emit_shape(mut obj,"annotations",message.annotations,.Array)?
+    emit_shape(mut obj,"audio",message.audio,.Object)?
+    emit_shape(mut obj,"function_call",message.function_call,.Object)?
+    emit_shape(mut obj,"tool_calls",message.tool_calls,.Array)?
+    message.extensions.merge(obj.finish(),response_message_fields())?
+}
+priv fn choice_wire(choice:Choice) -> std.json.Value fails {wood.api.wire.WireError} {
+    let obj=std.json.object()
+    push_count(mut obj,"index",choice.index)
+    obj.push("message",response_message_wire(choice.message)?)
+    match choice.finish_reason {.Unchanged=>{},.Clear=>{obj.push("finish_reason",.Null)},.Set {value}=>{obj.push("finish_reason",.Str {value:finish_wire(value)})}}
+    emit_shape(mut obj,"logprobs",choice.logprobs,.Object)?
+    choice.extensions.merge(obj.finish(),choice_fields())?
+}
+priv fn usage_wire(usage:Usage) -> std.json.Value fails {wood.api.wire.WireError} {
+    let obj=std.json.object()
+    push_count(mut obj,"prompt_tokens",usage.prompt_tokens);push_count(mut obj,"completion_tokens",usage.completion_tokens);push_count(mut obj,"total_tokens",usage.total_tokens)
+    match usage.prompt_tokens_details {.Unchanged=>{},.Clear=>{obj.push("prompt_tokens_details",.Null)},.Set{value}=>{obj.push("prompt_tokens_details",value.to_value()?)}}
+    match usage.completion_tokens_details {.Unchanged=>{},.Clear=>{obj.push("completion_tokens_details",.Null)},.Set{value}=>{obj.push("completion_tokens_details",value.to_value()?)}}
+    usage.extensions.merge(obj.finish(),usage_fields())?
+}
+pub fn encode_response(response:Response) -> str fails {wood.api.wire.WireError} {
+    let obj=std.json.object();obj.push("id",.Str {value:response.id.clone()})
+    let object=match response.object {.ChatCompletion=>"chat.completion"}
+    obj.push("object",.Str {value:move object});push_count(mut obj,"created",response.created);obj.push("model",.Str {value:response.model.clone()})
+    let choices=std.buf.new<std.json.Value>()
+    for choice in response.choices {choices.push(choice_wire(choice)?)}
+    obj.push("choices",.List {items:move choices})
+    match response.usage {.Unchanged=>{},.Clear=>{obj.push("usage",.Null)},.Set {value}=>{obj.push("usage",usage_wire(value)?)}}
+    match response.service_tier {.Unchanged=>{},.Clear=>{obj.push("service_tier",.Null)},.Set {value}=>{obj.push("service_tier",.Str {value:tier_wire(value)})}}
+    push_string(mut obj,"system_fingerprint",response.system_fingerprint)
+    emit_shape(mut obj,"metadata",response.metadata,.Object)?
+    emit_shape(mut obj,"moderation",response.moderation,.Object)?
+    let value=response.extensions.merge(obj.finish(),response_fields())?
+    wood.api.openai.validate_chat_response_value(value)?
+    value.encode()
+}

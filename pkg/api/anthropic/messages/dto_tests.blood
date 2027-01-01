@@ -1,0 +1,62 @@
+namespace wood.api.anthropic.messages
+
+test "public typed Messages request constructs directly with absent/null/false/zero distinct" {
+    let msg=MessageParam.new(.User,.Blocks{items:[.Text{value:TextBlock.new("你好")}]})
+    let req=Request.new("claude-test",0u64,[msg])
+    req.stream=.Set{value:false};req.system=.Clear;req.stop_sequences=.Set{value:[]}
+    let json=req.to_value()?
+    assert wood.api.wire.required_u64(json,"max_tokens")? == 0u64
+    assert wood.api.wire.field_bool(json,"stream")? == .Set{value:false}
+    let .Clear=wood.api.wire.wire_field(json,"system")? else {assert false;return}
+    assert wood.api.wire.field_string(json,"speed")? == .Unchanged
+    let .Set{value:seq}=wood.api.wire.wire_field(json,"stop_sequences")? else {assert false;return}
+    assert seq.is_array()&&seq.len()==0u64
+    let decoded=Request.decode(req.encode()?)?
+    let .User=decoded.messages[0].role else {assert false;return}
+    let .Blocks{items}=decoded.messages[0].content else {assert false;return}
+    let .Text{value:text}=items[0] else {assert false;return}
+    assert text.text=="你好"
+    assert text.cache_control is .Unchanged
+}
+test "typed mutation replaces old known fields while extensions roundtrip semantically" {
+    let req=Request.decode("{\"model\":\"old\",\"max_tokens\":1e3,\"messages\":[{\"role\":\"future_role\",\"content\":[{\"type\":\"text\",\"text\":\"old text\",\"future\":9007199254740993},{\"type\":\"future_block\",\"data\":{\"n\":1e50,\"n\":0}},{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"lookup\",\"input\":null}]}],\"stream\":true,\"future\":{\"n\":18446744073709551616,\"n\":0}}")?
+    assert req.max_tokens==1000u64
+    let .Unknown{wire}=req.messages[0].role else {assert false;return};assert wire=="future_role"
+    let .Blocks{items}=req.messages[0].content else {assert false;return}
+    let .Text{value:text}=items[0] else {assert false;return};assert text.extensions.wire().encode()=="{\"future\":9007199254740993}"
+    let .Opaque{kind,extensions}=items[1] else {assert false;return};assert kind=="future_block"&&extensions.wire().encode()=="{\"data\":{\"n\":1e50,\"n\":0}}"
+    let .ToolUse{value:tool}=items[2] else {assert false;return};assert tool.input is .Null
+    req.model="new";req.stream=.Unchanged
+    let wire=req.to_value()?
+    assert wood.api.wire.required_string(wire,"model")? == "new"
+    assert wood.api.wire.field_bool(wire,"stream")? == .Unchanged
+    assert wood.api.wire.required(wire,"max_tokens")?.encode()=="1000"
+    assert wood.api.wire.required(wire,"future")?.encode()=="{\"n\":18446744073709551616,\"n\":0}"
+    assert Request.decode(req.encode()?)?.encode()? == req.encode()?
+}
+test "typed final response owns exact input/output counts and open stop reason independently" {
+    let response=Response.decode("{\"type\":\"message\",\"id\":\"m\",\"model\":\"claude\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"ok\",\"citations\":null}],\"usage\":{\"input_tokens\":9007199254740993,\"output_tokens\":0,\"cache_creation_input_tokens\":null,\"future\":1e50},\"stop_reason\":\"future_stop\",\"stop_sequence\":null,\"stop_details\":{\"type\":\"future\"}}")?
+    assert response.usage.input_tokens==9007199254740993u64&&response.usage.output_tokens==0u64
+    assert response.usage.cache_creation_input_tokens==.Clear&&response.usage.cache_read_input_tokens==.Unchanged
+    let .Set{value:.Unknown{wire}}=response.stop_reason else {assert false;return};assert wire=="future_stop"
+    assert response.stop_sequence==.Clear
+    response.usage.input_tokens=0u64;response.stop_reason=.Set{value:.Refusal}
+    let wire=response.to_value()?
+    assert wood.api.wire.required_string(wire,"stop_reason")? == "refusal"
+    let usage=wood.api.wire.required_kind(wire,"usage",.Object)?
+    assert wood.api.wire.required_u64(usage,"input_tokens")? == 0u64&&wood.api.wire.required(usage,"future")?.encode()=="1e50"
+    assert Response.decode(response.encode()?)?.encode()? == response.encode()?
+}
+test "manual construction rejects invalid known fields and unknown collision with omitted known key" {
+    let req=Request.new("m",1u64,[])
+    req.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"stream\":false}")?,[])?
+    assert (try req.encode()).is_err()
+    req.extensions=wood.api.wire.Extensions.empty();req.tools=.Set{value:.Bool{value:false}}
+    assert (try req.encode()).is_err()
+    let opaque:Block=.Opaque{kind:"text",extensions:wood.api.wire.Extensions.empty()}
+    assert (try opaque.to_value()).is_err()
+    let duplicate:Option<Request> = try Request.decode("{\"model\":\"m\",\"max_tokens\":1,\"messages\":[],\"speed\":null,\"speed\":\"fast\"}")
+    assert duplicate.is_none()
+    let bad:Option<Response> = try Response.decode("{\"type\":\"message\",\"id\":\"m\",\"model\":\"m\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":-1,\"output_tokens\":0}}")
+    assert bad.is_none()
+}

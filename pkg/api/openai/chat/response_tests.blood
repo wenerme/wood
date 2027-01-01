@@ -1,0 +1,55 @@
+namespace wood.api.openai.chat
+
+test "typed response authoring owns required fields choice and usage counts" {
+    let message=ResponseMessage {role:.Assistant,content:.Set {value:"hi"},refusal:.Clear,extensions:wood.api.wire.Extensions.empty()}
+    let choice=Choice {index:0u64,message:move message,finish_reason:.Set {value:.Stop},extensions:wood.api.wire.Extensions.empty()}
+    let usage=Usage {prompt_tokens:0u64,completion_tokens:2u64,total_tokens:2u64,extensions:wood.api.wire.Extensions.empty()}
+    let response=Response {id:"c",created:9007199254740993u64,model:"m",choices:[move choice],usage:.Set {value:move usage},service_tier:.Set {value:.Priority},extensions:wood.api.wire.Extensions.empty()}
+    let json=encode_response(response)?
+    let round=decode_response(json)?
+    assert round.object is .ChatCompletion
+    assert round.created==9007199254740993u64
+    let first=round.choices[0]
+    assert first.index==0u64 && first.message.role is .Assistant
+    assert first.message.content==.Set {value:"hi"}
+    assert first.message.refusal is .Clear
+    let .Set {value:reason}=first.finish_reason else {assert false;return}
+    assert reason is .Stop
+    let .Set {value:counts}=round.usage else {assert false;return}
+    assert counts.prompt_tokens==0u64 && counts.total_tokens==2u64
+    assert round.system_fingerprint is .Unchanged
+}
+test "response unknown reason and tier preserve typed fields and unmodeled native extensions" {
+    let raw="{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"old\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":null,\"annotations\":[{\"type\":\"future\"}]},\"finish_reason\":\"future_stop\",\"logprobs\":null}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2,\"total_tokens\":5,\"prompt_tokens_details\":{\"cached_tokens\":1,\"vendor\":1.00e50}},\"service_tier\":\"future_tier\",\"system_fingerprint\":null,\"vendor\":{\"big\":9007199254740993}}"
+    let response=decode_response(raw)?
+    let .Set {value:tier}=response.service_tier else {assert false;return}
+    let .Unknown {wire:tier_wire}=tier else {assert false;return}
+    assert tier_wire=="future_tier" && response.system_fingerprint is .Clear
+    let first=response.choices[0]
+    let .Set {value:reason}=first.finish_reason else {assert false;return}
+    let .Unknown {wire:reason_wire}=reason else {assert false;return}
+    assert reason_wire=="future_stop" && first.message.content is .Clear
+    let .Set{value:annotations}=first.message.annotations else {assert false;return}
+    assert annotations.encode()=="[{\"type\":\"future\"}]"
+    assert first.logprobs is .Clear
+    let .Set {value:counts}=response.usage else {assert false;return}
+    let .Set{value:details}=counts.prompt_tokens_details else {assert false;return}
+    assert details.cached_tokens==.Set{value:1u64}
+    assert details.extensions.wire().encode()=="{\"vendor\":1.00e50}"
+    response.model="new"
+    let json=encode_response(response)?
+    let reread=decode_response(json)?
+    assert reread.model=="new"
+    assert reread.extensions.wire().encode()=="{\"vendor\":{\"big\":9007199254740993}}"
+    assert encode_response(reread)?==json
+}
+test "response content type is distinct from request and known collisions fail" {
+    let compatible="{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"x\"}]},\"finish_reason\":\"stop\"}]}"
+    assert wood.api.openai.decode_chat_response(compatible)?.encode()==compatible
+    let typed:Option<Response> = try decode_response(compatible)
+    assert typed.is_none()
+    let req=Request {model:"m",messages:[Message {role:.User,content:.Set {value:.Parts {parts:[.Text {text:"x",extensions:wood.api.wire.Extensions.empty()}]}},extensions:wood.api.wire.Extensions.empty()}],extensions:wood.api.wire.Extensions.empty()}
+    assert encode_request(req)?.contains("\"type\":\"text\"")
+    let response=Response {id:"c",created:0u64,model:"m",choices:[],extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"service_tier\":\"priority\"}")?,[])?}
+    assert (try encode_response(response)).is_err()
+}

@@ -1,0 +1,91 @@
+namespace wood.api.openai.responses
+
+test "schema first request constructs typed nested input and feeds the old wire API" {
+    let text=InputText.new("Hello")
+    text.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"vendor\":1.00e5,\"vendor\":null}")?,[])?
+    let image=InputImage.new()
+    image.detail=.Set{value:"original"}
+    image.file_id=.Clear
+    image.image_url=.Set{value:"https://example.test/image"}
+    let message=InputMessage.new("user",.Parts{parts:[.Text{value:text},.Image{value:image}]})
+    message.phase=.Clear
+    let request=CreateRequest.new()
+    request.model=.Set{value:"provider-model"}
+    request.stream=.Set{value:false}
+    request.store=.Clear
+    request.max_output_tokens=.Set{value:0}
+    request.input=.Set{value:.Items{items:[.Message{value:message}]}}
+    request.temperature=.Set{value:std.json.Number{text:"1.00"}}
+    request.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"future\":{\"n\":9007199254740993}}")?,[])?
+    let encoded=request.encode()?
+    let legacy=request.to_wire_request()?
+    assert legacy.encode()==encoded
+    let decoded=decode_create_request(encoded)?
+    assert decoded.model==.Set{value:"provider-model"}
+    assert decoded.stream==.Set{value:false}
+    assert decoded.store is .Clear
+    assert decoded.background is .Unchanged
+    assert decoded.max_output_tokens==.Set{value:0}
+    let .Set{value:temperature}=decoded.temperature else {assert false;return}
+    assert temperature.text=="1.00"
+    let .Set{value:input}=decoded.input else {assert false;return}
+    let .Items{items}=input else {assert false;return}
+    let .Message{value:m}=items[0] else {assert false;return}
+    assert m.message_type is .Unchanged
+    assert m.phase is .Clear
+    let .Parts{parts}=m.content else {assert false;return}
+    let .Text{value:t}=parts[0] else {assert false;return}
+    assert t.text=="Hello"
+    assert t.extensions.wire().encode()=="{\"vendor\":1.00e5,\"vendor\":null}"
+    let .Image{value:i}=parts[1] else {assert false;return}
+    assert i.file_id is .Clear
+    assert i.detail==.Set{value:"original"}
+    assert decoded.extensions.wire().encode()=="{\"future\":{\"n\":9007199254740993}}"
+    assert decoded.encode()?==encoded
+}
+
+test "all declared request fields are separate from extensions and typed presence" {
+    let r=decode_create_request("{\"background_options\":{},\"storage_routing\":null,\"context_management\":[],\"include\":[\"future_include\"],\"top_p\":0e10,\"tools\":[],\"future\":false}")?
+    assert r.storage_routing is .Clear
+    assert r.reasoning is .Unchanged
+    assert r.extensions.wire().encode()=="{\"future\":false}"
+    let .Set{value:include}=r.include else {assert false;return}
+    assert include[0]=="future_include"
+    let .Set{value:top_p}=r.top_p else {assert false;return}
+    assert top_p.text=="0e10"
+    let blank=CreateRequest.new()
+    assert blank.encode()?=="{}"
+    blank.input=.Clear
+    assert blank.encode()?=="{\"input\":null}"
+}
+
+test "reserved duplicates collisions and malformed typed variants are rejected" {
+    for raw in ["{\"model\":\"a\",\"model\":\"b\"}","{\"tools\":{},\"input\":null}","{\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\"}]}]}","{\"include\":[false]}"]{
+        let invalid:Option<CreateRequest> = try decode_create_request(raw)
+        assert invalid.is_none()
+    }
+    let r=CreateRequest.new()
+    r.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"model\":\"collision\"}")?,[])?
+    let bad=try r.encode()
+    assert bad.is_err()
+    let wrong=CreateRequest.new()
+    wrong.tools=.Set{value:.Null}
+    assert (try wrong.encode()).is_err()
+    let opaque=InputPart.Opaque{value:wood.api.wire.parse_object("{\"type\":\"input_text\"}")?}
+    assert (try opaque.wire()).is_err()
+}
+
+test "Responses lifecycle metadata includes all seven pinned HTTP endpoints" {
+    let def=wood.api.openai.responses_def()
+    assert def.endpoints.len()==7u64
+    assert def.endpoints[0].operation=="responses"
+    assert def.endpoints[0].streaming==.Some(true)
+    assert def.endpoints[1].path=="/{version}/responses/{response_id}"
+    assert def.endpoints[1].methods==.Some(["GET"])
+    assert def.endpoints[1].streaming==.Some(true)
+    assert def.endpoints[2].methods==.Some(["DELETE"])
+    assert def.endpoints[3].path=="/{version}/responses/{response_id}/cancel"
+    assert def.endpoints[4].path=="/{version}/responses/compact"
+    assert def.endpoints[5].path=="/{version}/responses/{response_id}/input_items"
+    assert def.endpoints[6].path=="/{version}/responses/input_tokens"
+}

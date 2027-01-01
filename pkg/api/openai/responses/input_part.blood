@@ -1,0 +1,25 @@
+namespace wood.api.openai.responses
+
+pub enum InputPart {
+    Text {value:InputText}
+    Image {value:InputImage}
+    File {value:InputFile}
+    // Known-but-untyped, replayed output or future content stays one DOM.
+    Opaque {value:std.json.Value}
+}
+pub fn decode_input_part_value(v:std.json.Value)->InputPart fails {wood.api.wire.WireError}{
+    match wood.api.wire.required_string(v,"type")? {
+        "input_text"=>.Text{value:decode_input_text_value(v)?},
+        "input_image"=>.Image{value:decode_input_image_value(v)?},
+        "input_file"=>.File{value:decode_input_file_value(v)?},
+        _=>.Opaque{value:opaque_item(v)?},
+    }
+}
+pub fn InputPart.wire(x:InputPart)->std.json.Value fails {wood.api.wire.WireError}{
+    match x {
+        .Text{value}=>value.wire()?,
+        .Image{value}=>value.wire()?,
+        .File{value}=>value.wire()?,
+        .Opaque{value}=>opaque_untyped(value,["input_text","input_image","input_file"])?,
+    }
+}

@@ -1,0 +1,59 @@
+namespace wood.api.openai.responses
+
+pub enum InputItem {
+    Message {value:InputMessage}
+    FunctionCall {value:FunctionCall}
+    Opaque {value:std.json.Value}
+}
+pub enum Input {
+    Text {text:str}
+    Items {items:Vec<InputItem>}
+}
+pub fn decode_input_item_value(v:std.json.Value)->InputItem fails {wood.api.wire.WireError}{
+    match wood.api.wire.field_string(v,"type")? {
+        .Unchanged=>.Message{value:decode_input_message_value(v)?},
+        .Clear=>fail .WrongType{field:"type",expected:"string"},
+        .Set{value:tag}=>match tag{
+            "message"=>.Message{value:decode_input_message_value(v)?},
+            "function_call"=>.FunctionCall{value:decode_function_call_value(v)?},
+            _=>.Opaque{value:opaque_item(v)?},
+        },
+    }
+}
+pub fn InputItem.wire(x:InputItem)->std.json.Value fails {wood.api.wire.WireError}{
+    match x{
+        .Message{value}=>value.wire()?,
+        .FunctionCall{value}=>value.wire()?,
+        .Opaque{value}=>opaque_untyped(value,["message","function_call"])?,
+    }
+}
+pub fn decode_input_value(v:std.json.Value)->Input fails {wood.api.wire.WireError}{
+    if v.as_str() is .Some(text){return .Text{text:text.clone()}}
+    if !v.is_array(){fail .WrongType{field:"input",expected:"string or array"}}
+    let items=Vec.new<InputItem>()
+    for i in 0u64..v.len(){
+        let .Some(item)=v.at_view(i) else {fail .OutOfRange{field:"input"}}
+        items.push(decode_input_item_value(item.to_owned())?)
+    }
+    .Items{items:move items}
+}
+pub fn Input.wire(x:Input)->std.json.Value fails {wood.api.wire.WireError}{
+    match x{
+        .Text{text}=>.Str{value:text.clone()},
+        .Items{items}=>{
+            let result=std.buf.new<std.json.Value>()
+            for item in items{result.push(item.wire()?)}
+            .List{items:move result}
+        },
+    }
+}
+priv fn read_input(v:std.json.Value)->std.FieldPatch<Input> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"input")?{
+        .Unchanged=>.Unchanged,
+        .Clear=>.Clear,
+        .Set{value}=>.Set{value:decode_input_value(value)?},
+    }
+}
+priv fn emit_input(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Input>) fails {wood.api.wire.WireError}{
+    match p{.Unchanged=>{},.Clear=>{b.push("input",.Null)},.Set{value}=>{b.push("input",value.wire()?)}}
+}

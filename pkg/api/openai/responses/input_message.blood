@@ -1,0 +1,65 @@
+namespace wood.api.openai.responses
+
+pub enum MessageContent {
+    Text {text:str}
+    Parts {parts:Vec<InputPart>}
+}
+pub struct InputMessage {
+    // Easy input messages may omit type. Do not fabricate the tag.
+    pub message_type: std.FieldPatch<str>
+    pub role: str
+    pub content: MessageContent
+    pub phase: std.FieldPatch<str>
+    pub id: std.FieldPatch<str>
+    pub status: std.FieldPatch<str>
+    pub extensions: wood.api.wire.Extensions
+}
+priv fn input_message_keys()->Vec<str>{["type","role","content","phase","id","status"]}
+pub fn InputMessage.new(role:str,content:MessageContent)->InputMessage{
+    InputMessage{message_type:.Unchanged,role:role.clone(),content:content.clone(),phase:.Unchanged,id:.Unchanged,status:.Unchanged,extensions:wood.api.wire.Extensions.empty()}
+}
+priv fn decode_message_content(v:std.json.Value)->MessageContent fails {wood.api.wire.WireError}{
+    if v.as_str() is .Some(text){return .Text{text:text.clone()}}
+    if !v.is_array(){fail .WrongType{field:"content",expected:"string or array"}}
+    let parts=Vec.new<InputPart>()
+    for i in 0u64..v.len(){
+        let .Some(part)=v.at_view(i) else {fail .OutOfRange{field:"content"}}
+        parts.push(decode_input_part_value(part.to_owned())?)
+    }
+    .Parts{parts:move parts}
+}
+priv fn MessageContent.wire_content(x:MessageContent)->std.json.Value fails {wood.api.wire.WireError}{
+    match x {
+        .Text{text}=>.Str{value:text.clone()},
+        .Parts{parts}=>{
+            let items=std.buf.new<std.json.Value>()
+            for part in parts{items.push(part.wire()?)}
+            .List{items:move items}
+        },
+    }
+}
+priv fn validate_message_type(p:std.FieldPatch<str>) fails {wood.api.wire.WireError}{
+    match p {
+        .Unchanged=>{},
+        .Clear=>fail .WrongType{field:"type",expected:"message string or absent"},
+        .Set{value}=>{if value!="message"{fail .WrongProtocol{expected:"message"}}},
+    }
+}
+pub fn decode_input_message_value(v:std.json.Value)->InputMessage fails {wood.api.wire.WireError}{
+    let tag=wood.api.wire.field_string(v,"type")?
+    validate_message_type(tag)?
+    InputMessage{message_type:tag,role:wood.api.wire.required_string(v,"role")?,content:decode_message_content(wood.api.wire.required(v,"content")?)?,
+        phase:wood.api.wire.field_string(v,"phase")?,id:wood.api.wire.field_string(v,"id")?,status:wood.api.wire.field_string(v,"status")?,
+        extensions:wood.api.wire.Extensions.from_object(v,input_message_keys().view_of())?}
+}
+pub fn InputMessage.wire(x:InputMessage)->std.json.Value fails {wood.api.wire.WireError}{
+    validate_message_type(x.message_type)?
+    let b=std.json.object()
+    emit_str(mut b,"type",x.message_type)
+    b.push("role",.Str{value:x.role.clone()})
+    b.push("content",x.content.wire_content()?)
+    emit_str(mut b,"phase",x.phase)
+    emit_str(mut b,"id",x.id)
+    emit_str(mut b,"status",x.status)
+    x.extensions.merge(b.finish(),input_message_keys().view_of())?
+}

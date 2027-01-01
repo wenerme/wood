@@ -1,0 +1,112 @@
+namespace wood.api.openai.chat
+
+/// Known role values and forward-compatible future values.
+pub enum Role { Developer, System, User, Assistant, Tool, Function, Unknown {wire:str} }
+pub enum Part {
+    Text {text:str, extensions:wood.api.wire.Extensions}
+    Refusal {refusal:str, extensions:wood.api.wire.Extensions}
+    // Known non-text variants remain opaque until their own DTOs land.
+    Opaque {kind:str, wire:std.json.Value}
+}
+pub enum Content { Text {text:str}, Parts {parts:Vec<Part>} }
+pub struct Message {
+    pub role: Role
+    pub content: std.FieldPatch<Content> = .Unchanged
+    pub name: std.FieldPatch<str> = .Unchanged
+    pub refusal: std.FieldPatch<str> = .Unchanged
+    pub tool_call_id: std.FieldPatch<str> = .Unchanged
+    pub extensions: wood.api.wire.Extensions
+}
+priv fn message_fields() -> Vec<str> { ["role","content","name","refusal","tool_call_id"] }
+priv fn role_from_wire(role:str) -> Role {
+    if role=="developer" {return .Developer}
+    if role=="system" {return .System}
+    if role=="user" {return .User}
+    if role=="assistant" {return .Assistant}
+    if role=="tool" {return .Tool}
+    if role=="function" {return .Function}
+    .Unknown {wire:role.clone()}
+}
+priv fn role_wire(role:Role) -> str {
+    match role {
+        .Developer => "developer", .System => "system", .User => "user",
+        .Assistant => "assistant", .Tool => "tool", .Function => "function",
+        .Unknown {wire} => wire.clone(),
+    }
+}
+priv fn part_from_wire(value:std.json.Value) -> Part fails {wood.api.wire.WireError} {
+    let kind=wood.api.wire.required_string(value,"type")?
+    if kind=="text" {
+        return .Text {text:wood.api.wire.required_string(value,"text")?,extensions:wood.api.wire.Extensions.from_object(value,["type","text"])?}
+    }
+    if kind=="refusal" {
+        return .Refusal {refusal:wood.api.wire.required_string(value,"refusal")?,extensions:wood.api.wire.Extensions.from_object(value,["type","refusal"])?}
+    }
+    .Opaque {kind:move kind,wire:value.clone()}
+}
+priv fn content_from_wire(value:std.json.Value) -> Content fails {wood.api.wire.WireError} {
+    if value.as_str() is .Some(text) {return .Text {text:move text}}
+    if !value.is_array() {fail .WrongType {field:"content",expected:"string or array"}}
+    let parts=Vec.new<Part>()
+    for i in 0u64..value.len() {
+        let .Some(part)=value.at_view(i) else {fail .OutOfRange {field:"content"}}
+        parts.push(part_from_wire(part.to_owned())?)
+    }
+    .Parts {parts:move parts}
+}
+priv fn message_from_wire(value:std.json.Value) -> Message fails {wood.api.wire.WireError} {
+    let content:std.FieldPatch<Content> = match wood.api.wire.wire_field(value,"content")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set {value:raw} => .Set {value:content_from_wire(raw)?},
+    }
+    Message {role:role_from_wire(wood.api.wire.required_string(value,"role")?),content:move content,
+        name:wood.api.wire.field_string(value,"name")?,refusal:wood.api.wire.field_string(value,"refusal")?,
+        tool_call_id:wood.api.wire.field_string(value,"tool_call_id")?,extensions:wood.api.wire.Extensions.from_object(value,message_fields())?}
+}
+priv fn push_string(mut obj:std.json.ObjectBuilder,key:str,value:std.FieldPatch<str>) {
+    match value {
+        .Unchanged => {}, .Clear => {obj.push(key,.Null)},
+        .Set {value:text} => {obj.push(key,.Str {value:text.clone()})},
+    }
+}
+priv fn part_wire(part:Part) -> std.json.Value fails {wood.api.wire.WireError} {
+    match part {
+        .Text {text,extensions} => {
+            let obj=std.json.object()
+            obj.push("type",.Str {value:"text"});obj.push("text",.Str {value:text.clone()})
+            extensions.merge(obj.finish(),["type","text"])?
+        },
+        .Refusal {refusal,extensions} => {
+            let obj=std.json.object()
+            obj.push("type",.Str {value:"refusal"});obj.push("refusal",.Str {value:refusal.clone()})
+            extensions.merge(obj.finish(),["type","refusal"])?
+        },
+        .Opaque {kind,wire} => {
+            if kind=="text" || kind=="refusal" || wood.api.wire.required_string(wire,"type")? != kind {fail .WrongProtocol {expected:"opaque content discriminator"}}
+            wire.clone()
+        },
+    }
+}
+priv fn content_wire(content:Content) -> std.json.Value fails {wood.api.wire.WireError} {
+    match content {
+        .Text {text} => .Str {value:text.clone()},
+        .Parts {parts} => {
+            let values=std.buf.new<std.json.Value>()
+            for part in parts {values.push(part_wire(part)?)}
+            .List {items:move values}
+        },
+    }
+}
+priv fn message_wire(message:Message) -> std.json.Value fails {wood.api.wire.WireError} {
+    let obj=std.json.object()
+    obj.push("role",.Str {value:role_wire(message.role)})
+    match message.content {
+        .Unchanged => {}, .Clear => {obj.push("content",.Null)},
+        .Set {value} => {obj.push("content",content_wire(value)?)},
+    }
+    push_string(mut obj,"name",message.name)
+    push_string(mut obj,"refusal",message.refusal)
+    push_string(mut obj,"tool_call_id",message.tool_call_id)
+    message.extensions.merge(obj.finish(),message_fields())?
+}

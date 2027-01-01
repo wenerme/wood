@@ -1,0 +1,27 @@
+namespace wood.api.openai.responses
+
+// Typed text content; cache breakpoint object is a declared opaque nested schema.
+pub struct InputText {
+    pub text: str
+    pub prompt_cache_breakpoint: std.FieldPatch<std.json.Value>
+    pub extensions: wood.api.wire.Extensions
+}
+priv fn input_text_keys() -> Vec<str> { ["type","text","prompt_cache_breakpoint"] }
+pub fn InputText.new(text: str) -> InputText {
+    InputText {text:text.clone(),prompt_cache_breakpoint:.Unchanged,extensions:wood.api.wire.Extensions.empty()}
+}
+pub fn decode_input_text_value(v:std.json.Value) -> InputText fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v,"type")? != "input_text" {fail .WrongProtocol{expected:"input_text"}}
+    InputText {
+        text:wood.api.wire.required_string(v,"text")?,
+        prompt_cache_breakpoint:read_shape(v,"prompt_cache_breakpoint",.Object)?,
+        extensions:wood.api.wire.Extensions.from_object(v,input_text_keys().view_of())?,
+    }
+}
+pub fn InputText.wire(x:InputText) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    b.push("type",.Str{value:"input_text"})
+    b.push("text",.Str{value:x.text.clone()})
+    emit_shape(mut b,"prompt_cache_breakpoint",x.prompt_cache_breakpoint,.Object)?
+    x.extensions.merge(b.finish(),input_text_keys().view_of())?
+}

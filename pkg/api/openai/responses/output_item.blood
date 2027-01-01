@@ -1,0 +1,21 @@
+namespace wood.api.openai.responses
+
+pub enum OutputItem {
+    Message {value:OutputMessage}
+    FunctionCall {value:FunctionCall}
+    Opaque {value:std.json.Value}
+}
+pub fn decode_output_item_value(v:std.json.Value)->OutputItem fails {wood.api.wire.WireError}{
+    match wood.api.wire.required_string(v,"type")?{
+        "message"=>.Message{value:decode_output_message_value(v)?},
+        "function_call"=>.FunctionCall{value:decode_function_call_value(v)?},
+        _=>.Opaque{value:opaque_item(v)?},
+    }
+}
+pub fn OutputItem.wire(x:OutputItem)->std.json.Value fails {wood.api.wire.WireError}{
+    match x{
+        .Message{value}=>value.wire()?,
+        .FunctionCall{value}=>value.wire()?,
+        .Opaque{value}=>opaque_untyped(value,["message","function_call"])?,
+    }
+}

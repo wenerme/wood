@@ -1,0 +1,39 @@
+namespace wood.api.openai.chat
+
+priv fn read_shape(v:std.json.Value,key:str,kind:std.json.Kind)->std.FieldPatch<std.json.Value> fails {wood.api.wire.WireError} {
+    wood.api.wire.optional_kind(v,key,kind)?
+    wood.api.wire.wire_field(v,key)?
+}
+priv fn read_union(v:std.json.Value,key:str)->std.FieldPatch<std.json.Value> fails {wood.api.wire.WireError} {
+    let p=wood.api.wire.wire_field(v,key)?
+    if p is .Set{value} && !value.is_str() && !value.is_object() { fail .WrongType{field:key.clone(),expected:"string or object"} }
+    p
+}
+priv fn read_string_array(v:std.json.Value,key:str)->Vec<str> fails {wood.api.wire.WireError} {
+    if !v.is_array() {fail .WrongType{field:key.clone(),expected:"array of strings"}}
+    let items=Vec.new<str>()
+    for i in 0u64..v.len(){
+        let .Some(item)=v.at_view(i) else {fail .OutOfRange{field:key.clone()}}
+        let .Some(s)=item.to_owned().as_str() else {fail .WrongType{field:key.clone(),expected:"array of strings"}}
+        items.push(s.clone())
+    }
+    move items
+}
+priv fn read_strings(v:std.json.Value,key:str)->std.FieldPatch<Vec<str>> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v,key)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:read_string_array(value,key)?}}
+}
+priv fn strings_json(values:Vec<str>)->std.json.Value {
+    let items=std.buf.new<std.json.Value>()
+    for s in values {items.push(.Str{value:s.clone()})}
+    .List{items:move items}
+}
+priv fn emit_shape(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<std.json.Value>,kind:std.json.Kind) fails {wood.api.wire.WireError} {
+    match p {.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{if value.kind()!=kind {fail .WrongType{field:key.clone(),expected:std.text.show(kind)}};b.push(key,value)}}
+}
+priv fn emit_union(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<std.json.Value>) fails {wood.api.wire.WireError} {
+    match p {.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{if !value.is_object()&&!value.is_str(){fail .WrongType{field:key.clone(),expected:"string or object"}};b.push(key,value)}}
+}
+priv fn emit_number(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<std.json.Number>){match p{.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{b.push(key,.Number{value:value.clone()})}}}
+priv fn emit_u64(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<u64>){match p{.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{b.push(key,.Number{value:std.json.Number{text:std.text.show(value)}})}}}
+priv fn emit_i64(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<i64>){match p{.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{b.push(key,.Number{value:std.json.Number{text:std.text.show(value)}})}}}
+priv fn emit_strings(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<Vec<str>>){match p{.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{b.push(key,strings_json(value))}}}

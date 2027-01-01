@@ -1,0 +1,37 @@
+namespace wood.api.anthropic.messages
+pub struct Response {
+    pub id:str
+    pub model:str
+    pub role:Role
+    pub content:Vec<Block>
+    pub usage:Usage
+    pub container:std.FieldPatch<std.json.Value>
+    pub diagnostics:std.FieldPatch<std.json.Value>
+    pub stop_details:std.FieldPatch<std.json.Value>
+    pub stop_reason:std.FieldPatch<StopReason>
+    pub stop_sequence:std.FieldPatch<str>
+    pub extensions:wood.api.wire.Extensions
+}
+priv fn response_keys()->Vec<str> { ["type","id","model","role","content","usage","container","diagnostics","stop_details","stop_reason","stop_sequence"] }
+pub fn Response.new(id:str,model:str,content:Vec<Block>,usage:Usage)->Response {
+    Response{id:id.clone(),model:model.clone(),role:.Assistant,content:content.clone(),usage:usage.clone(),container:.Unchanged,diagnostics:.Unchanged,stop_details:.Unchanged,stop_reason:.Unchanged,stop_sequence:.Unchanged,extensions:wood.api.wire.Extensions.empty()}
+}
+pub fn Response.from_value(v:std.json.Value)->Response fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v,"type")? != "message" {fail .WrongProtocol{expected:"message"}}
+    let list=wood.api.wire.required_kind(v,"content",.Array)?
+    let content=Vec.new<Block>()
+    for i in 0u64..list.len(){let .Some(item)=list.at_view(i) else {fail .OutOfRange{field:"content"}};content.push(Block.from_value(item.to_owned())?)}
+    let stop:std.FieldPatch<StopReason> = match wood.api.wire.field_string(v,"stop_reason")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:StopReason.from_wire(value)}}
+    let keys=response_keys()
+    Response{id:wood.api.wire.required_string(v,"id")?,model:wood.api.wire.required_string(v,"model")?,role:Role.from_wire(wood.api.wire.required_string(v,"role")?),content:move content,usage:Usage.from_value(wood.api.wire.required_kind(v,"usage",.Object)?)?,container:value_patch(v,"container",.Object)?,diagnostics:value_patch(v,"diagnostics",.Object)?,stop_details:value_patch(v,"stop_details",.Object)?,stop_reason:move stop,stop_sequence:wood.api.wire.field_string(v,"stop_sequence")?,extensions:wood.api.wire.Extensions.from_object(v,keys)?}
+}
+pub fn Response.decode(text:str)->Response fails {std.json.Bad,wood.api.wire.WireError} {Response.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Response.to_value(v:Response)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("type",.Str{value:"message"});b.push("id",.Str{value:v.id.clone()});b.push("model",.Str{value:v.model.clone()});b.push("role",.Str{value:v.role.wire()})
+    let list=std.buf.new<std.json.Value>();for item in v.content {list.push(item.to_value()?)};b.push("content",.List{items:move list});b.push("usage",v.usage.to_value()?)
+    put_kind(mut b,"container",v.container,.Object)?;put_kind(mut b,"diagnostics",v.diagnostics,.Object)?;put_kind(mut b,"stop_details",v.stop_details,.Object)?
+    match v.stop_reason {.Unchanged=>{},.Clear=>{b.push("stop_reason",.Null)},.Set{value}=>{b.push("stop_reason",.Str{value:value.wire()})}}
+    put_string(mut b,"stop_sequence",v.stop_sequence)
+    let keys=response_keys();v.extensions.merge(b.finish(),keys)?
+}
+pub fn Response.encode(v:Response)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}
