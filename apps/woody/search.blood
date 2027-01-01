@@ -1,0 +1,227 @@
+namespace wood.app.woody
+
+@derive(cli.Command)
+priv enum SearchCommand {
+    @cli.Command(help: "Parse Search syntax to lossless versioned AST JSON")
+    Parse {
+        @cli.Command(positional: true, help: "Search query; use -- for dash-prefixed text")
+        query: Option<str>
+        @cli.Command(help: "Read bounded UTF-8 query from stdin instead", default: "false")
+        stdin: bool
+    }
+    @cli.Command(help: "Format Search syntax using strict typed readback")
+    Fmt {
+        @cli.Command(positional: true, help: "Search query; use -- for dash-prefixed text")
+        query: Option<str>
+        @cli.Command(help: "Read bounded UTF-8 query from stdin instead", default: "false")
+        stdin: bool
+    }
+    @cli.Command(help: "Normalize comparison and direct NOT chains to AST JSON")
+    Normalize {
+        @cli.Command(positional: true, help: "Search query; use -- for dash-prefixed text")
+        query: Option<str>
+        @cli.Command(help: "Read bounded UTF-8 query from stdin instead", default: "false")
+        stdin: bool
+    }
+}
+@derive(Copy,Show)
+priv enum SearchInputError { Missing, Ambiguous, Read, Limit, InvalidUtf8 }
+@derive(Copy,Show)
+priv enum SearchEncodeError { Limit, NumberInvariant }
+@derive(Copy)
+priv enum SearchOutput { Parse, Fmt, Normalize }
+
+priv fn search_input(query:Option<str>,stdin:bool)->str needs {std.sys.Stdio} fails {SearchInputError}{
+    if query.is_some()&&stdin{fail .Ambiguous}
+    if query is .Some(text){
+        if text.len()>1048576u64{fail .Limit}
+        return text.clone()
+    }
+    if !stdin{fail .Missing}
+    let bytes=std.sys.Stdio.read_all_bytes(1048577u64) catch {
+        std.sys.IoError{kind:.Invalid,..}=>fail .Limit,
+        std.sys.IoError{..}=>fail .Read,
+    }
+    if bytes.len()>1048576u64{fail .Limit}
+    bytes.into_str() catch {std.Malformed{..}=>fail .InvalidUtf8}
+}
+priv fn search_diagnostic(stage:str,message:str)->u8 needs {std.sys.Stdio}{
+    let b=std.json.object()
+    b.push("format",.Str{value:"wood.search.diagnostic/1"})
+    b.push("stage",.Str{value:stage.clone()})
+    b.push("message",.Str{value:message.clone()})
+    std.sys.Stdio.eprintln(b.finish().encode())
+    2u8
+}
+priv fn search_input_message(error:SearchInputError)->str{
+    match error{
+        .Missing=>"provide a positional query or --stdin",
+        .Ambiguous=>"provide exactly one of positional query and --stdin",
+        .Read=>"could not read query from stdin",
+        .Limit=>"query input exceeds 1 MiB",
+        .InvalidUtf8=>"query input must be UTF-8",
+    }
+}
+
+// CLI wire format, not a generic public AST serializer or Wode wire
+// compatibility claim. Lossless strict UTF-8-or-UTF16 unit object for
+// Search text; exact binary64 bits as a decimal string plus numeric JSON.
+@derive(Copy)
+priv struct SearchEncodeBudget{remaining_nodes:u64,remaining_units:u64}
+priv fn search_encode_charge(mut budget:SearchEncodeBudget,units:u64) fails {SearchEncodeError}{
+    if units>budget.remaining_units{fail .Limit}
+    budget.remaining_units=budget.remaining_units-units
+}
+priv fn search_jstr(value:str)->std.json.Value{.Str{value:value.clone()}}
+priv fn search_jbool(value:bool)->std.json.Value{.Bool{value}}
+priv fn search_enc_string(value:str,mut budget:SearchEncodeBudget)->std.json.Value fails {SearchEncodeError}{
+    search_encode_charge(mut budget,std.text.utf16_count(value,.Some(budget.remaining_units+1u64)))?
+    search_jstr(value)
+}
+priv fn search_text_json(value:wood.lang.search.Text,mut budget:SearchEncodeBudget)->std.json.Value fails {SearchEncodeError}{
+    let units=value.utf16()
+    search_encode_charge(mut budget,units.len())?
+    let b=std.json.object()
+    let text:Result<str,std.Malformed> = try value.to_utf8()
+    match text{
+        .Ok{value:raw}=>b.push("utf8",search_jstr(raw)),
+        .Err{..}=>{
+            let a=std.buf.new<std.json.Value>()
+            for unit in units{a.push(std.json.Value.from_u64(unit.to_u64()))}
+            b.push("utf16",.List{items:move a})
+        },
+    }
+    b.finish()
+}
+priv fn search_literal_json(literal:wood.lang.search.Literal,mut budget:SearchEncodeBudget)->std.json.Value fails {SearchEncodeError}{
+    let b=std.json.object()
+    match literal{
+        .Text{value}=>{
+            b.push("kind",search_jstr("text"))
+            b.push("value",search_text_json(value,mut budget)?)
+        },
+        .Number{value}=>{
+            let spelling=value.spelling() catch {_=>fail .NumberInvariant}
+            b.push("kind",search_jstr("number"))
+            b.push("value",.Number{value:std.json.Number{text:spelling.clone()}})
+            b.push("bits",search_jstr(std.text.show(value.bits())))
+        },
+        .Date{raw,format}=>{
+            b.push("kind",search_jstr("date"))
+            b.push("raw",search_enc_string(raw,mut budget)?)
+            b.push("format",search_jstr(if format==.Date{"date"}else{"date-time"}))
+        },
+    }
+    b.finish()
+}
+priv fn search_bound_json(bound:Option<wood.lang.search.Literal>,mut budget:SearchEncodeBudget)->std.json.Value fails {SearchEncodeError}{
+    if bound is .Some(value){search_literal_json(value,mut budget)?}else{.Null}
+}
+priv fn search_compare_op(op:wood.lang.search.CompareOp)->str{
+    match op{.Eq=>"eq",.Ne=>"ne",.Gt=>"gt",.Gte=>"gte",.Lt=>"lt",.Lte=>"lte"}
+}
+priv fn search_condition_json(condition:wood.lang.search.Condition,mut budget:SearchEncodeBudget)->std.json.Value fails {SearchEncodeError}{
+    let b=std.json.object()
+    match condition{
+        .Match{value}=>{
+            b.push("kind",search_jstr("match"));b.push("value",search_literal_json(value,mut budget)?)
+        },
+        .Compare{operator,value}=>{
+            b.push("kind",search_jstr("compare"));b.push("operator",search_jstr(search_compare_op(operator)));b.push("value",search_literal_json(value,mut budget)?)
+        },
+        .MentionQualifier{value}=>{
+            b.push("kind",search_jstr("mention_qualifier"));b.push("value",search_text_json(value,mut budget)?)
+        },
+        .Mention{operator,value}=>{
+            b.push("kind",search_jstr("mention"));b.push("operator",search_jstr(if operator==.Eq{"eq"}else{"ne"}));b.push("name",search_enc_string(value.as_str(),mut budget)?)
+        },
+        .Range{value}=>{
+            b.push("kind",search_jstr("range"))
+            b.push("minimum",search_bound_json(value.minimum,mut budget)?)
+            b.push("maximum",search_bound_json(value.maximum,mut budget)?)
+            match value.form{
+                .InclusiveDots=>b.push("form",search_jstr("dots")),
+                .Interval{minimum_exclusive,maximum_exclusive}=>{
+                    b.push("form",search_jstr("interval"))
+                    b.push("minimum_exclusive",search_jbool(minimum_exclusive))
+                    b.push("maximum_exclusive",search_jbool(maximum_exclusive))
+                },
+            }
+        },
+    }
+    b.finish()
+}
+priv fn search_exprs_json(items:Vec<wood.lang.search.Expr>,depth:u64,mut budget:SearchEncodeBudget)->std.json.Value fails {SearchEncodeError}{
+    let a=std.buf.new<std.json.Value>()
+    for item in items{a.push(search_expr_json(item,depth,mut budget)?)}
+    .List{items:move a}
+}
+priv fn search_expr_json(expr:wood.lang.search.Expr,depth:u64,mut budget:SearchEncodeBudget)->std.json.Value fails {SearchEncodeError}{
+    if depth>128u64||budget.remaining_nodes==0u64{fail .Limit}
+    budget.remaining_nodes=budget.remaining_nodes-1u64
+    let b=std.json.object()
+    match expr{
+        .Comment{value}=>{
+            b.push("kind",search_jstr("comment"));b.push("value",search_text_json(value,mut budget)?)
+        },
+        .Keyword{value,negative,exact}=>{
+            b.push("kind",search_jstr("keyword"));b.push("value",search_text_json(value,mut budget)?)
+            b.push("negative",search_jbool(negative));b.push("exact",search_jbool(exact))
+        },
+        .Group{items}=>{
+            b.push("kind",search_jstr("group"));b.push("items",search_exprs_json(items,depth+1u64,mut budget)?)
+        },
+        .Logical{operator,items}=>{
+            b.push("kind",search_jstr("logical"));b.push("operator",search_jstr(if operator==.And{"and"}else{"or"}))
+            b.push("items",search_exprs_json(items,depth+1u64,mut budget)?)
+        },
+        .Not{operand}=>{
+            b.push("kind",search_jstr("not"));b.push("operand",search_expr_json(operand.view(),depth+1u64,mut budget)?)
+        },
+        .Compare{value}=>{
+            b.push("kind",search_jstr("compare"))
+            b.push("field",search_enc_string(value.field.as_str(),mut budget)?)
+            b.push("negative",search_jbool(value.negative))
+            b.push("condition",search_condition_json(value.condition,mut budget)?)
+        },
+    }
+    b.finish()
+}
+priv fn search_query_json(query:wood.lang.search.Query)->str fails {SearchEncodeError}{
+    let budget=SearchEncodeBudget{remaining_nodes:8192,remaining_units:1048576}
+    let b=std.json.object()
+    b.push("format",search_jstr("wood.search.ast/1"))
+    b.push("items",search_exprs_json(query.items,0u64,mut budget)?)
+    let result=b.finish().encode()
+    if result.len()>4194304u64{fail .Limit}
+    move result
+}
+priv fn write_search_json(query:wood.lang.search.Query)->u8 needs {std.sys.Stdio} fails {std.sys.IoError}{
+    let encoded=search_query_json(query) catch {e=>return search_diagnostic("encode",std.text.show(e))}
+    std.sys.Stdio.write_out("$encoded\n")?
+    0u8
+}
+priv fn execute_search(output:SearchOutput,query:Option<str>,stdin:bool)->u8 needs {std.sys.Stdio} fails {std.sys.IoError}{
+    let text=search_input(query,stdin) catch {e=>return search_diagnostic("input",search_input_message(e))}
+    let parsed=wood.lang.search.parse_text(text,wood.lang.search.Limits.defaults()) catch {e=>return search_diagnostic("parse",std.text.show(e))}
+    match output{
+        .Parse=>write_search_json(parsed)?,
+        .Normalize=>{
+            let normalized=wood.lang.search.normalize_comparisons(parsed,wood.lang.search.NormalizeLimits.defaults()) catch {e=>return search_diagnostic("normalize",std.text.show(e))}
+            write_search_json(normalized)?
+        },
+        .Fmt=>{
+            let formatted=wood.lang.search.format(parsed,wood.lang.search.FormatLimits.defaults()) catch {e=>return search_diagnostic("format",std.text.show(e))}
+            let utf8=formatted.to_utf8() catch {std.Malformed{..}=>return search_diagnostic("format","formatted UTF-16 contains an unpaired surrogate; cannot emit strict UTF-8")}
+            std.sys.Stdio.write_out("$utf8\n")?
+            0u8
+        },
+    }
+}
+priv fn run_search(command:SearchCommand)->u8 needs {std.sys.Stdio} fails {std.sys.IoError}{
+    match command{
+        .Parse{query,stdin}=>execute_search(.Parse,query,stdin)?,
+        .Fmt{query,stdin}=>execute_search(.Fmt,query,stdin)?,
+        .Normalize{query,stdin}=>execute_search(.Normalize,query,stdin)?,
+    }
+}

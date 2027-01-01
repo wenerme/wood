@@ -1,0 +1,110 @@
+namespace wood.app.woody
+
+test "Woody Search group exposes only parse fmt and comparison normalize" {
+    let parsed=parse_options(["lang","search","parse","hello"])?
+    assert parsed.command is .Lang{command:.Search{command:.Parse{query:.Some("hello"),stdin:false}}}
+    let piped=parse_options(["lang","search","parse","--stdin"])?
+    assert piped.command is .Lang{command:.Search{command:.Parse{query:.None,stdin:true}}}
+    let dash=parse_options(["lang","search","parse","--","-a"])?
+    assert dash.command is .Lang{command:.Search{command:.Parse{query:.Some("-a"),stdin:false}}}
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        assert run(["lang","search","--help"])?==0u8
+        let help=std.sys.Stdio.Capture.stdout_text()?
+        assert help.contains("parse")&&help.contains("fmt")&&help.contains("normalize")
+        assert std.sys.Stdio.Capture.stderr_text()?==""
+    }
+}
+test "Woody Search parse JSON preserves finite bits and escaped lone UTF16 units" {
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        assert run(["lang","search","parse","hello n:-0"])?==0u8
+        let expected=r#"{"format":"wood.search.ast/1","items":[{"kind":"keyword","value":{"utf8":"hello"},"negative":false,"exact":false},{"kind":"compare","field":"n","negative":false,"condition":{"kind":"match","value":{"kind":"number","value":-0,"bits":"9223372036854775808"}}}]}"#
+        assert std.sys.Stdio.Capture.stdout_text()?=="$expected\n"
+        assert std.sys.Stdio.Capture.stderr_text()?==""
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        assert run(["lang","search","parse","\"\\uD800\""])?==0u8
+        let expected=r#"{"format":"wood.search.ast/1","items":[{"kind":"keyword","value":{"utf16":[55296]},"negative":false,"exact":true}]}"#
+        assert std.sys.Stdio.Capture.stdout_text()?=="$expected\n"
+        assert std.sys.Stdio.Capture.stderr_text()?==""
+    }
+}
+test "Woody Search parse JSON distinguishes open endpoints, interval flags, mention and dates" {
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        assert run(["lang","search","parse","a:(,3] owner:@me d:2024-01-01"])?==0u8
+        let output=std.sys.Stdio.Capture.stdout_text()?
+        assert output.contains(r#""condition":{"kind":"range","minimum":null,"maximum":{"kind":"number","value":3,"bits":"4613937818241073152"},"form":"interval","minimum_exclusive":true,"maximum_exclusive":false}"#)
+        assert output.contains(r#""condition":{"kind":"mention","operator":"eq","name":"me"}"#)
+        assert output.contains(r#""condition":{"kind":"match","value":{"kind":"date","raw":"2024-01-01","format":"date"}}"#)
+        assert std.sys.Stdio.Capture.stderr_text()?==""
+    }
+}
+test "Woody Search formatting and normalization call the public typed APIs" {
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        assert run(["lang","search","fmt"," owner:=@me n:1e21 "])?==0u8
+        assert std.sys.Stdio.Capture.stdout_text()?=="owner:@me n:1e+21\n"
+        assert std.sys.Stdio.Capture.stderr_text()?==""
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        assert run(["lang","search","normalize","NOT n:>1 /* hi */"])?==0u8
+        let expected=r#"{"format":"wood.search.ast/1","items":[{"kind":"compare","field":"n","negative":false,"condition":{"kind":"compare","operator":"lte","value":{"kind":"number","value":1,"bits":"4607182418800017408"}}},{"kind":"comment","value":{"utf8":"hi"}}]}"#
+        assert std.sys.Stdio.Capture.stdout_text()?=="$expected\n"
+        assert std.sys.Stdio.Capture.stderr_text()?==""
+    }
+}
+test "Woody Search stdin is explicit, bounded, and never consumed on ambiguity" {
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("a\nb")
+        assert run(["lang","search","parse","--stdin"])?==0u8
+        let expected=r#"{"format":"wood.search.ast/1","items":[{"kind":"keyword","value":{"utf8":"a"},"negative":false,"exact":false},{"kind":"keyword","value":{"utf8":"b"},"negative":false,"exact":false}]}"#
+        assert std.sys.Stdio.Capture.stdout_text()?=="$expected\n"
+        assert std.sys.Stdio.Capture.stderr_text()?==""
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("x")
+        assert run(["lang","search","parse","a","--stdin"])?==2u8
+        assert std.sys.Stdio.Capture.stdin_left()==1u64
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("provide exactly one")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        assert run(["lang","search","parse"])?==2u8
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("provide a positional query or --stdin")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed([255u8])
+        assert run(["lang","search","parse","--stdin"])?==2u8
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("query input must be UTF-8")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        let oversized=std.bytes.Bytes.zeroed(1048577u64)
+        std.sys.Stdio.Capture.feed(oversized.view_of())
+        assert run(["lang","search","parse","--stdin"])?==2u8
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("query input exceeds 1 MiB")
+    }
+}
+test "Woody Search refuses lossy formatting and emits no partial stdout" {
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        assert run(["lang","search","fmt","\"\\uD800\""])?==2u8
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        let err=std.sys.Stdio.Capture.stderr_text()?
+        assert err.contains(r#""format":"wood.search.diagnostic/1""#)
+        assert err.contains("unpaired surrogate")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        assert run(["lang","search","fmt","OR (a)"])?==2u8
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains(r#""stage":"format""#)
+    }
+}
+test "Woody Search AST encoder bounds node and text-unit traversal" {
+    let q=wood.lang.search.parse_text("a b",wood.lang.search.Limits.defaults())?
+    let nodes=SearchEncodeBudget{remaining_nodes:1,remaining_units:100}
+    let node_limit:Result<std.json.Value,SearchEncodeError> = try search_exprs_json(q.items,0u64,mut nodes)
+    assert node_limit is .Err{error:.Limit}
+    let text=SearchEncodeBudget{remaining_nodes:100,remaining_units:0}
+    let text_limit:Result<std.json.Value,SearchEncodeError> = try search_exprs_json(q.items,0u64,mut text)
+    assert text_limit is .Err{error:.Limit}
+}
