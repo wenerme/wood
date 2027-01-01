@@ -47,7 +47,7 @@ test "known unsupported operators and malformed inputs are never treated as empt
     for query in [
         r#"{"$where":"x"}"#,
         r#"{"a":{"$regex":"a"}}"#,
-        r#"{"a":{"$like":"a%"}}"#,
+        r#"{"a":{"$like":1}}"#,
         r#"{"a":{"$elemMatch":{"b":1}}}"#,
         r#"{"a":{"$eq":{}}}"#,
         r#"{"a":{"$in":1}}"#,
@@ -63,4 +63,14 @@ test "known unsupported operators and malformed inputs are never treated as empt
         let result:Option<wood.query.expr.Expr>=try lower(v)
         assert result.is_none()
     }
+}
+
+test "Document LIKE and NLIKE lower to literal pattern predicates" {
+    // Matches the Wode Doc evaluator fixture on a supplementary scalar.
+    assert matches(r#"{"a":{"$like":"x_","$nlike":"xa"}}"#,r#"{"a":"x🌱"}"#)?
+    assert !matches(r#"{"a":{"$like":"x_","$nlike":"xa"}}"#,r#"{"a":"xa"}"#)?
+    assert matches(r#"{"a":{"$not":{"$like":"x%"}}}"#,r#"{"a":"y"}"#)?
+    assert !matches(r#"{"a":{"$not":{"$like":"x%"}}}"#,"{}")?
+    assert !matches(r#"{"a":{"$nlike":"x%"}}"#,r#"{"a":null}"#)?
+    assert matches(r#"{"a":{"$or":[{"$like":"x_"},{"$like":"y%"}]}}"#,r#"{"a":"yes"}"#)?
 }

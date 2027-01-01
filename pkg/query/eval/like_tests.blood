@@ -1,0 +1,69 @@
+namespace wood.query.eval
+
+test "LIKE wildcard matching is Unicode scalar based, case sensitive and has no escape" {
+    assert LikePattern.compile("").matches("")?
+    assert !LikePattern.compile("").matches("x")?
+    assert LikePattern.compile("%").matches("")?
+    assert LikePattern.compile("%%").matches("xyz")?
+    assert LikePattern.compile("ab%").matches("abc")?
+    assert LikePattern.compile("%bc").matches("abc")?
+    assert LikePattern.compile("%b%").matches("abc")?
+    assert !LikePattern.compile("abc%abc").matches("abc")?
+    assert LikePattern.compile("abc%abc").matches("abcabc")?
+    assert !LikePattern.compile("abc%abc%abc").matches("abcabc")?
+    assert LikePattern.compile("abc%abc%abc").matches("abcabcabc")?
+    assert LikePattern.compile("x_").matches("x🌱")?
+    assert !LikePattern.compile("x__").matches("x🌱")?
+    assert LikePattern.compile("x__").matches("xé")?
+    assert !LikePattern.compile("X%").matches("x🌱")?
+    assert LikePattern.compile(r#"a\%"#).matches(r#"a\rest"#)?
+    assert !LikePattern.compile(r#"a\%"#).matches("arest")?
+    assert LikePattern.compile("_").matches("\n")?
+}
+
+test "long repeated LIKE literal runs stay linear, mixed retry exhaustion is an error" {
+    let prefix=""
+    for i in 0u64..16384u64 {prefix.push("a")}
+    let p="%"
+    p.push(prefix)
+    p.push("b%")
+    let matcher=LikePattern.compile(p)
+    let input=prefix.clone()
+    input.push(prefix)
+    assert !matcher.matches(input)?
+    input.push("b!")
+    assert matcher.matches(input)?
+    let shorter=prefix[0u64..1024u64].clone()
+    let mixed="%"
+    mixed.push(shorter)
+    mixed.push("_b%")
+    let bounded=LikePattern.compile(mixed)
+    let ok="x"
+    ok.push(shorter)
+    ok.push("🌱b!")
+    assert bounded.matches(ok)?
+    let long=prefix[0u64..4096u64].clone()
+    let exhausted=try bounded.matches(long)
+    match exhausted {
+        .Err(.LikeWorkLimit)=>{},
+        _=>assert false,
+    }
+}
+
+test "prepared LIKE predicate preserves UNKNOWN and rejects non-string operands" {
+    let operand:wood.query.expr.Operand=.Field{path:wood.query.expr.Path.new(["a"])}
+    let first:wood.query.expr.Expr=.Like{operand:operand.clone(),pattern:"x_",negate:false}
+    let second:wood.query.expr.Expr=.Like{operand:operand.clone(),pattern:"xa",negate:true}
+    let p=compile(.All{items:[first.clone(),move second]})?
+    assert p.matches(wood.json.parse(r#"{"a":"x🌱"}"#)?)?
+    assert !p.matches(wood.json.parse(r#"{"a":"xa"}"#)?)?
+    assert p.evaluate(wood.json.parse("{}")?)?==wood.query.expr.Truth.Unknown
+    assert p.evaluate(wood.json.parse(r#"{"a":null}"#)?)?==wood.query.expr.Truth.Unknown
+    let bad=try p.matches(wood.json.parse(r#"{"a":1}"#)?)
+    assert bad.is_err()
+    let negate=compile(.Not{operand:Box.new(first.clone())})?
+    assert negate.evaluate(wood.json.parse("{}")?)?==wood.query.expr.Truth.Unknown
+    // Two clauses sharing the same pattern compile one reusable plan.
+    let duplicate=compile(.All{items:[first.clone(),move first]})?
+    assert duplicate.matches(wood.json.parse(r#"{"a":"xy"}"#)?)?
+}

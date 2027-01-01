@@ -192,6 +192,11 @@ priv fn lower_op(op: str,v: std.json.Value,path: wood.query.expr.Path,depth: u64
             return null_test(path,value)?
         }
         if op==r#"$in"#||op==r#"$nin"# {return membership(path,v,op==r#"$nin"#)?}
+        if op==r#"$like"#||op==r#"$nlike"# {
+            // Keep Wode literal representability checks as for other strings.
+            let .Text{value}=literal(v,path)? else {fail .InvalidValue{operator:op.clone()}}
+            return .Active{expr:.Like{operand:operand(path)?,pattern:value.clone(),negate:op==r#"$nlike"#}}
+        }
         if op==r#"$gt"#||op==r#"$gte"#||op==r#"$lt"#||op==r#"$lte"# {
             let c:wood.query.expr.CompareOp=if op==r#"$gt"#{.Gt}else if op==r#"$gte"#{.Ge}else if op==r#"$lt"#{.Lt}else{.Le}
             let right=literal(v,path)?

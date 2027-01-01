@@ -46,8 +46,11 @@ No upstream grammar or implementation is copied into these packages.
 A first subset of those golden behaviors and additional edge cases is
 tested natively. Developer-only `tools/query-compat/reference.mjs` runs
 the exact pinned trusted Wode TypeScript document evaluator in Node 24.
-It generates a deterministic 38-query × 20-record matrix of 760
-match/non-match/error outcomes consumed in a Blood test. Run from the
+It generates a deterministic 47-query × 26-record matrix of 1,222
+match/non-match/error outcomes consumed in a Blood test. It also generates
+a separate 80-pattern × 48-string valid Unicode LIKE corpus (3,840
+comparisons): pinned Wode and an independent bounded dynamic-programming
+reference agree on each before writing the fixture. Run from the
 repository root on a checkout of that exact Wode revision:
 
 ```sh
@@ -65,7 +68,7 @@ No submitted grammar code, arbitrary callback, or text query is executed.
   array-index or expansion across list elements. Query keys sort in JS
   UTF-16 lexical order. The public expression path uses explicit segments.
 - Implicit scalar equality, implicit scalar array membership; `$eq`,
-  `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`,
+  `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$like`, `$nlike`,
   `$exists`, `$and`, `$or`, `$nor`, `$not` (including named groups
   and field-relative operators). `$comment` and `$$` metadata ignored;
   `$$disable:true` skips its entire object. An active empty OR branch
@@ -90,9 +93,34 @@ No submitted grammar code, arbitrary callback, or text query is executed.
   duplicate selected row fields fail explicitly. JSON DOM depth and
   expression/path depth are bounded.
 
+## Prepared LIKE patterns
+
+`wood.query.expr.Expr.Like` preserves the literal pattern and negation,
+rather than evaluating a pattern operand per row. `wood.query.eval.compile`
+prepares and deduplicates each distinct pattern once in its own lookup.
+`wood.query.eval.LikePattern.compile(pattern)` and `.matches(value)`
+can also be used independently of predicate compilation.
+
+- LIKE is case-sensitive; backslash is an ordinary literal and there is
+  no escape character. Percent matches zero or more Unicode scalar
+  values; underscore matches one (not a UTF-16 unit or grapheme cluster).
+  Missing and null produce unknown; a reached non-string operand errors.
+- Exact patterns compare strings directly. Percent-only wildcard patterns
+  use anchored prefix/suffix and KMP substring runs, including long
+  repeated prefixes; matching cannot overlap anchored ends.
+- Mixed wildcard patterns collapse adjacent percent tokens and extend the
+  last percent on failure, walking UTF-8 scalar boundaries without
+  materializing each row's code points. The pinned Wode work budget
+  (65,536 + four times the UTF-16 input units and collapsed token count)
+  produces typed `LikeWorkLimit` rather than a misleading mismatch.
+- No regex engine, custom host matcher or arbitrary execution is involved.
+  This is the pinned Wode LIKE/NOT LIKE subset, not a guarantee of any SQL
+  dialect's escape/collation behavior. The direct pattern corpus excludes
+  lone JavaScript surrogate units: the portable library uses valid UTF-8.
+
 ## Deliberate gaps
 
-`$like`/`$nlike`, regex/options, `$size`, `$all`, `$text`,
+Regex/options, `$size`, `$all`, `$text`,
 arithmetic, CASE, host functions, date/bigint/undefined and custom
 object/callback semantics are not yet implemented. The Wode-only JS types
 and object features have no direct portable JSON representation. This

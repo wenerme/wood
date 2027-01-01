@@ -9,6 +9,9 @@ pub enum Error {
     DuplicateField { name: str }
     MalformedObject
     TooDeep
+    LikeOperand
+    LikeWorkLimit
+    UnpreparedPattern
 }
 
 /// Distinguishes own-property absence from explicit null before evaluation.
@@ -66,25 +69,33 @@ priv fn check_operand(v: wood.query.expr.Operand) fails { Error } {
         .Literal {value} => validate_scalar(value)?,
     }
 }
-priv fn check_expr(v: wood.query.expr.Expr, depth: u64) fails { Error } {
+priv fn check_expr(v: wood.query.expr.Expr, depth: u64, mut patterns: Map<str,LikePattern>) fails { Error } {
     if depth > 64u64 {fail .TooDeep}
     match v {
         .Constant {..} => {},
         .Compare {left,right,..} => {check_operand(left)?;check_operand(right)?},
         .IsNull {operand,..} => check_operand(operand)?,
         .In {operand,values,..} => {check_operand(operand)?;for n in values {validate_scalar(n)?}},
-        .All {items} | .Any {items} => {for item in items {check_expr(item,depth+1u64)?}},
-        .Not {operand} => check_expr(operand.view(),depth+1u64)?,
+        .Like {operand,pattern,..} => {
+            check_operand(operand)?
+            if !patterns.contains(pattern) {patterns.insert(pattern.clone(),LikePattern.compile(pattern))}
+        },
+        .All {items} | .Any {items} => {for item in items {check_expr(item,depth+1u64,mut patterns)?}},
+        .Not {operand} => check_expr(operand.view(),depth+1u64,mut patterns)?,
     }
 }
 
 /// A compiled predicate retains typed operators and paths, never query text.
 /// Constant validation is done once; no parsing or operator string lookup
 /// is performed per row. The original AST remains inspectable by the caller.
-pub struct Predicate { priv expr: wood.query.expr.Expr }
+pub struct Predicate {
+    priv expr: wood.query.expr.Expr
+    priv patterns: Map<str,LikePattern>
+}
 pub fn compile(expr: wood.query.expr.Expr) -> Predicate fails { Error } {
-    check_expr(expr,0u64)?
-    Predicate {expr: expr.clone()}
+    let patterns=Map.new<str,LikePattern>()
+    check_expr(expr,0u64,mut patterns)?
+    Predicate {expr: expr.clone(),patterns:move patterns}
 }
 priv fn read_operand(v: wood.query.expr.Operand, row: std.json.Value) -> wood.query.expr.Scalar fails { Error } {
     match v {
@@ -168,7 +179,7 @@ priv fn membership(a: wood.query.expr.Scalar, values: Vec<wood.query.expr.Scalar
     }
     if saw_null {.Unknown} else {.False}
 }
-priv fn evaluate(v: wood.query.expr.Expr,row: std.json.Value) -> wood.query.expr.Truth fails { Error } {
+priv fn evaluate(v: wood.query.expr.Expr,row: std.json.Value,patterns: Map<str,LikePattern>) -> wood.query.expr.Truth fails { Error } {
     match v {
         .Constant {value} => wood.query.expr.Truth.of(value),
         .Compare {op,left,right} => {
@@ -181,25 +192,32 @@ priv fn evaluate(v: wood.query.expr.Expr,row: std.json.Value) -> wood.query.expr
             let truth:wood.query.expr.Truth=if values.is_empty() {.False} else {membership(read_operand(operand,row)?,values)}
             if negate {truth.not()} else {truth}
         },
-        .Not {operand} => evaluate(operand.view(),row)?.not(),
+        .Like {operand,pattern,negate} => {
+            let value=read_operand(operand,row)?
+            if value is .Null {return .Unknown}
+            let .Text{value:value_text}=value else {fail .LikeOperand}
+            let .Some(prepared)=patterns.get_view(pattern) else {fail .UnpreparedPattern}
+            wood.query.expr.Truth.of(prepared.matches(value_text)?!=negate)
+        },
+        .Not {operand} => evaluate(operand.view(),row,patterns)?.not(),
         .All {items} => {
             let unknown=false
             for item in items {
-                match evaluate(item,row)? {.False=>return .False,.Unknown=>{unknown=true},.True=>{}}
+                match evaluate(item,row,patterns)? {.False=>return .False,.Unknown=>{unknown=true},.True=>{}}
             }
             if unknown {.Unknown}else{.True}
         },
         .Any {items} => {
             let unknown=false
             for item in items {
-                match evaluate(item,row)? {.True=>return .True,.Unknown=>{unknown=true},.False=>{}}
+                match evaluate(item,row,patterns)? {.True=>return .True,.Unknown=>{unknown=true},.False=>{}}
             }
             if unknown {.Unknown}else{.False}
         },
     }
 }
 pub fn Predicate.evaluate(p: Predicate,row: std.json.Value) -> wood.query.expr.Truth fails { Error } {
-    evaluate(p.expr,row)?
+    evaluate(p.expr,row,p.patterns)?
 }
 pub fn Predicate.matches(p: Predicate,row: std.json.Value) -> bool fails { Error } {
     p.evaluate(row)? == wood.query.expr.Truth.True

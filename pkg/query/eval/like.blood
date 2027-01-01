@@ -1,0 +1,127 @@
+namespace wood.query.eval
+
+/// Prepared UTF-8 literal substring. KMP makes even repeated long literal
+/// runs linear in the searched input and avoids a regex backtracking engine.
+priv struct Run {
+    text: str
+    fallback: Vec<u64>
+}
+priv fn Run.new(text: str) -> Run {
+    let table=Vec.filled(text.len(),0u64)
+    let length=0u64
+    for i in 1u64..text.len() {
+        let token=text.byte(i)
+        while length>0u64 && token!=text.byte(length) {length=table[length-1u64]}
+        if token==text.byte(length) {length=length+1u64}
+        table[i]=length
+    }
+    Run{text:text.clone(),fallback:move table}
+}
+priv fn Run.find_end(run: Run,value: str,from: u64,end: u64) -> Option<u64> {
+    let length=0u64
+    for i in from..end {
+        let token=value.byte(i)
+        while length>0u64 && token!=run.text.byte(length) {length=run.fallback[length-1u64]}
+        if token==run.text.byte(length) {
+            length=length+1u64
+            if length==run.text.len(){return .Some(i+1u64)}
+        }
+    }
+    .None
+}
+priv enum PatternPlan {
+    Exact { text: str }
+    Runs { prefix: str, suffix: str, inner: Vec<Run> }
+    Wildcards { tokens: Vec<u32> }
+}
+
+/// A compiled, case-sensitive LIKE pattern. Percent matches zero or more
+/// Unicode scalar values; underscore matches exactly one; backslash is
+/// a literal. No regexp or arbitrary host callbacks are used.
+pub struct LikePattern { priv plan: PatternPlan }
+
+/// Prepare literal runs and their KMP tables, or mixed wildcard tokens.
+/// This is separate from the input string and reusable for many matches.
+pub fn LikePattern.compile(pattern: str) -> LikePattern {
+    let plan:PatternPlan=if pattern.contains("_") {
+        let tokens=Vec.new<u32>()
+        let previous_percent=false
+        for c in pattern.chars() {
+            let n:u32=c
+            if n!=37u32 || !previous_percent {tokens.push(n)}
+            previous_percent=n==37u32
+        }
+        .Wildcards{tokens:move tokens}
+    } else if !pattern.contains("%"){
+        .Exact{text:pattern.clone()}
+    } else {
+        let parts=pattern.split("%")
+        let prefix=parts[0].clone()
+        let suffix=parts[parts.len()-1u64].clone()
+        let runs=Vec.new<Run>()
+        for i in 1u64..parts.len()-1u64 {
+            if !parts[i].is_empty() {runs.push(Run.new(parts[i]))}
+        }
+        .Runs{prefix:move prefix,suffix:move suffix,inner:move runs}
+    }
+    LikePattern{plan:move plan}
+}
+
+/// The Wode wildcard retry budget is expressed in UTF-16 input units
+/// and the number of collapsed tokens. Iterate UTF-8 scalar boundaries
+/// directly without allocating a per-row code point vector.
+priv fn wildcard_match(tokens: Vec<u32>, value: str) -> bool fails { Error } {
+    let units=0u64
+    for c in value.chars() {
+        let cp:u32=c
+        units=units+if cp>=65536u32 {2u64}else{1u64}
+    }
+    if tokens.len()>(std.u64.MAX-65536u64)/4u64 || units>(std.u64.MAX-65536u64)/4u64-tokens.len() {
+        fail .LikeWorkLimit
+    }
+    let remaining=65536u64+4u64*(units+tokens.len())
+    let offset=0u64
+    let token=0u64
+    let wildcard:Option<u64>=.None
+    let retry=0u64
+    while offset<value.len() {
+        remaining=remaining-1u64
+        if remaining==0u64 {fail .LikeWorkLimit}
+        let d=std.text.decode_char(value,offset)
+        let cp:u32=d.c
+        if token<tokens.len() && tokens[token]==37u32 {
+            wildcard=.Some(token)
+            token=token+1u64
+            retry=offset
+        } else if token<tokens.len() && (tokens[token]==95u32 || tokens[token]==cp) {
+            token=token+1u64
+            offset=offset+d.len
+        } else if wildcard is .Some(last) {
+            // retry cannot be beyond offset; both are scalar boundaries.
+            retry=retry+std.text.decode_char(value,retry).len
+            offset=retry
+            token=last+1u64
+        } else {
+            return false
+        }
+    }
+    if token<tokens.len() && tokens[token]==37u32 {token=token+1u64}
+    token==tokens.len()
+}
+pub fn LikePattern.matches(pattern: LikePattern,value: str) -> bool fails { Error } {
+    match pattern.plan {
+        .Exact{text}=>value==text,
+        .Runs{prefix,suffix,inner}=>{
+            if suffix.len()>value.len(){return false}
+            let end=value.len()-suffix.len()
+            if prefix.len()>end || !value.starts_with(prefix) || !value.ends_with(suffix){return false}
+            let offset=prefix.len()
+            for run in inner {
+                let .Some(next)=run.find_end(value,offset,end) else{return false}
+                offset=next
+            }
+            true
+        },
+        .Wildcards{tokens}=>wildcard_match(tokens,value)?,
+    }
+}
