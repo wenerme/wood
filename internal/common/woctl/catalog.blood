@@ -1,0 +1,78 @@
+namespace common.woctl
+
+// Catalog discovery is a projection of caller-visible configuration, not
+// connection discovery. The remote type is registered even when no instance
+// has been configured. No address, credentials or provider options appear.
+pub fn remote_catalog(service_id: Option<str>) -> wood.service.Catalog {
+    let instances = Vec.new<wood.service.Instance>()
+    if service_id is .Some(id) {
+        instances.push(wood.service.Instance{id: id.clone(), type_id: "remote", description: .None, read_only: false})
+    }
+    wood.service.Catalog {
+        instances: move instances,
+        types: [wood.service.ServiceType{id:"remote", description:.None, public_config_schema:.None}],
+    }
+}
+
+priv fn configured_remote_catalog(context: wood.config.SelectedContext) -> wood.service.Catalog fails { wood.config.Error } {
+    let id = context.resolve("remote_service",.None,.None)?
+    if id is .Some(value) {
+        if !wood.config.valid_name(value.value) { fail .InvalidName }
+        return remote_catalog(.Some(value.value.clone()))
+    }
+    remote_catalog(.None)
+}
+
+priv fn catalog_document(catalog: wood.service.Catalog, context: str, backend: str, source: str) -> std.json.Value {
+    let instances = std.buf.new<std.json.Value>()
+    for instance in catalog.instances {
+        let info = std.json.object()
+        info.push("id",.Str{value:instance.id.clone()})
+        info.push("type",.Str{value:instance.type_id.clone()})
+        if instance.description is .Some(description) { info.push("description",.Str{value:description.clone()}) }
+        info.push("readOnly",.Bool{value:instance.read_only})
+        instances.push(info.finish())
+    }
+    let types = std.buf.new<std.json.Value>()
+    for registered in catalog.types {
+        let info = std.json.object()
+        info.push("id",.Str{value:registered.id.clone()})
+        if registered.description is .Some(description) { info.push("description",.Str{value:description.clone()}) }
+        if registered.public_config_schema is .Some(schema) { info.push("publicConfigSchema",schema.as_value().clone()) }
+        types.push(info.finish())
+    }
+    let document = std.json.object()
+    document.push("context",.Str{value:context.clone()})
+    document.push("backend",.Str{value:backend.clone()})
+    document.push("source",.Str{value:source.clone()})
+    document.push("instances",.List{items:move instances})
+    document.push("types",.List{items:move types})
+    document.finish()
+}
+
+priv fn emit_catalog(catalog: wood.service.Catalog, context: str, backend: str, source: str, details: bool) -> u8
+    needs {wood.cli.io.Stdio} fails {wood.cli.io.Error} {
+    if details {
+        line(catalog_document(catalog,context,backend,source).encode())?
+    } else {
+        // Preserve the historical machine-readable IDs-only list.
+        let ids = Vec.new<str>()
+        for instance in catalog.instances { ids.push(instance.id.clone()) }
+        line(std.json.encode(ids))?
+    }
+    0u8
+}
+
+priv fn list_configured_services(catalog: wood.service.Catalog, selected: wood.config.SelectedContext, environment: std.sys.EnvMap,
+    backend: str, details: bool) -> u8 needs {wood.cli.io.Stdio} fails {wood.cli.io.Error,wood.config.Error} {
+    let resolved = selected.resolve("backend",.None,environment.get("WOCTL_BACKEND"))?
+    let configured_backend = match resolved {.Some(value) => value.value.clone(), .None => "local"}
+    if configured_backend == "remote" {
+        let configured = configured_remote_catalog(selected)?
+        return emit_catalog(configured,selected.name,"remote","remote-config",details)?
+    }
+    if configured_backend != backend {
+        return usage_error("selected service backend is not available in this host")?
+    }
+    emit_catalog(catalog,selected.name,backend,"local-catalog",details)?
+}

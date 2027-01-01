@@ -26,6 +26,32 @@ The two invocation forms return the same JSON object, `{"delay_ms":2000}`.
 The catalog is an explicitly supplied list of configured instances; a
 description is discovery, not an authorization to call an operation.
 
+`service list` preserves the compact JSON array of IDs. Use
+`service list --details` for a JSON object containing the selected
+`context`, `backend`, `source`, `instances` and registered `types`.
+The local source is `local-catalog`; a selected remote context is
+`remote-config`. Its list describes only explicitly configured
+`remote_service` metadata, not a discovered remote global inventory.
+Registered types remain visible without an instance. Missing remote
+service gives an empty instance list; an invalid service ID fails closed.
+Remote `readOnly: false` is conservative (not a write permission).
+
+List projection does not initialize a transport/runtime, read authorization,
+validate endpoint reachability or read stdin. The selected configuration
+is still validated; an absent or invalid remote endpoint does not hide a
+valid configured service. This differs from `describe` and `call`, which
+still require an admitted runtime and transport. The buffered browser host
+uses this same Blood catalog projection for remote context lists without
+starting a remote Fetch session. Only the explicit public description and
+public configuration schema fields from the supplied catalog appear;
+connection options, endpoints and secrets are not included.
+
+This follows Wode's configured service catalog separation:
+[`IServiceCatalog`](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/catalog/IServiceCatalog.ts)
+and [config-only discovery tests](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/apps/woctl/src/service-catalog-view.test.ts).
+Wood intentionally does not reproduce Wode's provider alias/default
+resolution or paginated catalog yet.
+
 ## Blood first
 
 The pinned 0.0.30 compiler ships **std/cli**. `@derive(cli.Command)` produces
@@ -243,8 +269,7 @@ or output is pending, and assert no stale output in a fresh invocation.
 The first actual GitHub Linux Chromium buffered gate passed at
 [run 53152775755](https://github.com/wenerme/wood/actions/runs/53152775755)
 on main 6c413daa; macOS passed native/WASM gates, not Chromium. The
-incremental and storage reload gates run separately; report their actual
-CI results, not only the Node host. Explicit browser Fetch for configured loopback describe/call now uses a separate request-ID ABI; general asynchronous host operations and filesystem remain follow-up work. See [browser remote Fetch](browser-remote-fetch.md). JSPI feature detection may be explored; an ordinary
+incremental and storage reload gates also passed in real Chromium on [run 53155627615](https://github.com/wenerme/wood/actions/runs/53155627615); the remote Fetch acceptance passed in [run 53158807757](https://github.com/wenerme/wood/actions/runs/53158807757). Explicit browser Fetch for configured loopback describe/call uses a separate request-ID ABI. The browser demo exposes explicit local, streaming cat and remote fixture modes; selecting or preparing a fixture profile does not execute requests. See the [browser demo controls](browser-remote-fetch.md#browser-demo-controls). General asynchronous host operations and filesystem remain follow-up work. See [browser remote Fetch](browser-remote-fetch.md). JSPI feature detection may be explored; an ordinary
 Promise import does not suspend a guest. No claim of transparent Asyncify
 or JSPI integration.
 

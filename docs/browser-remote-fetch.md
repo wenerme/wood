@@ -25,7 +25,7 @@ Each invocation uses a fresh zero-import Wasm instance and an explicit handle. A
 
 Request and configured output allocations are bounded at 1 MiB. Response handling checks declared lengths where present and reads decoded chunks into one bounded buffer, enforcing the actual byte budget independently of header values. Error response bodies are discarded rather than exposed. A total invocation deadline defaults to 5 seconds; caller AbortSignal or deadline aborts Fetch/stream consumption and retires the guest. Late asynchronous responses are discarded rather than resumed. Output overflow after a POST is not replayed. This is at-most-once issuance by this driver and guest, **not** an exactly-once guarantee at the remote server: after a disconnect, timeout, or cancellation, a POST may already have executed remotely.
 
-The Node host tests use a compiled guest and an injected Fetch (no external calls), and raw ABI tests assert invalid/stale IDs, overflow, cancellation and close behavior directly. The Chromium acceptance gate serves the compiled guest and a dynamic offline Wode fixture on the same literal loopback origin; it verifies discovery/call without rebuilding, redirects not followed, bounded responses and in-flight cancellation at server admission. Do not claim browser acceptance from the Node tests alone.
+The Node host tests use a compiled guest and an injected Fetch (no external calls), and raw ABI tests assert invalid/stale IDs, overflow, cancellation and close behavior directly. The Chromium acceptance gate serves the compiled guest and a dynamic offline Wode fixture on the same literal loopback origin; it verifies discovery/call without rebuilding, redirects not followed, bounded responses and in-flight cancellation at server admission. [Actions 53158807757](https://github.com/wenerme/wood/actions/runs/53158807757) on main decb4d0 ran and passed the actual Ubuntu Chromium remote and stream acceptance; macOS ran Native and WASM only. This is same-origin loopback, not production HTTPS or cross-origin acceptance. Do not claim browser acceptance from the Node tests alone.
 
 The initial asynchronous mode admits configured `service describe NAME` and
 `service call NAME METHOD --input JSON` only. `--input -` is rejected before
@@ -35,5 +35,33 @@ session supports typed preflight context; browser invocation currently supplies
 empty context, while dryRun input triggers fresh discovery. Remote results are
 buffered JSON, not live SSE or binary service streaming. Validated locally with
 Blood 0.0.30, 141/141 native tests, 17/17 Node tests against the compiled
-zero-import WASM, and eight Wasmtime builds/host checks. Real Chromium runs
-only in the separate CI gate.
+zero-import WASM, and eight Wasmtime builds/host checks. The real Chromium gate ran separately and passed for this baseline; later UI changes require their own CI result.
+
+## Browser demo controls
+
+Open `examples/woctl-browser/index.html` from a local HTTP server and select
+the compiled `target/woctl-browser.wasm`. The default mode is **Buffered local**;
+a remote-looking profile or command never silently switches the execution host.
+
+For the offline Wode fixture, select **Remote loopback fixture**, enter the
+explicit approved `http://127.0.0.1:<port>` endpoint and service ID, and use
+**Use fixture profile** to fill a transient configuration snapshot. If serving
+the page from that fixture, **Use page origin** copies its literal loopback
+origin. **Prepare describe** and **Prepare call** populate the editable argv
+JSON; they do not send a request and they do not parse or authorize commands.
+Only **Run** starts execution, using Blood's parser, selected profile and
+declarative remote operation. A separately hosted local fixture must permit
+the browser origin's CORS requests. The static file server alone is not a
+remote service implementation.
+
+This demo has no credential input and does not read or write persisted
+configuration in remote mode. Local profile persistence remains explicit and
+metadata-only. Remote mode does not consume stdin. **Cancel** aborts an active
+async invocation; replacing the WASM module also retires pending output.
+Neither action implies that a POST already admitted by the server was undone.
+
+**Streaming cat** selects the existing incremental stdin ABI. The demo's
+textarea is bounded to 1 MiB and delivered in at most 16 KiB chunks; the
+display decodes across UTF-8 chunk boundaries. This is a finite text producer,
+not an interactive terminal. Buffered local remains available for all its
+existing commands and config operations.

@@ -15,8 +15,11 @@ priv enum ContextCommand {
 
 @derive(cli.Command)
 priv enum ServiceCommand {
-    @cli.Command(help: "List configured services")
-    List
+    @cli.Command(help: "List configured services (not availability or authorization)")
+    List {
+        @cli.Command(help: "Include context, source, instance and type metadata", default: "false")
+        details: bool
+    }
     @cli.Command(help: "Describe a service as JSON")
     Describe {
         @cli.Command(positional: true)
@@ -142,15 +145,15 @@ priv fn invoke(name: str, method: str, input: str) -> u8 needs { wood.cli.io.Std
     }
 }
 
-priv fn run_service(command: ServiceCommand, catalog: wood.service.Catalog) -> u8 needs { wood.cli.io.Stdio, wood.service.Runtime } fails { wood.cli.io.Error } {
+priv fn run_service(command: ServiceCommand, catalog: wood.service.Catalog, selected: wood.config.SelectedContext,
+    environment: std.sys.EnvMap, backend: str) -> u8
+    needs { wood.cli.io.Stdio, wood.service.Runtime } fails { wood.cli.io.Error, wood.config.Error } {
     match command {
-        .List => {
-            let values = Vec.new<str>()
-            for item in catalog.instances { values.push(item.id.clone()) }
-            line(std.json.encode(values))?
-            0u8
-        },
+        .List { details } => list_configured_services(catalog,selected,environment,backend,details)?,
         .Describe { name } => {
+            if !backend_matches(selected,environment,backend)? {
+                return usage_error("selected service backend is not available in this host")?
+            }
             try {
                 let schema = wood.service.describe(name)?
                 line(service_schema_json(schema).encode())?
@@ -164,7 +167,12 @@ priv fn run_service(command: ServiceCommand, catalog: wood.service.Catalog) -> u
                 _ => ?,
             }
         },
-        .Call { name, method, input } => invoke(name, method, input)?,
+        .Call { name, method, input } => {
+            if !backend_matches(selected,environment,backend)? {
+                return usage_error("selected service backend is not available in this host")?
+            }
+            invoke(name, method, input)?
+        },
     }
 }
 
@@ -202,6 +210,21 @@ pub fn service_context(args: Vec<str>, environment: std.sys.EnvMap) -> Option<wo
     }
 }
 
+/// The host can select a remote runtime only for effectful service commands.
+/// A configured catalog list is independent of endpoints and credentials.
+pub fn service_executes_runtime(args: Vec<str>, environment: std.sys.EnvMap) -> bool {
+    let parsed: Option<Options> = try wood.cli.parse.parse<Options>(args.clone(),environment.clone())
+    let .Some(options) = parsed else {return false}
+    match options.command {
+        .RetryDelay { .. } => true,
+        .Service { action } => match action {
+            .List { .. } => false,
+            .Describe { .. } | .Call { .. } => true,
+        },
+        _ => false,
+    }
+}
+
 pub fn run(args: Vec<str>, environment: std.sys.EnvMap, catalog: wood.service.Catalog, backend: str) -> u8 needs { wood.cli.io.Stdio, wood.config.Store, wood.service.Runtime } fails { wood.cli.io.Error } {
     run_selected(args,environment,catalog,backend,.None)?
 }
@@ -225,10 +248,7 @@ pub fn run_selected(args: Vec<str>, environment: std.sys.EnvMap, catalog: wood.s
                     .Some(value) => value.clone(),
                     .None => wood.config.load_selected(wood.config.Selection { flag: flag.clone(), environment: environment.get("WOCTL_CONTEXT") })?,
                 }
-                if !backend_matches(selected, environment, backend)? {
-                    return usage_error("selected service backend is not available in this host")?
-                }
-                run_service(action, catalog)?
+                run_service(action,catalog,selected,environment,backend)?
             },
             .RetryDelay { attempt } => {
                 let selected = match selection {

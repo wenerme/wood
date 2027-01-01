@@ -3,65 +3,53 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Wood woctl browser host</title>
+<style>
+  body{font:16px/1.5 system-ui,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem}
+  textarea{box-sizing:border-box;width:min(100%,42rem);font:inherit;font-family:monospace}
+  fieldset{margin:1rem 0;padding:.75rem;min-width:0}
+  label{display:inline-block;max-width:100%}
+  input,select,button{font:inherit;max-width:100%} pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eee;padding:.75rem}
+</style>
 <h1>Wood woctl browser host</h1>
-<p>Select the compiled freestanding <code>woctl-browser.wasm</code>. Nothing is uploaded.</p>
+<p>Select <code>woctl-browser.wasm</code>. Remote requests require an explicit loopback fixture.</p>
 <label>WASM <input id="wasm" type="file" accept=".wasm"></label>
 <form id="form">
+  <p><label>Mode <select id="mode">
+    <option value="local">Buffered local</option>
+    <option value="stream">Streaming cat</option>
+    <option value="remote">Remote loopback fixture</option>
+  </select></label></p>
+  <fieldset id="remote-settings" hidden disabled>
+    <legend>Remote fixture</legend>
+    <p><label>Approved endpoint <input id="endpoint" type="text" placeholder="http://127.0.0.1:43210" autocomplete="off"></label>
+      <button id="use-origin" type="button">Use page origin</button></p>
+    <p><label>Service <input id="service" type="text" value="fixture" autocomplete="off"></label>
+      <button id="make-profile" type="button">Use fixture profile</button>
+      <button id="prepare-describe" type="button">Prepare describe</button></p>
+    <p><label>Method <input id="method" type="text" autocomplete="off"></label></p>
+    <p><label>Call input JSON<br><textarea id="remote-input" rows="2">{}</textarea></label>
+      <button id="prepare-call" type="button">Prepare call</button></p>
+  </fieldset>
+  <fieldset id="stream-settings" hidden disabled>
+    <legend>Streaming stdin</legend>
+    <button id="prepare-cat" type="button">Prepare cat</button>
+  </fieldset>
   <p><label>Argv JSON array<br><textarea id="argv" rows="2" cols="60">["retry-delay","3"]</textarea></label></p>
   <p><label>Env JSON object<br><textarea id="env" rows="2" cols="60">{}</textarea></label></p>
-  <p><label>Profile JSON (optional)<br><textarea id="config" rows="4" cols="60"></textarea></label></p>
-  <p><label><input id="persist" type="checkbox"> Persist non-secret profiles on context use</label></p>
-  <p><label>Stdin (UTF-8)<br><textarea id="stdin" rows="4" cols="60"></textarea></label></p>
+  <fieldset id="profile-settings">
+    <legend>Profile</legend>
+    <p><label>Profile JSON (optional locally)<br><textarea id="config" rows="4" cols="60"></textarea></label></p>
+    <p id="persist-setting"><label><input id="persist" type="checkbox"> Persist non-secret profiles on context use</label></p>
+  </fieldset>
+  <p id="stdin-setting"><label>Stdin (UTF-8, up to 1 MiB)<br><textarea id="stdin" rows="4" cols="60"></textarea></label></p>
   <button id="run" disabled>Run</button>
+  <button id="cancel" type="button" hidden disabled>Cancel</button>
 </form>
-<p id="status" role="status"></p>
-<pre id="stdout"></pre>
-<pre id="stderr"></pre>
+<p id="status" role="status" aria-live="polite"></p>
+<h2>Stdout</h2><pre id="stdout"></pre>
+<h2>Stderr</h2><pre id="stderr"></pre>
 <script type="module">
-import {loadWoodCli} from './host.mjs';
-import {createBrowserConfigStore} from './config-store.mjs';
-const element = id => document.getElementById(id);
-let cli;
-element('wasm').addEventListener('change', async () => {
-  cli = undefined;
-  element('run').disabled = true;
-  const selected = element('wasm').files[0];
-  if (!selected) return;
-  try {
-    const loaded = await loadWoodCli(await selected.arrayBuffer());
-    if (element('wasm').files[0] !== selected) return;
-    cli = loaded;
-    element('status').textContent = 'Loaded';
-    element('run').disabled = false;
-  } catch (error) {
-    if (element('wasm').files[0] === selected) element('status').textContent = String(error);
-  }
-});
-element('form').addEventListener('submit', event => {
-  event.preventDefault();
-  element('stdout').textContent = '';
-  element('stderr').textContent = '';
-  try {
-    const profile = element('config').value;
-    const configStore = element('persist').checked ? createBrowserConfigStore(localStorage) : undefined;
-    const result = cli.run(JSON.parse(element('argv').value), {
-      env: JSON.parse(element('env').value),
-      config: profile.trim() === '' ? undefined : profile,
-      configStore,
-      stdin: new TextEncoder().encode(element('stdin').value),
-    });
-    if (result.abiError) {
-      element('status').textContent = result.abiError;
-      return;
-    }
-    if (result.configUpdate) element('config').value = JSON.stringify(result.configUpdate, null, 2);
-    element('status').textContent = 'Exit ' + result.exitCode;
-    const decoder = new TextDecoder('utf-8');
-    element('stdout').textContent = decoder.decode(result.stdout);
-    element('stderr').textContent = decoder.decode(result.stderr);
-  } catch (error) {
-    element('status').textContent = String(error);
-  }
-});
+import {mountWoctlUI} from './ui.mjs';
+mountWoctlUI(document);
 </script>
 </html>

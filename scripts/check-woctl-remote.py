@@ -100,6 +100,13 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
             return p.stdout
         assert json.loads(run('service','list')) == ['retry'] and not requests
         assert json.loads(run('--context','loopback','service','list')) == ['demo'] and not requests
+        details = json.loads(run('--context','loopback','service','list','--details'))
+        assert details == {'context':'loopback','backend':'remote','source':'remote-config',
+          'instances':[{'id':'demo','type':'remote','readOnly':False}],'types':[{'id':'remote'}]}
+        for bad in ['invalid-http','invalid-tls','invalid-authority']:
+            # Listing describes only the configured identifier, not endpoint viability.
+            assert json.loads(run('--context',bad,'service','list',auth=False)) == ['demo']
+        assert not requests
         schema=json.loads(run('--context','loopback','service','describe','demo'))
         assert [o['name'] for o in schema['operations']] == [method]
         assert json.loads(run('--context','loopback','service','call','demo',method,'--input','{"large":9007199254740993,"empty":null}')) == {'method':method,'input':{'large':9007199254740993,'empty':None}}

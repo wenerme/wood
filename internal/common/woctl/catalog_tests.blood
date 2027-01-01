@@ -1,0 +1,85 @@
+namespace common.woctl
+
+/// Any runtime operation would fail this test; listing must only project
+/// the configured snapshot (including incomplete/invalid endpoint settings).
+priv layer wood.service.Runtime.NoCatalogRuntime: wood.service.Runtime {
+    fn describe(_name: str) -> wood.service.Schema fails { wood.service.Error } {
+        assert false
+        fail .Unavailable
+    }
+    fn call(_request: wood.service.Call) -> std.json.Value fails { wood.service.Error } {
+        assert false
+        fail .Unavailable
+    }
+}
+
+priv layer wood.config.Store.CatalogFixture: wood.config.Store {
+    fn load() -> wood.config.Document fails { wood.config.StoreError } {
+        wood.config.Document {
+            current_context:"local",
+            defaults:[],
+            profiles:[
+                wood.config.Profile{name:"local",entries:[]},
+                wood.config.Profile{name:"configured",entries:[
+                    wood.config.Entry{key:"backend",value:"remote"},
+                    wood.config.Entry{key:"remote_service",value:"fixture"},
+                    wood.config.Entry{key:"remote_url",value:"http://invalid-fixture.invalid/secret-route"},
+                ]},
+                wood.config.Profile{name:"unconfigured",entries:[wood.config.Entry{key:"backend",value:"remote"}]},
+                wood.config.Profile{name:"invalid-name",entries:[
+                    wood.config.Entry{key:"backend",value:"remote"},
+                    wood.config.Entry{key:"remote_service",value:"bad/service"},
+                ]},
+            ],
+        }
+    }
+    fn save(_document: wood.config.Document) fails { wood.config.StoreError } {
+        assert false
+        fail .Unavailable
+    }
+}
+
+priv fn catalog_buffer() -> wood.cli.io.BufferConfig {
+    wood.cli.io.BufferConfig{input:[255u8],read_chunk_bytes:1u64,stdout_limit:8192u64,stderr_limit:8192u64}
+}
+
+test "configured catalog metadata distinguishes local instances and registered types, without invoking runtime" {
+    let environment=std.sys.EnvMap.from_in(.Exact,[])?
+    provide {wood.cli.io.Stdio.Buffered(catalog_buffer()),wood.config.Store.CatalogFixture,wood.service.Runtime.NoCatalogRuntime} {
+        assert run(["service","list"],environment,local_catalog(),"local")? == 0u8
+        assert run(["service","list","--details"],environment,local_catalog(),"local")? == 0u8
+        let output=wood.cli.io.Capture.snapshot()
+        assert std.bytes.to_str(output.stdout.view_of())? ==
+            "[\"retry\"]\n{\"context\":\"local\",\"backend\":\"local\",\"source\":\"local-catalog\",\"instances\":[{\"id\":\"retry\",\"type\":\"builtin.retry\",\"description\":\"Retry policy\",\"readOnly\":true}],\"types\":[{\"id\":\"builtin.retry\",\"description\":\"Retry policy\"}]}\n"
+        assert output.stderr.len()==0u64 && output.stdin_remaining==1u64
+    }
+}
+
+test "remote catalog is a configured snapshot, not the local catalog or a network probe" {
+    let environment=std.sys.EnvMap.from_in(.Exact,[("WOCTL_REMOTE_AUTHORIZATION","fixture-authorization-secret"),("WOCTL_CONTEXT","configured")])?
+    provide {wood.cli.io.Stdio.Buffered(catalog_buffer()),wood.config.Store.CatalogFixture,wood.service.Runtime.NoCatalogRuntime} {
+        assert run(["service","list"],environment,local_catalog(),"local")? == 0u8
+        assert run(["service","list","--details"],environment,local_catalog(),"local")? == 0u8
+        let output=wood.cli.io.Capture.snapshot()
+        let text=std.bytes.to_str(output.stdout.view_of())?
+        assert text=="[\"fixture\"]\n{\"context\":\"configured\",\"backend\":\"remote\",\"source\":\"remote-config\",\"instances\":[{\"id\":\"fixture\",\"type\":\"remote\",\"readOnly\":false}],\"types\":[{\"id\":\"remote\"}]}\n"
+        assert !text.contains("secret-route") && !text.contains("fixture-authorization-secret")
+        assert output.stderr.len()==0u64 && output.stdin_remaining==1u64
+    }
+}
+
+test "remote type stays visible with no configured instance, invalid names fail closed" {
+    let environment=std.sys.EnvMap.from_in(.Exact,[])?
+    provide {wood.cli.io.Stdio.Buffered(catalog_buffer()),wood.config.Store.CatalogFixture,wood.service.Runtime.NoCatalogRuntime} {
+        assert run(["--context","unconfigured","service","list","--details"],environment,local_catalog(),"local")? == 0u8
+        assert run(["--context","invalid-name","service","list"],environment,local_catalog(),"local")? == 2u8
+        let output=wood.cli.io.Capture.snapshot()
+        assert std.bytes.to_str(output.stdout.view_of())?=="{\"context\":\"unconfigured\",\"backend\":\"remote\",\"source\":\"remote-config\",\"instances\":[],\"types\":[{\"id\":\"remote\"}]}\n"
+        let err=std.bytes.to_str(output.stderr.view_of())?
+        assert err.contains("invalid") && !err.contains("bad/service")
+    }
+    assert !service_executes_runtime(["service","list","--details"],environment)
+    assert service_executes_runtime(["service","describe","fixture"],environment)
+    assert service_executes_runtime(["service","call","fixture","method"],environment)
+    assert service_executes_runtime(["retry-delay","1"],environment)
+}

@@ -15,7 +15,7 @@ test('native and freestanding WebAssembly execute the same Blood command definit
   assert.deepEqual(WebAssembly.Module.imports(module), []);
   const cli = await loadWoodCli(module);
   const cases = [
-    ['--help'], ['--version'], ['context','list'], ['context','current'], ['service','list'],
+    ['--help'], ['--version'], ['context','list'], ['context','current'], ['service','list'], ['service','list','--details'],
     ['service','describe','retry'], ['service','call','retry','delay','--input','{"attempt":3}'],
     ['retry-delay','100'], ['retry-delay','invalid'], ['service','call','missing','method'],
     ['--context','unknown','retry-delay','0'], ['env','WOOD_SAMPLE'], ['cat'],
@@ -152,4 +152,23 @@ test('buffered service stdin shares native Blood parser and validates before inv
     assert.deepEqual(guest.stdout,new Uint8Array(proc.stdout));
     assert.deepEqual(guest.stderr,new Uint8Array(proc.stderr));
   }
+});
+
+test('buffered catalog lists configured remote IDs without opening a remote request',async()=>{
+  const cli=await loadWoodCli(module);
+  const config={current_context:'remote',defaults:[],profiles:[{name:'remote',entries:[
+    {key:'backend',value:'remote'},{key:'remote_service',value:'configured-id'},
+    {key:'remote_url',value:'https://invalid.example/fixture-secret-path'}
+  ]}]};
+  const list=cli.run(['service','list'],{config});
+  assert.equal(list.exitCode,0);
+  assert.deepEqual(JSON.parse(text(list.stdout)),['configured-id']);
+  const detailed=cli.run(['service','list','--details'],{config});
+  assert.equal(detailed.exitCode,0);
+  assert.deepEqual(JSON.parse(text(detailed.stdout)),{
+    context:'remote',backend:'remote',source:'remote-config',
+    instances:[{id:'configured-id',type:'remote',readOnly:false}],types:[{id:'remote'}]
+  });
+  assert.equal(detailed.stderr.length,0);
+  assert.equal(detailed.configUpdate,undefined);
 });
