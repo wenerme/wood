@@ -52,3 +52,11 @@ MiniQuery predicate frontend above remains distinct: native Search keywords,
 mentions and ranges require explicit semantic lowering before reuse by
 `wood.query.expr`. Wode wrapper shortcuts, formatter and optimizer have
 not yet been ported.
+
+
+The public `parse_search_units` wrapper and strict UTF-8 `parse_text`
+convenience preserve the pinned Wode preprocessing and case-sensitive
+plain-word fast path, tested against 309 independent wrapper input/route
+cases. Raw `parse_units` remains direct Main grammar. Blood resource
+limits remain explicit; Wode's JavaScript RangeError fallback is not
+claimed. Formatting and optimizer behavior remain separate.

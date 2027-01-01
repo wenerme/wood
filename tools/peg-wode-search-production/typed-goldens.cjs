@@ -47,6 +47,8 @@ function expr(v){
  else{assert(compareOp[op]);condition=".Compare{operator:"+compareOp[op]+",value:"+literal(value)+"}"}
  return ".Compare{value:"+ns+".Comparison{field:"+ns+".Field.new("+JSON.stringify(field)+")?,negative:"+f("negative")+",condition:"+condition+"}}";
 }
+module.exports={units,expr};
+if(require.main===module){
 const groups=[];for(let i=0;i<cases.length;i+=15)groups.push(cases.slice(i,i+15));
 const rows=groups.map(g=>g.map(c=>"    TypedExpected{input:"+units(c.input)+",query:"+ns+".Query{items:["+c.expected.map(expr).join(",")+"]}},").join("\n"));
 const fallible=rows.map(row=>row.includes(")?"));
@@ -57,3 +59,4 @@ groups.map((g,i)=>"    "+i+"u64=>typed_expected_"+i+"()"+(fallible[i]?"?":"")+",
 const output=path.resolve(dir,"../../examples/search-typed/typed_goldens.blood");
 if(process.argv[2]==="--write")fs.writeFileSync(output,code);else assert.equal(fs.readFileSync(output,"utf8"),code,"typed golden drift");
 console.log(JSON.stringify({cases:cases.length,source:"Wode independently recorded test expectations",sha256:sha(code)}));
+}

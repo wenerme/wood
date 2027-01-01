@@ -1,0 +1,25 @@
+namespace wood.examples.search_typed
+
+priv struct WrapperExpected{input:Vec<u16>,utf8:bool,query:wood.lang.search.Query}
+priv fn wrapper_golden_cases()->bool{
+    let count=0u64
+    for group in 0u64..wrapper_expected_groups(){
+        let expected:Result<Vec<WrapperExpected>,wood.lang.search.ValueError> = try wrapper_expected_cases(group)
+        let .Ok{value:cases}=expected else{return false}
+        for c in cases{
+            let units:Result<wood.lang.search.Query,wood.lang.search.ParseError> = try wood.lang.search.parse_search_units(c.input,wood.lang.search.Limits.defaults())
+            let .Ok{value}=units else{return false}
+            if !same_exprs(c.query.items,value.items){return false}
+            let text:Result<str,std.Malformed> = try wood.lang.search.Text.new(c.input.clone()).to_utf8()
+            if c.utf8{
+                let .Ok{value:source}=text else{return false}
+                let parsed:Result<wood.lang.search.Query,wood.lang.search.ParseError> = try wood.lang.search.parse_text(source,wood.lang.search.Limits.defaults())
+                let .Ok{value:query}=parsed else{return false}
+                if !same_exprs(c.query.items,query.items){return false}
+            }else if !(text is .Err{..}){return false}
+            count=count+1u64
+        }
+    }
+    count==wrapper_expected_count()
+}
+test "independent Wode parseSearch wrapper matches typed unit and UTF8 APIs" {assert wrapper_golden_cases()}

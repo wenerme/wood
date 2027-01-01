@@ -1,0 +1,94 @@
+namespace wood.lang.search
+
+/// Wode parseSearch trims and splits only these four ASCII whitespace
+/// units. This is deliberately not ECMAScript String.trim() (which is
+/// used independently by the grammar's comment action).
+priv fn search_whitespace(unit:u16)->bool{unit==32u16||unit==9u16||unit==10u16||unit==13u16}
+
+/// Equivalent to the Wode case-sensitive /AND|OR|NOT|[-"():@]|\/\*/.
+/// Lookahead is UTF-16 unit based and never decodes or normalizes input.
+priv fn search_grammar_at(units:Vec<u16>,i:u64)->bool{
+    let unit=units[i]
+    if unit==45u16||unit==34u16||unit==40u16||unit==41u16||unit==58u16||unit==64u16{return true}
+    if i+1u64>=units.len(){return false}
+    let next=units[i+1u64]
+    if (unit==79u16&&next==82u16)||(unit==47u16&&next==42u16){return true}
+    if i+2u64>=units.len(){return false}
+    let third=units[i+2u64]
+    (unit==65u16&&next==78u16&&third==68u16)||(unit==78u16&&next==79u16&&third==84u16)
+}
+priv fn search_charge(mut remaining:u64,cost:u64) fails {ParseError}{
+    if cost>remaining{fail .StepLimit}
+    remaining=remaining-cost
+}
+@derive(Copy)
+priv struct SearchPreparation{ start:u64,end:u64,grammar:bool }
+/// A single scan obtains the exact trimmed bounds and Wode's
+/// grammar-vs-plain-word decision. Trimmed whitespace cannot affect
+/// any of the detector's substrings.
+priv fn search_prepare(units:Vec<u16>,mut remaining:u64)->SearchPreparation fails {ParseError}{
+    search_charge(mut remaining,1u64)?
+    let start=units.len()
+    let end=units.len()
+    let grammar=false
+    for i in 0u64..units.len(){
+        search_charge(mut remaining,1u64)?
+        if !search_whitespace(units[i]){
+            if start==units.len(){start=i}
+            end=i+1u64
+        }
+        if !grammar&&search_grammar_at(units,i){grammar=true}
+    }
+    SearchPreparation{start,end,grammar}
+}
+priv fn split_plain_words(units:Vec<u16>,prepared:SearchPreparation,mut remaining:u64)->Query fails {ParseError}{
+    let items=Vec.new<Expr>()
+    let i=prepared.start
+    while i<prepared.end{
+        if search_whitespace(units[i]){
+            search_charge(mut remaining,1u64)?
+            i=i+1u64
+        }else{
+            let word=Vec.new<u16>()
+            while i<prepared.end&&!search_whitespace(units[i]){
+                search_charge(mut remaining,1u64)?
+                word.push(units[i]);i=i+1u64
+            }
+            items.push(.Keyword{value:Text.new(move word),negative:false,exact:false})
+        }
+    }
+    Query{items:move items}
+}
+priv fn search_validate_limits(limits:Limits) fails {ParseError}{
+    let ceilings=Limits.defaults()
+    if limits.max_steps>ceilings.max_steps||limits.max_depth>ceilings.max_depth||limits.max_input_units>ceilings.max_input_units{fail .InvalidLimits}
+}
+
+/// Wode parseSearch preprocessing for arbitrary UTF-16 input, followed
+/// by the same typed Main grammar for syntax-containing strings.
+/// Resource policy is intentionally Blood-native: validate the original
+/// length, charge one step per scan/copy unit plus one for invocation,
+/// and pass the remaining step budget to the grammar. Depth applies to
+/// the grammar path. No JavaScript engine RangeError fallback is
+/// emulated; deterministic Step/Depth/Input failures stay typed.
+pub fn parse_search_units(units:Vec<u16>,limits:Limits)->Query fails {ParseError}{
+    search_validate_limits(limits)?
+    if units.len()>limits.max_input_units{fail .InputLimit}
+    let remaining=limits.max_steps
+    let prepared=search_prepare(units,mut remaining)?
+    if prepared.start==prepared.end{return Query{items:[]}}
+    if !prepared.grammar{return split_plain_words(units,prepared,mut remaining)?}
+    search_charge(mut remaining,prepared.end-prepared.start)?
+    let trimmed=Vec.new<u16>()
+    for i in prepared.start..prepared.end{trimmed.push(units[i])}
+    parse_units(trimmed,Limits{max_steps:remaining,max_depth:limits.max_depth,max_input_units:limits.max_input_units})?
+}
+/// Strict UTF-8 convenience for Wode-style search. Blood str has valid
+/// UTF-8; conversion is bounded by the original UTF-16 unit ceiling.
+/// Use parse_search_units for raw UTF-16 (including lone surrogates) or
+/// parse_units for the direct grammar without wrapper preprocessing.
+pub fn parse_text(text:str,limits:Limits)->Query fails {ParseError}{
+    search_validate_limits(limits)?
+    if std.text.utf16_count(text,.Some(limits.max_input_units+1u64))>limits.max_input_units{fail .InputLimit}
+    parse_search_units(std.utf16.utf8_to_utf16(text),limits)?
+}

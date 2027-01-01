@@ -1,0 +1,57 @@
+namespace wood.lang.search
+
+test "Wode wrapper's plain words use ASCII whitespace only and preserve exact UTF-16" {
+    let q=parse_text(" \tfoo\nbar\r \u{00a0}baz\u{00a0} \t",Limits.defaults())?
+    assert q.items.len()==3u64
+    let .Keyword{value,negative,exact}=q.items[2] else{assert false;return}
+    assert !negative&&!exact&&value.utf16()==[160u16,98u16,97u16,122u16,160u16]
+    let surrogate=parse_search_units([32u16,55296u16,32u16],Limits.defaults())?
+    let .Keyword{value,..}=surrogate.items[0] else{assert false;return}
+    assert value.utf16()==[55296u16]
+    assert (try value.to_utf8()).is_err()
+}
+test "wrapper detection is case-sensitive, including embedded operator substrings" {
+    let limits=Limits.defaults()
+    for value in ["and or not","xand","xOr","/","[abc]","+abc","é😀"]{
+        let budget=limits.max_steps
+        assert !search_prepare(std.utf16.utf8_to_utf16(value),mut budget)?.grammar
+    }
+    for value in ["AND","xORy","NOTx","xANDy","-","+a:b","a@b","foo/*x","(",")","\""]{
+        let budget=limits.max_steps
+        assert search_prepare(std.utf16.utf8_to_utf16(value),mut budget)?.grammar
+    }
+    let q=parse_text(" \r\n  ",limits)?
+    assert q.items.len()==0u64
+}
+test "wrapper exposes original input and preprocessing work budgets even on fast path" {
+    let tiny=Limits{max_steps:1000,max_depth:256,max_input_units:3}
+    let padded:Result<Query,ParseError> = try parse_text("  x  ",tiny)
+    assert padded is .Err{error:.InputLimit}
+    let unicode:Result<Query,ParseError> = try parse_text("😀😀",tiny)
+    assert unicode is .Err{error:.InputLimit}
+    let one=Limits{max_steps:100,max_depth:256,max_input_units:1}
+    let two_units:Result<Query,ParseError> = try parse_text("😀",one)
+    assert two_units is .Err{error:.InputLimit}
+    let exact=parse_text("é",one)?
+    assert exact.items.len()==1u64
+    let steps=Limits{max_steps:2,max_depth:256,max_input_units:100}
+    let budget:Result<Query,ParseError> = try parse_text("abc",steps)
+    assert budget is .Err{error:.StepLimit}
+    let zero=Limits{max_steps:0,max_depth:256,max_input_units:100}
+    let empty:Result<Query,ParseError> = try parse_text("",zero)
+    assert empty is .Err{error:.StepLimit}
+    let invalid=Limits{max_steps:1000001,max_depth:256,max_input_units:10}
+    let refused:Result<Query,ParseError> = try parse_text("",invalid)
+    assert refused is .Err{error:.InvalidLimits}
+}
+test "syntax wrapper passes remaining budget and never degrades grammar resource failures" {
+    let low=Limits{max_steps:1000000,max_depth:1,max_input_units:100}
+    let nested:Result<Query,ParseError> = try parse_text("((a))",low)
+    assert nested is .Err{error:.DepthLimit}
+    let steps=Limits{max_steps:12,max_depth:256,max_input_units:100}
+    let syntax:Result<Query,ParseError> = try parse_text("a:1",steps)
+    assert syntax is .Err{error:.StepLimit}
+    let fast=Limits{max_steps:100,max_depth:0,max_input_units:100}
+    let words=parse_text("a b",fast)?
+    assert words.items.len()==2u64
+}
