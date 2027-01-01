@@ -10,8 +10,10 @@ scratch=$(CDPATH= cd -- "$1" && pwd)
 work=$(mktemp -d "$scratch/wood-search-typed.XXXXXX")
 export BLOOD_TOOLCHAIN=local BLOOD_NO_VERDICT_CACHE=1
 case $("$blood" --version) in "blood 0.0.30 "*) ;; *) echo "Blood 0.0.30 required" >&2; exit 1;; esac
-"$blood" --frozen build wood.examples.peg_wode_search_production_probe.main -o "$work/capture-gen"
-{ cat tools/peg-wode-search-grammar/capture.peggy; printf "\0"; cat tools/peg-wode-search-grammar/bindings.json; } | "$work/capture-gen" > "$work/generated.blood"
+"$blood" --frozen build wood.app.woody.main -o "$work/woody"
+"$work/woody" peg generate tools/peg-wode-search-grammar/capture.peggy \
+    --capture --bindings tools/peg-wode-search-grammar/bindings.json \
+    --namespace-name wood.lang.search --private > "$work/generated.blood"
 cmp "$work/generated.blood" pkg/lang/search/generated.blood
 # Verify from a standalone workspace without the PEG compiler package.
 standalone="$work/standalone"

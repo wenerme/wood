@@ -55,6 +55,11 @@ priv fn semantic_diagnostic(source:str,finding:wood.peg.CheckDiagnostic,index:wo
 }
 priv fn run_peg(command:PegCommand)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {std.sys.IoError}{
     let source=match command{.Ast{source}=>source.clone(),.Check{source,..}=>source.clone(),.Fmt{source}=>source.clone(),.Generate{source,..}=>source.clone()}
+    if command is .Generate{private:private_output,capture,bindings,..}{
+        if private_output&&(!capture||bindings.is_none()){
+            return error_line(source,"binding","--private requires --capture and version 2 --bindings",.None,.None)
+        }
+    }
     let bytes=try {
         if source=="-"{std.sys.Stdio.read_all_bytes(1048577u64)?}
         else{std.sys.Fs.read_regular_bounded_nofollow(source,1048577u64)?}
@@ -78,7 +83,7 @@ priv fn run_peg(command:PegCommand)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {
         std.sys.Stdio.write_out(formatted)?
         return 0u8
     }
-    if command is .Generate {target, namespace_name, start_rule, capture, bindings, ..} {
+    if command is .Generate {target, namespace_name, start_rule, capture, bindings, private:private_output, ..} {
         if target != "blood" {return error_line(source, "unsupported", "only target blood is implemented", .None, .None)}
         let starts=Vec.new<Vec<u16>>()
         for name in start_rule {starts.push(wood.peg.utf16_units(name))}
@@ -97,8 +102,14 @@ priv fn run_peg(command:PegCommand)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {
                     wood.peg.HookManifestError.DuplicateBinding=>return error_line(path,"binding","duplicate semantic binding",.None,.None),
                 }
                 match hooks{
-                    .Simple{bindings:value}=>wood.peg.generate_bound_parser(grammar,namespace_name,starts,value)?,
-                    .Scoped{bindings:value}=>wood.peg.generate_scoped_bound_parser(grammar,namespace_name,starts,value)?,
+                    .Simple{bindings:value}=>{
+                        if private_output{return error_line(path,"binding","--private requires a version 2 scoped binding manifest",.None,.None)}
+                        wood.peg.generate_bound_parser(grammar,namespace_name,starts,value)?
+                    },
+                    .Scoped{bindings:value}=>{
+                        if private_output{wood.peg.generate_scoped_private_bound_parser(grammar,namespace_name,starts,value)?}
+                        else{wood.peg.generate_scoped_bound_parser(grammar,namespace_name,starts,value)?}
+                    },
                 }
             } else if starts.len()==0u64 {
                 if capture {wood.peg.generate_parser(grammar,namespace_name)?}

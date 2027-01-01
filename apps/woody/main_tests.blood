@@ -156,7 +156,57 @@ test "Woody versioned manifest selects scoped lexical hook generation" {
         std.sys.Fs.write("bindings.json",std.bytes.of_str(r#"{"version":2,"bindings":[{"kind":"action","start":14,"end":27,"expected_body":" return a; ","function_name":"hook_one","labels":["a"]}]}"#))?
         assert run(["peg","generate","grammar.peggy","--capture","--bindings","bindings.json"])?==0u8
         let text=std.sys.Stdio.Capture.stdout_text()?
-        assert text.contains("NamedCapture") && text.contains("hook_one(")
+        assert text.contains("pub struct NamedCapture") && text.contains("pub enum Capture") && text.contains("hook_one(")
+        assert std.sys.Stdio.Capture.stderr_text()?==""
+    }
+}
+
+test "Woody private scoped generation is explicit in help and typed command selection" {
+    let opts=parse_options(["peg","generate","-","--capture","--bindings","bindings.json","--private"])?
+    assert opts.command is .Peg{command:.Generate{private:true,capture:true,..}}
+    let ordinary=parse_options(["peg","generate","-"])?
+    assert ordinary.command is .Peg{command:.Generate{private:false,..}}
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        assert run(["peg","generate","--help"])?==0u8
+        let help=std.sys.Stdio.Capture.stdout_text()?
+        assert help.contains("--private")&&help.contains("version 2")
+        assert std.sys.Stdio.Capture.stderr_text()?==""
+    }
+}
+test "Woody private scoped mode refuses missing required flags before consuming grammar" {
+    let args:Vec<Vec<str>>=[
+        ["peg","generate","-","--private"],
+        ["peg","generate","-","--capture","--private"],
+        ["peg","generate","-","--bindings","bindings.json","--private"],
+    ]
+    for command in args{
+        provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+            std.sys.Stdio.Capture.feed_text("start='a'")
+            assert run(command)?==2u8
+            assert std.sys.Stdio.Capture.stdin_left()==9u64
+            assert std.sys.Stdio.Capture.stdout_text()?==""
+            let diagnostic=std.sys.Stdio.Capture.stderr_text()?
+            assert diagnostic.contains("--private requires --capture and version 2 --bindings")
+            assert diagnostic.contains("\"kind\":\"binding\"")
+        }
+    }
+}
+test "Woody private scoped generation rejects V1 but accepts explicit V2 hooks" {
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Fs.write("grammar.peggy",std.bytes.of_str("start = 'x' { return 1; }"))?
+        std.sys.Fs.write("bindings.json",std.bytes.of_str(r#"{"version":1,"bindings":[{"kind":"action","start":12,"end":25,"expected_body":" return 1; ","function_name":"hook_one"}]}"#))?
+        assert run(["peg","generate","grammar.peggy","--capture","--bindings","bindings.json","--private"])?==2u8
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("--private requires a version 2 scoped binding manifest")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Fs.write("grammar.peggy",std.bytes.of_str("start = a:'x' { return a; }"))?
+        std.sys.Fs.write("bindings.json",std.bytes.of_str(r#"{"version":2,"bindings":[{"kind":"action","start":14,"end":27,"expected_body":" return a; ","function_name":"hook_one","labels":["a"]}]}"#))?
+        assert run(["peg","generate","grammar.peggy","--capture","--bindings","bindings.json","--private"])?==0u8
+        let text=std.sys.Stdio.Capture.stdout_text()?
+        assert text.contains("priv struct NamedCapture")&&text.contains("priv enum Capture")
+        assert text.contains("priv fn parse_capture_with")&&text.contains("hook_one(")
+        assert !text.contains("pub enum Capture")&&!text.contains("pub fn parse_capture")&&!text.contains("return a;")
         assert std.sys.Stdio.Capture.stderr_text()?==""
     }
 }

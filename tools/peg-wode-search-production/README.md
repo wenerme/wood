@@ -18,18 +18,19 @@ open endpoints. Dates preserve grammar syntax rather than interpreting
 calendar dates. User-facing AST is not the evaluator's expression IR;
 no implicit keyword/match/date/mention policy or generic Value.
 
-Initial `parse_units` API runs Main directly with deterministic limits.
-No Wode JS wrapper fidelity claimed. The actual Wode wrapper first
-trims only U+0020/U+0009/U+000A/U+000D, fast-paths case-sensitive
+`parse_units` runs Main directly with deterministic limits. Explicit
+`parse_search_units` implements Wode parseSearch preprocessing over
+UTF-16; `parse_text` is the strict UTF-8 convenience for that API.
+They trim only U+0020/U+0009/U+000A/U+000D, fast-path case-sensitive
 absence of AND/OR/NOT substrings and any - " ( ) : @ or /*, then
-splits only those four whitespace units. It catches JS RangeError
-and degrades to keywords. Blood StepLimit/DepthLimit/InputLimit are
-not equivalent to JS engine stack exhaustion; keep typed resource
-errors by default. A compatibility fallback must be explicit, not
-silently mask budget exhaustion. Do not claim per-node source spans
-(the Wode AST has none and the current capture API does not retain
-arbitrary node spans); optional original input/trim span is separate
-metadata if a wrapper later requires it.
+split only those four whitespace units. The actual JS wrapper catches
+RangeError and degrades to keywords; Blood StepLimit/DepthLimit/
+InputLimit are not equivalent to JS engine stack exhaustion. We
+validate original input length and charge bounded wrapper work before
+passing remaining steps to Main, keep typed resource errors, and do
+not emulate JS fallback. Do not claim per-node source spans (the
+Wode AST has none and the current capture API does not retain them).
+See tools/peg-wode-search-wrapper for the pinned wrapper differential.
 
 Formatter/optimizer are later independent requirements. Wode
 formatter validates standalone/operand keyword and bare-string
@@ -44,9 +45,9 @@ field and match policies; do not lower all Search syntax implicitly.
 ## Verification
 
 Pinned Blood 0.0.30 verified: PEG generator 69/69 native tests;
-typed Search package 6/6 native tests; external public API consumer
-2/2 native tests including all 75 independently recorded Wode Main
-goldens. Expected typed values are constructed from the pinned Wode
+typed Search package 11/11 native tests; external public API consumer
+3/3 native tests including all 75 independently recorded Wode Main
+goldens and 309 wrapper cases. Expected typed values are constructed from the pinned Wode
 expectation files using their recorded hashes, not from Capture or
 the production parser. Exact numeric bits, range form, open endpoint
 presence, field/mention values and ordered syntax are structurally
@@ -60,6 +61,6 @@ optimized native and freestanding wasm32-unknown-unknown. Wasmtime
 returns 1 and the module has zero imports. A negative independent
 consumer attempting to name wood.lang.search.Capture is refused by
 the compiler (unbound_name). All generated value types and parser
-entrypoints are private. No Wode wrapper/formatter/optimizer claim.
+entrypoints are private. No JS RangeError fallback, formatter or optimizer claim.
 
     tools/peg-wode-search-production/verify.sh /path/to/scratch
