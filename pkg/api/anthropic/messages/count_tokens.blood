@@ -1,0 +1,65 @@
+namespace wood.api.anthropic.messages
+
+/// Stable count-tokens body, intentionally independent of generation controls.
+/// system retains the legacy Content compatibility projection.
+pub struct CountTokensRequest {
+    pub model:str
+    pub messages:Vec<MessageParam>
+    pub cache_control:std.FieldPatch<CacheControl> = .Unchanged
+    pub output_config:std.FieldPatch<OutputConfig> = .Unchanged
+    pub speed:std.FieldPatch<str> = .Unchanged
+    pub system:std.FieldPatch<Content> = .Unchanged
+    pub thinking:std.FieldPatch<ThinkingConfig> = .Unchanged
+    pub tool_choice:std.FieldPatch<ToolChoice> = .Unchanged
+    pub tools:std.FieldPatch<Vec<ToolDeclaration>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+priv fn count_tokens_keys()->Vec<str> {["model","messages","cache_control","output_config","speed","system","thinking","tool_choice","tools"]}
+pub fn CountTokensRequest.new(model:str,messages:Vec<MessageParam>)->CountTokensRequest {
+    CountTokensRequest{model:model.clone(),messages:messages.clone(),extensions:wood.api.wire.Extensions.empty()}
+}
+pub fn CountTokensRequest.from_value(v:std.json.Value)->CountTokensRequest fails {wood.api.wire.WireError} {
+    let list=wood.api.wire.required_kind(v,"messages",.Array)?
+    let messages=Vec.new<MessageParam>()
+    for i in 0u64..list.len(){let .Some(item)=list.at_view(i) else {fail .OutOfRange{field:"messages"}};messages.push(MessageParam.from_value(item.to_owned())?)}
+    let keys=count_tokens_keys()
+    CountTokensRequest{
+        model:wood.api.wire.required_string(v,"model")?,messages:move messages,
+        cache_control:match value_patch(v,"cache_control",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CacheControl.from_value(value)?}},
+        output_config:match value_patch(v,"output_config",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:OutputConfig.from_value(value)?}},
+        speed:wood.api.wire.field_string(v,"speed")?,
+        system:match wood.api.wire.wire_field(v,"system")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:Content.from_value(value)?}},
+        thinking:match value_patch(v,"thinking",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ThinkingConfig.from_value(value)?}},
+        tool_choice:match value_patch(v,"tool_choice",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ToolChoice.from_value(value)?}},
+        tools:tool_list_patch(v)?,extensions:wood.api.wire.Extensions.from_object(v,keys)?,
+    }
+}
+pub fn CountTokensRequest.to_value(v:CountTokensRequest)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("model",.Str{value:v.model.clone()})
+    let list=std.buf.new<std.json.Value>();for message in v.messages{list.push(message.to_value()?)};b.push("messages",.List{items:move list})
+    match v.cache_control {.Unchanged=>{},.Clear=>{b.push("cache_control",.Null)},.Set{value}=>{b.push("cache_control",value.to_value()?)}}
+    match v.output_config {.Unchanged=>{},.Clear=>{b.push("output_config",.Null)},.Set{value}=>{b.push("output_config",value.to_value()?)}}
+    put_string(mut b,"speed",v.speed)
+    match v.system {.Unchanged=>{},.Clear=>{b.push("system",.Null)},.Set{value}=>{b.push("system",value.to_value()?)}}
+    match v.thinking {.Unchanged=>{},.Clear=>{b.push("thinking",.Null)},.Set{value}=>{b.push("thinking",value.to_value()?)}}
+    match v.tool_choice {.Unchanged=>{},.Clear=>{b.push("tool_choice",.Null)},.Set{value}=>{b.push("tool_choice",value.to_value()?)}}
+    put_tool_list(mut b,v.tools)?
+    let keys=count_tokens_keys();v.extensions.merge(b.finish(),keys)?
+}
+pub fn CountTokensRequest.decode(text:str)->CountTokensRequest fails {std.json.Bad,wood.api.wire.WireError} {CountTokensRequest.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CountTokensRequest.encode(v:CountTokensRequest)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}
+
+/// Server estimate of input tokens only, distinct from final Usage.
+pub struct CountTokensResponse {
+    pub input_tokens:u64
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn CountTokensResponse.new(input_tokens:u64)->CountTokensResponse {CountTokensResponse{input_tokens,extensions:wood.api.wire.Extensions.empty()}}
+pub fn CountTokensResponse.from_value(v:std.json.Value)->CountTokensResponse fails {wood.api.wire.WireError} {
+    CountTokensResponse{input_tokens:wood.api.wire.required_u64(v,"input_tokens")?,extensions:wood.api.wire.Extensions.from_object(v,["input_tokens"])?}
+}
+pub fn CountTokensResponse.to_value(v:CountTokensResponse)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("input_tokens",number_value(v.input_tokens));v.extensions.merge(b.finish(),["input_tokens"])?
+}
+pub fn CountTokensResponse.decode(text:str)->CountTokensResponse fails {std.json.Bad,wood.api.wire.WireError} {CountTokensResponse.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CountTokensResponse.encode(v:CountTokensResponse)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}

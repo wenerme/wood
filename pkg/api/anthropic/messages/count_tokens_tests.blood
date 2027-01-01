@@ -1,0 +1,52 @@
+namespace wood.api.anthropic.messages
+
+test "typed Count Tokens composes shared stable request fields without generation controls" {
+    let req=CountTokensRequest.new("fixture",[MessageParam.new(.User,.Text{value:"雪"})])
+    req.cache_control=.Set{value:.Ephemeral{ttl:.Set{value:.OneHour},extensions:wood.api.wire.Extensions.empty()}}
+    let cfg=OutputConfig.new();cfg.effort=.Set{value:.Low};cfg.format=.Set{value:OutputFormat.json_schema(wood.jsonschema.Schema.typed(.Object))}
+    req.output_config=.Set{value:cfg};req.speed=.Set{value:"standard"};req.system=.Set{value:.Text{value:"fixture instructions"}}
+    req.thinking=.Set{value:.Disabled{extensions:wood.api.wire.Extensions.empty()}}
+    req.tool_choice=.Set{value:.Auto{disable_parallel_tool_use:.Set{value:false},extensions:wood.api.wire.Extensions.empty()}}
+    req.tools=.Set{value:[.Custom{tool:CustomTool.new("fixture_tool",wood.jsonschema.Schema.typed(.Object))}]}
+    let expected="{\"model\":\"fixture\",\"messages\":[{\"role\":\"user\",\"content\":\"雪\"}],\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"1h\"},\"output_config\":{\"effort\":\"low\",\"format\":{\"type\":\"json_schema\",\"schema\":{\"type\":\"object\"}}},\"speed\":\"standard\",\"system\":\"fixture instructions\",\"thinking\":{\"type\":\"disabled\"},\"tool_choice\":{\"type\":\"auto\",\"disable_parallel_tool_use\":false},\"tools\":[{\"name\":\"fixture_tool\",\"input_schema\":{\"type\":\"object\"}}]}"
+    assert req.encode()?==expected
+    let raw=wood.api.anthropic.MessagesCountTokensRequest.from_typed(req)?
+    assert raw.encode()==expected
+    let typed=raw.typed()?;assert typed.encode()?==expected
+    assert typed.cache_control is .Set{value:.Ephemeral{ttl:.Set{value:.OneHour},..}}
+    let .Set{value:output}=typed.output_config else {assert false;return}
+    assert output.effort is .Set{value:.Low}
+    assert typed.thinking is .Set{value:.Disabled{..}}
+    assert typed.tool_choice is .Set{value:.Auto{disable_parallel_tool_use:.Set{value:false},..}}
+    let .Set{value:tools}=typed.tools else {assert false;return}
+    assert tools.len()==1u64&&tools[0] is .Custom{..}
+}
+test "typed Count Tokens distinguishes absent null and unknown fields without changing raw compatibility" {
+    let missing=CountTokensRequest.decode("{\"model\":\"m\",\"messages\":[]}")?
+    assert missing.output_config is .Unchanged&&missing.cache_control is .Unchanged
+    let nulls="{\"model\":\"m\",\"messages\":[],\"cache_control\":null,\"output_config\":null,\"speed\":null,\"system\":null,\"thinking\":null,\"tool_choice\":null,\"tools\":null}"
+    let clear=CountTokensRequest.decode(nulls)?
+    assert clear.cache_control is .Clear&&clear.output_config is .Clear&&clear.system is .Clear&&clear.tools is .Clear
+    assert clear.encode()?==nulls
+    let future="{\"model\":\"m\",\"messages\":[{\"role\":\"future\",\"content\":[{\"type\":\"future_block\",\"x\":0,\"x\":1}]}],\"output_config\":{\"format\":{\"type\":\"future_format\",\"number\":1.00e50}},\"vendor\":{\"n\":9007199254740993,\"n\":0}}"
+    let raw=wood.api.anthropic.decode_messages_count_tokens_request(future)?
+    let typed=raw.typed()?
+    assert raw.encode()==future&&typed.encode()?==future
+    for raw_value in ["{\"model\":\"m\",\"messages\":[],\"output_config\":{\"format\":{\"type\":\"json_schema\",\"schema\":{\"type\":\"object\",\"type\":\"string\"}}}}","{\"model\":\"m\",\"messages\":[],\"thinking\":{\"type\":\"enabled\"}}"] {
+        let raw_accepted=wood.api.anthropic.decode_messages_count_tokens_request(raw_value)?
+        assert raw_accepted.encode()==raw_value
+        assert (try raw_accepted.typed()).is_err()
+    }
+}
+test "typed Count Tokens response is exact input-only count and DOM bridge" {
+    let expected="{\"input_tokens\":9007199254740993,\"future\":{\"n\":1.00e50,\"n\":0}}"
+    let raw=wood.api.anthropic.decode_messages_count_tokens_response(expected)?
+    let typed=raw.typed()?;assert typed.input_tokens==9007199254740993u64
+    assert typed.encode()?==expected
+    typed.input_tokens=0;let new_raw=wood.api.anthropic.MessagesCountTokensResponse.from_typed(typed)?
+    assert new_raw.encode()=="{\"input_tokens\":0,\"future\":{\"n\":1.00e50,\"n\":0}}"
+    for bad in ["{}","{\"input_tokens\":null}","{\"input_tokens\":-1}","{\"input_tokens\":0,\"input_tokens\":1}"] {
+        let invalid:Option<CountTokensResponse> = try CountTokensResponse.decode(bad);assert invalid.is_none()
+    }
+    let forged=CountTokensResponse.new(0);forged.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"input_tokens\":1}")?,[])?;assert (try forged.to_value()).is_err()
+}

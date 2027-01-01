@@ -194,3 +194,19 @@ schema validation or constrained generation is implemented. The independent
 native and freestanding WASM probe constructs and reads the request, verifies
 exact schema numbers, and preserves explicit-null metadata. Count-token raw
 accessors and generation-response behavior are unchanged.
+
+Stable Count Tokens now has independent public CountTokensRequest and
+CountTokensResponse DTOs with direct DOM bridges to the original raw
+wrappers; no encode/reparse cycle and no change to legacy raw admission.
+Request uses the same typed MessageParam, CacheControl, OutputConfig,
+ThinkingConfig, ToolChoice and ToolDeclaration contracts where the pinned
+stable SDK uses the same types. Its speed is an open string and system
+retains the legacy compatibility projection; complete nested union coverage
+is not claimed. Generation-only metadata, max_tokens and stream fields are
+not Count Tokens fields; unknown body extensions are preserved, not treated
+as supported parameters. The raw-to-typed projection can reject malformed
+nested known fields intentionally tolerated by the raw adapter. Response is
+an exact input-only server estimate, not final Usage or billing accounting.
+Offline native and freestanding WASM fixtures verify direct construction,
+typed projection, exact count beyond JS safe integer, and explicit absence,
+null and unknown field behavior; no live token-count request was made.

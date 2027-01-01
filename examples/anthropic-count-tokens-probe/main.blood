@@ -1,0 +1,17 @@
+namespace wood.examples.anthropic_count_tokens_probe
+
+pub fn probe()->bool fails {wood.api.wire.WireError}{
+    let req=wood.api.anthropic.messages.CountTokensRequest.new("fixture",[wood.api.anthropic.messages.MessageParam.new(.User,.Text{value:"雪"})])
+    let cfg=wood.api.anthropic.messages.OutputConfig.new();cfg.effort=.Set{value:.Medium};cfg.format=.Set{value:wood.api.anthropic.messages.OutputFormat.json_schema(wood.jsonschema.Schema.typed(.Object))}
+    req.output_config=.Set{value:cfg}
+    let expected="{\"model\":\"fixture\",\"messages\":[{\"role\":\"user\",\"content\":\"雪\"}],\"output_config\":{\"effort\":\"medium\",\"format\":{\"type\":\"json_schema\",\"schema\":{\"type\":\"object\"}}}}"
+    let raw=wood.api.anthropic.MessagesCountTokensRequest.from_typed(req)?
+    if raw.encode()!=expected{return false}
+    let typed=raw.typed()?;let .Set{value:o}=typed.output_config else{return false}
+    if !(o.effort is .Set{value:.Medium}){return false}
+    let response=wood.api.anthropic.MessagesCountTokensResponse.from_typed(wood.api.anthropic.messages.CountTokensResponse.new(9007199254740993))?
+    response.encode()=="{\"input_tokens\":9007199254740993}"&&response.typed()?.input_tokens==9007199254740993
+}
+@export("wood_anthropic_count_tokens_probe")
+pub fn wood_anthropic_count_tokens_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external native Anthropic count tokens DOM bridge probe"{assert probe()?}
