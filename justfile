@@ -95,3 +95,19 @@ peg-native wode peggy: build-woody
 # Verify the checked-in standalone action-free recognizer and native/WASM outputs.
 peg-generated-check scratch:
     ./tools/peg-generator/verify.sh "{{scratch}}"
+
+# Repository development and independent reference checks only.
+dev-bootstrap:
+    pnpm install --frozen-lockfile --ignore-scripts
+
+reference-fetch:
+    pnpm reference:fetch
+
+reference-test: build-woody
+    pnpm reference:typecheck
+    pnpm test:reference
+    pnpm test:reference:bun
+
+# Native script host smoke; caller supplies external pinned compiler/cache.
+woody-script-test: build-woody
+    ./scripts/test-woody-script.sh

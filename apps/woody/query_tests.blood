@@ -1,0 +1,33 @@
+namespace wood.app.woody
+
+test "Woody query doc eval returns a structured three-valued result" {
+    provide {std.sys.MemFs, std.sys.Stdio.Capture} {
+        std.sys.Fs.write("q.json", std.bytes.of_str("{\"age\":{\"$$gte\":18},\"title\":{\"$$like\":\"x_\"}}"))?
+        std.sys.Stdio.Capture.feed_text("{\"age\":20,\"title\":\"x雪\"}")
+        assert run(["query","doc","eval","--query","q.json","--input","-"])?==0u8
+        assert std.sys.Stdio.Capture.stdout_text()?=="{\"matches\":true,\"truth\":\"true\"}\n"
+        assert std.sys.Stdio.Capture.stderr_text()?==""
+    }
+    provide {std.sys.MemFs, std.sys.Stdio.Capture} {
+        std.sys.Fs.write("q.json", std.bytes.of_str("{\"age\":{\"$$gt\":18}}"))?
+        std.sys.Fs.write("row.json", std.bytes.of_str("{}"))?
+        assert run(["query","doc","eval","--query","q.json","--input","row.json"])?==0u8
+        assert std.sys.Stdio.Capture.stdout_text()?=="{\"matches\":false,\"truth\":\"unknown\"}\n"
+    }
+}
+test "Woody query rejects ambiguous stdin and reports errors without stdout" {
+    provide {std.sys.MemFs, std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("{}")
+        assert run(["query","doc","eval","--query","-","--input","-"])?==2u8
+        assert std.sys.Stdio.Capture.stdin_left()==2u64
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("Only one document")
+    }
+    provide {std.sys.MemFs, std.sys.Stdio.Capture} {
+        std.sys.Fs.write("q.json", std.bytes.of_str("{\"age\":{\"$$missing\":1}}"))?
+        std.sys.Stdio.Capture.feed_text("{}")
+        assert run(["query","doc","eval","--query","q.json","--input","-"])?==2u8
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("\"stage\":\"lower\"")
+    }
+}

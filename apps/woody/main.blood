@@ -35,6 +35,25 @@ priv enum Command {
     @cli.Command(help: "Inspect and check Peggy grammar source; use '-' for stdin")
     Peg { command: PegCommand }
 
+    @cli.Command(help: "Evaluate portable query expressions and structured documents")
+    Query { command: QueryCommand }
+
+    @cli.Command(help: "Run a trusted local Blood script with explicit offline local dependencies")
+    Run {
+        @cli.Command(help: "Wood checkout root", default: ".")
+        workspace: str
+        @cli.Command(help: "Path to pinned Blood compiler; otherwise BLOOD_BIN", default: "")
+        blood: str
+        @cli.Command(help: "Compiler cache outside temporary workspace checkout; otherwise BLOOD_CACHE_DIR", default: "")
+        cache_dir: str
+        @cli.Command(help: "Explicit supported pure package; repeat")
+        dep: Vec<str>
+        @cli.Command(positional: true)
+        script: str
+        @cli.Command(positional: true)
+        args: Vec<str>
+    }
+
     @cli.Command(help: "Calculate the standard retry delay in milliseconds")
     RetryDelay {
         @cli.Command(positional: true)
@@ -99,16 +118,27 @@ priv fn retry_delay(attempt_text: str) -> u8 needs {std.sys.Stdio} fails {std.sy
     }
 }
 
-priv fn run(args: Vec<str>) -> u8 needs {std.sys.Stdio, std.sys.Fs} fails {std.sys.IoError} {
-    let options = parse_options(args) catch { usage => {return cli.report(usage)} }
-    match options.command {
+priv fn run_command(selected: Command) -> u8 needs {std.sys.Stdio, std.sys.Fs} fails {std.sys.IoError} {
+    match selected {
         .Peg {command} => run_peg(command)?,
+        .Query {command} => run_query(command)?,
+        .Run {..} => {std.sys.Stdio.eprintln("woody run requires a native process host");2u8},
         .RetryDelay {attempt} => retry_delay(attempt)?,
         .ApiInfo {api_type} => api_info(api_type)?,
         .ProtocolRoundtrip {document_kind} => protocol_roundtrip(document_kind)?,
         .ProtocolSmoke => protocol_smoke()?,
     }
 }
-pub fn main() -> u8 needs {std.sys.Stdio, std.sys.Env, std.sys.Fs} fails {std.sys.IoError} {
-    run(std.os.args())?
+priv fn run(args: Vec<str>) -> u8 needs {std.sys.Stdio, std.sys.Fs} fails {std.sys.IoError} {
+    let options = parse_options(args) catch { usage => {return cli.report(usage)} }
+    run_command(options.command)?
+}
+pub fn main() -> u8 needs {std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process} fails {std.sys.IoError} {
+    let args = std.os.args()
+    if args.len()>0u64 && args[0]=="run" {
+        let options=parse_options(args) catch {usage=>{return cli.report(usage)}}
+        let .Run {workspace,blood,cache_dir,script,dep,args} = options.command else {return 2u8}
+        return run_local_script(ScriptOptions{workspace:workspace,blood_path:blood,cache_path:cache_dir,script:script,deps:dep,args:args})
+    }
+    run(args)?
 }

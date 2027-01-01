@@ -51,16 +51,40 @@ jobs:
           git diff --exit-code
           test -z "$(git status --porcelain)"
 
+      - name: Native offline Woody script composition
+        if: runner.os == 'Linux'
+        run: |
+          export BLOOD_BIN="$GITHUB_WORKSPACE/.wood/toolchains/blood-$(sed -n 's/^[[:space:]]*toolchain: "\([0-9.]*\)"[[:space:]]*$/\1/p' workspace.blood)-linux-x86_64/blood"
+          export BLOOD_CACHE_DIR="$RUNNER_TEMP/wood-script-cache"
+          ./scripts/test-woody-script.sh
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: runner.os == 'Linux'
+        with:
+          node-version-file: .node-version
+      - uses: oven-sh/setup-bun@3d267786b128fe76c2f16a390aa2448b815359f3 # v2.1.2
+        if: runner.os == 'Linux'
+        with:
+          bun-version-file: .bun-version
       - name: Native and freestanding JavaScript-host command parity
         if: runner.os == 'Linux'
         run: just browser-host-test
+      - name: Install pinned reference tools
+        if: runner.os == 'Linux'
+        run: |
+          npm install --global pnpm@12.4.2 --ignore-scripts
+          pnpm install --frozen-lockfile --ignore-scripts
+      - name: Pinned independent reference tests
+        if: runner.os == 'Linux'
+        run: |
+          pnpm reference:fetch
+          pnpm reference:typecheck
+          pnpm test:reference
+          pnpm test:reference:bun
       - name: Real Chromium woctl browser integration
         if: runner.os == 'Linux'
-        working-directory: examples/woctl-browser
         run: |
-          npm ci --ignore-scripts
-          npm exec -- playwright install --with-deps chromium
-          npm test
+          pnpm exec playwright install --with-deps chromium
+          pnpm test:browser
       - name: Verify browser tests did not modify source
         if: runner.os == 'Linux'
         run: |

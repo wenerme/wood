@@ -1,0 +1,32 @@
+// Generated from fixtures/reference/openai/chat-tool-stream.json.
+// Regenerate: node tests/reference/openai-replay.ts
+namespace wood.api.genmsg.adapter.openai
+
+test "offline SDK reference fixture assembles a Unicode tool call and usage" {
+    let decoder = wood.sse.Decoder.new(4096, 4096)
+    let doc = ""
+    doc.push("data: {\"id\":\"chatcmpl_offline\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"fixture-model\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":\"call_a\",\"type\":\"function\",\"function\":{\"name\":\"read_temp\",\"arguments\":\"{\\\"ci\"}}]},\"finish_reason\":null}]}\r\n\r\n")
+    doc.push("data: {\"id\":\"chatcmpl_offline\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"fixture-model\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"ty\\\":\\\"上海\\\"}\"}}]},\"finish_reason\":null}]}\r\n\r\n")
+    doc.push("data: {\"id\":\"chatcmpl_offline\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"fixture-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\r\n\r\n")
+    doc.push("data: {\"id\":\"chatcmpl_offline\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"fixture-model\",\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":8,\"total_tokens\":28}}\r\n\r\n")
+    doc.push("data: [DONE]\r\n\r\n")
+    let frames = Vec.new<ChatFrame>()
+    let bytes = std.text.into_bytes(move doc)
+    for byte in bytes.view_of() {
+        for frame in decoder.push([byte])? { frames.push(chat_sse(frame)?) }
+    }
+    decoder.finish()
+    let result = collect_chat(move frames)?
+    assert result.frames.len() == 5
+    assert result.output.len() == 1
+    assert result.output[0].choice_index == .Some(0)
+    assert result.output[0].finish_reason == .Set { value: "tool_calls" }
+    let .ToolCall { call } = result.output[0].items[1] else { assert false; return }
+    assert call.call_id == "call_a"
+    assert call.name == "read_temp"
+    assert call.arguments == "{\"city\":\"上海\"}"
+    let .Set { value: usage } = result.usage else { assert false; return }
+    assert usage.input_tokens == .Set { value: 20 }
+    assert usage.output_tokens == .Set { value: 8 }
+    assert usage.total_tokens == .Set { value: 28 }
+}

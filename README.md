@@ -1,5 +1,7 @@
 # Wood
 
+**Reference-driven. Blood-native.** See [development principles](docs/reference-driven.md).
+
 **Schema First:** independently reusable native DTOs and external protocol contracts are fundamental long-term assets. See [architecture, coverage and roadmap](docs/schema-first.md) and [DTO conventions](docs/dto-conventions.md).
 
 Wener's Blood monorepo for native applications, WebAssembly, developer tools, reusable libraries and agent infrastructure.

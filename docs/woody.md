@@ -44,8 +44,7 @@ See [Grammar First](grammar-first.md) for the language workstream.
 The portable bootstrap parser supplies a versioned Wood-native arena AST
 (wood.peg.ast/1), UTF-8 byte spans, UTF-16 literal/code-unit data, raw embedded
 code text and source identity. Input is limited to 1 MiB, strict UTF-8. JSON
-stdout is clean, failures are typed structured JSON stderr. Check currently
-means syntax-only; no semantic validation, execution, or parser generation.
+stdout is clean, failures are typed structured JSON stderr. The AST itself is syntax-only; no embedded code is executed.
 File I/O is declared only in the Woody native app, not the portable peg package.
 
     woody peg check grammar.peggy
@@ -59,3 +58,31 @@ result to stdout without editing the file. The Blood generator emits
 standalone action-free recognition source on stdout; unsupported targets
 or semantics are explicit errors. It does not compile or execute the
 generated source automatically. See the documented limitations.
+
+## Immediate query feedback
+
+    woody query doc eval --query query.json --input record.json
+    echo '{"age":20}' | woody query doc eval --query query.json --input -
+
+Document queries are lowered directly into a reusable typed predicate;
+the JSON result contains matches and truth (true, false or unknown). Normal
+nonmatch is a successful evaluation, not an error. At most one source may
+use stdin; errors are JSON diagnostics on stderr. No text parser, external
+runtime or arbitrary callbacks are used.
+
+## Trusted local script execution
+
+    woody run --blood /path/to/blood --cache-dir /external/cache --dep wood.peg script.blood -- arg
+
+Script source declares `namespace wood.script` and `pub fn main()`.
+Alternatively supply `BLOOD_BIN` and `BLOOD_CACHE_DIR` in the host environment.
+Repeat --dep to request supported pure libraries explicitly: wood.peg,
+wood.json, wood.query.expr, wood.query.eval, wood.query.doc. Woody creates
+a temporary workspace and copies the small declared package dependency
+closure; it uses a locked offline Blood 0.0.30 invocation with stdin/stdout/
+stderr inherited and returns the script exit code. The original checkout
+and its lockfile are not edited. Only Stdio and Env are granted to the
+script package; the compiler itself runs as a native child process.
+The staged build directory (including diagnostic paths) is temporary.
+Use a compiler cache outside the temporary checkout and never use this
+command for untrusted scripts: offline resolution is not an OS sandbox.
