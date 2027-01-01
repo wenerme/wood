@@ -110,3 +110,18 @@ priv fn decimal_count(text: str) -> Option<u64> {
     }
     .Some(result)
 }
+
+/// Exact signed integer for documented wire values such as a sampling seed.
+/// Accept integral exponent/decimal forms, never round through floating point.
+pub fn exact_i64(v: std.json.Value) -> Option<i64> {
+    let .Number {value} = v else {return .None}
+    let text = value.text
+    if !valid_number_lexeme(text) {return .None}
+    let negative = text.byte(0) == 45u8
+    let magnitude = if negative { decimal_count(text[1..text.len()].clone()) } else { exact_u64(v) }
+    let .Some(n) = magnitude else {return .None}
+    if negative && n == 9223372036854775808u64 {return .Some(std.i64.MIN)}
+    if n > 9223372036854775807u64 {return .None}
+    let signed=n.to_i64()
+    .Some(if negative {-signed} else {signed})
+}

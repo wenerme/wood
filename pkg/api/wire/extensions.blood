@@ -1,0 +1,71 @@
+namespace wood.api.wire
+
+/// Unknown object members only. Public DTOs own their known fields; this
+/// stores no second copy of them. Unknown order, duplicate pairs, nested
+/// objects and numeric lexemes survive. Known fields are re-encoded from
+/// typed values in deterministic codec order, not byte-for-byte replay.
+pub struct Extensions { priv value: std.json.Value }
+
+pub fn Extensions.empty() -> Extensions { Extensions { value: std.json.object().finish() } }
+pub fn Extensions.wire(ext: Extensions) -> std.json.Value { ext.value.clone() }
+
+priv fn checked_object(v: std.json.Value) fails { WireError } {
+    require_object(v)?
+    wood.json.validate_dom(v) catch { _ => fail .WrongType { field: "$", expected: "valid JSON object" } }
+}
+priv fn contains_name(names: [str], field: str) -> bool {
+    for name in names { if name == field { return true } }
+    false
+}
+priv fn check_reserved(names: [str]) fails { WireError } {
+    let seen = std.Map.new<str,bool>()
+    for name in names {
+        if seen.contains_str(name) { fail .Duplicate { field: name.clone() } }
+        seen.insert(name.clone(),true)
+    }
+}
+/// Extract unknown members, rejecting duplicate reserved fields even if a
+/// particular typed reader has not inspected them yet. A manually supplied
+/// DOM is validated before it is allowed to become extension data.
+pub fn Extensions.from_object(raw: std.json.Value, known: [str]) -> Extensions fails { WireError } {
+    checked_object(raw)?
+    check_reserved(known)?
+    let .Object { keys, values } = raw else { fail .ExpectedObject }
+    let out = std.json.object()
+    let seen = std.Map.new<str,bool>()
+    for i in 0u64..keys.len() {
+        let name = keys.get(i)
+        if contains_name(known,name) {
+            if seen.contains_str(name) { fail .Duplicate { field: name.clone() } }
+            seen.insert(name.clone(),true)
+        } else { out.push(name,values.get(i)) }
+    }
+    Extensions { value: out.finish() }
+}
+/// Merge the authoritative encoded typed fields with only unknown extensions.
+/// Reject collisions with every reserved name, including omitted fields;
+/// do not silently overwrite, drop or synthesize fields. Unknown-unknown
+/// duplicate names deliberately survive as ordered object pairs.
+pub fn Extensions.merge(ext: Extensions, known: std.json.Value, reserved: [str]) -> std.json.Value fails { WireError } {
+    checked_object(known)?
+    check_reserved(reserved)?
+    let .Object { keys, values } = known else { fail .ExpectedObject }
+    let .Object { keys: other_keys, values: other_values } = ext.value else { fail .ExpectedObject }
+    let out = std.json.object()
+    let seen = std.Map.new<str,bool>()
+    for i in 0u64..keys.len() {
+        let name = keys.get(i)
+        if !contains_name(reserved,name) { fail .WrongType { field: name.clone(), expected: "reserved typed member" } }
+        if seen.contains_str(name) { fail .Duplicate { field: name.clone() } }
+        seen.insert(name.clone(),true)
+        out.push(name,values.get(i))
+    }
+    for i in 0u64..other_keys.len() {
+        let name = other_keys.get(i)
+        if contains_name(reserved,name) { fail .Duplicate { field: name.clone() } }
+        out.push(name,other_values.get(i))
+    }
+    let result = out.finish()
+    checked_object(result)?
+    result
+}

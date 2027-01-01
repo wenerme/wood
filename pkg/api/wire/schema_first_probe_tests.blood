@@ -1,0 +1,64 @@
+namespace wood.api.wire
+
+@derive(std.Json,std.JsonSchema,std.Eq)
+priv struct ProbeRequest {
+    pub model:str
+    @std.Json(omit_empty:true)
+    pub max_tokens:std.FieldPatch<u64>
+    @std.Json(omit_empty:true)
+    pub stream:std.FieldPatch<bool>
+}
+@derive(std.Json,std.JsonSchema,std.Eq)
+@std.Json(tag:"type",rename_all:"snake_case")
+priv enum ProbePart { Text {text:str}, ImageUrl {url:str} }
+@derive(std.Json)
+priv enum ProbeRecursive { Nil, Cons {next:Option<ProbeRecursive>} }
+
+test "derived DTO construction distinguishes omission and zero but discards unknown fields" {
+    let fresh=ProbeRequest{model:"m",max_tokens:.Unchanged,stream:.Set(false)}
+    assert std.json.encode(fresh)=="{\"model\":\"m\",\"stream\":false}"
+    let raw=wood.json.parse("{\"model\":\"m\",\"max_tokens\":0,\"stream\":false,\"vendor\":{\"count\":9007199254740993,\"fraction\":1.00e2},\"extra\":1,\"extra\":2}")?
+    let typed=std.json.decode<ProbeRequest>(raw.encode())?
+    assert typed.max_tokens==.Set(0u64) && typed.stream==.Set(false)
+    assert !std.json.encode(typed).contains("vendor")
+    let edited=wood.json.edit(raw,"max_tokens",.Put{value:.Null})?
+    let projected=std.json.decode<ProbeRequest>(edited.encode())?
+    assert projected.max_tokens is .Clear
+    assert edited.encode()=="{\"model\":\"m\",\"max_tokens\":null,\"stream\":false,\"vendor\":{\"count\":9007199254740993,\"fraction\":1.00e2},\"extra\":1,\"extra\":2}"
+    let removed=wood.json.edit(edited,"max_tokens",.Remove)?
+    assert std.json.decode<ProbeRequest>(removed.encode())?.max_tokens is .Unchanged
+    let duplicate=try std.json.decode<ProbeRequest>("{\"model\":\"m\",\"model\":\"n\"}")
+    assert duplicate.is_err()
+    let schema=std.JsonSchema.json_schema<ProbeRequest>().encode()
+    assert schema.contains("\"required\":[\"model\"]")
+    assert schema.contains("\"type\":[\"integer\",\"null\"]")
+}
+test "nonrecursive internal tags and recursive external encoding" {
+    let part=ProbePart.ImageUrl{url:"u"}
+    assert std.json.encode(part)=="{\"type\":\"image_url\",\"url\":\"u\"}"
+    assert std.json.decode<ProbePart>("{\"type\":\"text\",\"text\":\"hello\"}")?==ProbePart.Text{text:"hello"}
+    let unknown=try std.json.decode<ProbePart>("{\"type\":\"future\"}")
+    assert unknown.is_err()
+    assert std.JsonSchema.json_schema<ProbePart>().encode().contains("\"oneOf\"")
+    let wire="{\"Cons\":{\"next\":null}}"
+    assert std.json.encode(std.json.decode<ProbeRecursive>(wire)?)==wire
+}
+test "native integer syntax differs from Wood exact integral wire view" {
+    let raw=wood.json.parse("1.00e2")?
+    assert wood.json.exact_u64(raw)==.Some(100u64)
+    let native=try std.json.decode<u64>(raw.encode())
+    assert native.is_err()
+}
+
+// The installed compiler accepts this simple recursive internal-tag case,
+// despite conservative upstream-source guidance. Recursive JsonSchema remains
+// unsupported; do not generalize to every recursive shape.
+@derive(std.Json)
+@std.Json(tag:"type")
+priv enum ProbeTaggedRecursive { Nil, Cons {next:Option<ProbeTaggedRecursive>} }
+test "simple internally tagged option recursion compiles and roundtrips" {
+    let value=ProbeTaggedRecursive.Cons{next:.Some(ProbeTaggedRecursive.Nil)}
+    let wire=std.json.encode(value)
+    assert wire=="{\"type\":\"Cons\",\"next\":{\"type\":\"Nil\"}}"
+    assert std.json.encode(std.json.decode<ProbeTaggedRecursive>(wire)?)==wire
+}

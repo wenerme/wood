@@ -1,0 +1,28 @@
+namespace wood.api.wire
+
+test "extract unknown-only extensions and merge authoritative typed fields" {
+    let raw = parse_object("{\"name\":\"old\",\"before\":1.00e2,\"flag\":false,\"unknown\":{\"n\":9007199254740993},\"unknown\":null,\"nil\":null}")?
+    let fields = ["name","flag","nil"]
+    let ext = Extensions.from_object(raw,fields)?
+    assert ext.wire().encode() == "{\"before\":1.00e2,\"unknown\":{\"n\":9007199254740993},\"unknown\":null}"
+    let known = parse_object("{\"name\":\"changed\",\"nil\":null}")?
+    assert ext.merge(known,fields)?.encode() == "{\"name\":\"changed\",\"nil\":null,\"before\":1.00e2,\"unknown\":{\"n\":9007199254740993},\"unknown\":null}"
+    assert Extensions.empty().merge(known,fields)?.encode() == known.encode()
+    assert raw.encode() == "{\"name\":\"old\",\"before\":1.00e2,\"flag\":false,\"unknown\":{\"n\":9007199254740993},\"unknown\":null,\"nil\":null}"
+}
+test "extension collisions include absent reserved fields and duplicate known members" {
+    let raw = parse_object("{\"known\":1,\"known\":2}")?
+    assert (try Extensions.from_object(raw,["known"])).is_err()
+    let data = parse_object("{\"optional\":false,\"opaque\":1e1000}")?
+    let ext = Extensions.from_object(data,[])?
+    let empty = parse_object("{}")?
+    assert (try ext.merge(empty,["optional"])).is_err()
+    assert (try Extensions.empty().merge(data,["optional"])).is_err()
+    assert (try Extensions.empty().merge(raw,["known"])).is_err()
+    assert (try Extensions.empty().merge(empty,["known","known"])).is_err()
+}
+test "malformed manually assembled extension DOM cannot silently serialize" {
+    let raw = std.json.object()
+    raw.push("extra", .Number {value:std.json.Number{text:"not a number"}})
+    assert (try Extensions.from_object(raw.finish(),["known"])).is_err()
+}
