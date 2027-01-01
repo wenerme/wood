@@ -1,0 +1,32 @@
+namespace wood.api.anthropic.messages
+
+/// Cumulative streamed usage snapshot, distinct from final Usage. Never sum snapshots.
+pub struct MessageDeltaUsage {
+    pub output_tokens:u64
+    pub input_tokens:std.FieldPatch<u64> = .Unchanged
+    pub cache_creation_input_tokens:std.FieldPatch<u64> = .Unchanged
+    pub cache_read_input_tokens:std.FieldPatch<u64> = .Unchanged
+    pub output_tokens_details:std.FieldPatch<OutputTokensDetails> = .Unchanged
+    pub server_tool_use:std.FieldPatch<ServerToolUsageDelta> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn MessageDeltaUsage.new(output_tokens:u64)->MessageDeltaUsage {MessageDeltaUsage{output_tokens,extensions:wood.api.wire.Extensions.empty()}}
+pub fn MessageDeltaUsage.from_value(v:std.json.Value)->MessageDeltaUsage fails {wood.api.wire.WireError} {
+    MessageDeltaUsage{output_tokens:wood.api.wire.required_u64(v,"output_tokens")?,
+input_tokens:wood.api.wire.field_u64(v,"input_tokens")?,
+cache_creation_input_tokens:wood.api.wire.field_u64(v,"cache_creation_input_tokens")?,
+cache_read_input_tokens:wood.api.wire.field_u64(v,"cache_read_input_tokens")?,
+output_tokens_details:match value_patch(v,"output_tokens_details",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:OutputTokensDetails.from_value(value)?}},
+server_tool_use:match value_patch(v,"server_tool_use",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ServerToolUsageDelta.from_value(value)?}},
+    extensions:wood.api.wire.Extensions.from_object(v,["output_tokens","input_tokens","cache_creation_input_tokens","cache_read_input_tokens","output_tokens_details","server_tool_use"])?}
+}
+pub fn MessageDeltaUsage.to_value(v:MessageDeltaUsage)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    b.push("output_tokens",number_value(v.output_tokens))
+    put_count(mut b,"input_tokens",v.input_tokens)
+    put_count(mut b,"cache_creation_input_tokens",v.cache_creation_input_tokens)
+    put_count(mut b,"cache_read_input_tokens",v.cache_read_input_tokens)
+    match v.output_tokens_details {.Unchanged=>{},.Clear=>{b.push("output_tokens_details",.Null)},.Set{value}=>{b.push("output_tokens_details",value.to_value()?)}}
+    match v.server_tool_use {.Unchanged=>{},.Clear=>{b.push("server_tool_use",.Null)},.Set{value}=>{b.push("server_tool_use",value.to_value()?)}}
+    v.extensions.merge(b.finish(),["output_tokens","input_tokens","cache_creation_input_tokens","cache_read_input_tokens","output_tokens_details","server_tool_use"])?
+}

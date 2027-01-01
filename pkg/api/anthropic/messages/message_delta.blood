@@ -1,0 +1,26 @@
+namespace wood.api.anthropic.messages
+
+/// Top-level message changes, not the final Message.
+pub struct MessageDelta {
+    pub container:std.FieldPatch<std.json.Value> = .Unchanged
+    pub stop_details:std.FieldPatch<std.json.Value> = .Unchanged
+    pub stop_reason:std.FieldPatch<StopReason> = .Unchanged
+    pub stop_sequence:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn MessageDelta.new()->MessageDelta {MessageDelta{extensions:wood.api.wire.Extensions.empty()}}
+pub fn MessageDelta.from_value(v:std.json.Value)->MessageDelta fails {wood.api.wire.WireError} {
+    MessageDelta{container:value_patch(v,"container",.Object)?,
+stop_details:value_patch(v,"stop_details",.Object)?,
+stop_reason:match wood.api.wire.field_string(v,"stop_reason")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:StopReason.from_wire(value)}},
+stop_sequence:wood.api.wire.field_string(v,"stop_sequence")?,
+    extensions:wood.api.wire.Extensions.from_object(v,["container","stop_details","stop_reason","stop_sequence"])?}
+}
+pub fn MessageDelta.to_value(v:MessageDelta)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    put_kind(mut b,"container",v.container,.Object)?
+    put_kind(mut b,"stop_details",v.stop_details,.Object)?
+    match v.stop_reason {.Unchanged=>{},.Clear=>{b.push("stop_reason",.Null)},.Set{value}=>{b.push("stop_reason",.Str{value:value.wire()})}}
+    put_string(mut b,"stop_sequence",v.stop_sequence)
+    v.extensions.merge(b.finish(),["container","stop_details","stop_reason","stop_sequence"])?
+}

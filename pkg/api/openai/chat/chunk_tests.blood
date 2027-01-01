@@ -1,0 +1,81 @@
+namespace wood.api.openai.chat
+
+test "typed chunk authoring preserves optional role and partial tool arguments" {
+    let partial=FunctionCallDelta {name:.Unchanged,arguments:.Set{value:"{\"a\":"},extensions:wood.api.wire.Extensions.empty()}
+    let tool=ToolCallDelta {index:3u64,id:.Clear,function:.Set{value:move partial},extensions:wood.api.wire.Extensions.empty()}
+    let delta=Delta {role:.Set{value:.Assistant},content:.Set{value:""},refusal:.Clear,tool_calls:.Set{value:[move tool]},extensions:wood.api.wire.Extensions.empty()}
+    let choice=ChunkChoice {index:2u64,delta:move delta,finish_reason:.Clear,extensions:wood.api.wire.Extensions.empty()}
+    let chunk=Chunk {id:"c",created:9007199254740993u64,model:"m",choices:[move choice],usage:.Clear,extensions:wood.api.wire.Extensions.empty()}
+    let expected="{\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":9007199254740993,\"model\":\"m\",\"choices\":[{\"index\":2,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null,\"tool_calls\":[{\"index\":3,\"id\":null,\"function\":{\"arguments\":\"{\\\"a\\\":\"}}]},\"finish_reason\":null}],\"usage\":null}"
+    assert encode_chunk(chunk)?==expected
+    let round=decode_chunk(expected)?
+    assert round.object is .ChatCompletionChunk && round.created==9007199254740993u64
+    let choice=round.choices[0]
+    assert choice.delta.content==.Set{value:""} && choice.delta.refusal is .Clear
+    assert choice.finish_reason is .Clear && round.usage is .Clear
+    let .Set{value:tools}=choice.delta.tool_calls else {assert false;return}
+    let call=tools[0]
+    assert call.index==3u64 && call.id is .Clear && call.kind is .Unchanged
+    let .Set{value:f}=call.function else {assert false;return}
+    assert f.name is .Unchanged && f.arguments==.Set{value:"{\"a\":"}
+    assert round.to_wire_chunk()?.encode()==expected
+}
+test "native chunks preserve usage only moderation and audio expiry-only updates" {
+    let usage_only="{\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[],\"obfuscation\":\"\",\"service_tier\":\"future_tier\",\"system_fingerprint\":null,\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":2,\"total_tokens\":2,\"prompt_tokens_details\":{\"cached_tokens\":0,\"vendor\":1.00e50}}}"
+    let u=decode_chunk(usage_only)?
+    assert u.choices.len()==0u64 && u.system_fingerprint is .Clear
+    assert u.obfuscation==.Set{value:""}
+    let .Set{value:tier}=u.service_tier else {assert false;return}
+    let .Unknown{wire}=tier else {assert false;return}
+    assert wire=="future_tier"
+    let .Set{value:counts}=u.usage else {assert false;return}
+    assert counts.prompt_tokens==0u64 && counts.total_tokens==2u64
+    assert encode_chunk(u)?==usage_only
+    let expiry="{\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"audio\":{\"expires_at\":0,\"extra\":9}}}]}"
+    let a=decode_chunk(expiry)?
+    assert a.usage is .Unchanged && a.choices[0].finish_reason is .Unchanged
+    let .Set{value:audio}=a.choices[0].delta.audio else {assert false;return}
+    assert audio.expires_at==.Set{value:0u64} && audio.data is .Unchanged && audio.id is .Unchanged
+    assert encode_chunk(a)?==expiry
+    let m="{\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[],\"moderation\":{\"input\":{\"type\":\"future\"},\"output\":{\"type\":\"error\",\"code\":\"x\",\"message\":\"y\"}}}"
+    assert encode_chunk(decode_chunk(m)?)?==m
+}
+test "chunk extension ownership permits unknown variants and nested metadata without coercion" {
+    let text="{\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"future_role\",\"tool_calls\":[{\"index\":0,\"type\":\"future_tool\",\"function\":{\"name\":null,\"arguments\":\"\",\"vendor\":1.00e50},\"custom\":{\"input\":\"x\"}}],\"function_call\":{\"arguments\":null,\"other\":false},\"audio\":{\"id\":\"x\",\"data\":\"AA\",\"transcript\":null,\"codec\":\"future\"},\"reasoning_content\":\"r\"},\"finish_reason\":\"future_stop\",\"logprobs\":{\"content\":[],\"vendor\":9007199254740993},\"choice_extension\":false}],\"vendor\":1.00e50}"
+    let chunk=decode_chunk(text)?
+    let first=chunk.choices[0]
+    let .Set{value:reason}=first.finish_reason else {assert false;return}
+    let .Unknown{wire}=reason else {assert false;return}
+    assert wire=="future_stop"
+    let .Set{value:role}=first.delta.role else {assert false;return}
+    let .Unknown{wire:role_wire}=role else {assert false;return}
+    assert role_wire=="future_role"
+    let .Set{value:tools}=first.delta.tool_calls else {assert false;return}
+    let .Set{value:kind}=tools[0].kind else {assert false;return}
+    let .Unknown{wire:kind_wire}=kind else {assert false;return}
+    assert kind_wire=="future_tool"
+    let .Set{value:f}=tools[0].function else {assert false;return}
+    assert f.name is .Clear && f.arguments==.Set{value:""}
+    assert f.extensions.wire().encode()=="{\"vendor\":1.00e50}"
+    assert first.delta.extensions.wire().encode()=="{\"reasoning_content\":\"r\"}"
+    let encoded=encode_chunk(chunk)?
+    assert encoded==text
+    chunk.model="changed"
+    assert decode_chunk(encode_chunk(chunk)?)?.model=="changed"
+}
+test "typed chunk rejects known field duplicates wrong types and extension collisions" {
+    let cases=[
+        "{\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":null,\"content\":\"x\"}}]}",
+        "{\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":3}}]}}]}",
+        "{\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"audio\":{\"expires_at\":-1}}}]}",
+        "{\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"function\":{\"arguments\":\"x\"}}]}}]}",
+        "{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"m\",\"choices\":[]}",
+    ]
+    for text in cases {let invalid:Option<Chunk> = try decode_chunk(text);assert invalid.is_none()}
+    let shadow=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"arguments\":\"x\"}")?,[])?
+    let partial=FunctionCallDelta {extensions:move shadow}
+    assert (try partial.wire()).is_err()
+    let compatible="{\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"text\",\"text\":\"provider\"}]}}]}"
+    assert wood.api.openai.decode_chat_chunk(compatible)?.encode()==compatible
+    let typed:Option<Chunk> = try decode_chunk(compatible);assert typed.is_none()
+}

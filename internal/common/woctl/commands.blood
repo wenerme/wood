@@ -125,6 +125,14 @@ priv fn service_input(input: str) -> std.json.Value needs { wood.cli.io.Stdio } 
     if input.len() > SERVICE_INPUT_MAX_BYTES { fail wood.cli.io.Error.InputLimit { max_bytes: SERVICE_INPUT_MAX_BYTES } }
     wood.json.parse(input)?
 }
+// Only fixed, locally selected diagnostics: never expose Runtime error
+// payloads, configuration, request data or transport details.
+priv fn service_failure(describe: bool, reason: str, code: u8) -> u8
+    needs { wood.cli.io.Stdio } fails { wood.cli.io.Error } {
+    let action = if describe { "discovery" } else { "invocation" }
+    wood.cli.io.write_text(.Stderr, "service $action $reason\n")?
+    code
+}
 priv fn invoke(name: str, method: str, input: str) -> u8 needs { wood.cli.io.Stdio, wood.service.Runtime } fails { wood.cli.io.Error } {
     try {
         let value = service_input(input)?
@@ -137,10 +145,11 @@ priv fn invoke(name: str, method: str, input: str) -> u8 needs { wood.cli.io.Std
         wood.service.Error.UnknownService => usage_error("unknown service")?,
         wood.service.Error.UnknownOperation => usage_error("unknown operation")?,
         wood.service.Error.InvalidInput => usage_error("invalid service input")?,
-        wood.service.Error.InvalidOutput | wood.service.Error.InvalidDefinition | wood.service.Error.InvocationFailed { .. } | wood.service.Error.Unavailable | wood.service.Error.Cancelled => {
-            wood.cli.io.write_text(.Stderr, "service invocation failed\n")?
-            1u8
-        },
+        wood.service.Error.InvalidOutput => service_failure(false, "failed: invalid output", 1u8)?,
+        wood.service.Error.InvalidDefinition => service_failure(false, "failed: invalid definition", 1u8)?,
+        wood.service.Error.InvocationFailed { .. } => service_failure(false, "failed", 1u8)?,
+        wood.service.Error.Unavailable => service_failure(false, "failed: unavailable", 1u8)?,
+        wood.service.Error.Cancelled => service_failure(false, "cancelled", 130u8)?,
         _ => ?,
     }
 }
@@ -160,10 +169,13 @@ priv fn run_service(command: ServiceCommand, catalog: wood.service.Catalog, sele
                 0u8
             } catch {
                 wood.service.Error.UnknownService => usage_error("unknown service")?,
-                wood.service.Error.UnknownOperation | wood.service.Error.InvalidInput | wood.service.Error.InvalidOutput | wood.service.Error.InvalidDefinition | wood.service.Error.InvocationFailed { .. } | wood.service.Error.Unavailable | wood.service.Error.Cancelled => {
-                    wood.cli.io.write_text(.Stderr, "service discovery failed\n")?
-                    1u8
-                },
+                wood.service.Error.UnknownOperation => service_failure(true, "failed: unknown operation", 1u8)?,
+                wood.service.Error.InvalidInput => service_failure(true, "failed: invalid input", 1u8)?,
+                wood.service.Error.InvalidOutput => service_failure(true, "failed: invalid output", 1u8)?,
+                wood.service.Error.InvalidDefinition => service_failure(true, "failed: invalid definition", 1u8)?,
+                wood.service.Error.InvocationFailed { .. } => service_failure(true, "failed", 1u8)?,
+                wood.service.Error.Unavailable => service_failure(true, "failed: unavailable", 1u8)?,
+                wood.service.Error.Cancelled => service_failure(true, "cancelled", 130u8)?,
                 _ => ?,
             }
         },

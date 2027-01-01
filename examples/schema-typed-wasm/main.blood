@@ -18,6 +18,9 @@ pub fn chat_typed_smoke()->bool fails {std.json.Bad,wood.api.wire.WireError} {
     if f.name!="lookup" || f.strict!=(.Set{value:false}) {return false}
     let response=wood.api.openai.chat.Response{id:"c",created:9007199254740993u64,model:"fixture-model",choices:[wood.api.openai.chat.Choice{index:0,message:wood.api.openai.chat.ResponseMessage{role:.Assistant,content:.Set{value:"answer"},extensions:wood.api.wire.Extensions.empty()},finish_reason:.Set{value:.Stop},extensions:wood.api.wire.Extensions.empty()}],extensions:wood.api.wire.Extensions.empty()}
     let read=wood.api.openai.chat.decode_response(wood.api.openai.chat.encode_response(response)?)?
+    let chunk=wood.api.openai.chat.Chunk{id:"stream",created:1u64,model:"fixture-model",choices:[wood.api.openai.chat.ChunkChoice{index:0u64,delta:wood.api.openai.chat.Delta{content:.Set{value:"partial"},extensions:wood.api.wire.Extensions.empty()},finish_reason:.Clear,extensions:wood.api.wire.Extensions.empty()}],extensions:wood.api.wire.Extensions.empty()}
+    let chunk_read=wood.api.openai.chat.decode_chunk(wood.api.openai.chat.encode_chunk(chunk)?)?
+    if chunk_read.choices[0].delta.content!=(.Set{value:"partial"}) || chunk_read.choices[0].finish_reason is .Unchanged {return false}
     decoded.stream==.Set{value:false} && decoded.seed==.Set{value:-9007199254740993i64} && decoded.store is .Clear && read.created==9007199254740993u64 && read.choices[0].message.content==.Set{value:"answer"}
 }
 pub fn responses_typed_smoke()->bool fails {std.json.Bad,wood.api.wire.WireError} {
@@ -41,6 +44,14 @@ pub fn anthropic_typed_smoke() -> bool fails {std.json.Bad,wood.api.wire.WireErr
     response.stop_reason=.Set{value:.EndTurn}
     let roundtrip=wood.api.anthropic.messages.Response.decode(response.encode()?)?
     let .Set{value:.EndTurn}=roundtrip.stop_reason else {return false}
+    let delta=wood.api.anthropic.messages.MessageDeltaEvent.new(wood.api.anthropic.messages.MessageDelta.new(),wood.api.anthropic.messages.MessageDeltaUsage.new(7u64))
+    delta.usage.cache_creation_input_tokens=.Set{value:0u64}
+    let snapshot=wood.api.anthropic.messages.MessageDeltaEvent.decode(delta.encode()?)?
+    if snapshot.usage.output_tokens!=7u64 || snapshot.usage.cache_creation_input_tokens!=(.Set{value:0u64}) {return false}
+    let tool=wood.api.anthropic.messages.ContentBlockDeltaEvent.new(0u64,.InputJson{partial_json:"{",extensions:wood.api.wire.Extensions.empty()})
+    let tool_read=wood.api.anthropic.messages.ContentBlockDeltaEvent.decode(tool.encode()?)?
+    let .InputJson{partial_json,..}=tool_read.delta else {return false}
+    if partial_json!="{" {return false}
     decoded.model=="m" && decoded.max_tokens==0u64 && decoded.stream==.Set{value:false} && decoded.speed==.Clear && message_text=="hello" && roundtrip.usage.input_tokens==9007199254740993u64 && roundtrip.usage.output_tokens==0u64
 }
 @export("wood_schema_typed_smoke")

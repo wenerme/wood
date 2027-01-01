@@ -1,0 +1,60 @@
+namespace wood.api.openai.chat
+
+/// Both deprecated function_call and modern tool_calls.function carry partial
+/// strings. Omission and null are independent of empty argument text; never
+/// parse an argument fragment as JSON or treat it as a complete ToolCall.
+pub struct FunctionCallDelta {
+    pub name:std.FieldPatch<str> = .Unchanged
+    pub arguments:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn FunctionCallDelta.from_value(v:std.json.Value)->FunctionCallDelta fails {wood.api.wire.WireError} {
+    FunctionCallDelta {name:wood.api.wire.field_string(v,"name")?,arguments:wood.api.wire.field_string(v,"arguments")?,extensions:wood.api.wire.Extensions.from_object(v,["name","arguments"])?}
+}
+pub fn FunctionCallDelta.wire(v:FunctionCallDelta)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    push_string(mut b,"name",v.name)
+    push_string(mut b,"arguments",v.arguments)
+    v.extensions.merge(b.finish(),["name","arguments"])?
+}
+
+pub enum ToolCallDeltaType { Function, Unknown {wire:str} }
+
+/// A partial native tool call keyed by the server's index, not necessarily
+/// carrying its ID, type, function name, or argument text on every chunk.
+pub struct ToolCallDelta {
+    pub index:u64
+    pub id:std.FieldPatch<str> = .Unchanged
+    pub kind:std.FieldPatch<ToolCallDeltaType> = .Unchanged
+    pub function:std.FieldPatch<FunctionCallDelta> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn ToolCallDelta.from_value(v:std.json.Value)->ToolCallDelta fails {wood.api.wire.WireError} {
+    let kind:std.FieldPatch<ToolCallDeltaType> = match wood.api.wire.field_string(v,"type")? {
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:if value=="function"{.Function}else{.Unknown{wire:value.clone()}}},
+    }
+    let function:std.FieldPatch<FunctionCallDelta> = match wood.api.wire.wire_field(v,"function")? {
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:FunctionCallDelta.from_value(value)?},
+    }
+    ToolCallDelta {index:wood.api.wire.required_u64(v,"index")?,id:wood.api.wire.field_string(v,"id")?,kind:move kind,function:move function,extensions:wood.api.wire.Extensions.from_object(v,["index","id","type","function"])?}
+}
+pub fn ToolCallDelta.wire(v:ToolCallDelta)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    push_count(mut b,"index",v.index)
+    push_string(mut b,"id",v.id)
+    match v.kind {.Unchanged=>{},.Clear=>{b.push("type",.Null)},.Set{value}=>{let ty=match value {.Function=>"function",.Unknown{wire}=>wire.clone()};b.push("type",.Str{value:move ty})}}
+    match v.function {.Unchanged=>{},.Clear=>{b.push("function",.Null)},.Set{value}=>{b.push("function",value.wire()?)}}
+    v.extensions.merge(b.finish(),["index","id","type","function"])?
+}
+priv fn read_tool_call_deltas(v:std.json.Value)->std.FieldPatch<Vec<ToolCallDelta>> fails {wood.api.wire.WireError} {
+    match read_shape(v,"tool_calls",.Array)? {
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            let out=Vec.new<ToolCallDelta>()
+            for i in 0u64..value.len(){let .Some(item)=value.at_view(i) else {fail .OutOfRange{field:"tool_calls"}};out.push(ToolCallDelta.from_value(item.to_owned())?)}
+            .Set{value:move out}
+        },
+    }
+}
+priv fn emit_tool_call_deltas(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<ToolCallDelta>>) fails {wood.api.wire.WireError} {
+    match p {.Unchanged=>{},.Clear=>{b.push("tool_calls",.Null)},.Set{value}=>{let out=std.buf.new<std.json.Value>();for item in value{out.push(item.wire()?)};b.push("tool_calls",.List{items:move out})}}
+}

@@ -1,0 +1,30 @@
+namespace wood.api.anthropic.messages
+
+test "typed delta usage distinguishes cumulative snapshots and explicit zero from omission" {
+    let first="{\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"output_tokens\":3,\"output_tokens_details\":{\"thinking_tokens\":1},\"server_tool_use\":{\"web_search_requests\":2},\"vendor\":9007199254740993}}"
+    let second="{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":null},\"usage\":{\"output_tokens\":7,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":null,\"server_tool_use\":{\"web_search_requests\":0},\"unknown\":1.00e50}}"
+    let a=MessageDeltaEvent.decode(first)?
+    let b=MessageDeltaEvent.decode(second)?
+    assert a.usage.output_tokens==3u64 && b.usage.output_tokens==7u64
+    assert a.usage.cache_creation_input_tokens is .Unchanged
+    assert b.usage.cache_creation_input_tokens==.Set{value:0u64}
+    assert b.usage.cache_read_input_tokens is .Clear
+    let .Set{value:tools}=b.usage.server_tool_use else {assert false;return}
+    assert tools.web_fetch_requests is .Unchanged && tools.web_search_requests==.Set{value:0u64}
+    assert a.encode()?==first && b.encode()?==second
+    b.usage.output_tokens=8u64
+    assert MessageDeltaEvent.decode(b.encode()?)?.usage.output_tokens==8u64
+    assert b.usage.extensions.wire().encode()=="{\"unknown\":1.00e50}"
+}
+
+test "typed delta construction and invalid required nested counters" {
+    let event=MessageDeltaEvent.new(MessageDelta.new(),MessageDeltaUsage.new(0u64))
+    assert event.encode()?=="{\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"output_tokens\":0}}"
+    for raw in ["{\"type\":\"message_delta\",\"delta\":{},\"usage\":{}}","{\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"output_tokens\":null}}","{\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"output_tokens\":-1}}","{\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"output_tokens\":0,\"output_tokens_details\":{}}}","{\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"output_tokens\":0,\"server_tool_use\":{\"web_search_requests\":false}}}"] {
+        let failure:Option<MessageDeltaEvent> = try MessageDeltaEvent.decode(raw)
+        assert failure.is_none()
+    }
+    let extended=MessageDeltaEvent.new(MessageDelta.new(),MessageDeltaUsage.new(0u64))
+    extended.usage.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"input_tokens\":1}")?,[])?
+    assert (try extended.encode()).is_err()
+}

@@ -1,0 +1,25 @@
+namespace wood.api.anthropic.messages
+
+test "typed content delta preserves indexed partial tool JSON and future variants" {
+    let input="{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\",\"future\":9007199254740993},\"replayed\":true}"
+    let event=ContentBlockDeltaEvent.decode(input)?
+    let .InputJson{partial_json,extensions}=event.delta else {assert false;return}
+    assert event.index==0u64 && partial_json=="{"
+    assert extensions.wire().encode()=="{\"future\":9007199254740993}"
+    assert event.encode()?==input
+    let future="{\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"future_delta\",\"partial_json\":5,\"unknown\":null}}"
+    assert ContentBlockDeltaEvent.decode(future)?.encode()?==future
+    let text=ContentBlockDeltaEvent.new(1u64,.Text{text:"你好",extensions:wood.api.wire.Extensions.empty()})
+    assert text.encode()?=="{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"你好\"}}"
+    for raw in ["{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"\"}}","{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"opaque\"}}","{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"citations_delta\",\"citation\":{\"type\":\"future\",\"n\":1.00e50}}}"] {
+        assert ContentBlockDeltaEvent.decode(raw)?.encode()?==raw
+    }
+}
+test "typed content delta rejects malformed known variants and indexes" {
+    for raw in ["{\"type\":\"content_block_delta\",\"index\":-1,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}","{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":{}}}","{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\"}}","{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"citations_delta\",\"citation\":[]}}"] {
+        let bad:Option<ContentBlockDeltaEvent> = try ContentBlockDeltaEvent.decode(raw)
+        assert bad.is_none()
+    }
+    let forged:ContentDelta=.Opaque{kind:"thinking_delta",extensions:wood.api.wire.Extensions.empty()}
+    assert (try forged.to_value()).is_err()
+}

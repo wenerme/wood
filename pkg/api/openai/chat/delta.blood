@@ -1,0 +1,48 @@
+namespace wood.api.openai.chat
+
+/// Partial streamed audio; the final audio update can contain only expires_at.
+/// Base64 data and transcript are opaque fragments, not complete media.
+pub struct AudioDelta {
+    pub id:std.FieldPatch<str> = .Unchanged
+    pub data:std.FieldPatch<str> = .Unchanged
+    pub expires_at:std.FieldPatch<u64> = .Unchanged
+    pub transcript:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn AudioDelta.from_value(v:std.json.Value)->AudioDelta fails {wood.api.wire.WireError} {
+    AudioDelta {id:wood.api.wire.field_string(v,"id")?,data:wood.api.wire.field_string(v,"data")?,expires_at:wood.api.wire.field_u64(v,"expires_at")?,transcript:wood.api.wire.field_string(v,"transcript")?,extensions:wood.api.wire.Extensions.from_object(v,["id","data","expires_at","transcript"])?}
+}
+pub fn AudioDelta.wire(v:AudioDelta)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    push_string(mut b,"id",v.id);push_string(mut b,"data",v.data);emit_u64(mut b,"expires_at",v.expires_at);push_string(mut b,"transcript",v.transcript)
+    v.extensions.merge(b.finish(),["id","data","expires_at","transcript"])?
+}
+
+/// Native streaming delta is not a full request or response message.
+/// Role, content, refusal, tool calls, deprecated function call and audio
+/// can arrive independently, be omitted, or explicitly be null.
+pub struct Delta {
+    pub role:std.FieldPatch<Role> = .Unchanged
+    pub content:std.FieldPatch<str> = .Unchanged
+    pub refusal:std.FieldPatch<str> = .Unchanged
+    pub tool_calls:std.FieldPatch<Vec<ToolCallDelta>> = .Unchanged
+    pub function_call:std.FieldPatch<FunctionCallDelta> = .Unchanged
+    pub audio:std.FieldPatch<AudioDelta> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+priv fn delta_fields()->Vec<str> {["role","content","refusal","tool_calls","function_call","audio"]}
+pub fn Delta.from_value(v:std.json.Value)->Delta fails {wood.api.wire.WireError} {
+    let role:std.FieldPatch<Role> = match wood.api.wire.field_string(v,"role")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:role_from_wire(value)}}
+    let function_call:std.FieldPatch<FunctionCallDelta> = match wood.api.wire.wire_field(v,"function_call")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:FunctionCallDelta.from_value(value)?}}
+    let audio:std.FieldPatch<AudioDelta> = match wood.api.wire.wire_field(v,"audio")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:AudioDelta.from_value(value)?}}
+    Delta {role:move role,content:wood.api.wire.field_string(v,"content")?,refusal:wood.api.wire.field_string(v,"refusal")?,tool_calls:read_tool_call_deltas(v)?,function_call:move function_call,audio:move audio,extensions:wood.api.wire.Extensions.from_object(v,delta_fields())?}
+}
+pub fn Delta.wire(v:Delta)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v.role {.Unchanged=>{},.Clear=>{b.push("role",.Null)},.Set{value}=>{b.push("role",.Str{value:role_wire(value)})}}
+    push_string(mut b,"content",v.content);push_string(mut b,"refusal",v.refusal)
+    emit_tool_call_deltas(mut b,v.tool_calls)?
+    match v.function_call {.Unchanged=>{},.Clear=>{b.push("function_call",.Null)},.Set{value}=>{b.push("function_call",value.wire()?)}}
+    match v.audio {.Unchanged=>{},.Clear=>{b.push("audio",.Null)},.Set{value}=>{b.push("audio",value.wire()?)}}
+    v.extensions.merge(b.finish(),delta_fields())?
+}

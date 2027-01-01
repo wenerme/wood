@@ -109,3 +109,67 @@ test "service stdin refuses malformed UTF8 JSON and preserves cancellation witho
         assert snapshot.stdout.len() == 0u64 && snapshot.stderr.len() == 0u64 && snapshot.stdin_remaining == 1u64
     }
 }
+
+priv layer wood.service.Runtime.Failing(kind: str): wood.service.Runtime {
+    fn describe(_name: str) -> wood.service.Schema fails { wood.service.Error } {
+        fail fixture_service_error(kind)
+    }
+    fn call(_request: wood.service.Call) -> std.json.Value fails { wood.service.Error } {
+        fail fixture_service_error(kind)
+    }
+}
+priv fn fixture_service_error(kind: str) -> wood.service.Error {
+    match kind {
+        "unknown-service" => .UnknownService,
+        "unknown-operation" => .UnknownOperation,
+        "invalid-input" => .InvalidInput,
+        "invalid-output" => .InvalidOutput,
+        "invalid-definition" => .InvalidDefinition,
+        "unavailable" => .Unavailable,
+        "cancelled" => .Cancelled,
+        _ => .InvocationFailed { message: "fixture-sensitive-runtime-message" },
+    }
+}
+priv struct ServiceFailureFixture { kind: str, code: u8, message: str }
+
+test "runtime service failures distinguish cancelled from unsuccessful operation, redact payload, and retain usage exits" {
+    let fixtures = [
+        ServiceFailureFixture {kind:"unknown-service",code:2u8,message:"unknown service\n"},
+        ServiceFailureFixture {kind:"unknown-operation",code:2u8,message:"unknown operation\n"},
+        ServiceFailureFixture {kind:"invalid-input",code:2u8,message:"invalid service input\n"},
+        ServiceFailureFixture {kind:"invalid-output",code:1u8,message:"service invocation failed: invalid output\n"},
+        ServiceFailureFixture {kind:"invalid-definition",code:1u8,message:"service invocation failed: invalid definition\n"},
+        ServiceFailureFixture {kind:"unavailable",code:1u8,message:"service invocation failed: unavailable\n"},
+        ServiceFailureFixture {kind:"cancelled",code:130u8,message:"service invocation cancelled\n"},
+        ServiceFailureFixture {kind:"failed",code:1u8,message:"service invocation failed\n"},
+    ]
+    for f in fixtures {
+        provide { wood.cli.io.Stdio.Buffered(buffer()), wood.config.Store.Fixture, wood.service.Runtime.Failing(f.kind.clone()) } {
+            assert run(["service","call","fixture","op"],env()?,local_catalog(),"local")? == f.code
+            let snapshot = wood.cli.io.Capture.snapshot()
+            assert snapshot.stdout.len() == 0u64 && snapshot.stdin_remaining == 3u64
+            assert std.bytes.to_str(snapshot.stderr.view_of())? == f.message
+        }
+    }
+}
+
+test "runtime discovery errors preserve exit class while cancelling with 130 and no runtime message" {
+    let fixtures = [
+        ServiceFailureFixture {kind:"unknown-service",code:2u8,message:"unknown service\n"},
+        ServiceFailureFixture {kind:"unknown-operation",code:1u8,message:"service discovery failed: unknown operation\n"},
+        ServiceFailureFixture {kind:"invalid-input",code:1u8,message:"service discovery failed: invalid input\n"},
+        ServiceFailureFixture {kind:"invalid-output",code:1u8,message:"service discovery failed: invalid output\n"},
+        ServiceFailureFixture {kind:"invalid-definition",code:1u8,message:"service discovery failed: invalid definition\n"},
+        ServiceFailureFixture {kind:"unavailable",code:1u8,message:"service discovery failed: unavailable\n"},
+        ServiceFailureFixture {kind:"cancelled",code:130u8,message:"service discovery cancelled\n"},
+        ServiceFailureFixture {kind:"failed",code:1u8,message:"service discovery failed\n"},
+    ]
+    for f in fixtures {
+        provide { wood.cli.io.Stdio.Buffered(buffer()), wood.config.Store.Fixture, wood.service.Runtime.Failing(f.kind.clone()) } {
+            assert run(["service","describe","fixture"],env()?,local_catalog(),"local")? == f.code
+            let snapshot = wood.cli.io.Capture.snapshot()
+            assert snapshot.stdout.len() == 0u64 && snapshot.stdin_remaining == 3u64
+            assert std.bytes.to_str(snapshot.stderr.view_of())? == f.message
+        }
+    }
+}

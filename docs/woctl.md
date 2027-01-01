@@ -297,3 +297,14 @@ must not treat the sentinel as a literal request body.
 - Richer machine-readable errors and shell completion emission using the
   existing std/cli support; real services/commands driven by reuse, not
   speculative wrappers.
+
+
+### Local command service failure reporting
+
+The shared command core maps typed service errors to fixed, non-sensitive
+diagnostics. Unknown service/operation or invalid invocation input returns
+usage exit 2; service availability and invalid output/definition failures
+return 1; runtime cancellation returns 130 like cooperative STDIO cancellation.
+No error payload, request, endpoint or credentials are interpolated. Output
+remains on stderr, with no success stdout. The browser asynchronous remote
+session has its own transport failure/cancellation handling.
