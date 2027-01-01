@@ -1,0 +1,21 @@
+namespace wood.api.anthropic.messages
+
+/// Successful hosted web search item. encrypted_content is opaque provider
+/// data required for replay; do not decrypt, fetch, or synthesize it.
+pub struct WebSearchResult {
+    pub encrypted_content:str
+    pub title:str
+    pub url:str
+    pub page_age:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn WebSearchResult.from_value(v:std.json.Value)->WebSearchResult fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="web_search_result"{fail .WrongProtocol{expected:"web_search_result"}}
+    WebSearchResult{encrypted_content:wood.api.wire.required_string(v,"encrypted_content")?,title:wood.api.wire.required_string(v,"title")?,url:wood.api.wire.required_string(v,"url")?,page_age:wood.api.wire.field_string(v,"page_age")?,extensions:wood.api.wire.Extensions.from_object(v,["type","encrypted_content","title","url","page_age"])?}
+}
+pub fn WebSearchResult.to_value(v:WebSearchResult)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"web_search_result"});b.push("encrypted_content",.Str{value:v.encrypted_content.clone()});b.push("title",.Str{value:v.title.clone()});b.push("url",.Str{value:v.url.clone()});put_string(mut b,"page_age",v.page_age)
+    v.extensions.merge(b.finish(),["type","encrypted_content","title","url","page_age"])?
+}
+pub fn WebSearchResult.decode(text:str)->WebSearchResult fails {std.json.Bad,wood.api.wire.WireError}{WebSearchResult.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn WebSearchResult.encode(v:WebSearchResult)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

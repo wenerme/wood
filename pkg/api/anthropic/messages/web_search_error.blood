@@ -1,0 +1,31 @@
+namespace wood.api.anthropic.messages
+
+pub enum WebSearchErrorCode { InvalidToolInput, Unavailable, MaxUsesExceeded, TooManyRequests, QueryTooLong, RequestTooLarge, Unknown{wire:str} }
+pub fn WebSearchErrorCode.from_wire(s:str)->WebSearchErrorCode{
+    match s{
+        "invalid_tool_input"=>.InvalidToolInput,"unavailable"=>.Unavailable,"max_uses_exceeded"=>.MaxUsesExceeded,
+        "too_many_requests"=>.TooManyRequests,"query_too_long"=>.QueryTooLong,"request_too_large"=>.RequestTooLarge,
+        _=>.Unknown{wire:s.clone()},
+    }
+}
+pub fn WebSearchErrorCode.wire(v:WebSearchErrorCode)->str{
+    match v{
+        .InvalidToolInput=>"invalid_tool_input",.Unavailable=>"unavailable",.MaxUsesExceeded=>"max_uses_exceeded",
+        .TooManyRequests=>"too_many_requests",.QueryTooLong=>"query_too_long",.RequestTooLarge=>"request_too_large",
+        .Unknown{wire}=>wire.clone(),
+    }
+}
+/// Hosted tool result error is a normal message content, not an HTTP failure.
+pub struct WebSearchError {
+    pub error_code:WebSearchErrorCode
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn WebSearchError.from_value(v:std.json.Value)->WebSearchError fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="web_search_tool_result_error"{fail .WrongProtocol{expected:"web_search_tool_result_error"}}
+    WebSearchError{error_code:WebSearchErrorCode.from_wire(wood.api.wire.required_string(v,"error_code")?),extensions:wood.api.wire.Extensions.from_object(v,["type","error_code"])?}
+}
+pub fn WebSearchError.to_value(v:WebSearchError)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"web_search_tool_result_error"});b.push("error_code",.Str{value:v.error_code.wire()});v.extensions.merge(b.finish(),["type","error_code"])?
+}
+pub fn WebSearchError.decode(text:str)->WebSearchError fails {std.json.Bad,wood.api.wire.WireError}{WebSearchError.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn WebSearchError.encode(v:WebSearchError)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

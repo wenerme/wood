@@ -1,0 +1,36 @@
+namespace wood.api.anthropic.messages
+
+/// Plain-text document character offsets. file_id is output-only in the pinned SDK Param declaration.
+pub struct CitationChar {
+    pub cited_text:str
+    pub document_index:u64
+    pub document_title:std.FieldPatch<str> = .Unchanged
+    pub start_char_index:u64
+    pub end_char_index:u64
+    pub file_id:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+priv fn citation_char_fields()->Vec<str> { ["type","cited_text","document_index","document_title","start_char_index","end_char_index","file_id"] }
+pub fn CitationChar.from_value(v:std.json.Value)->CitationChar fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v,"type")?!="char_location" {fail .WrongProtocol{expected:"char_location"}}
+    CitationChar{
+        cited_text:wood.api.wire.required_string(v,"cited_text")?,
+        document_index:wood.api.wire.required_u64(v,"document_index")?,
+        document_title:wood.api.wire.field_string(v,"document_title")?,
+        start_char_index:wood.api.wire.required_u64(v,"start_char_index")?,
+        end_char_index:wood.api.wire.required_u64(v,"end_char_index")?,
+        file_id:wood.api.wire.field_string(v,"file_id")?,
+        extensions:wood.api.wire.Extensions.from_object(v,citation_char_fields())?}
+}
+pub fn CitationChar.to_value(v:CitationChar)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("type",.Str{value:"char_location"})
+    b.push("cited_text",.Str{value:v.cited_text.clone()})
+    b.push("document_index",number_value(v.document_index))
+    put_string(mut b,"document_title",v.document_title)
+    b.push("start_char_index",number_value(v.start_char_index))
+    b.push("end_char_index",number_value(v.end_char_index))
+    put_string(mut b,"file_id",v.file_id)
+    v.extensions.merge(b.finish(),citation_char_fields())?
+}
+pub fn CitationChar.decode(text:str)->CitationChar fails {std.json.Bad,wood.api.wire.WireError} {CitationChar.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CitationChar.encode(v:CitationChar)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}

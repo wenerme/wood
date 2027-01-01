@@ -1,0 +1,36 @@
+namespace wood.api.anthropic.messages
+
+/// PDF document page range. file_id is output-only in the pinned SDK Param declaration.
+pub struct CitationPage {
+    pub cited_text:str
+    pub document_index:u64
+    pub document_title:std.FieldPatch<str> = .Unchanged
+    pub start_page_number:u64
+    pub end_page_number:u64
+    pub file_id:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+priv fn citation_page_fields()->Vec<str> { ["type","cited_text","document_index","document_title","start_page_number","end_page_number","file_id"] }
+pub fn CitationPage.from_value(v:std.json.Value)->CitationPage fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v,"type")?!="page_location" {fail .WrongProtocol{expected:"page_location"}}
+    CitationPage{
+        cited_text:wood.api.wire.required_string(v,"cited_text")?,
+        document_index:wood.api.wire.required_u64(v,"document_index")?,
+        document_title:wood.api.wire.field_string(v,"document_title")?,
+        start_page_number:wood.api.wire.required_u64(v,"start_page_number")?,
+        end_page_number:wood.api.wire.required_u64(v,"end_page_number")?,
+        file_id:wood.api.wire.field_string(v,"file_id")?,
+        extensions:wood.api.wire.Extensions.from_object(v,citation_page_fields())?}
+}
+pub fn CitationPage.to_value(v:CitationPage)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("type",.Str{value:"page_location"})
+    b.push("cited_text",.Str{value:v.cited_text.clone()})
+    b.push("document_index",number_value(v.document_index))
+    put_string(mut b,"document_title",v.document_title)
+    b.push("start_page_number",number_value(v.start_page_number))
+    b.push("end_page_number",number_value(v.end_page_number))
+    put_string(mut b,"file_id",v.file_id)
+    v.extensions.merge(b.finish(),citation_page_fields())?
+}
+pub fn CitationPage.decode(text:str)->CitationPage fails {std.json.Bad,wood.api.wire.WireError} {CitationPage.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CitationPage.encode(v:CitationPage)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}

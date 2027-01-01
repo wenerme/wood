@@ -1,0 +1,80 @@
+namespace wood.api.anthropic.messages
+
+/// Stable TextCitation/CitationsDelta union from official anthropic-sdk-python
+/// d95e7cfb36b3e0096bb969283ec6e069e849c8b1, including five known variants.
+/// The shared text-block replay representation preserves output-only file_id
+/// and omitted nullable input-param titles; strict pinned Param shape checking
+/// is explicit via validate_param_shape. No reference lookup, signature
+/// validation, range/source verification, or URL retrieval is performed.
+pub enum Citation {
+    Char {value:CitationChar}
+    Page {value:CitationPage}
+    Blocks {value:CitationBlocks}
+    WebSearch {value:CitationWebSearch}
+    SearchResult {value:CitationSearchResult}
+    Opaque {kind:str,extensions:wood.api.wire.Extensions}
+}
+priv fn known_citation(kind:str)->bool {
+    kind=="char_location"||kind=="page_location"||kind=="content_block_location"||kind=="web_search_result_location"||kind=="search_result_location"
+}
+pub fn Citation.from_value(v:std.json.Value)->Citation fails {wood.api.wire.WireError} {
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="char_location"{return .Char{value:CitationChar.from_value(v)?}}
+    if kind=="page_location"{return .Page{value:CitationPage.from_value(v)?}}
+    if kind=="content_block_location"{return .Blocks{value:CitationBlocks.from_value(v)?}}
+    if kind=="web_search_result_location"{return .WebSearch{value:CitationWebSearch.from_value(v)?}}
+    if kind=="search_result_location"{return .SearchResult{value:CitationSearchResult.from_value(v)?}}
+    .Opaque{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn Citation.to_value(v:Citation)->std.json.Value fails {wood.api.wire.WireError} {
+    match v {
+        .Char{value}=>value.to_value()?,
+        .Page{value}=>value.to_value()?,
+        .Blocks{value}=>value.to_value()?,
+        .WebSearch{value}=>value.to_value()?,
+        .SearchResult{value}=>value.to_value()?,
+        .Opaque{kind,extensions}=>{
+            if known_citation(kind){fail .WrongProtocol{expected:"typed known citation"}}
+            let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?
+        },
+    }
+}
+pub fn Citation.decode(text:str)->Citation fails {std.json.Bad,wood.api.wire.WireError} {Citation.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Citation.encode(v:Citation)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}
+
+/// Known SDK input-param fields, not model/provider admission validation.
+/// Input document_title/title is required nullable; document file_id is
+/// declared only in output DTOs. Future variants remain opaque and allowed.
+pub fn Citation.validate_param_shape(v:Citation) fails {wood.api.wire.WireError} {
+    match v {
+        .Char{value}=>{validate_document_citation_param(value.document_title,value.file_id)?},
+        .Page{value}=>{validate_document_citation_param(value.document_title,value.file_id)?},
+        .Blocks{value}=>{validate_document_citation_param(value.document_title,value.file_id)?},
+        .WebSearch{value}=>{if value.title is .Unchanged{fail .Missing{field:"title"}}},
+        .SearchResult{value}=>{if value.title is .Unchanged{fail .Missing{field:"title"}}},
+        .Opaque{..}=>{},
+    }
+}
+priv fn validate_document_citation_param(title:std.FieldPatch<str>,file_id:std.FieldPatch<str>) fails {wood.api.wire.WireError} {
+    if title is .Unchanged{fail .Missing{field:"document_title"}}
+    if !(file_id is .Unchanged){fail .WrongProtocol{expected:"citation Param without output-only file_id"}}
+}
+priv fn citation_list_patch(v:std.json.Value,key:str)->std.FieldPatch<Vec<Citation>> fails {wood.api.wire.WireError} {
+    match value_patch(v,key,.Array)? {
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{
+            let items=Vec.new<Citation>()
+            for i in 0u64..value.len(){
+                let .Some(item)=value.at_view(i) else {fail .OutOfRange{field:key.clone()}}
+                items.push(Citation.from_value(item.to_owned())?)
+            }
+            .Set{value:move items}
+        },
+    }
+}
+priv fn put_citations(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<Vec<Citation>>) fails {wood.api.wire.WireError} {
+    match p {
+        .Unchanged=>{},.Clear=>{b.push(key,.Null)},
+        .Set{value}=>{let items=std.buf.new<std.json.Value>();for item in value{items.push(item.to_value()?)};b.push(key,.List{items:move items})},
+    }
+}

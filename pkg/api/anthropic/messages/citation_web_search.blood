@@ -1,0 +1,30 @@
+namespace wood.api.anthropic.messages
+
+/// Server web-search citation. encrypted_index is opaque provider data, not decoded; URL is a string, never fetched.
+pub struct CitationWebSearch {
+    pub cited_text:str
+    pub encrypted_index:str
+    pub title:std.FieldPatch<str> = .Unchanged
+    pub url:str
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+priv fn citation_web_search_fields()->Vec<str> { ["type","cited_text","encrypted_index","title","url"] }
+pub fn CitationWebSearch.from_value(v:std.json.Value)->CitationWebSearch fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v,"type")?!="web_search_result_location" {fail .WrongProtocol{expected:"web_search_result_location"}}
+    CitationWebSearch{
+        cited_text:wood.api.wire.required_string(v,"cited_text")?,
+        encrypted_index:wood.api.wire.required_string(v,"encrypted_index")?,
+        title:wood.api.wire.field_string(v,"title")?,
+        url:wood.api.wire.required_string(v,"url")?,
+        extensions:wood.api.wire.Extensions.from_object(v,citation_web_search_fields())?}
+}
+pub fn CitationWebSearch.to_value(v:CitationWebSearch)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("type",.Str{value:"web_search_result_location"})
+    b.push("cited_text",.Str{value:v.cited_text.clone()})
+    b.push("encrypted_index",.Str{value:v.encrypted_index.clone()})
+    put_string(mut b,"title",v.title)
+    b.push("url",.Str{value:v.url.clone()})
+    v.extensions.merge(b.finish(),citation_web_search_fields())?
+}
+pub fn CitationWebSearch.decode(text:str)->CitationWebSearch fails {std.json.Bad,wood.api.wire.WireError} {CitationWebSearch.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CitationWebSearch.encode(v:CitationWebSearch)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}

@@ -1,12 +1,12 @@
 namespace wood.api.anthropic.messages
 
-/// Provider delta payload; partial tool JSON remains a string. Citation subtype is object-shaped and opaque.
+/// Provider delta payload; partial tool JSON remains a string. Citation subtype is the same typed open union as final text.
 pub enum ContentDelta {
     Text {text:str,extensions:wood.api.wire.Extensions}
     InputJson {partial_json:str,extensions:wood.api.wire.Extensions}
     Thinking {thinking:str,extensions:wood.api.wire.Extensions}
     Signature {signature:str,extensions:wood.api.wire.Extensions}
-    Citations {citation:std.json.Value,extensions:wood.api.wire.Extensions}
+    Citations {citation:Citation,extensions:wood.api.wire.Extensions}
     Opaque {kind:str,extensions:wood.api.wire.Extensions}
 }
 priv fn known_delta(kind:str)->bool {kind=="text_delta" || kind=="input_json_delta" || kind=="thinking_delta" || kind=="signature_delta" || kind=="citations_delta"}
@@ -16,7 +16,7 @@ pub fn ContentDelta.from_value(v:std.json.Value)->ContentDelta fails {wood.api.w
     if kind=="input_json_delta" {return .InputJson{partial_json:wood.api.wire.required_string(v,"partial_json")?,extensions:wood.api.wire.Extensions.from_object(v,["type","partial_json"])?}}
     if kind=="thinking_delta" {return .Thinking{thinking:wood.api.wire.required_string(v,"thinking")?,extensions:wood.api.wire.Extensions.from_object(v,["type","thinking"])?}}
     if kind=="signature_delta" {return .Signature{signature:wood.api.wire.required_string(v,"signature")?,extensions:wood.api.wire.Extensions.from_object(v,["type","signature"])?}}
-    if kind=="citations_delta" {return .Citations{citation:wood.api.wire.required_kind(v,"citation",.Object)?,extensions:wood.api.wire.Extensions.from_object(v,["type","citation"])?}}
+    if kind=="citations_delta" {return .Citations{citation:Citation.from_value(wood.api.wire.required_kind(v,"citation",.Object)?)?,extensions:wood.api.wire.Extensions.from_object(v,["type","citation"])?}}
     .Opaque{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
 }
 priv fn string_delta(kind:str,field:str,value:str,ext:wood.api.wire.Extensions)->std.json.Value fails {wood.api.wire.WireError} {
@@ -30,8 +30,7 @@ pub fn ContentDelta.to_value(v:ContentDelta)->std.json.Value fails {wood.api.wir
         .Thinking{thinking,extensions}=>string_delta("thinking_delta","thinking",thinking,extensions)?,
         .Signature{signature,extensions}=>string_delta("signature_delta","signature",signature,extensions)?,
         .Citations{citation,extensions}=>{
-            if !citation.is_object() {fail .WrongType{field:"citation",expected:"object"}}
-            let b=std.json.object();b.push("type",.Str{value:"citations_delta"});b.push("citation",citation)
+            let b=std.json.object();b.push("type",.Str{value:"citations_delta"});b.push("citation",citation.to_value()?)
             extensions.merge(b.finish(),["type","citation"])?
         },
         .Opaque{kind,extensions}=>{

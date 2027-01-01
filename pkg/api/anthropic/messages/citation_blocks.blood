@@ -1,0 +1,36 @@
+namespace wood.api.anthropic.messages
+
+/// Content-document block range (end exclusive). file_id is output-only in the pinned SDK Param declaration.
+pub struct CitationBlocks {
+    pub cited_text:str
+    pub document_index:u64
+    pub document_title:std.FieldPatch<str> = .Unchanged
+    pub start_block_index:u64
+    pub end_block_index:u64
+    pub file_id:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+priv fn citation_blocks_fields()->Vec<str> { ["type","cited_text","document_index","document_title","start_block_index","end_block_index","file_id"] }
+pub fn CitationBlocks.from_value(v:std.json.Value)->CitationBlocks fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v,"type")?!="content_block_location" {fail .WrongProtocol{expected:"content_block_location"}}
+    CitationBlocks{
+        cited_text:wood.api.wire.required_string(v,"cited_text")?,
+        document_index:wood.api.wire.required_u64(v,"document_index")?,
+        document_title:wood.api.wire.field_string(v,"document_title")?,
+        start_block_index:wood.api.wire.required_u64(v,"start_block_index")?,
+        end_block_index:wood.api.wire.required_u64(v,"end_block_index")?,
+        file_id:wood.api.wire.field_string(v,"file_id")?,
+        extensions:wood.api.wire.Extensions.from_object(v,citation_blocks_fields())?}
+}
+pub fn CitationBlocks.to_value(v:CitationBlocks)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("type",.Str{value:"content_block_location"})
+    b.push("cited_text",.Str{value:v.cited_text.clone()})
+    b.push("document_index",number_value(v.document_index))
+    put_string(mut b,"document_title",v.document_title)
+    b.push("start_block_index",number_value(v.start_block_index))
+    b.push("end_block_index",number_value(v.end_block_index))
+    put_string(mut b,"file_id",v.file_id)
+    v.extensions.merge(b.finish(),citation_blocks_fields())?
+}
+pub fn CitationBlocks.decode(text:str)->CitationBlocks fails {std.json.Bad,wood.api.wire.WireError} {CitationBlocks.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CitationBlocks.encode(v:CitationBlocks)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}

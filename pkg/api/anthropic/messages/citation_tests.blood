@@ -1,0 +1,78 @@
+namespace wood.api.anthropic.messages
+
+test "typed Anthropic final text citations construct all five stable response variants" {
+    let char=CitationChar{cited_text:"雪",document_index:0,document_title:.Clear,start_char_index:0,end_char_index:1,file_id:.Set{value:"file_fixture"}}
+    let page=CitationPage{cited_text:"one page",document_index:1,document_title:.Set{value:"PDF"},start_page_number:1,end_page_number:2}
+    let blocks=CitationBlocks{cited_text:"paragraphs",document_index:2,document_title:.Clear,start_block_index:0,end_block_index:2}
+    let web=CitationWebSearch{cited_text:"web text",encrypted_index:"opaque-index",title:.Clear,url:"https://example.invalid/result"}
+    let search=CitationSearchResult{cited_text:"search text",search_result_index:3,source:"urn:fixture:search",title:.Set{value:""},start_block_index:4,end_block_index:5}
+    let t=TextBlock.new("answer")
+    t.citations=.Set{value:[.Char{value:move char},.Page{value:move page},.Blocks{value:move blocks},.WebSearch{value:move web},.SearchResult{value:move search}]}
+    let r=Response.new("msg_fixture","claude-fixture",[.Text{value:move t}],Usage.new(0,1))
+    let expected="{\"type\":\"message\",\"id\":\"msg_fixture\",\"model\":\"claude-fixture\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"answer\",\"citations\":[{\"type\":\"char_location\",\"cited_text\":\"雪\",\"document_index\":0,\"document_title\":null,\"start_char_index\":0,\"end_char_index\":1,\"file_id\":\"file_fixture\"},{\"type\":\"page_location\",\"cited_text\":\"one page\",\"document_index\":1,\"document_title\":\"PDF\",\"start_page_number\":1,\"end_page_number\":2},{\"type\":\"content_block_location\",\"cited_text\":\"paragraphs\",\"document_index\":2,\"document_title\":null,\"start_block_index\":0,\"end_block_index\":2},{\"type\":\"web_search_result_location\",\"cited_text\":\"web text\",\"encrypted_index\":\"opaque-index\",\"title\":null,\"url\":\"https://example.invalid/result\"},{\"type\":\"search_result_location\",\"cited_text\":\"search text\",\"search_result_index\":3,\"source\":\"urn:fixture:search\",\"title\":\"\",\"start_block_index\":4,\"end_block_index\":5}]}],\"usage\":{\"input_tokens\":0,\"output_tokens\":1}}"
+    assert r.encode()?==expected
+    let decoded=Response.decode(expected)?
+    let .Text{value:text}=decoded.content[0] else {assert false;return}
+    let .Set{value:citations}=text.citations else {assert false;return}
+    let .Char{value:c}=citations[0] else {assert false;return}
+    assert c.document_title is .Clear&&c.file_id==.Set{value:"file_fixture"}&&c.start_char_index==0u64
+    let .Page{value:p}=citations[1] else {assert false;return}
+    assert p.start_page_number==1u64&&p.file_id is .Unchanged
+    let .Blocks{value:b}=citations[2] else {assert false;return}
+    assert b.end_block_index==2u64
+    let .WebSearch{value:w}=citations[3] else {assert false;return}
+    assert w.encrypted_index=="opaque-index"&&w.title is .Clear
+    let .SearchResult{value:s}=citations[4] else {assert false;return}
+    assert s.search_result_index==3u64&&s.source=="urn:fixture:search"&&s.title==.Set{value:""}
+    assert decoded.encode()?==expected
+}
+test "citation deltas own typed cited ranges and preserve unknown nested extensions" {
+    let raw="{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"citations_delta\",\"citation\":{\"type\":\"content_block_location\",\"cited_text\":\"quoted\",\"document_index\":9007199254740993,\"document_title\":null,\"start_block_index\":0,\"end_block_index\":1,\"file_id\":null,\"vendor\":{\"n\":1.00e99,\"x\":0,\"x\":false}},\"future_delta\":true},\"future_event\":null}"
+    let event=ContentBlockDeltaEvent.decode(raw)?
+    let .Citations{citation,extensions}=event.delta else {assert false;return}
+    let .Blocks{value:b}=citation else {assert false;return}
+    assert b.document_index==9007199254740993u64&&b.file_id is .Clear
+    assert b.extensions.wire().encode()=="{\"vendor\":{\"n\":1.00e99,\"x\":0,\"x\":false}}"
+    assert extensions.wire().encode()=="{\"future_delta\":true}"
+    assert event.encode()?==raw
+    let future=ContentBlockDeltaEvent.decode("{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"citations_delta\",\"citation\":{\"type\":\"future_citation\",\"opaque\":null,\"large\":1.00e100}}}")?
+    let .Citations{citation:c,..}=future.delta else {assert false;return}
+    let .Opaque{kind,extensions:ext}=c else {assert false;return}
+    assert kind=="future_citation"&&ext.wire().encode()=="{\"opaque\":null,\"large\":1.00e100}"
+    assert ContentBlockDeltaEvent.decode(future.encode()?)?.encode()?==future.encode()?
+}
+test "shared input replay preserves output-only file id and explicitly validates pinned param shape" {
+    let raw="{\"model\":\"claude-fixture\",\"max_tokens\":16,\"messages\":[{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"previous\",\"citations\":[{\"type\":\"char_location\",\"cited_text\":\"a\",\"document_index\":0,\"start_char_index\":0,\"end_char_index\":1,\"file_id\":\"file_output\"},{\"type\":\"web_search_result_location\",\"cited_text\":\"b\",\"encrypted_index\":\"opaque\",\"title\":null,\"url\":\"https://example.invalid\"}]}]}]}"
+    let req=Request.decode(raw)?
+    let .Blocks{items}=req.messages[0].content else {assert false;return}
+    let .Text{value:t}=items[0] else {assert false;return}
+    let .Set{value:citations}=t.citations else {assert false;return}
+    assert (try citations[0].validate_param_shape()).is_err()
+    citations[1].validate_param_shape()?
+    assert req.encode()?==raw
+    let input=Citation.decode("{\"type\":\"char_location\",\"cited_text\":\"a\",\"document_index\":0,\"document_title\":null,\"start_char_index\":0,\"end_char_index\":1}")?
+    input.validate_param_shape()?
+    let with_id=Citation.decode("{\"type\":\"char_location\",\"cited_text\":\"a\",\"document_index\":0,\"document_title\":null,\"start_char_index\":0,\"end_char_index\":1,\"file_id\":null}")?
+    assert (try with_id.validate_param_shape()).is_err()
+    let missing_title=Citation.decode("{\"type\":\"web_search_result_location\",\"cited_text\":\"a\",\"encrypted_index\":\"\",\"url\":\"https://example.invalid\"}")?
+    assert (try missing_title.validate_param_shape()).is_err()
+}
+test "citation absent null empty and unknown extensions stay distinct; malformed known variants reject" {
+    assert TextBlock.decode("{\"type\":\"text\",\"text\":\"a\"}")?.citations is .Unchanged
+    assert TextBlock.decode("{\"type\":\"text\",\"text\":\"a\",\"citations\":null}")?.citations is .Clear
+    let empty=TextBlock.decode("{\"type\":\"text\",\"text\":\"a\",\"citations\":[]}")?
+    let .Set{value:items}=empty.citations else {assert false;return};assert items.len()==0u64
+    assert empty.encode()?=="{\"type\":\"text\",\"text\":\"a\",\"citations\":[]}"
+    for text in [
+        "{\"type\":\"char_location\",\"cited_text\":\"a\",\"document_index\":-1,\"start_char_index\":0,\"end_char_index\":1}",
+        "{\"type\":\"char_location\",\"cited_text\":\"a\",\"document_index\":0,\"start_char_index\":0}",
+        "{\"type\":\"page_location\",\"cited_text\":\"a\",\"document_index\":0,\"start_page_number\":\"1\",\"end_page_number\":2}",
+        "{\"type\":\"content_block_location\",\"cited_text\":\"a\",\"document_index\":0,\"start_block_index\":0,\"end_block_index\":1.5}",
+        "{\"type\":\"web_search_result_location\",\"cited_text\":\"a\",\"encrypted_index\":{},\"url\":\"x\"}",
+        "{\"type\":\"search_result_location\",\"cited_text\":\"a\",\"search_result_index\":0,\"source\":\"s\",\"start_block_index\":0,\"end_block_index\":1,\"title\":null,\"title\":null}",
+    ]{let result:Option<Citation> = try Citation.decode(text);assert result is .None}
+    let shadow=CitationPage{cited_text:"a",document_index:0,start_page_number:1,end_page_number:2,extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"file_id\":null}")?,[])?}
+    assert (try shadow.encode()).is_err()
+    let opaque:Citation=.Opaque{kind:"char_location",extensions:wood.api.wire.Extensions.empty()}
+    assert (try opaque.encode()).is_err()
+}

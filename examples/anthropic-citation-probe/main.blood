@@ -1,0 +1,19 @@
+namespace wood.examples.anthropic_citation_probe
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError} {
+    let citation=wood.api.anthropic.messages.CitationChar{cited_text:"雪",document_index:9007199254740993,document_title:.Clear,start_char_index:0,end_char_index:1,file_id:.Set{value:"file_output"},extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"future\":1.00e99}")?,[])?}
+    let value:wood.api.anthropic.messages.Citation=.Char{value:move citation}
+    let event=wood.api.anthropic.messages.ContentBlockDeltaEvent.new(0,.Citations{citation:value.clone(),extensions:wood.api.wire.Extensions.empty()})
+    let expected="{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"citations_delta\",\"citation\":{\"type\":\"char_location\",\"cited_text\":\"雪\",\"document_index\":9007199254740993,\"document_title\":null,\"start_char_index\":0,\"end_char_index\":1,\"file_id\":\"file_output\",\"future\":1.00e99}}}"
+    if event.encode()?!=expected{return false}
+    let decoded=wood.api.anthropic.messages.ContentBlockDeltaEvent.decode(expected)?
+    let .Citations{citation:c,..}=decoded.delta else {return false}
+    let .Char{value:char}=c else {return false}
+    let text=wood.api.anthropic.messages.TextBlock.new("answer")
+    text.citations=.Set{value:[c.clone()]}
+    let round=wood.api.anthropic.messages.TextBlock.decode(text.encode()?)?
+    let .Set{value:citations}=round.citations else {return false}
+    char.document_index==9007199254740993u64&&char.document_title is .Clear&&char.extensions.wire().encode()=="{\"future\":1.00e99}"&&(try citations[0].validate_param_shape()).is_err()&&citations[0].encode()?==value.encode()?
+}
+@export("wood_anthropic_citation_probe")
+pub fn wood_anthropic_citation_probe()->u32 {let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external typed citation stream and replay probe" {assert probe()?}

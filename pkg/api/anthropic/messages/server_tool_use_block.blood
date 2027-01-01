@@ -1,0 +1,30 @@
+namespace wood.api.anthropic.messages
+
+/// Stable server_tool_use response and replay Param from official Python SDK
+/// d95e7cfb36b3e0096bb969283ec6e069e849c8b1. Input is an object (unlike
+/// generic client tool_use input). cache_control is input-only; nullable
+/// caller is output-compatible. Nothing here executes a tool or resolves IDs.
+pub struct ServerToolUseBlock {
+    pub id:str
+    pub name:ServerToolName
+    pub input:std.json.Value
+    pub caller:std.FieldPatch<InvocationCaller> = .Unchanged
+    pub cache_control:std.FieldPatch<CacheControl> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ServerToolUseBlock.from_value(v:std.json.Value)->ServerToolUseBlock fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="server_tool_use"{fail .WrongProtocol{expected:"server_tool_use"}}
+    ServerToolUseBlock{id:wood.api.wire.required_string(v,"id")?,name:ServerToolName.from_wire(wood.api.wire.required_string(v,"name")?),input:wood.api.wire.required_kind(v,"input",.Object)?,caller:invocation_caller_patch(v)?,cache_control:server_cache_patch(v)?,extensions:wood.api.wire.Extensions.from_object(v,["type","id","name","input","caller","cache_control"])?}
+}
+pub fn ServerToolUseBlock.to_value(v:ServerToolUseBlock)->std.json.Value fails {wood.api.wire.WireError}{
+    if !v.input.is_object(){fail .WrongType{field:"input",expected:"object"}}
+    let b=std.json.object();b.push("type",.Str{value:"server_tool_use"});b.push("id",.Str{value:v.id.clone()});b.push("name",.Str{value:v.name.wire()});b.push("input",v.input)
+    put_invocation_caller(mut b,v.caller)?;put_server_cache(mut b,v.cache_control)?
+    v.extensions.merge(b.finish(),["type","id","name","input","caller","cache_control"])?
+}
+pub fn ServerToolUseBlock.decode(text:str)->ServerToolUseBlock fails {std.json.Bad,wood.api.wire.WireError}{ServerToolUseBlock.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ServerToolUseBlock.encode(v:ServerToolUseBlock)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+/// Optional strict SDK replay shape; normal codec preserves output null.
+pub fn ServerToolUseBlock.validate_param_shape(v:ServerToolUseBlock) fails {wood.api.wire.WireError}{
+    if v.caller is .Clear{fail .WrongType{field:"caller",expected:"object or omitted for Param"}}
+}

@@ -1,0 +1,44 @@
+namespace wood.api.anthropic.messages
+
+/// Actual invocation caller objects at the pinned stable Messages SDK.
+/// Distinct from the allowed_callers string enum in tool declarations.
+pub enum InvocationCaller {
+    Direct {extensions:wood.api.wire.Extensions}
+    CodeExecution20250825 {tool_id:str,extensions:wood.api.wire.Extensions}
+    CodeExecution20260120 {tool_id:str,extensions:wood.api.wire.Extensions}
+    Opaque {kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn InvocationCaller.direct()->InvocationCaller {.Direct{extensions:wood.api.wire.Extensions.empty()}}
+priv fn known_invocation_caller(kind:str)->bool {kind=="direct"||kind=="code_execution_20250825"||kind=="code_execution_20260120"}
+pub fn InvocationCaller.from_value(v:std.json.Value)->InvocationCaller fails {wood.api.wire.WireError} {
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="direct"{return .Direct{extensions:wood.api.wire.Extensions.from_object(v,["type"])?}}
+    if kind=="code_execution_20250825"{return .CodeExecution20250825{tool_id:wood.api.wire.required_string(v,"tool_id")?,extensions:wood.api.wire.Extensions.from_object(v,["type","tool_id"])?}}
+    if kind=="code_execution_20260120"{return .CodeExecution20260120{tool_id:wood.api.wire.required_string(v,"tool_id")?,extensions:wood.api.wire.Extensions.from_object(v,["type","tool_id"])?}}
+    .Opaque{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+priv fn caller_code(kind:str,id:str,ext:wood.api.wire.Extensions)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:kind.clone()});b.push("tool_id",.Str{value:id.clone()});ext.merge(b.finish(),["type","tool_id"])?
+}
+pub fn InvocationCaller.to_value(v:InvocationCaller)->std.json.Value fails {wood.api.wire.WireError}{
+    match v {
+        .Direct{extensions}=>{let b=std.json.object();b.push("type",.Str{value:"direct"});extensions.merge(b.finish(),["type"])?},
+        .CodeExecution20250825{tool_id,extensions}=>caller_code("code_execution_20250825",tool_id,extensions)?,
+        .CodeExecution20260120{tool_id,extensions}=>caller_code("code_execution_20260120",tool_id,extensions)?,
+        .Opaque{kind,extensions}=>{if known_invocation_caller(kind){fail .WrongProtocol{expected:"typed known invocation caller"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+pub fn InvocationCaller.decode(text:str)->InvocationCaller fails {std.json.Bad,wood.api.wire.WireError}{InvocationCaller.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn InvocationCaller.encode(v:InvocationCaller)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+priv fn invocation_caller_patch(v:std.json.Value)->std.FieldPatch<InvocationCaller> fails {wood.api.wire.WireError}{
+    match value_patch(v,"caller",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:InvocationCaller.from_value(value)?}}
+}
+priv fn put_invocation_caller(mut b:std.json.ObjectBuilder,p:std.FieldPatch<InvocationCaller>) fails {wood.api.wire.WireError}{
+    match p{.Unchanged=>{},.Clear=>{b.push("caller",.Null)},.Set{value}=>{b.push("caller",value.to_value()?)}}
+}
+priv fn server_cache_patch(v:std.json.Value)->std.FieldPatch<CacheControl> fails {wood.api.wire.WireError}{
+    match value_patch(v,"cache_control",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CacheControl.from_value(value)?}}
+}
+priv fn put_server_cache(mut b:std.json.ObjectBuilder,p:std.FieldPatch<CacheControl>) fails {wood.api.wire.WireError}{
+    match p{.Unchanged=>{},.Clear=>{b.push("cache_control",.Null)},.Set{value}=>{b.push("cache_control",value.to_value()?)}}
+}

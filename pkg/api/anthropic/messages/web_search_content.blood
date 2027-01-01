@@ -1,0 +1,44 @@
+namespace wood.api.anthropic.messages
+
+/// Open result array item, with unknown future result tags kept as data.
+pub enum WebSearchItem {
+    Result {value:WebSearchResult}
+    Opaque {kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn WebSearchItem.from_value(v:std.json.Value)->WebSearchItem fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="web_search_result"{return .Result{value:WebSearchResult.from_value(v)?}}
+    if kind=="web_search_tool_result_error"{fail .WrongProtocol{expected:"web search result error object, not array item"}}
+    .Opaque{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn WebSearchItem.to_value(v:WebSearchItem)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Result{value}=>value.to_value()?,
+        .Opaque{kind,extensions}=>{if kind=="web_search_result"||kind=="web_search_tool_result_error"{fail .WrongProtocol{expected:"typed web search result item"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+/// SDK union is an array of success items OR a top-level error object.
+/// Unknown future object variants survive; known tags cannot change shape.
+pub enum WebSearchContent {
+    Results {items:Vec<WebSearchItem>}
+    Error {value:WebSearchError}
+    Opaque {kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn WebSearchContent.from_value(v:std.json.Value)->WebSearchContent fails {wood.api.wire.WireError}{
+    if v.is_array(){
+        let items=Vec.new<WebSearchItem>()
+        for i in 0u64..v.len(){let .Some(item)=v.at_view(i) else {fail .OutOfRange{field:"content"}};items.push(WebSearchItem.from_value(item.to_owned())?)}
+        return .Results{items:move items}
+    }
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="web_search_tool_result_error"{return .Error{value:WebSearchError.from_value(v)?}}
+    if kind=="web_search_result"{fail .WrongProtocol{expected:"web search successful results array"}}
+    .Opaque{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn WebSearchContent.to_value(v:WebSearchContent)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Results{items}=>{let list=std.buf.new<std.json.Value>();for item in items{list.push(item.to_value()?)};.List{items:move list}},
+        .Error{value}=>value.to_value()?,
+        .Opaque{kind,extensions}=>{if kind=="web_search_result"||kind=="web_search_tool_result_error"{fail .WrongProtocol{expected:"typed web search content"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}

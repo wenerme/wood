@@ -1,0 +1,27 @@
+namespace wood.api.anthropic.messages
+
+/// Stable web_search_tool_result and input replay Param at Python SDK
+/// d95e7cfb36b3e0096bb969283ec6e069e849c8b1. cache_control belongs to input;
+/// caller explicit null belongs to tolerant output. The content union
+/// preserves encrypted result data and provider failure independent of HTTP.
+pub struct WebSearchToolResult {
+    pub tool_use_id:str
+    pub content:WebSearchContent
+    pub caller:std.FieldPatch<InvocationCaller> = .Unchanged
+    pub cache_control:std.FieldPatch<CacheControl> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn WebSearchToolResult.from_value(v:std.json.Value)->WebSearchToolResult fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="web_search_tool_result"{fail .WrongProtocol{expected:"web_search_tool_result"}}
+    WebSearchToolResult{tool_use_id:wood.api.wire.required_string(v,"tool_use_id")?,content:WebSearchContent.from_value(wood.api.wire.required(v,"content")?)?,caller:invocation_caller_patch(v)?,cache_control:server_cache_patch(v)?,extensions:wood.api.wire.Extensions.from_object(v,["type","tool_use_id","content","caller","cache_control"])?}
+}
+pub fn WebSearchToolResult.to_value(v:WebSearchToolResult)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"web_search_tool_result"});b.push("tool_use_id",.Str{value:v.tool_use_id.clone()});b.push("content",v.content.to_value()?)
+    put_invocation_caller(mut b,v.caller)?;put_server_cache(mut b,v.cache_control)?
+    v.extensions.merge(b.finish(),["type","tool_use_id","content","caller","cache_control"])?
+}
+pub fn WebSearchToolResult.decode(text:str)->WebSearchToolResult fails {std.json.Bad,wood.api.wire.WireError}{WebSearchToolResult.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn WebSearchToolResult.encode(v:WebSearchToolResult)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+pub fn WebSearchToolResult.validate_param_shape(v:WebSearchToolResult) fails {wood.api.wire.WireError}{
+    if v.caller is .Clear{fail .WrongType{field:"caller",expected:"object or omitted for Param"}}
+}

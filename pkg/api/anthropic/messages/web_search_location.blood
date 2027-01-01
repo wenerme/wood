@@ -1,0 +1,27 @@
+namespace wood.api.anthropic.messages
+
+pub struct ApproximateLocation {
+    pub city:std.FieldPatch<str> = .Unchanged
+    pub country:std.FieldPatch<str> = .Unchanged
+    pub r#region:std.FieldPatch<str> = .Unchanged
+    pub timezone:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub enum WebSearchLocation {
+    Approximate {value:ApproximateLocation}
+    Opaque {kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn WebSearchLocation.from_value(v:std.json.Value)->WebSearchLocation fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="approximate"{
+        return .Approximate{value:ApproximateLocation{city:wood.api.wire.field_string(v,"city")?,country:wood.api.wire.field_string(v,"country")?,r#region:wood.api.wire.field_string(v,"region")?,timezone:wood.api.wire.field_string(v,"timezone")?,extensions:wood.api.wire.Extensions.from_object(v,["type","city","country","region","timezone"])?}}
+    }
+    .Opaque{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn WebSearchLocation.to_value(v:WebSearchLocation)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v{
+        .Approximate{value}=>{b.push("type",.Str{value:"approximate"});put_string(mut b,"city",value.city);put_string(mut b,"country",value.country);put_string(mut b,"region",value.r#region);put_string(mut b,"timezone",value.timezone);value.extensions.merge(b.finish(),["type","city","country","region","timezone"])?},
+        .Opaque{kind,extensions}=>{if kind=="approximate"{fail .WrongProtocol{expected:"typed approximate location"}};b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}

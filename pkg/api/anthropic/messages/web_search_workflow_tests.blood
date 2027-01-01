@@ -1,0 +1,95 @@
+namespace wood.api.anthropic.messages
+
+test "typed hosted web search declaration response and multi-turn replay preserve opaque content" {
+    let search=WebSearchTool.new(.V20260209)
+    search.allowed_callers=.Set{value:[.Direct,.CodeExecution20260521]}
+    search.allowed_domains=.Set{value:["example.invalid"]}
+    search.max_uses=.Set{value:0}
+    search.strict=.Set{value:false}
+    search.user_location=.Set{value:.Approximate{value:ApproximateLocation{country:.Set{value:"US"},city:.Clear}}}
+    search.validate_param_shape()?
+    let user=MessageParam.new(.User,.Text{value:"find fixture"})
+    let request=Request.new("claude-fixture",32,[user.clone()])
+    request.tools=.Set{value:[.WebSearch{tool:search.clone()}]}
+    let first="{\"model\":\"claude-fixture\",\"max_tokens\":32,\"messages\":[{\"role\":\"user\",\"content\":\"find fixture\"}],\"tools\":[{\"type\":\"web_search_20260209\",\"name\":\"web_search\",\"allowed_callers\":[\"direct\",\"code_execution_20260521\"],\"allowed_domains\":[\"example.invalid\"],\"max_uses\":0,\"strict\":false,\"user_location\":{\"type\":\"approximate\",\"city\":null,\"country\":\"US\"}}]}"
+    assert request.encode()?==first&&Request.decode(first)?.encode()?==first
+    let server_use=ServerToolUseBlock{id:"srv_fixture",name:.WebSearch,input:wood.api.wire.parse_object("{\"query\":\"fixture\",\"vendor\":9007199254740993}")?,caller:.Set{value:InvocationCaller.direct()}}
+    let hit=WebSearchResult{encrypted_content:"opaque-encrypted-result-not-decoded",title:"fixture",url:"https://example.invalid/result",page_age:.Clear,extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"vendor\":1.00e99}")?,[])?}
+    let result=WebSearchToolResult{tool_use_id:"srv_fixture",content:.Results{items:[.Result{value:move hit}]},caller:.Set{value:InvocationCaller.direct()}}
+    let answer=TextBlock.new("answer")
+    answer.citations=.Set{value:[.WebSearch{value:CitationWebSearch{cited_text:"fixture text",encrypted_index:"opaque-index",title:.Clear,url:"https://example.invalid/result"}}]}
+    let response=Response.new("msg_fixture","claude-fixture",[.ServerToolUse{value:move server_use},.WebSearchToolResult{value:move result},.Text{value:move answer}],Usage.new(2,3))
+    let response_json="{\"type\":\"message\",\"id\":\"msg_fixture\",\"model\":\"claude-fixture\",\"role\":\"assistant\",\"content\":[{\"type\":\"server_tool_use\",\"id\":\"srv_fixture\",\"name\":\"web_search\",\"input\":{\"query\":\"fixture\",\"vendor\":9007199254740993},\"caller\":{\"type\":\"direct\"}},{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srv_fixture\",\"content\":[{\"type\":\"web_search_result\",\"encrypted_content\":\"opaque-encrypted-result-not-decoded\",\"title\":\"fixture\",\"url\":\"https://example.invalid/result\",\"page_age\":null,\"vendor\":1.00e99}],\"caller\":{\"type\":\"direct\"}},{\"type\":\"text\",\"text\":\"answer\",\"citations\":[{\"type\":\"web_search_result_location\",\"cited_text\":\"fixture text\",\"encrypted_index\":\"opaque-index\",\"title\":null,\"url\":\"https://example.invalid/result\"}]}],\"usage\":{\"input_tokens\":2,\"output_tokens\":3}}"
+    assert response.encode()?==response_json
+    let decoded=Response.decode(response_json)?
+    let .ServerToolUse{value:call}=decoded.content[0] else {assert false;return}
+    let .WebSearchToolResult{value:returned}=decoded.content[1] else {assert false;return}
+    assert call.id==returned.tool_use_id&&call.name is .WebSearch
+    call.validate_param_shape()?;returned.validate_param_shape()?
+    let .Results{items}=returned.content else {assert false;return}
+    let .Result{value:h}=items[0] else {assert false;return}
+    assert h.encrypted_content=="opaque-encrypted-result-not-decoded"&&h.page_age is .Clear&&h.extensions.wire().encode()=="{\"vendor\":1.00e99}"
+    let replay=Vec.new<InputBlock>()
+    for block in decoded.content{replay.push(InputBlock.from_value(block.to_value()?)?)}
+    let follow=Request.new("claude-fixture",32,[user,MessageParam.new(.Assistant,.Blocks{items:move replay}),MessageParam.new(.User,.Text{value:"follow up"})])
+    follow.tools=.Set{value:[.WebSearch{tool:search.clone()}]}
+    let next=Request.decode(follow.encode()?)?
+    let .Blocks{items:again}=next.messages[1].content else {assert false;return}
+    assert again.len()==3u64
+    for i in 0u64..again.len(){assert again[i].to_value()?.encode()==decoded.content[i].to_value()?.encode()}
+    assert next.encode()?==follow.encode()?
+}
+test "hosted web search result content distinguishes success array error object and future shape" {
+    let empty=WebSearchToolResult.decode("{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"t\",\"content\":[]}")?
+    let .Results{items}=empty.content else {assert false;return};assert items.len()==0u64
+    assert empty.encode()?=="{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"t\",\"content\":[]}"
+    let err=WebSearchToolResult.decode("{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"t\",\"content\":{\"type\":\"web_search_tool_result_error\",\"error_code\":\"too_many_requests\",\"retry_hint\":1.00e10},\"caller\":null}")?
+    let .Error{value:e}=err.content else {assert false;return}
+    assert e.error_code is .TooManyRequests&&err.caller is .Clear
+    assert (try err.validate_param_shape()).is_err()
+    assert err.encode()?=="{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"t\",\"content\":{\"type\":\"web_search_tool_result_error\",\"error_code\":\"too_many_requests\",\"retry_hint\":1.00e10},\"caller\":null}"
+    let unknown=WebSearchToolResult.decode("{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"t\",\"content\":{\"type\":\"web_search_tool_result_error\",\"error_code\":\"future_code\"}}")?
+    let .Error{value:u}=unknown.content else {assert false;return}
+    let .Unknown{wire}=u.error_code else {assert false;return};assert wire=="future_code"
+    for raw in ["{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"t\",\"content\":[{\"type\":\"future_item\",\"data\":1.00e99}]}","{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"t\",\"content\":{\"type\":\"future_error\",\"data\":null}}"] {
+        assert WebSearchToolResult.decode(raw)?.encode()?==raw
+    }
+}
+test "server use and result replay preserve distinct caller metadata and input cache control" {
+    let raw="{\"type\":\"server_tool_use\",\"id\":\"srv\",\"name\":\"future_tool\",\"input\":{\"payload\":1.00e75},\"caller\":{\"type\":\"code_execution_20260120\",\"tool_id\":\"parent\",\"vendor\":false},\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"5m\"},\"future\":null}"
+    let call=ServerToolUseBlock.decode(raw)?
+    let .Unknown{wire}=call.name else {assert false;return}
+    let .Set{value:.CodeExecution20260120{tool_id,extensions}}=call.caller else {assert false;return}
+    assert wire=="future_tool"&&tool_id=="parent"&&extensions.wire().encode()=="{\"vendor\":false}"
+    assert call.encode()?==raw
+    let old=InvocationCaller.decode("{\"type\":\"code_execution_20250825\",\"tool_id\":\"p\"}")?
+    assert old is .CodeExecution20250825{..}
+    let future=InvocationCaller.decode("{\"type\":\"code_execution_20260521\",\"tool_id\":\"p\"}")?
+    assert future is .Opaque{kind:"code_execution_20260521",..}
+    assert future.encode()?=="{\"type\":\"code_execution_20260521\",\"tool_id\":\"p\"}"
+    let r=WebSearchToolResult.decode("{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srv\",\"content\":[],\"cache_control\":null}")?
+    assert r.cache_control is .Clear&&r.caller is .Unchanged
+}
+test "server search declarations and result codecs reject known malformed and wrong-shape branches" {
+    for raw in [
+        "{\"type\":\"server_tool_use\",\"id\":\"srv\",\"name\":\"web_search\",\"input\":null}",
+        "{\"type\":\"server_tool_use\",\"id\":\"srv\",\"name\":\"web_search\",\"input\":{},\"caller\":{\"type\":\"code_execution_20250825\"}}",
+        "{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"t\",\"content\":null}",
+        "{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"t\",\"content\":[{\"type\":\"web_search_tool_result_error\",\"error_code\":\"unavailable\"}]}",
+        "{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"t\",\"content\":{\"type\":\"web_search_result\",\"encrypted_content\":\"a\",\"title\":\"b\",\"url\":\"x\"}}",
+        "{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"t\",\"content\":[{\"type\":\"web_search_result\",\"encrypted_content\":\"a\",\"title\":\"b\"}]}",
+        "{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"t\",\"content\":{\"type\":\"web_search_tool_result_error\",\"error_code\":1}}"
+    ]{
+        let result:Option<Block> = try Block.from_value(wood.api.wire.parse_object(raw)?)
+        assert result is .None
+    }
+    let opaque:Block=.Opaque{kind:"web_search_tool_result",extensions:wood.api.wire.Extensions.empty()};assert (try opaque.to_value()).is_err()
+    let input:InputBlock=.Opaque{kind:"server_tool_use",extensions:wood.api.wire.Extensions.empty()};assert (try input.to_value()).is_err()
+    for raw in ["{\"type\":\"web_search_20250305\",\"name\":\"bad\"}","{\"type\":\"web_search_20260209\",\"name\":\"web_search\",\"max_uses\":-1}","{\"type\":\"web_search_20260209\",\"name\":\"web_search\",\"allowed_domains\":[0]}"]{
+        let result:Option<ToolDeclaration> = try ToolDeclaration.decode(raw);assert result is .None
+    }
+    let legacy=WebSearchTool.decode("{\"type\":\"web_search_20250305\",\"name\":\"web_search\",\"allowed_domains\":[],\"blocked_domains\":[],\"strict\":null}")?
+    assert legacy.version==.V20250305
+    assert (try legacy.validate_param_shape()).is_err()
+    assert legacy.encode()?=="{\"type\":\"web_search_20250305\",\"name\":\"web_search\",\"allowed_domains\":[],\"blocked_domains\":[],\"strict\":null}"
+}

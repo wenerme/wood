@@ -1,0 +1,36 @@
+namespace wood.api.anthropic.messages
+
+/// Client-supplied search-result citation; search_result_index is distinct from document_index. Block end is exclusive.
+pub struct CitationSearchResult {
+    pub cited_text:str
+    pub search_result_index:u64
+    pub source:str
+    pub title:std.FieldPatch<str> = .Unchanged
+    pub start_block_index:u64
+    pub end_block_index:u64
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+priv fn citation_search_result_fields()->Vec<str> { ["type","cited_text","search_result_index","source","title","start_block_index","end_block_index"] }
+pub fn CitationSearchResult.from_value(v:std.json.Value)->CitationSearchResult fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v,"type")?!="search_result_location" {fail .WrongProtocol{expected:"search_result_location"}}
+    CitationSearchResult{
+        cited_text:wood.api.wire.required_string(v,"cited_text")?,
+        search_result_index:wood.api.wire.required_u64(v,"search_result_index")?,
+        source:wood.api.wire.required_string(v,"source")?,
+        title:wood.api.wire.field_string(v,"title")?,
+        start_block_index:wood.api.wire.required_u64(v,"start_block_index")?,
+        end_block_index:wood.api.wire.required_u64(v,"end_block_index")?,
+        extensions:wood.api.wire.Extensions.from_object(v,citation_search_result_fields())?}
+}
+pub fn CitationSearchResult.to_value(v:CitationSearchResult)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("type",.Str{value:"search_result_location"})
+    b.push("cited_text",.Str{value:v.cited_text.clone()})
+    b.push("search_result_index",number_value(v.search_result_index))
+    b.push("source",.Str{value:v.source.clone()})
+    put_string(mut b,"title",v.title)
+    b.push("start_block_index",number_value(v.start_block_index))
+    b.push("end_block_index",number_value(v.end_block_index))
+    v.extensions.merge(b.finish(),citation_search_result_fields())?
+}
+pub fn CitationSearchResult.decode(text:str)->CitationSearchResult fails {std.json.Bad,wood.api.wire.WireError} {CitationSearchResult.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CitationSearchResult.encode(v:CitationSearchResult)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}
