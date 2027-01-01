@@ -1,0 +1,24 @@
+namespace wood.examples.jsonschema_wasm
+
+// A tool accepts either window arguments or search arguments. The condition
+// checks actual mode presence, then branches select an independent contract.
+priv fn conditional_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"type":"object","$defs":{"Window":{"required":["offset","limit"],"properties":{"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":100}}}},"then":{"$ref":"\u0023/$defs/Window"},"else":{"required":["query"]},"if":{"required":["mode"],"properties":{"mode":{"const":"window"}}}}"#)?
+    wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"mode":"window","offset":9007199254740993,"limit":10}"#)?,100000u64)?
+    wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"mode":"search","query":"雪"}"#)?,100000u64)?
+    let then_failed=try {wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"mode":"window","offset":0,"limit":101}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/limit"&&schema_path=="/$$defs/Window/properties/limit/maximum"&&keyword=="maximum",
+        _=>?,
+    }
+    if !then_failed{return false}
+    let else_failed=try {wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"mode":"other"}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/query"&&schema_path=="/else/required"&&keyword=="required",
+        _=>?,
+    }
+    if !else_failed{return false}
+    let cycle=wood.jsonschema.Schema.parse(r#"{"$defs":{"Cycle":{"$ref":"\u0023/$defs/Cycle"}},"if":{"$ref":"\u0023/$defs/Cycle"},"then":true,"else":true}"#)?
+    try {wood.jsonschema.validate(cycle,.Null,1000000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Limit=>true,_=>?,
+    }
+}
+test "portable tool conditional branches and resource errors" {assert conditional_fixture()?}

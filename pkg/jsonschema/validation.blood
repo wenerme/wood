@@ -144,6 +144,7 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
             "anyOf" => preflight_choices(root,x,p,mut budget)?,
             "oneOf" => preflight_choices(root,x,p,mut budget)?,
             "not" => preflight(root,x,p,mut budget)?,
+            "if" | "then" | "else" => preflight(root,x,p,mut budget)?,
             "$$schema" => {
                 if !path.is_empty() {fail .Unsupported{schema_path:p}}
                 let .Str{value:dialect}=x else {fail .InvalidSchema{schema_path:p}}
@@ -402,6 +403,28 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
             "not" => {
                 if evaluate_at(root,x,value,p,ip,depth+1u64,mut budget)?.is_none() {return mismatch(ip,p,k)}
             },
+            "if" => {
+                // Same-object branch selection, independent of member order.
+                // Branchless if has no assertion effect; preflight still
+                // validated its schema. Nonmatches select else, not errors.
+                lookup_cost(schema,"then",mut budget)?
+                lookup_cost(schema,"else",mut budget)?
+                let then_branch=schema.get_view("then")
+                let else_branch=schema.get_view("else")
+                if then_branch.is_some() || else_branch.is_some() {
+                    if evaluate_at(root,x,value,p,ip,depth+1u64,mut budget)?.is_none() {
+                        if then_branch is .Some(selected) {
+                            if evaluate_at(root,selected,value,pointer(sp,"then"),ip,depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
+                        }
+                    } else {
+                        if else_branch is .Some(selected) {
+                            if evaluate_at(root,selected,value,pointer(sp,"else"),ip,depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
+                        }
+                    }
+                }
+            },
+            "then" | "else" => {}, // Assertions apply only via adjacent if.
+
             "$$ref" => {
                 let reference=parse_reference(x,p,mut budget)?
                 if reference.definition is .Some(name) {

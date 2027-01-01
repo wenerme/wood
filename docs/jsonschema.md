@@ -106,7 +106,8 @@ match or a structured `ValidationError`. The supported constraints are:
 - `minItems`/`maxItems`, `minProperties`/`maxProperties`,
   `minLength`/`maxLength`, and exact `uniqueItems`.
 - Match-count applicator `contains`, with `minContains` and `maxContains`.
-- Logical applicators `allOf`, `anyOf`, `oneOf`, `not`.
+- Logical applicators `allOf`, `anyOf`, `oneOf`, `not` and conditional
+  `if`, `then`, `else`.
 - Bounded local `$ref` to the root (`#`) or named root `$defs` entries.
 - Non-asserting `title`, `description`, `$comment`, `default`, `examples`.
   The default is never applied and annotations never grant capabilities.
@@ -115,7 +116,7 @@ All schema positions are preflighted **before** instance evaluation; even an
 unsupported keyword inside an absent property fails with `Unsupported`. This
 is deliberately stricter than a general dialect implementation that can treat
 unknown vocabulary as annotations. External and arbitrary-pointer references,
-resource IDs/anchors, nested `$defs`, if/then/else, legacy dependencies, `format`,
+resource IDs/anchors, nested `$defs`, legacy dependencies, `format`, exclusive numeric bounds,
 regex/patterns, legacy array-form items, additionalItems, unevaluatedItems
 and any other keyword are currently
 unsupported. Representation remains able to carry these keywords. Invalid
@@ -320,6 +321,37 @@ escaped names and local references. The optional exact-reference
 cases using jsonschema 4.26.0. The portable tool fixture demonstrates
 conditional structural requirements for cursor and limit, not business
 authorization or effects.
+
+### Conditional assertions
+
+`if`, `then`, and `else` follow the [Draft 2020-12 Core conditional
+applicators](https://json-schema.org/draft/2020-12/json-schema-core#section-10.2.2).
+An adjacent `if` selects `then` when its subschema succeeds and `else`
+when it has an ordinary nonmatch. Only the chosen branch, if present,
+can make the enclosing schema fail. A branchless if and orphan then/else
+have no assertion effect. Selection is independent of serialized member
+order and cannot cross allOf, reference or other subschema object borders.
+
+The strict Wood preflight policy still checks every provided conditional
+subschema, including inactive branches and otherwise ignored orphan
+keywords. A resource/invalid/unsupported failure is never a Boolean
+nonmatch: evaluating a selected branch or needed condition propagates
+such failures, not a fallback to another branch. No condition nonmatch
+appears as the assertion diagnostic; the selected branch's actual
+schema/instance paths are retained. The current implementation outputs
+no annotations and has no unevaluated vocabulary support.
+
+18 selected supported raw vectors from the pinned [if-then-else.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/if-then-else.json)
+are covered without alteration. The 12 official cases requiring
+unsupported exclusiveMaximum remain outside the supported subset; 12
+analogous Wood controls use an equivalent supported predicate instead,
+and explicit preflight rejection is tested. An additional 31 Wood
+controls cover presence checks, exact numeric equality, nested/object
+conditions, reference/sibling isolation and resource limits. The optional
+`python3 scripts/check-jsonschema-conditional.py` compares all 61 literal
+cases with the pinned exact-number reference implementation. The portable
+tool example chooses window arguments or search arguments without
+coupling representation to invocation or permission.
 
 ### Exact decimal multiples
 

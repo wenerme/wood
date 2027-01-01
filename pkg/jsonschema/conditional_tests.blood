@@ -1,0 +1,151 @@
+namespace wood.jsonschema
+
+// Supported raw cases from pinned JSON Schema Test Suite 8f7e745
+// validation/tests/if-then-else.json. The exclusiveMaximum cases remain
+// unsupported; analogous Wood cases use an equivalent supported predicate.
+// MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE
+priv fn conditional_case(schema:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let s=Schema.parse(schema)?
+    let raw=wood.json.parse(input)?
+    let actual=try {validate(s,raw,1000000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    assert actual==expected
+}
+test "pinned official if then else raw fixtures within supported vocabulary" {
+    conditional_case(r#"{"if":{"const":0}}"#,r#"0"#,true)?
+    conditional_case(r#"{"if":{"const":0}}"#,r#""hello""#,true)?
+    conditional_case(r#"{"then":{"const":0}}"#,r#"0"#,true)?
+    conditional_case(r#"{"then":{"const":0}}"#,r#""hello""#,true)?
+    conditional_case(r#"{"else":{"const":0}}"#,r#"0"#,true)?
+    conditional_case(r#"{"else":{"const":0}}"#,r#""hello""#,true)?
+    conditional_case(r#"{"if":true,"then":{"const":"then"},"else":{"const":"else"}}"#,r#""then""#,true)?
+    conditional_case(r#"{"if":true,"then":{"const":"then"},"else":{"const":"else"}}"#,r#""else""#,false)?
+    conditional_case(r#"{"if":false,"then":{"const":"then"},"else":{"const":"else"}}"#,r#""then""#,false)?
+    conditional_case(r#"{"if":false,"then":{"const":"then"},"else":{"const":"else"}}"#,r#""else""#,true)?
+    conditional_case(r#"{"then":{"const":"yes"},"else":{"const":"other"},"if":{"maxLength":4}}"#,r#""yes""#,true)?
+    conditional_case(r#"{"then":{"const":"yes"},"else":{"const":"other"},"if":{"maxLength":4}}"#,r#""other""#,true)?
+    conditional_case(r#"{"then":{"const":"yes"},"else":{"const":"other"},"if":{"maxLength":4}}"#,r#""no""#,false)?
+    conditional_case(r#"{"then":{"const":"yes"},"else":{"const":"other"},"if":{"maxLength":4}}"#,r#""invalid""#,false)?
+    conditional_case(r#"{"if":{"const":1},"then":false}"#,r#"1"#,false)?
+    conditional_case(r#"{"if":{"const":1},"then":false}"#,r#"2"#,true)?
+    conditional_case(r#"{"if":{"const":1},"else":false}"#,r#"1"#,true)?
+    conditional_case(r#"{"if":{"const":1},"else":false}"#,r#"2"#,false)?
+}
+
+test "Wood equivalent predicate and conditional scope exact controls" {
+    conditional_case(r#"{"if":{"anyOf":[{"not":{"type":"number"}},{"not":{"minimum":0}}]},"then":{"minimum":-10}}"#,r#"-1"#,true)?
+    conditional_case(r#"{"if":{"anyOf":[{"not":{"type":"number"}},{"not":{"minimum":0}}]},"then":{"minimum":-10}}"#,r#"-100"#,false)?
+    conditional_case(r#"{"if":{"anyOf":[{"not":{"type":"number"}},{"not":{"minimum":0}}]},"then":{"minimum":-10}}"#,r#"3"#,true)?
+    conditional_case(r#"{"if":{"anyOf":[{"not":{"type":"number"}},{"not":{"minimum":0}}]},"else":{"multipleOf":2}}"#,r#"-1"#,true)?
+    conditional_case(r#"{"if":{"anyOf":[{"not":{"type":"number"}},{"not":{"minimum":0}}]},"else":{"multipleOf":2}}"#,r#"4"#,true)?
+    conditional_case(r#"{"if":{"anyOf":[{"not":{"type":"number"}},{"not":{"minimum":0}}]},"else":{"multipleOf":2}}"#,r#"3"#,false)?
+    conditional_case(r#"{"if":{"anyOf":[{"not":{"type":"number"}},{"not":{"minimum":0}}]},"then":{"minimum":-10},"else":{"multipleOf":2}}"#,r#"-1"#,true)?
+    conditional_case(r#"{"if":{"anyOf":[{"not":{"type":"number"}},{"not":{"minimum":0}}]},"then":{"minimum":-10},"else":{"multipleOf":2}}"#,r#"-100"#,false)?
+    conditional_case(r#"{"if":{"anyOf":[{"not":{"type":"number"}},{"not":{"minimum":0}}]},"then":{"minimum":-10},"else":{"multipleOf":2}}"#,r#"4"#,true)?
+    conditional_case(r#"{"if":{"anyOf":[{"not":{"type":"number"}},{"not":{"minimum":0}}]},"then":{"minimum":-10},"else":{"multipleOf":2}}"#,r#"3"#,false)?
+    conditional_case(r#"{"allOf":[{"if":{"anyOf":[{"not":{"type":"number"}},{"not":{"minimum":0}}]}},{"then":{"minimum":-10}},{"else":{"multipleOf":2}}]}"#,r#"-100"#,true)?
+    conditional_case(r#"{"allOf":[{"if":{"anyOf":[{"not":{"type":"number"}},{"not":{"minimum":0}}]}},{"then":{"minimum":-10}},{"else":{"multipleOf":2}}]}"#,r#"3"#,true)?
+    conditional_case(r#"{"if":true}"#,r#"false"#,true)?
+    conditional_case(r#"{"then":false,"else":false}"#,r#"null"#,true)?
+    conditional_case(r#"{"if":false,"then":false}"#,r#"null"#,true)?
+    conditional_case(r#"{"if":true,"else":false}"#,r#"null"#,true)?
+    conditional_case(r#"{"if":true,"then":true,"else":false}"#,r#"null"#,true)?
+    conditional_case(r#"{"if":false,"then":false,"else":true}"#,r#"null"#,true)?
+    conditional_case(r#"{"if":{"const":0},"then":false,"else":true}"#,r#"false"#,true)?
+    conditional_case(r#"{"if":{"const":0},"then":false,"else":true}"#,r#"-0.0"#,false)?
+    conditional_case(r#"{"if":{"const":9007199254740993},"then":true,"else":false}"#,r#"9007199254740993.0"#,true)?
+    conditional_case(r#"{"if":{"const":9007199254740993},"then":true,"else":false}"#,r#"9007199254740992"#,false)?
+    conditional_case(r#"{"if":{"properties":{"kind":{"const":"a"}}},"then":{"required":["x"]}}"#,r#"{}"#,false)?
+    conditional_case(r#"{"if":{"required":["kind"],"properties":{"kind":{"const":"a"}}},"then":{"required":["x"]}}"#,r#"{}"#,true)?
+    conditional_case(r#"{"if":{"required":["kind"],"properties":{"kind":{"const":"a"}}},"then":{"required":["x"]}}"#,r#"{"kind":"a"}"#,false)?
+    conditional_case(r#"{"if":{"required":["kind"],"properties":{"kind":{"const":"a"}}},"then":{"required":["x"]}}"#,r#"{"kind":"a","x":false}"#,true)?
+    conditional_case(r#"{"if":{"required":["kind"],"properties":{"kind":{"const":"a"}}},"then":{"required":["x"]},"else":{"required":["y"]}}"#,r#"{"kind":"b","y":null}"#,true)?
+    conditional_case(r#"{"if":{"required":["kind"],"properties":{"kind":{"const":"a"}}},"then":{"required":["x"]},"else":{"required":["y"]}}"#,r#"{"kind":"b","x":1}"#,false)?
+    conditional_case(r#"{"if":{"type":"string","maxLength":1},"then":{"const":"😀"},"else":{"const":"é"}}"#,r#""😀""#,true)?
+    conditional_case(r#"{"if":{"type":"string","maxLength":1},"then":{"const":"😀"},"else":{"const":"é"}}"#,r#""é""#,true)?
+    conditional_case(r#"{"if":{"type":"array","contains":{"const":1}},"then":{"minItems":2},"else":{"maxItems":1}}"#,r#"[1]"#,false)?
+    conditional_case(r#"{"if":{"type":"array","contains":{"const":1}},"then":{"minItems":2},"else":{"maxItems":1}}"#,r#"[2]"#,true)?
+    conditional_case(r#"{"if":{"type":"array","contains":{"const":1}},"then":{"minItems":2},"else":{"maxItems":1}}"#,r#"[2,3]"#,false)?
+    conditional_case(r#"{"if":{"type":"array","contains":{"const":1}},"then":{"minItems":2},"else":{"maxItems":1}}"#,r#"[1,2]"#,true)?
+    conditional_case(r#"{"$defs":{"Condition":{"const":1},"Branch":{"const":1}},"if":{"$ref":"\u0023/$defs/Condition"},"then":{"$ref":"\u0023/$defs/Branch"},"else":{"const":2}}"#,r#"2"#,true)?
+    conditional_case(r#"{"$defs":{"Other":{"if":true}},"$ref":"\u0023/$defs/Other","then":false}"#,r#"null"#,true)?
+    conditional_case(r#"{"$defs":{"Other":{"then":false}},"$ref":"\u0023/$defs/Other","if":true}"#,r#"null"#,true)?
+    conditional_case(r#"{"allOf":[{"if":true},{"then":false}]}"#,r#"null"#,true)?
+    conditional_case(r#"{"if":{"const":1},"then":{"if":true,"then":false},"else":true}"#,r#"1"#,false)?
+    conditional_case(r#"{"if":{"const":1},"then":{"if":true,"then":false},"else":true}"#,r#"2"#,true)?
+    conditional_case(r#"{"if":true,"then":{"dependentRequired":{"a":["b"]}},"else":false}"#,r#"{"a":false,"b":null}"#,true)?
+    conditional_case(r#"{"if":true,"then":{"dependentRequired":{"a":["b"]}},"else":false}"#,r#"{"a":false}"#,false)?
+    conditional_case(r#"{"if":true,"then":{"multipleOf":0.1}}"#,r#"0.10000000000000000000001"#,false)?
+}
+
+test "all if then else schema positions are preflighted even without assertion or if match" {
+    for key in ["if","then","else"] {
+        for raw in ["null","[]","\"x\"","1"] {
+            let text="{\"$key\":$raw}"
+            let invalid=try {validate(Schema.parse(text)?,.Null,10000u64)?;false} catch {
+                ValidationError.InvalidSchema{schema_path}=>schema_path=="/$key",_=>?,
+            }
+            assert invalid
+        }
+    }
+    let no_branch=try {validate(Schema.parse(r#"{"if":{"exclusiveMaximum":0}}"#)?,.Null,10000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/if/exclusiveMaximum",_=>?,
+    }
+    assert no_branch
+    let orphan=try {validate(Schema.parse(r#"{"then":{"pattern":"x"}}"#)?,.Null,10000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/then/pattern",_=>?,
+    }
+    assert orphan
+    let unselected=try {validate(Schema.parse(r#"{"if":true,"then":true,"else":{"pattern":"x"}}"#)?,.Null,10000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/else/pattern",_=>?,
+    }
+    assert unselected
+    let unresolved=try {validate(Schema.parse(r#"{"if":false,"then":{"$ref":"\u0023/$defs/missing"},"else":true}"#)?,.Null,10000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/then/$$ref",_=>?,
+    }
+    assert unresolved
+}
+
+test "conditional mismatch identifies selected canonical branch not ordinary condition nonmatch" {
+    let s=Schema.parse(r#"{"properties":{"a/b~":{"if":{"const":1},"then":{"minimum":2},"else":{"type":"number"}}}}"#)?
+    let selected_then=try {validate(s,wood.json.parse(r#"{"a/b~":1}"#)?,10000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/a~1b~0"&&schema_path=="/properties/a~1b~0/then/minimum"&&keyword=="minimum",
+        _=>?,
+    }
+    assert selected_then
+    let selected_else=try {validate(s,wood.json.parse(r#"{"a/b~":false}"#)?,10000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/a~1b~0"&&schema_path=="/properties/a~1b~0/else/type"&&keyword=="type",
+        _=>?,
+    }
+    assert selected_else
+    let ref_schema=Schema.parse(r#"{"$defs":{"Selected":{"required":["value"]}},"if":true,"then":{"$ref":"\u0023/$defs/Selected"}}"#)?
+    let missing=try {validate(ref_schema,wood.json.parse("{}")?,10000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/value"&&schema_path=="/$$defs/Selected/required"&&keyword=="required",
+        _=>?,
+    }
+    assert missing
+}
+
+test "conditional branch selection never swallows budget errors and skips only nonasserting branches" {
+    let cycle_if=Schema.parse(r#"{"$defs":{"Cycle":{"$ref":"\u0023/$defs/Cycle"}},"if":{"$ref":"\u0023/$defs/Cycle"},"then":true,"else":true}"#)?
+    let limit=try {validate(cycle_if,.Null,1000000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limit
+    let cycle_then=Schema.parse(r#"{"$defs":{"Cycle":{"$ref":"\u0023/$defs/Cycle"}},"if":true,"then":{"$ref":"\u0023/$defs/Cycle"},"else":true}"#)?
+    let limit=try {validate(cycle_then,.Null,1000000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limit
+    // Preflight admits these bounded-ref declarations. The unused branch
+    // never runs and a branchless if cannot affect the Boolean result.
+    validate(Schema.parse(r#"{"$defs":{"Cycle":{"$ref":"\u0023/$defs/Cycle"}},"if":false,"then":{"$ref":"\u0023/$defs/Cycle"},"else":true}"#)?,.Null,10000u64)?
+    validate(Schema.parse(r#"{"$defs":{"Cycle":{"$ref":"\u0023/$defs/Cycle"}},"if":{"$ref":"\u0023/$defs/Cycle"}}"#)?,.Null,10000u64)?
+    validate(Schema.parse(r#"{"$defs":{"Cycle":{"$ref":"\u0023/$defs/Cycle"}},"else":{"$ref":"\u0023/$defs/Cycle"}}"#)?,.Null,10000u64)?
+    let items=std.buf.new<std.json.Value>()
+    for i in 0u64..50u64 {items.push(std.json.Value.from_u64(i))}
+    let array=std.json.Value.List{items:move items}
+    for text in [
+        r#"{"if":{"contains":{"const":-1}},"else":true}"#,
+        r#"{"not":{"if":{"contains":{"const":-1}},"else":true}}"#,
+        r#"{"if":true,"then":{"contains":{"const":-1}},"else":true}"#
+    ] {
+        let exhausted=try {validate(Schema.parse(text)?,array,250u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+        assert exhausted
+    }
+}
