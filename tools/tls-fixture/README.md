@@ -65,3 +65,27 @@ and authority validation. Private network policies and custom CA
 configuration need explicit separate admission; this test deliberately
 uses a scoped `std.sys.TlsRoots.Test` for the disposable CA and
 `http.LiteralLookup` rather than changing production trust policy.
+
+## End-to-end Wood Service over TLS
+
+`just tls-test` runs both the low-level TLS fixture and the real service
+contract fixture. `tools/tls-fixture/run-service.sh` stages the current
+Wood JSON, req, HTTP, wire and Service source packages into a temporary
+independent workspace, checks the same exact six locked dependencies,
+and compiles an application using `wood.service.Runtime.Remote` and
+`wood.req.Transport.DirectHttp`. Blood 0.0.30 rejects workspace members
+outside the checkout, so the staging step deliberately copies the
+actual package sources, then deletes the temporary workspace. It does
+not download a version of Wood, add root capabilities, or change either
+committed lock file.
+
+The fixture uses a server-generated method name, changes it after the
+binary is built, and checks that a fresh discovery and invocation return
+an exact integer above JavaScript's safe range, Unicode and null. The
+initial method is then absent and no POST is sent. Redirect and oversized
+body responses fail without any second POST or redirect follow; mismatched
+CA, SAN and cleartext are refused. The server records TLS1.3 and the
+fixture-only authentication header for every admitted request. No
+external host, real credential, or production trust policy is involved.
+This validates the composition of the existing Wood abstractions with the
+pinned provider, not production readiness of the early native FFI wrapper.

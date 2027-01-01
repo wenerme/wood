@@ -42,8 +42,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Connection","close")
         self.end_headers();self.wfile.write(data)
 
-def start(stack,pair,version=ssl.TLSVersion.TLSv1_3):
-    server=http.server.ThreadingHTTPServer(("127.0.0.1",0),Handler)
+def start(stack,pair,version=ssl.TLSVersion.TLSv1_3,handler=Handler):
+    server=http.server.ThreadingHTTPServer(("127.0.0.1",0),handler)
     server.paths=[]
     stack.callback(server.server_close)
     ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -55,23 +55,27 @@ def start(stack,pair,version=ssl.TLSVersion.TLSv1_3):
     stack.callback(server.shutdown)
     return server
 
-binary = str(pathlib.Path(sys.argv[1]).resolve())
-with tempfile.TemporaryDirectory(prefix="wood-tls-loopback-") as td, ExitStack() as stack:
-    root,wrong,good,mismatch=material(pathlib.Path(td))
-    valid=start(stack,good);bad_name=start(stack,mismatch);old_tls=start(stack,good,ssl.TLSVersion.TLSv1_2)
-    def request(server,path,ca,scheme="https",policy="fixture-private"):
-        return subprocess.run([binary,f"{scheme}://127.0.0.1:{server.server_port}{path}",str(ca),policy],capture_output=True,timeout=8)
-    ok=request(valid,"/positive",root)
-    assert (ok.returncode,ok.stdout)==(0,b"200\ntrusted loopback"),(ok.returncode,ok.stdout,ok.stderr)
-    redirected=request(valid,"/redirect",root)
-    assert (redirected.returncode,redirected.stdout)==(0,b"307\nredirect"),(redirected.returncode,redirected.stdout,redirected.stderr)
-    for server,ca,scheme in [(valid,wrong,"https"),(bad_name,root,"https"),(old_tls,root,"https"),(valid,root,"http")]:
-        failed=request(server,"/never",ca,scheme)
-        assert failed.returncode!=0 and failed.stdout==b"",(failed.returncode,failed.stdout,failed.stderr)
-    strict=request(valid,"/never",root,policy="strict")
-    assert strict.returncode!=0 and strict.stdout==b""
-    nonloop=subprocess.run([binary,"https://not-a-host.invalid",str(root),"fixture-private"],capture_output=True,timeout=8)
-    assert nonloop.returncode==2 and nonloop.stdout==b""
-    assert valid.paths==[("/positive","TLSv1.3"),("/redirect","TLSv1.3")],valid.paths
-    assert bad_name.paths==[] and old_tls.paths==[],(bad_name.paths,old_tls.paths)
-print("actual AWS-LC TLS1.3 HTTP positive, no redirects, wrong CA/name, TLS1.2-only, cleartext, strict private-address and non-loopback rejection passed")
+def main():
+    binary = str(pathlib.Path(sys.argv[1]).resolve())
+    with tempfile.TemporaryDirectory(prefix="wood-tls-loopback-") as td, ExitStack() as stack:
+        root,wrong,good,mismatch=material(pathlib.Path(td))
+        valid=start(stack,good);bad_name=start(stack,mismatch);old_tls=start(stack,good,ssl.TLSVersion.TLSv1_2)
+        def request(server,path,ca,scheme="https",policy="fixture-private"):
+            return subprocess.run([binary,f"{scheme}://127.0.0.1:{server.server_port}{path}",str(ca),policy],capture_output=True,timeout=8)
+        ok=request(valid,"/positive",root)
+        assert (ok.returncode,ok.stdout)==(0,b"200\ntrusted loopback"),(ok.returncode,ok.stdout,ok.stderr)
+        redirected=request(valid,"/redirect",root)
+        assert (redirected.returncode,redirected.stdout)==(0,b"307\nredirect"),(redirected.returncode,redirected.stdout,redirected.stderr)
+        for server,ca,scheme in [(valid,wrong,"https"),(bad_name,root,"https"),(old_tls,root,"https"),(valid,root,"http")]:
+            failed=request(server,"/never",ca,scheme)
+            assert failed.returncode!=0 and failed.stdout==b"",(failed.returncode,failed.stdout,failed.stderr)
+        strict=request(valid,"/never",root,policy="strict")
+        assert strict.returncode!=0 and strict.stdout==b""
+        nonloop=subprocess.run([binary,"https://not-a-host.invalid",str(root),"fixture-private"],capture_output=True,timeout=8)
+        assert nonloop.returncode==2 and nonloop.stdout==b""
+        assert valid.paths==[("/positive","TLSv1.3"),("/redirect","TLSv1.3")],valid.paths
+        assert bad_name.paths==[] and old_tls.paths==[],(bad_name.paths,old_tls.paths)
+    print("actual AWS-LC TLS1.3 HTTP positive, no redirects, wrong CA/name, TLS1.2-only, cleartext, strict private-address and non-loopback rejection passed")
+
+if __name__ == "__main__":
+    main()

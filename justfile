@@ -60,3 +60,8 @@ wasm-browser:
 # Optional browser host validation (Node only for this specific integration).
 browser-host-test:
     node --test examples/woctl-browser/host.test.mjs examples/woctl-browser/stream.host.test.mjs examples/woctl-browser/stream_abi.test.mjs examples/woctl-browser/remote.host.test.mjs examples/woctl-browser/remote.abi.test.mjs
+
+# Optional native TLS validation; independent of portable/default CI.
+tls-test:
+    ./tools/tls-fixture/run.sh
+    ./tools/tls-fixture/run-service.sh

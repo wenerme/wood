@@ -1,0 +1,54 @@
+name: Native TLS fixture
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/tls-fixture/**'
+      - 'pkg/req/**'
+      - 'pkg/service/**'
+      - 'pkg/json/**'
+      - 'pkg/jsonschema/**'
+      - 'pkg/api/wire/**'
+      - 'workspace.blood'
+      - 'scripts/bootstrap'
+      - 'scripts/checksums.sha256'
+      - '.github/workflows/tls-fixture.yml'
+  pull_request:
+    paths:
+      - 'tools/tls-fixture/**'
+      - 'pkg/req/**'
+      - 'pkg/service/**'
+      - 'pkg/json/**'
+      - 'pkg/jsonschema/**'
+      - 'pkg/api/wire/**'
+      - 'workspace.blood'
+      - 'scripts/bootstrap'
+      - 'scripts/checksums.sha256'
+      - '.github/workflows/tls-fixture.yml'
+permissions:
+  contents: read
+concurrency:
+  group: wood-tls-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install native toolchain prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld just openssl
+      - name: Install verified Blood toolchain
+        run: ./scripts/bootstrap
+      - name: Check isolated TLS and native service fixtures
+        run: |
+          export BLOOD_CACHE_DIR="$RUNNER_TEMP/wood-tls-blood-cache"
+          export XDG_CACHE_HOME="$RUNNER_TEMP/wood-tls-host-cache"
+          just tls-test
+          git diff --exit-code
+          test -z "$(git status --porcelain)"

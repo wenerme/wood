@@ -1,0 +1,35 @@
+namespace wood.tools.tls_service_fixture
+
+priv layer wood.service.remote.Endpoint.Fixture(url: str): wood.service.remote.Endpoint {
+    fn config(name: str) -> wood.service.remote.Config fails { wood.service.Error } {
+        if name != "fixture" { fail .UnknownService }
+        // This is a synthetic offline fixture value, never caller credentials.
+        wood.service.remote.Config.new(url,.Some("Bearer wood-fixture-only"))
+    }
+    fn context(name: str) -> wood.service.remote.Context fails { wood.service.Error } {
+        if name != "fixture" { fail .UnknownService }
+        wood.service.remote.Context.new()
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Fs } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() != 4 { return 2u8 }
+    let parsed: Option<http.Url> = try http.parse_url(args[0])
+    let .Some(url) = parsed else { return 2u8 }
+    if url.scheme != http.Scheme.Https || url.host != "127.0.0.1" { return 2u8 }
+    let input = wood.json.parse(args[3]) catch { _ => { std.sys.Stdio.eprintln("invalid fixture input"); return 2u8 } }
+    let ca = std.sys.Fs.read_regular_bounded(args[1],1048576u64)?
+    provide { std.sys.TlsRoots.Test, tls.awslc.Sys, tls.awslc.Live, http.LiteralLookup,
+        http.ClientFetch(http.ClientFetchConfig { allow_http: false, allow_private_ips: true }),
+        wood.req.Transport.DirectHttp(4096u64,3000u64),
+        wood.service.remote.Endpoint.Fixture(args[0]), wood.service.Runtime.Remote } {
+        std.sys.TlsRoots.Test.set_pem(ca.view_of())
+        let schema = wood.service.describe("fixture") catch { _ => { std.sys.Stdio.eprintln("fixture discovery failed"); return 1u8 } }
+        if schema.find(args[2]).is_none() { std.sys.Stdio.eprintln("fixture method absent"); return 1u8 }
+        let result = wood.service.invoke(wood.service.Call { service: "fixture", operation: args[2].clone(), input }) catch { _ => { std.sys.Stdio.eprintln("fixture invocation failed"); return 1u8 } }
+        std.sys.Stdio.write_out(result.encode())?
+        std.sys.Stdio.write_out("\n")?
+        0u8
+    }
+}
