@@ -1,0 +1,130 @@
+namespace wood.api.openai.chat
+
+/// SDK roles own their respective fields; the existing broad Message remains
+/// the tolerant compatibility DTO. This opt-in projection stores no second
+/// raw message and rejects fields that would be lost by narrowing.
+pub struct InstructionMessage {
+    pub content:TextOnlyContent
+    pub name:Option<str> = .None
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub struct UserMessage {
+    pub content:UserContent
+    pub name:Option<str> = .None
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub struct ToolResultMessage {
+    pub tool_call_id:str
+    pub content:TextOnlyContent
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+/// Required nullable function result string: None is explicit JSON null.
+pub struct FunctionResultMessage {
+    pub name:str
+    pub content:Option<str>
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub struct AssistantInputMessage {
+    pub content:std.FieldPatch<AssistantContent> = .Unchanged
+    pub name:Option<str> = .None
+    pub audio:std.FieldPatch<PriorAudio> = .Unchanged
+    pub refusal:std.FieldPatch<str> = .Unchanged
+    pub function_call:std.FieldPatch<FunctionCall> = .Unchanged
+    pub tool_calls:Option<Vec<ToolCall>> = .None
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub enum RoleMessage {
+    Developer{value:InstructionMessage}
+    System{value:InstructionMessage}
+    User{value:UserMessage}
+    Assistant{value:AssistantInputMessage}
+    Tool{value:ToolResultMessage}
+    Function{value:FunctionResultMessage}
+    Unknown{value:Message}
+}
+priv fn nonnull_name(v:std.FieldPatch<str>)->Option<str> fails {wood.api.wire.WireError}{
+    match v{.Unchanged=>.None,.Clear=>fail .WrongType{field:"name",expected:"string"},.Set{value}=>.Some(value.clone())}
+}
+priv fn role_name(v:Option<str>)->std.FieldPatch<str>{
+    match v{.None=>.Unchanged,.Some(name)=>.Set{value:name.clone()}}
+}
+priv fn required_role_content(v:std.FieldPatch<Content>)->Content fails {wood.api.wire.WireError}{
+    match v{.Unchanged=>fail .Missing{field:"content"},.Clear=>fail .WrongType{field:"content",expected:"non-null role content"},.Set{value}=>value.clone()}
+}
+priv fn reject_irrelevant(v:Message) fails {wood.api.wire.WireError}{
+    if !(v.role is .Assistant){
+        if !(v.audio is .Unchanged){fail .WrongType{field:"audio",expected:"assistant-only field"}}
+        if !(v.refusal is .Unchanged){fail .WrongType{field:"refusal",expected:"assistant-only field"}}
+        if !(v.function_call is .Unchanged){fail .WrongType{field:"function_call",expected:"assistant-only field"}}
+        if !(v.tool_calls is .Unchanged){fail .WrongType{field:"tool_calls",expected:"assistant-only field"}}
+    }
+    if !(v.role is .Tool)&&!(v.tool_call_id is .Unchanged){fail .WrongType{field:"tool_call_id",expected:"tool-only field"}}
+    if v.role is .Tool&&!(v.name is .Unchanged){fail .WrongType{field:"name",expected:"not a tool message field"}}
+}
+pub fn RoleMessage.from_message(v:Message)->RoleMessage fails {wood.api.wire.WireError}{
+    if v.role is .Unknown{wire}{
+        if !(role_from_wire(wire) is .Unknown{..}){fail .WrongProtocol{expected:"unknown role"}}
+        return .Unknown{value:v.clone()}
+    }
+    reject_irrelevant(v)?
+    match v.role{
+        .Developer=>.Developer{value:InstructionMessage{content:TextOnlyContent.from_content(required_role_content(v.content)?)?,name:nonnull_name(v.name)?,extensions:v.extensions.clone()}},
+        .System=>.System{value:InstructionMessage{content:TextOnlyContent.from_content(required_role_content(v.content)?)?,name:nonnull_name(v.name)?,extensions:v.extensions.clone()}},
+        .User=>.User{value:UserMessage{content:UserContent.from_content(required_role_content(v.content)?)?,name:nonnull_name(v.name)?,extensions:v.extensions.clone()}},
+        .Tool=>{
+            let .Set{value:id}=v.tool_call_id else {fail .WrongType{field:"tool_call_id",expected:"required string"}}
+            .Tool{value:ToolResultMessage{tool_call_id:id.clone(),content:TextOnlyContent.from_content(required_role_content(v.content)?)?,extensions:v.extensions.clone()}}
+        },
+        .Function=>{
+            let .Set{value:name}=v.name else {fail .WrongType{field:"name",expected:"required string"}}
+            let text:Option<str> = match v.content{.Unchanged=>fail .Missing{field:"content"},.Clear=>.None,.Set{value:.Text{text}}=>.Some(text.clone()),_=>fail .WrongType{field:"content",expected:"string or null"}}
+            .Function{value:FunctionResultMessage{name:name.clone(),content:move text,extensions:v.extensions.clone()}}
+        },
+        .Assistant=>{
+            let content:std.FieldPatch<AssistantContent> = match v.content{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:AssistantContent.from_content(value)?}}
+            let calls:Option<Vec<ToolCall>> = match v.tool_calls{.Unchanged=>.None,.Clear=>fail .WrongType{field:"tool_calls",expected:"array"},.Set{value}=>.Some(value.clone())}
+            if content is .Unchanged&&calls.is_none()&&!(v.function_call is .Set{..}){fail .Missing{field:"content"}}
+            .Assistant{value:AssistantInputMessage{content:move content,name:nonnull_name(v.name)?,audio:v.audio.clone(),refusal:v.refusal.clone(),function_call:v.function_call.clone(),tool_calls:move calls,extensions:v.extensions.clone()}}
+        },
+        .Unknown{..}=>.Unknown{value:v.clone()},
+    }
+}
+priv fn instruction_message(role:Role,v:InstructionMessage)->Message{
+    Message{role:role.clone(),content:.Set{value:v.content.to_content()},name:role_name(v.name),extensions:v.extensions.clone()}
+}
+pub fn RoleMessage.to_message(v:RoleMessage)->Message fails {wood.api.wire.WireError}{
+    match v{
+        .Developer{value}=>instruction_message(.Developer,value),
+        .System{value}=>instruction_message(.System,value),
+        .User{value}=>Message{role:.User,content:.Set{value:value.content.to_content()},name:role_name(value.name),extensions:value.extensions.clone()},
+        .Tool{value}=>Message{role:.Tool,content:.Set{value:value.content.to_content()},tool_call_id:.Set{value:value.tool_call_id.clone()},extensions:value.extensions.clone()},
+        .Function{value}=>{
+            let content:std.FieldPatch<Content> = match value.content{.None=>.Clear,.Some(text)=>.Set{value:.Text{text:text.clone()}}}
+            Message{role:.Function,name:.Set{value:value.name.clone()},content:move content,extensions:value.extensions.clone()}
+        },
+        .Assistant{value}=>{
+            if value.content is .Unchanged&&value.tool_calls.is_none()&&!(value.function_call is .Set{..}){fail .Missing{field:"content"}}
+            let content:std.FieldPatch<Content> = match value.content{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value:x}=>.Set{value:x.to_content()}}
+            let calls:std.FieldPatch<Vec<ToolCall>> = match value.tool_calls{.None=>.Unchanged,.Some(x)=>.Set{value:x.clone()}}
+            Message{role:.Assistant,content:move content,name:role_name(value.name),audio:value.audio.clone(),refusal:value.refusal.clone(),function_call:value.function_call.clone(),tool_calls:move calls,extensions:value.extensions.clone()}
+        },
+        .Unknown{value}=>{
+            let .Unknown{wire}=value.role else {fail .WrongProtocol{expected:"unknown role"}}
+            if !(role_from_wire(wire) is .Unknown{..}){fail .WrongProtocol{expected:"unknown role"}}
+            value.clone()
+        },
+    }
+}
+pub fn RoleMessage.from_value(v:std.json.Value)->RoleMessage fails {wood.api.wire.WireError}{RoleMessage.from_message(message_from_wire(v)?)?}
+pub fn RoleMessage.to_value(v:RoleMessage)->std.json.Value fails {wood.api.wire.WireError}{message_wire(v.to_message()?)?}
+pub fn RoleMessage.decode(text:str)->RoleMessage fails {std.json.Bad,wood.api.wire.WireError}{RoleMessage.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn RoleMessage.encode(v:RoleMessage)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Direct native authoring path, using existing Request operation/codec.
+pub fn Request.from_role_messages(model:str,messages:Vec<RoleMessage>)->Request fails {wood.api.wire.WireError}{
+    let out=Vec.new<Message>();for item in messages{out.push(item.to_message()?)};Request{model:model.clone(),messages:move out}
+}
+/// Strict role projection, not a second stored message list.
+pub fn Request.role_messages(v:Request)->Vec<RoleMessage> fails {wood.api.wire.WireError}{
+    let out=Vec.new<RoleMessage>();for item in v.messages{out.push(RoleMessage.from_message(item)?)};move out
+}

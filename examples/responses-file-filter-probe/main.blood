@@ -1,0 +1,25 @@
+namespace wood.examples.responses_file_filter_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let nested=wood.api.openai.responses.FileSearchFilter.combine(.Or,[
+        wood.api.openai.responses.FileSearchFilter.compare(.Eq,"flag",.Bool{value:false}),
+        wood.api.openai.responses.FileSearchFilter.compare(.In,"ids",.Array{items:[.Text{value:"a"},.Number{value:std.json.Number{text:"9007199254740993"}}]}),
+    ])
+    let future=wood.api.openai.responses.FileSearchFilter.decode("{\"type\":\"future_filter\",\"x\":1.00e50}")?
+    let filter=wood.api.openai.responses.FileSearchFilter.combine(.And,[move nested,move future])
+    let tool=wood.api.openai.responses.FileSearchTool.new(["vs"])
+    tool.filters=.Set{value:move filter}
+    let request=wood.api.openai.responses.CreateRequest.new();request.tools=.Set{value:[.FileSearch{value:move tool}]}
+    let golden="{\"tools\":[{\"type\":\"file_search\",\"vector_store_ids\":[\"vs\"],\"filters\":{\"type\":\"and\",\"filters\":[{\"type\":\"or\",\"filters\":[{\"type\":\"eq\",\"key\":\"flag\",\"value\":false},{\"type\":\"in\",\"key\":\"ids\",\"value\":[\"a\",9007199254740993]}]},{\"type\":\"future_filter\",\"x\":1.00e50}]}}]}"
+    if request.encode()?!=golden{return false}
+    let round=wood.api.openai.responses.CreateRequest.decode(golden)?
+    let .Set{value:tools}=round.tools else {return false}
+    let .FileSearch{value:search}=tools[0] else {return false}
+    let .Set{value:typed}=search.filters else {return false}
+    let .Compound{filters,..}=typed else {return false}
+    let .Unknown{kind,extensions}=filters[1] else {return false}
+    kind=="future_filter"&&extensions.wire().encode()=="{\"x\":1.00e50}"&&round.encode()?==golden
+}
+@export("wood_responses_file_filter_probe")
+pub fn wood_responses_file_filter_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external typed recursive file filter probe"{assert probe()?}

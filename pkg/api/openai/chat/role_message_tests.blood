@@ -1,0 +1,80 @@
+namespace wood.api.openai.chat
+
+test "role-specific native authoring constructs all six SDK roles in a single history" {
+    let empty=wood.api.wire.Extensions.empty()
+    let developer:RoleMessage=.Developer{value:InstructionMessage{content:.Parts{parts:[.Text{value:TextInputPart.new("instruction")}]},name:.Some("dev")}}
+    let system:RoleMessage=.System{value:InstructionMessage{content:.Text{text:"system"}}}
+    let image=ImageUrl.new("https://example.invalid/image")
+    let audio=InputAudio.new("AA",.Wav)
+    let file=FileInput.new();file.file_id=.Set{value:"file_1"}
+    let user:RoleMessage=.User{value:UserMessage{content:.Parts{parts:[.Text{value:TextInputPart.new("fixture")},.Image{value:image,prompt_cache_breakpoint:.Unchanged,extensions:empty.clone()},.Audio{value:audio,prompt_cache_breakpoint:.Unchanged,extensions:empty.clone()},.File{value:file,prompt_cache_breakpoint:.Unchanged,extensions:empty.clone()}]}}}
+    let assistant:RoleMessage=.Assistant{value:AssistantInputMessage{content:.Set{value:.Parts{parts:[.Text{value:TextInputPart.new("answer")},.Refusal{refusal:"",extensions:empty.clone()}]}},name:.Some("bot"),refusal:.Clear,audio:.Set{value:PriorAudio.new("audio_1")},function_call:.Set{value:FunctionCall.new("legacy","opaque")},tool_calls:.Some([.Function{id:"call_1",function:FunctionCall.new("lookup","{}"),extensions:empty.clone()}])}}
+    let tool:RoleMessage=.Tool{value:ToolResultMessage{tool_call_id:"call_1",content:.Parts{parts:[.Text{value:TextInputPart.new("result")}]}}}
+    let function:RoleMessage=.Function{value:FunctionResultMessage{name:"legacy",content:.None}}
+    let request=Request.from_role_messages("m",[developer,system,user,assistant,tool,function])?
+    let golden="{\"model\":\"m\",\"messages\":[{\"role\":\"developer\",\"content\":[{\"type\":\"text\",\"text\":\"instruction\"}],\"name\":\"dev\"},{\"role\":\"system\",\"content\":\"system\"},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"fixture\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"https://example.invalid/image\"}},{\"type\":\"input_audio\",\"input_audio\":{\"data\":\"AA\",\"format\":\"wav\"}},{\"type\":\"file\",\"file\":{\"file_id\":\"file_1\"}}]},{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"answer\"},{\"type\":\"refusal\",\"refusal\":\"\"}],\"name\":\"bot\",\"refusal\":null,\"tool_calls\":[{\"type\":\"function\",\"id\":\"call_1\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{}\"}}],\"function_call\":{\"name\":\"legacy\",\"arguments\":\"opaque\"},\"audio\":{\"id\":\"audio_1\"}},{\"role\":\"tool\",\"content\":[{\"type\":\"text\",\"text\":\"result\"}],\"tool_call_id\":\"call_1\"},{\"role\":\"function\",\"content\":null,\"name\":\"legacy\"}]}"
+    assert request.encode()?==golden
+    let roles=Request.decode(golden)?.role_messages()?
+    assert roles.len()==6u64&&roles[0] is .Developer{..}&&roles[1] is .System{..}
+    let .User{value:u}=roles[2] else {assert false;return}
+    let .Parts{parts}=u.content else {assert false;return}
+    assert parts[0] is .Text{..}&&parts[1] is .Image{..}&&parts[2] is .Audio{..}&&parts[3] is .File{..}
+    let .Assistant{value:a}=roles[3] else {assert false;return}
+    assert a.refusal is .Clear&&a.name==.Some("bot")
+    let .Some(calls)=a.tool_calls else {assert false;return}
+    let .Function{id,..}=calls[0] else {assert false;return}
+    let .Tool{value:t}=roles[4] else {assert false;return}
+    let .Function{value:f}=roles[5] else {assert false;return}
+    assert t.tool_call_id==id&&f.name=="legacy"&&f.content.is_none()
+    assert Request.from_role_messages("m",roles)?.encode()?==golden
+}
+test "role-specific projection preserves optional nullable and unknown distinctions" {
+    for raw in [
+        "{\"role\":\"assistant\",\"tool_calls\":[]}",
+        "{\"role\":\"system\",\"content\":\"\",\"name\":\"sys\"}",
+        "{\"role\":\"user\",\"content\":\"named\",\"name\":\"user\"}",
+        "{\"role\":\"assistant\",\"content\":null,\"refusal\":null,\"function_call\":null,\"audio\":null}",
+        "{\"role\":\"assistant\",\"function_call\":{\"name\":\"f\",\"arguments\":\"\"}}",
+        "{\"role\":\"function\",\"content\":\"\",\"name\":\"f\"}",
+        "{\"role\":\"user\",\"content\":[{\"type\":\"future_part\",\"n\":1.00e50},{\"type\":\"text\",\"text\":\"x\",\"vendor\":1,\"vendor\":2}],\"vendor\":false}",
+        "{\"role\":\"future_role\",\"content\":null,\"name\":null,\"vendor\":false}",
+        "{\"role\":\"developer\",\"content\":[{\"type\":\"future_part\",\"opaque\":9007199254740993}]}",
+        "{\"role\":\"assistant\",\"content\":[{\"type\":\"future_part\",\"opaque\":9007199254740993}]}",
+    ]{
+        let typed=RoleMessage.decode(raw)?
+        assert typed.encode()?==raw
+    }
+    let .Assistant{value:omitted}=RoleMessage.decode("{\"role\":\"assistant\",\"tool_calls\":[]}")? else {assert false;return}
+    assert omitted.content is .Unchanged&&omitted.tool_calls is .Some(_)
+    let .Assistant{value:nulls}=RoleMessage.decode("{\"role\":\"assistant\",\"content\":null}")? else {assert false;return}
+    assert nulls.content is .Clear&&nulls.tool_calls.is_none()
+    let .Unknown{value:unknown}=RoleMessage.decode("{\"role\":\"future_role\",\"vendor\":1.5}")? else {assert false;return}
+    assert unknown.extensions.wire().encode()=="{\"vendor\":1.5}"
+}
+test "strict role projection rejects incompatible known fields without altering broad wire" {
+    for raw in [
+        "{\"role\":\"developer\",\"content\":null}",
+        "{\"role\":\"system\",\"content\":[{\"type\":\"image_url\",\"image_url\":{\"url\":\"x\"}}]}",
+        "{\"role\":\"user\",\"content\":[{\"type\":\"refusal\",\"refusal\":\"x\"}]}",
+        "{\"role\":\"user\",\"content\":\"x\",\"audio\":null}",
+        "{\"role\":\"user\",\"content\":\"x\",\"name\":null}",
+        "{\"role\":\"tool\",\"content\":\"x\"}",
+        "{\"role\":\"tool\",\"content\":\"x\",\"name\":\"wrong\",\"tool_call_id\":\"call\"}",
+        "{\"role\":\"function\",\"name\":\"f\"}",
+        "{\"role\":\"function\",\"content\":[],\"name\":\"f\"}",
+        "{\"role\":\"assistant\"}",
+        "{\"role\":\"assistant\",\"content\":null,\"tool_calls\":null}",
+        "{\"role\":\"assistant\",\"content\":[{\"type\":\"file\",\"file\":{}}]}",
+    ]{
+        let invalid:Option<RoleMessage> = try RoleMessage.decode(raw);assert invalid.is_none()
+        let broad=message_from_wire(wood.api.wire.parse_object(raw)?)?
+        assert message_wire(broad)?.encode()==raw
+    }
+    let forged:RoleMessage=.Unknown{value:Message{role:.User,content:.Set{value:.Text{text:"x"}}}}
+    assert (try forged.to_value()).is_err()
+    let bad:RoleMessage=.Assistant{value:AssistantInputMessage{}}
+    assert (try bad.to_message()).is_err()
+    let hidden=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"tool_calls\":[]}")?,[])?
+    let bad_ext:RoleMessage=.User{value:UserMessage{content:.Text{text:"x"},extensions:move hidden}}
+    assert (try bad_ext.to_value()).is_err()
+}

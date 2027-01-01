@@ -1,0 +1,81 @@
+namespace wood.api.openai.responses
+
+test "typed recursive filters preserve native comparisons and compound grammar" {
+    let child=FileSearchFilter.combine(.Or,[
+        FileSearchFilter.compare(.In,"tags",.Array{items:[.Text{value:"x"},.Number{value:std.json.Number{text:"9007199254740993"}}]}),
+        FileSearchFilter.compare(.Gte,"rank",.Number{value:std.json.Number{text:"1.00e-7"}}),
+    ])
+    let tree=FileSearchFilter.combine(.And,[FileSearchFilter.compare(.Eq,"draft",.Bool{value:false}),move child])
+    let expected="{\"type\":\"and\",\"filters\":[{\"type\":\"eq\",\"key\":\"draft\",\"value\":false},{\"type\":\"or\",\"filters\":[{\"type\":\"in\",\"key\":\"tags\",\"value\":[\"x\",9007199254740993]},{\"type\":\"gte\",\"key\":\"rank\",\"value\":1.00e-7}]}]}"
+    assert tree.encode()?==expected
+    let round=FileSearchFilter.decode(expected)?
+    let .Compound{operator,filters,..}=round else {assert false;return}
+    assert operator is .And&&filters.len()==2u64
+    let .Comparison{operator:eq,key,value:flag,..}=filters[0] else {assert false;return}
+    assert eq is .Eq&&key=="draft"&&flag is .Bool{value:false}
+    let .Compound{operator:op,filters:nested,..}=filters[1] else {assert false;return}
+    assert op is .Or&&nested.len()==2u64
+    let .Comparison{operator:inside,value:array,..}=nested[0] else {assert false;return}
+    assert inside is .In
+    let .Array{items}=array else {assert false;return}
+    let .Number{value:num}=items[1] else {assert false;return}
+    assert num.text=="9007199254740993"
+    let tool=FileSearchTool.new(["vs_fixture"])
+    tool.filters=.Set{value:round.clone()}
+    let req=CreateRequest.new();req.tools=.Set{value:[.FileSearch{value:tool}]}
+    let actual=CreateRequest.decode(req.encode()?)?
+    let .Set{value:tools}=actual.tools else {assert false;return}
+    let .FileSearch{value:search}=tools[0] else {assert false;return}
+    let .Set{value:filter}=search.filters else {assert false;return}
+    assert filter.encode()?==expected
+    assert FileSearchTool.decode("{\"type\":\"file_search\",\"vector_store_ids\":[]}")?.filters is .Unchanged
+    assert FileSearchTool.decode("{\"type\":\"file_search\",\"vector_store_ids\":[],\"filters\":null}")?.filters is .Clear
+}
+test "recursive filter known operators all roundtrip and unknown nodes remain opaque extensions" {
+    for kind in ["eq","ne","gt","gte","lt","lte","in","nin"]{
+        let raw="{\"type\":\"${kind}\",\"key\":\"x\",\"value\":\"\",\"vendor\":false}"
+        let filter=FileSearchFilter.decode(raw)?
+        let .Comparison{operator,value,extensions,..}=filter else {assert false;return}
+        assert operator.wire()==kind&&value is .Text{value:""}&&extensions.wire().encode()=="{\"vendor\":false}"&&filter.encode()?==raw
+    }
+    let raw="{\"type\":\"and\",\"filters\":[{\"type\":\"future_filter\",\"key\":null,\"filters\":7,\"vendor\":1.00e50,\"vendor\":false},{\"type\":\"or\",\"filters\":[],\"extra\":null}],\"trace\":false}"
+    let filter=FileSearchFilter.decode(raw)?
+    let .Compound{filters,..}=filter else {assert false;return}
+    let .Unknown{kind,extensions}=filters[0] else {assert false;return}
+    assert kind=="future_filter"&&extensions.wire().encode()=="{\"key\":null,\"filters\":7,\"vendor\":1.00e50,\"vendor\":false}"
+    assert filter.encode()?==raw
+}
+test "recursive native malformed nodes duplicate keys and forged variants rejected" {
+    for raw in [
+        "{\"type\":\"and\"}",
+        "{\"type\":\"or\",\"filters\":null}",
+        "{\"type\":\"and\",\"filters\":[{\"type\":\"eq\",\"key\":\"x\"}]}",
+        "{\"type\":\"and\",\"filters\":[{\"type\":\"in\",\"key\":\"x\",\"value\":[true]}]}",
+        "{\"type\":\"in\",\"key\":\"x\",\"value\":[null]}",
+        "{\"type\":\"in\",\"key\":\"x\",\"value\":{}}",
+        "{\"type\":\"eq\",\"key\":\"x\",\"value\":null}",
+        "{\"type\":\"eq\",\"key\":\"x\",\"value\":false,\"value\":true}",
+        "{\"type\":\"or\",\"filters\":[{\"type\":\"x\",\"type\":\"y\"}]}",
+        "{\"type\":\"or\",\"filters\":[{}]}",
+        "{\"type\":\"or\",\"filters\":[false]}"
+    ]{let invalid:Option<FileSearchFilter> = try FileSearchFilter.decode(raw);assert invalid.is_none()}
+    let forged:FileSearchFilter=.Unknown{kind:"and",extensions:wood.api.wire.Extensions.empty()}
+    assert (try forged.to_value()).is_err()
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"filters\":[]}")?,[])?
+    let forged2:FileSearchFilter=.Compound{operator:.And,filters:[],extensions:move ext}
+    assert (try forged2.to_value()).is_err()
+}
+test "recursive filter typed traversal has explicit depth bound" {
+    let raw="{\"type\":\"eq\",\"key\":\"x\",\"value\":0}"
+    let tree=FileSearchFilter.compare(.Eq,"x",.Number{value:std.json.Number{text:"0"}})
+    for i in 0u64..63u64{
+        raw="{\"type\":\"and\",\"filters\":[${raw}]}"
+        tree=FileSearchFilter.combine(.And,[move tree])
+    }
+    assert tree.encode()?==raw
+    let over="{\"type\":\"and\",\"filters\":[${raw}]}"
+    let invalid:Option<FileSearchFilter> = try FileSearchFilter.decode(over)
+    assert invalid.is_none()
+    let too_deep=FileSearchFilter.combine(.And,[move tree])
+    assert (try too_deep.to_value()).is_err()
+}

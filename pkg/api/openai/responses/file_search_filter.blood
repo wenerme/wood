@@ -1,0 +1,100 @@
+namespace wood.api.openai.responses
+
+/// Native comparison values: scalar string/number/bool or an ordered array
+/// of string/number. JSON numbers retain their original lexeme.
+pub enum FilterArrayValue { Text{value:str}, Number{value:std.json.Number} }
+pub enum FilterValue {
+    Text{value:str}
+    Number{value:std.json.Number}
+    Bool{value:bool}
+    Array{items:Vec<FilterArrayValue>}
+}
+pub fn FilterValue.from_value(v:std.json.Value)->FilterValue fails {wood.api.wire.WireError}{
+    match v{
+        .Str{value}=>.Text{value:value.clone()},
+        .Number{value}=>.Number{value:value.clone()},
+        .Bool{value}=>.Bool{value},
+        .List{items}=>{
+            let out=Vec.new<FilterArrayValue>()
+            for i in 0u64..items.len(){
+                let x:FilterArrayValue=match items.get(i){
+                    .Str{value}=>.Text{value:value.clone()},.Number{value}=>.Number{value:value.clone()},
+                    _=>fail .WrongType{field:"value",expected:"array of string or number"},
+                }
+                out.push(x)
+            }
+            .Array{items:move out}
+        },
+        _=>fail .WrongType{field:"value",expected:"string, number, boolean or array of string or number"},
+    }
+}
+pub fn FilterValue.to_value(v:FilterValue)->std.json.Value{
+    match v{
+        .Text{value}=>.Str{value:value.clone()},.Number{value}=>.Number{value:value.clone()},.Bool{value}=>.Bool{value},
+        .Array{items}=>{let out=std.buf.new<std.json.Value>();for item in items{let x:std.json.Value=match item{.Text{value}=>.Str{value:value.clone()},.Number{value}=>.Number{value:value.clone()}};out.push(x)};.List{items:move out}},
+    }
+}
+@derive(Copy)
+pub enum ComparisonOperator { Eq, Ne, Gt, Gte, Lt, Lte, In, Nin }
+pub fn ComparisonOperator.from_wire(v:str)->Option<ComparisonOperator>{
+    match v{"eq"=>.Some(.Eq),"ne"=>.Some(.Ne),"gt"=>.Some(.Gt),"gte"=>.Some(.Gte),"lt"=>.Some(.Lt),"lte"=>.Some(.Lte),"in"=>.Some(.In),"nin"=>.Some(.Nin),_=>.None}
+}
+pub fn ComparisonOperator.wire(v:ComparisonOperator)->str{
+    match v{.Eq=>"eq",.Ne=>"ne",.Gt=>"gt",.Gte=>"gte",.Lt=>"lt",.Lte=>"lte",.In=>"in",.Nin=>"nin"}
+}
+@derive(Copy)
+pub enum CompoundOperator { And, Or }
+pub fn CompoundOperator.from_wire(v:str)->Option<CompoundOperator>{
+    match v{"and"=>.Some(.And),"or"=>.Some(.Or),_=>.None}
+}
+pub fn CompoundOperator.wire(v:CompoundOperator)->str{match v{.And=>"and",.Or=>"or"}}
+/// Native filter tree. Unknown tags keep their extension object without
+/// guessing whether the node is comparison or compound. Known tags may
+/// never be emitted through Unknown. No predicate evaluation is performed.
+pub enum FileSearchFilter {
+    Comparison{operator:ComparisonOperator,key:str,value:FilterValue,extensions:wood.api.wire.Extensions}
+    Compound{operator:CompoundOperator,filters:Vec<FileSearchFilter>,extensions:wood.api.wire.Extensions}
+    Unknown{kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn FileSearchFilter.compare(operator:ComparisonOperator,key:str,value:FilterValue)->FileSearchFilter{
+    .Comparison{operator,key:key.clone(),value:value.clone(),extensions:wood.api.wire.Extensions.empty()}
+}
+pub fn FileSearchFilter.combine(operator:CompoundOperator,filters:Vec<FileSearchFilter>)->FileSearchFilter{
+    .Compound{operator,filters:filters.clone(),extensions:wood.api.wire.Extensions.empty()}
+}
+/// Bound recursive typed processing consistently on read and construction.
+/// Unknown extra DOM is checked by the existing wire validator.
+priv fn read_file_filter(v:std.json.Value,depth:u64)->FileSearchFilter fails {wood.api.wire.WireError}{
+    if depth>=64u64{fail .OutOfRange{field:"filters"}}
+    let kind=wood.api.wire.required_string(v,"type")?
+    if ComparisonOperator.from_wire(kind) is .Some(operator){
+        return .Comparison{operator,key:wood.api.wire.required_string(v,"key")?,value:FilterValue.from_value(wood.api.wire.required(v,"value")?)?,extensions:wood.api.wire.Extensions.from_object(v,["type","key","value"])?}
+    }
+    if CompoundOperator.from_wire(kind) is .Some(operator){
+        let raw=wood.api.wire.required_kind(v,"filters",.Array)?
+        let filters=Vec.new<FileSearchFilter>()
+        for i in 0u64..raw.len(){let .Some(item)=raw.at_view(i) else {fail .OutOfRange{field:"filters"}};filters.push(read_file_filter(item.to_owned(),depth+1u64)?)}
+        return .Compound{operator,filters:move filters,extensions:wood.api.wire.Extensions.from_object(v,["type","filters"])?}
+    }
+    .Unknown{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+priv fn write_file_filter(v:FileSearchFilter,depth:u64)->std.json.Value fails {wood.api.wire.WireError}{
+    if depth>=64u64{fail .OutOfRange{field:"filters"}}
+    let b=std.json.object()
+    match v{
+        .Comparison{operator,key,value,extensions}=>{b.push("type",.Str{value:operator.wire()});b.push("key",.Str{value:key.clone()});b.push("value",value.to_value());extensions.merge(b.finish(),["type","key","value"])?},
+        .Compound{operator,filters,extensions}=>{
+            b.push("type",.Str{value:operator.wire()});let out=std.buf.new<std.json.Value>()
+            for item in filters{out.push(write_file_filter(item,depth+1u64)?)}
+            b.push("filters",.List{items:move out});extensions.merge(b.finish(),["type","filters"])?
+        },
+        .Unknown{kind,extensions}=>{
+            if ComparisonOperator.from_wire(kind).is_some()||CompoundOperator.from_wire(kind).is_some(){fail .WrongProtocol{expected:"typed file search filter"}}
+            b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?
+        },
+    }
+}
+pub fn FileSearchFilter.from_value(v:std.json.Value)->FileSearchFilter fails {wood.api.wire.WireError}{read_file_filter(v,0u64)?}
+pub fn FileSearchFilter.to_value(v:FileSearchFilter)->std.json.Value fails {wood.api.wire.WireError}{write_file_filter(v,0u64)?}
+pub fn FileSearchFilter.decode(text:str)->FileSearchFilter fails {std.json.Bad,wood.api.wire.WireError}{FileSearchFilter.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn FileSearchFilter.encode(v:FileSearchFilter)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

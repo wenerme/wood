@@ -100,12 +100,40 @@ Responses hosted file-search now has a native `FileSearchTool` declaration
 `FileSearchCall` shared by output and replay input, and a `FileSearchResult`
 with ordered open typed string/number/boolean attributes. Unknown extensions
 and score numeric lexemes remain intact; duplicate attribute keys are
-rejected. Known call status labels have an open fallback. Filters retain a
-named object-shaped DOM pending the reusable recursive filter DTO, and
-ranking/score semantics and provider eligibility are not validated.
+rejected. Known call status labels have an open fallback. Recursive typed comparison and compound filters now use exact numeric
+lexemes with explicit unknown tagged alternatives; ranking/score semantics
+and provider eligibility are not validated.
 Input Param shape restrictions are opt-in so nullable output data can be
 replayed without silently deleting it. In-progress/searching/completed
 `FileSearchEvent` DTOs describe individual stream frames independently of
 typed output-item added/done events; there is no collector or search engine.
 The SDK source is `3b72e6a13e23e746405fd3fe0b30746cda2c5532`;
 offline fixture replays returned data rather than invoking storage or tools.
+
+
+The file-search `filters` field now uses a typed recursive native tree:
+eight comparison operators and AND/OR compounds. String/number/boolean
+scalars and arrays of string/number are distinct variants. Missing and
+null outer filters remain distinct. Known malformed nodes and duplicate
+reserved fields fail; unknown explicitly tagged nodes preserve opaque
+extensions in order. SDK-generated compound child alias contains a generic
+object alternative, but this implementation intentionally requires a tag
+rather than claiming arbitrary untagged object support. At most 64 typed
+nodes along a path are processed; no predicate evaluator, operator-specific
+value policy, or real provider invocation.
+
+Chat now offers an opt-in native `RoleMessage` projection over the existing
+broad compatibility `Message`: developer/system/tool text-only content,
+user text/image/audio/file, assistant text/refusal and optional prior audio,
+tool calls, legacy function call and refusal, and the function role's
+required-but-nullable result string. Role-specific public construction uses
+`Request.from_role_messages`; existing requests can be narrowed using
+`Request.role_messages`. The single stored message list and the native
+operation binding remain unchanged; no serialized JSON bridge or second
+state is introduced. Narrowing rejects known incompatible fields or
+nulls not documented by the role, rather than silently dropping them.
+Unknown role and part tags remain explicitly representable. The broad
+compatibility reader and prior optional role validator are unchanged.
+The pinned SDK `3b72e6a13e23e746405fd3fe0b30746cda2c5532` declarations
+are the contract reference. This is wire schema shape, not validation
+of conversational ordering, tool execution or provider eligibility.

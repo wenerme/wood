@@ -1,0 +1,18 @@
+namespace wood.examples.chat_role_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let user:wood.api.openai.chat.RoleMessage=.User{value:wood.api.openai.chat.UserMessage{content:.Parts{parts:[.Text{value:wood.api.openai.chat.TextInputPart.new("雪")}]} }}
+    let assistant:wood.api.openai.chat.RoleMessage=.Assistant{value:wood.api.openai.chat.AssistantInputMessage{tool_calls:.Some([.Function{id:"call_1",function:wood.api.openai.chat.FunctionCall.new("lookup","{}"),extensions:wood.api.wire.Extensions.empty()}])}}
+    let tool:wood.api.openai.chat.RoleMessage=.Tool{value:wood.api.openai.chat.ToolResultMessage{tool_call_id:"call_1",content:.Text{text:"fixture"}}}
+    let fun:wood.api.openai.chat.RoleMessage=.Function{value:wood.api.openai.chat.FunctionResultMessage{name:"legacy",content:.None}}
+    let req=wood.api.openai.chat.Request.from_role_messages("m",[move user,move assistant,move tool,move fun])?
+    let golden="{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"雪\"}]},{\"role\":\"assistant\",\"tool_calls\":[{\"type\":\"function\",\"id\":\"call_1\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{}\"}}]},{\"role\":\"tool\",\"content\":\"fixture\",\"tool_call_id\":\"call_1\"},{\"role\":\"function\",\"content\":null,\"name\":\"legacy\"}]}"
+    if req.encode()?!=golden{return false}
+    let round=wood.api.openai.chat.Request.decode(golden)?.role_messages()?
+    let .Tool{value:result}=round[2] else {return false}
+    let .Function{value:legacy}=round[3] else {return false}
+    result.tool_call_id=="call_1"&&legacy.content.is_none()&&wood.api.openai.chat.Request.from_role_messages("m",round)?.encode()?==golden
+}
+@export("wood_chat_role_probe")
+pub fn wood_chat_role_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external typed Chat role history probe"{assert probe()?}

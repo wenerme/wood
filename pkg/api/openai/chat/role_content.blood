@@ -1,0 +1,118 @@
+namespace wood.api.openai.chat
+
+/// Text part reused by each documented native role content family.
+pub struct TextInputPart {
+    pub text:str
+    pub prompt_cache_breakpoint:std.FieldPatch<PromptCacheBreakpoint> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn TextInputPart.new(text:str)->TextInputPart{TextInputPart{text:text.clone()}}
+priv fn TextInputPart.to_part(v:TextInputPart)->Part{.Text{text:v.text.clone(),prompt_cache_breakpoint:v.prompt_cache_breakpoint.clone(),extensions:v.extensions.clone()}}
+/// Unknown future content discriminators remain inspectable and roundtrippable.
+pub struct UnknownInputPart {
+    pub kind:str
+    pub wire:std.json.Value
+}
+priv fn UnknownInputPart.to_part(v:UnknownInputPart)->Part{.Opaque{kind:v.kind.clone(),wire:v.wire.clone()}}
+pub enum TextOnlyPart {
+    Text{value:TextInputPart}
+    Unknown{value:UnknownInputPart}
+}
+pub enum TextOnlyContent { Text{text:str}, Parts{parts:Vec<TextOnlyPart>} }
+priv fn TextOnlyPart.from_part(v:Part)->TextOnlyPart fails {wood.api.wire.WireError}{
+    match v{
+        .Text{text,prompt_cache_breakpoint,extensions}=>.Text{value:TextInputPart{text:text.clone(),prompt_cache_breakpoint:prompt_cache_breakpoint.clone(),extensions:extensions.clone()}},
+        .Opaque{kind,wire}=>.Unknown{value:UnknownInputPart{kind:kind.clone(),wire:wire.clone()}},
+        _=>fail .WrongType{field:"content",expected:"role-specific native part"},
+    }
+}
+priv fn TextOnlyPart.to_part(v:TextOnlyPart)->Part{
+    match v{
+        .Text{value}=>value.to_part(),
+        .Unknown{value}=>value.to_part(),
+    }
+}
+pub fn TextOnlyContent.from_content(v:Content)->TextOnlyContent fails {wood.api.wire.WireError}{
+    match v{
+        .Text{text}=>.Text{text:text.clone()},
+        .Parts{parts}=>{let out=Vec.new<TextOnlyPart>();for item in parts{out.push(TextOnlyPart.from_part(item)?)};.Parts{parts:move out}},
+    }
+}
+pub fn TextOnlyContent.to_content(v:TextOnlyContent)->Content{
+    match v{
+        .Text{text}=>.Text{text:text.clone()},
+        .Parts{parts}=>{let out=Vec.new<Part>();for item in parts{out.push(item.to_part())};.Parts{parts:move out}},
+    }
+}
+pub enum UserPart {
+    Text{value:TextInputPart}
+    Image{value:ImageUrl,prompt_cache_breakpoint:std.FieldPatch<PromptCacheBreakpoint>,extensions:wood.api.wire.Extensions}
+    Audio{value:InputAudio,prompt_cache_breakpoint:std.FieldPatch<PromptCacheBreakpoint>,extensions:wood.api.wire.Extensions}
+    File{value:FileInput,prompt_cache_breakpoint:std.FieldPatch<PromptCacheBreakpoint>,extensions:wood.api.wire.Extensions}
+    Unknown{value:UnknownInputPart}
+}
+pub enum UserContent { Text{text:str}, Parts{parts:Vec<UserPart>} }
+priv fn UserPart.from_part(v:Part)->UserPart fails {wood.api.wire.WireError}{
+    match v{
+        .Text{text,prompt_cache_breakpoint,extensions}=>.Text{value:TextInputPart{text:text.clone(),prompt_cache_breakpoint:prompt_cache_breakpoint.clone(),extensions:extensions.clone()}},
+        .Image{image_url,prompt_cache_breakpoint,extensions}=>.Image{value:image_url.clone(),prompt_cache_breakpoint:prompt_cache_breakpoint.clone(),extensions:extensions.clone()},
+        .Audio{input_audio,prompt_cache_breakpoint,extensions}=>.Audio{value:input_audio.clone(),prompt_cache_breakpoint:prompt_cache_breakpoint.clone(),extensions:extensions.clone()},
+        .File{file,prompt_cache_breakpoint,extensions}=>.File{value:file.clone(),prompt_cache_breakpoint:prompt_cache_breakpoint.clone(),extensions:extensions.clone()},
+        .Opaque{kind,wire}=>.Unknown{value:UnknownInputPart{kind:kind.clone(),wire:wire.clone()}},
+        _=>fail .WrongType{field:"content",expected:"role-specific native part"},
+    }
+}
+priv fn UserPart.to_part(v:UserPart)->Part{
+    match v{
+        .Text{value}=>value.to_part(),
+        .Image{value,prompt_cache_breakpoint,extensions}=>.Image{image_url:value.clone(),prompt_cache_breakpoint:prompt_cache_breakpoint.clone(),extensions:extensions.clone()},
+        .Audio{value,prompt_cache_breakpoint,extensions}=>.Audio{input_audio:value.clone(),prompt_cache_breakpoint:prompt_cache_breakpoint.clone(),extensions:extensions.clone()},
+        .File{value,prompt_cache_breakpoint,extensions}=>.File{file:value.clone(),prompt_cache_breakpoint:prompt_cache_breakpoint.clone(),extensions:extensions.clone()},
+        .Unknown{value}=>value.to_part(),
+    }
+}
+pub fn UserContent.from_content(v:Content)->UserContent fails {wood.api.wire.WireError}{
+    match v{
+        .Text{text}=>.Text{text:text.clone()},
+        .Parts{parts}=>{let out=Vec.new<UserPart>();for item in parts{out.push(UserPart.from_part(item)?)};.Parts{parts:move out}},
+    }
+}
+pub fn UserContent.to_content(v:UserContent)->Content{
+    match v{
+        .Text{text}=>.Text{text:text.clone()},
+        .Parts{parts}=>{let out=Vec.new<Part>();for item in parts{out.push(item.to_part())};.Parts{parts:move out}},
+    }
+}
+pub enum AssistantPart {
+    Text{value:TextInputPart}
+    Refusal{refusal:str,extensions:wood.api.wire.Extensions}
+    Unknown{value:UnknownInputPart}
+}
+pub enum AssistantContent { Text{text:str}, Parts{parts:Vec<AssistantPart>} }
+priv fn AssistantPart.from_part(v:Part)->AssistantPart fails {wood.api.wire.WireError}{
+    match v{
+        .Text{text,prompt_cache_breakpoint,extensions}=>.Text{value:TextInputPart{text:text.clone(),prompt_cache_breakpoint:prompt_cache_breakpoint.clone(),extensions:extensions.clone()}},
+        .Refusal{refusal,extensions}=>.Refusal{refusal:refusal.clone(),extensions:extensions.clone()},
+        .Opaque{kind,wire}=>.Unknown{value:UnknownInputPart{kind:kind.clone(),wire:wire.clone()}},
+        _=>fail .WrongType{field:"content",expected:"role-specific native part"},
+    }
+}
+priv fn AssistantPart.to_part(v:AssistantPart)->Part{
+    match v{
+        .Text{value}=>value.to_part(),
+        .Refusal{refusal,extensions}=>.Refusal{refusal:refusal.clone(),extensions:extensions.clone()},
+        .Unknown{value}=>value.to_part(),
+    }
+}
+pub fn AssistantContent.from_content(v:Content)->AssistantContent fails {wood.api.wire.WireError}{
+    match v{
+        .Text{text}=>.Text{text:text.clone()},
+        .Parts{parts}=>{let out=Vec.new<AssistantPart>();for item in parts{out.push(AssistantPart.from_part(item)?)};.Parts{parts:move out}},
+    }
+}
+pub fn AssistantContent.to_content(v:AssistantContent)->Content{
+    match v{
+        .Text{text}=>.Text{text:text.clone()},
+        .Parts{parts}=>{let out=Vec.new<Part>();for item in parts{out.push(item.to_part())};.Parts{parts:move out}},
+    }
+}
