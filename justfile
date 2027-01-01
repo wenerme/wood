@@ -108,6 +108,8 @@ reference-test: build-woody
     pnpm test:reference
     pnpm test:reference:bun
     node tools/peg-wode-search-production/typed-goldens.cjs
+    node tools/peg-wode-search-wrapper/prepare-reference.mjs
+    node tools/peg-wode-search-wrapper/oracle.mjs
 
 # Native script host smoke; caller supplies external pinned compiler/cache.
 woody-script-test: build-woody
