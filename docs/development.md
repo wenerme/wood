@@ -62,7 +62,30 @@ unchanged; CI misses rebuild with the existing commands. A cache hit is
 not a test pass. Validate any speed improvement on later real hosted runs
 with observed receipt hits and unchanged correctness totals; setup,
 restore/save, verification and runner variability may offset build savings.
-No cross-run acceleration measurement is claimed by source inspection.
+Actual [hosted observations](measurements/ci-object-cache-changed-source-20270101.json)
+include the initial identical-key warm improvement and later changed-source
+runs. The 586-test cold clean gate was 209.72 s versus 147.40 s warm
+with the same test count; later warm 606- and 630-test gates were
+142.67 s and 214.73 s. All verdicts executed and compiler verification
+reported zero mismatches. These different source revisions and hosted
+runners are not a controlled causal benchmark; archive hits do not
+necessarily yield faster gates. The immutable archive is not updated on
+a hit, so newly compiled objects do not become part of that archive.
+
+### CI concurrency and platform continuity
+
+Keep distinct concurrency groups by workflow, ref and matrix OS. New
+Linux jobs cancel older matching Linux jobs to provide current feedback.
+Pull request jobs retain superseding cancellation on both platforms.
+A started main-branch macOS job is not canceled simply because another
+main commit arrives; at most the latest pending job is kept by the
+[default GitHub concurrency policy](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
+This avoids interrupting an active slower macOS gate while allowing
+Linux to run independently. It does not reserve macOS runner capacity,
+ensure uninterrupted provider availability, or promise a macOS result
+for every intermediate revision. Keep the same job names and every
+validation command; report actual per-commit platform results rather
+than treating the newest Linux success as macOS success.
 
 ## Creating packages
 
