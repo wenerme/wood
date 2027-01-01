@@ -1,0 +1,83 @@
+namespace wood_openai
+
+// Standard Value.as_u64 intentionally accepts only integer lexemes. JSON
+// Schema integer allows exact integral decimal/exponent forms, e.g. 1e2 and
+// 1.0. Decode counts without floating-point rounding; retain the raw DOM.
+// This is scoped to our non-negative, u64-bounded protocol counters.
+priv fn exact_count(v: std.json.Value) -> Option<u64> {
+    if v.as_u64() is .Some(n) { return .Some(n) }
+    match v {
+        .Number { value } => decimal_count(value.text),
+        _ => .None,
+    }
+}
+
+priv fn decimal_count(text: str) -> Option<u64> {
+    // Only called on a validated RFC 8259 Number lexeme.
+    let negative = text.byte(0) == 45u8
+    let i = if negative { 1u64 } else { 0u64 }
+    let digits = Vec.new<u8>()
+    let fraction = 0u64
+    let dotted = false
+    let nonzero = false
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == 101u8 || c == 69u8 { break }
+        if c == 46u8 {
+            dotted = true
+        } else {
+            let d = c - 48u8
+            if d != 0u8 { nonzero = true }
+            digits.push(d)
+            if dotted { fraction = fraction + 1 }
+        }
+        i = i + 1
+    }
+    if !nonzero { return .Some(0u64) }
+    if negative { return .None }
+    let exponent = 0u64
+    let exponent_negative = false
+    // Exponents beyond this limit cannot yield an integral nonzero u64.
+    let limit = digits.len() + 21
+    if i < text.len() {
+        i = i + 1
+        if text.byte(i) == 45u8 || text.byte(i) == 43u8 {
+            exponent_negative = text.byte(i) == 45u8
+            i = i + 1
+        }
+        while i < text.len() {
+            let d = (text.byte(i) - 48u8).to_u64()
+            if exponent > limit / 10 || exponent * 10 > limit - d {
+                exponent = limit
+            } else {
+                exponent = exponent * 10 + d
+            }
+            i = i + 1
+        }
+    }
+    let remove = 0u64
+    let append = 0u64
+    if exponent_negative {
+        remove = fraction + exponent
+    } else if exponent < fraction {
+        remove = fraction - exponent
+    } else {
+        append = exponent - fraction
+    }
+    if remove > digits.len() || append > 20 { return .None }
+    let end = digits.len() - remove
+    for j in end..digits.len() {
+        if digits[j] != 0u8 { return .None }
+    }
+    let result = 0u64
+    for j in 0u64..end {
+        let d = digits[j].to_u64()
+        if result > (std.u64.MAX - d) / 10 { return .None }
+        result = result * 10 + d
+    }
+    for _j in 0u64..append {
+        if result > std.u64.MAX / 10 { return .None }
+        result = result * 10
+    }
+    .Some(result)
+}

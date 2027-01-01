@@ -1,0 +1,20 @@
+namespace wood_openai
+
+test "integral number representations convert exactly without changing raw lexeme" {
+    let v = std.json.Value.parse("{\"a\":1.00e2,\"b\":1.0,\"c\":-0,\"d\":18446744073709551615,\"e\":184467440737095516150e-1,\"f\":0e999999}")?
+    assert field_u64(v, "a")? == .Set { value: 100 }
+    assert field_u64(v, "b")? == .Set { value: 1 }
+    assert field_u64(v, "c")? == .Set { value: 0 }
+    assert field_u64(v, "d")? == .Set { value: std.u64.MAX }
+    assert field_u64(v, "e")? == .Set { value: std.u64.MAX }
+    assert field_u64(v, "f")? == .Set { value: 0 }
+    assert v.encode() == "{\"a\":1.00e2,\"b\":1.0,\"c\":-0,\"d\":18446744073709551615,\"e\":184467440737095516150e-1,\"f\":0e999999}"
+}
+
+test "noninteger negative overflow and huge exponent refused, never rounded" {
+    let v = std.json.Value.parse("{\"a\":1.001,\"b\":1e-999999,\"c\":-1,\"d\":18446744073709551616,\"e\":1e999999}")?
+    for key in ["a", "b", "c", "d", "e"] {
+        let r = try field_u64(v, key)
+        assert r.is_err()
+    }
+}

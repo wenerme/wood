@@ -6,7 +6,7 @@ Blood 0.0.30 is pinned in workspace.blood. The released compiler contains a matc
 
 - Linux x86_64: e.g. Ubuntu 24.04, install clang and lld using the distribution package manager; Clang >=16. Official release requires x86-64-v3 and glibc >=2.27.
 - Linux arm64: official compiler archive is available; use Clang >=18 and LLD. Not locally tested here.
-- macOS Apple Silicon: macOS 15+, Apple Clang >=17 or Homebrew LLVM, plus LLD for WASM. If needed install llvm and lld with Homebrew and add their bin directories to PATH. Intel macOS is not a published native compiler target at this pin. Local macOS execution has not been tested.
+- macOS Apple Silicon: macOS 15+, Apple Clang >=17 or Homebrew LLVM, plus LLD for WASM. If needed install llvm and lld with Homebrew and add their bin directories to PATH. Intel macOS is not a published native compiler target at this pin. Hosted macOS 15 execution passed initial CI; local Mac hardware remains untested.
 - Optional Wasmtime 52.0.1, pinned archive hashes in scripts/checksums.sha256; bootstrap --wasmtime installs it. It is only a host for executing the WASM example.
 
     ./scripts/bootstrap --wasmtime
@@ -38,3 +38,5 @@ Inspect blood pkg search, blood pkg show and blood pkg graph before adding depen
 ## WASM
 
 Run scripts/wood wasm-test (or just wasm). Builds a freestanding wasm32-unknown-unknown cdylib with an explicit scalar export. No JS build tooling or browser dependencies. To test with any compatible host, call wood_retry_delay_ms(3) and expect 2000. Wasmtime's scalar invoke flags currently carry an experimental notice; no host APIs are required. Extend WASM at separate boundary packages rather than granting host capabilities to portable domain code.
+
+For protocol changes, run scripts/wood contracts (Python 3 standard library only) and scripts/wood wasm-test. The optional Wode reference comparison is documented in docs/protocols.md; Node is not needed for native Blood development or CI.

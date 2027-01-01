@@ -25,6 +25,9 @@ run *args:
 bench:
     ./scripts/wood bench
 
+contracts:
+    ./scripts/wood contracts
+
 wasm:
     ./scripts/wood wasm-test
 

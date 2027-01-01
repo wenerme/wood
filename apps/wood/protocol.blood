@@ -1,0 +1,55 @@
+namespace wood
+
+priv fn api_info(name: str) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    try {
+        let registry = wood_api.builtin_registry()?
+        let .Some(definition) = registry.resolve(name) else {
+            std.sys.Stdio.eprintln("unknown API type: $name")
+            return 2u8
+        }
+        std.sys.Stdio.write_out("${definition.api_type.name}: ${definition.title}\nFamily: ${definition.family.name}\n")?
+        if definition.capability is .Some(capability) {
+            std.sys.Stdio.write_out("Capability: ${capability.name}\n")?
+        }
+        for i in 0u64..definition.endpoints.len() {
+            let endpoint = definition.endpoints[i]
+            std.sys.Stdio.write_out("${endpoint.operation} ${endpoint.path}\n")?
+        }
+        0u8
+    } catch {
+        wood_api.RegistryError.EmptyName | wood_api.RegistryError.DuplicateName => {
+            std.sys.Stdio.eprintln("invalid built-in API registry")
+            1u8
+        }
+        _ => ?
+    }
+}
+
+priv fn protocol_roundtrip(name: str) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(kind) = wood_openai.native_document_kind(name) else {
+        std.sys.Stdio.eprintln("unknown native document kind: $name")
+        return 2u8
+    }
+    try {
+        // This CLI is an offline fixture tool, not a network protocol parser.
+        let bytes = std.sys.Stdio.read_all_bytes(16777216)?
+        let text = bytes.to_str()?
+        let encoded = wood_openai.native_roundtrip(kind, text)?
+        std.sys.Stdio.write_out("$encoded\n")?
+        0u8
+    } catch {
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("input must be UTF-8")
+            2u8
+        }
+        std.json.Bad { .. } => {
+            std.sys.Stdio.eprintln("invalid JSON")
+            2u8
+        }
+        wood_openai.WireError.ExpectedObject | wood_openai.WireError.Duplicate { .. } | wood_openai.WireError.Missing { .. } | wood_openai.WireError.WrongType { .. } | wood_openai.WireError.OutOfRange { .. } | wood_openai.WireError.EmptyArray { .. } | wood_openai.WireError.WrongProtocol { .. } => {
+            std.sys.Stdio.eprintln("invalid native wire document")
+            2u8
+        }
+        _ => ?
+    }
+}

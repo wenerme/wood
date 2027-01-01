@@ -6,7 +6,7 @@ Wood follows [Blood](https://github.com/anomalyco/blood) conventions first. [Wod
 
 ## Quick start
 
-Prerequisites: Blood **0.0.30**, Clang 16+ and LLD (Linux ARM64 needs Clang 18+, or Apple Clang 17+ on macOS), a POSIX shell, curl, tar, and SHA-256 tooling. Wasmtime is needed only for WASM execution and the full CI recipe.
+Prerequisites: Blood **0.0.30**, Clang 16+ and LLD (Linux ARM64 needs Clang 18+, or Apple Clang 17+ on macOS), a POSIX shell, curl, tar, and SHA-256 tooling. Wasmtime is needed only for WASM execution and the full CI recipe. Python 3 (standard library only) is needed for the independent fixture contract checks in CI.
 
     ./scripts/bootstrap --wasmtime
     ./scripts/wood doctor
@@ -22,12 +22,15 @@ Bootstrap downloads the pinned released compiler and optional Wasmtime host, val
 |---|---|
 | apps/wood | Native CLI. I/O and composition root. |
 | pkg/wood_core | Portable retry policy, typed errors, service/layer, tests and benchmark. |
+| pkg/wood_api | Transport-independent API metadata, registry and typed capability service. |
+| pkg/wood_openai | OpenAI Chat and Responses native wire schema and fixtures. |
+| examples/protocol-wasm | Portable protocol parsing and registry in WASI. |
 | examples/wasm | Scalar freestanding WASM export calling the same portable logic. |
 | scripts | Pinned bootstrap and thin development recipes. |
 | docs | Architecture, setup, compatibility and roadmap. |
 | .agents | Project-specific knowledge, ADRs, skills and execution logs. |
 
-Additional apps, domain packages, examples, benchmark or developer-tool packages are created only when they have real responsibility. The workspace globs accommodate growth without placeholder packages.
+Additional apps and packages are created when they have concrete responsibility; established external contracts are an explicit early foundation priority. The workspace globs accommodate growth without placeholder packages.
 
 ## Development
 
@@ -41,7 +44,8 @@ Additional apps, domain packages, examples, benchmark or developer-tool packages
 | scripts/wood build | Build target/wood |
 | scripts/wood run retry-delay 4 | Run the CLI |
 | scripts/wood bench | Native statistical benchmark |
-| scripts/wood wasm-test | Build and invoke freestanding WASM |
+| scripts/wood contracts | Verify fixture contracts against the compiled CLI |
+| scripts/wood wasm-test | Build and execute freestanding and WASI examples |
 | scripts/wood clean | Remove generated target and workspace .blood |
 | scripts/wood ci | Dependency resolution, checks and execution tests |
 
@@ -53,11 +57,21 @@ A reusable, capability-free retry policy calculates bounded exponential delays, 
 
 The compiled CLI and WASM use the same reusable package; no host capabilities are granted to it. The CLI declares Env and Stdio only; the WASM wrapper declares only a named FFI export, with no imported FFI or dependency grants.
 
+## AI protocol foundations
+
+The first schema milestone includes six API metadata definitions and native OpenAI Chat Completions / Responses wire documents. Inspect metadata and round-trip a fixture without contacting a provider:
+
+    ./scripts/wood build
+    target/wood api-info openai-responses
+    target/wood protocol-roundtrip chat-request < pkg/wood_openai/fixtures/chat-request.json
+
+See [protocol architecture, coverage and compatibility](docs/protocols.md). Wire schemas retain unknown fields and distinguish absent/null/zero; neither protocol client nor cross-protocol conversion is implemented yet.
+
 ## Engineering
 
 Blood-native workspace/package manifests and the generated lock are the source of truth. Use full qualified names, cohesive reusable libraries, explicit APIs and capabilities. Read [engineering conventions](docs/architecture.md), [compatibility](docs/compatibility.md), and [roadmap](docs/roadmap.md). Upstream references are pinned in [.agents/docs/blood-upstream.md](.agents/docs/blood-upstream.md). Significant decisions are tracked in [.agents/adr](.agents/adr).
 
-CI builds from a clean checkout and exercises native and WASM execution. Local validation and hosted CI status are intentionally distinguished.
+CI builds from a clean checkout and exercises native and WASM execution (initial Linux and macOS jobs both passed in [run 53126655624](https://github.com/wenerme/wood/actions/runs/53126655624)). Local validation and hosted CI status are intentionally distinguished.
 
 ## License
 

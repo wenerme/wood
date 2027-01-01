@@ -15,3 +15,5 @@ Corrections from actual compiler diagnostics: qualified names instead of use; Co
 Local validation does not establish macOS/ARM64 hardware or hosted GitHub Actions status; report those separately.
 
 Clean-checkout verification: cloned local initial commit e2bcf01fea8d34d365850bbc12d8c3b2b50572da into a new directory, downloaded and SHA-verified both published archives again, used fresh absolute external Blood/Wasmtime caches, ran scripts/wood ci successfully, and verified git diff and git status were empty. A first trial used a cache path with a dot segment and Blood correctly refused it; rerun used fresh absolute canonical directories. No product or test assertions were weakened.
+
+Hosted verification: main 1928ec010baa958f8c5d27adc651307103e59e9a, GitHub Actions run 53126655624, both Linux (Ubuntu 24.04) and macOS (macos-15) native + WASM clean checkout jobs succeeded (39s and 53s respectively). Linux ARM64 remains unverified. GitHub emitted an action-runtime Node 20 deprecation notice for checkout/cache; this is not a Wood build dependency.

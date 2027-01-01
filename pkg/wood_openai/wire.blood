@@ -1,0 +1,144 @@
+namespace wood_openai
+
+// Syntax errors are std.json.Bad; structural wire errors are separate.
+@derive(std.Show)
+pub enum WireError {
+    ExpectedObject
+    Duplicate { field: str }
+    Missing { field: str }
+    WrongType { field: str, expected: str }
+    OutOfRange { field: str }
+    EmptyArray { field: str }
+    WrongProtocol { expected: str }
+}
+
+// Keep the authoritative DOM. Doc is used only for strict Unicode validation;
+// converting Doc to Value would lose the original numeric lexemes at 0.0.30.
+priv fn parse_object(text: str) -> std.json.Value fails { std.json.Bad, WireError } {
+    let _ = std.json.Doc.parse_with(text, std.json.ParseOptions { surrogates: .Reject })?
+    let root = std.json.Value.parse(text)?
+    if !root.is_object() { fail .ExpectedObject }
+    root
+}
+
+// This is a wire-specific field view, not a general JSON framework. Unknown
+// members and their order remain in the DOM; duplicate queried keys are ambiguous.
+pub fn wire_field(v: std.json.Value, key: str) -> std.FieldPatch<std.json.Value> fails { WireError } {
+    match v {
+        .Object { keys, values } => {
+            let found: std.FieldPatch<std.json.Value> = .Unchanged
+            let seen = false
+            for i in 0u64..keys.len() {
+                if keys.get(i) == key {
+                    if seen { fail .Duplicate { field: key.clone() } }
+                    seen = true
+                    let item = values.get(i)
+                    found = if item.is_null() { .Clear } else { .Set { value: item.clone() } }
+                }
+            }
+            found
+        },
+        _ => fail .ExpectedObject,
+    }
+}
+
+priv fn required(v: std.json.Value, key: str) -> std.json.Value fails { WireError } {
+    match wire_field(v, key)? {
+        .Set { value } => value,
+        .Unchanged => fail .Missing { field: key.clone() },
+        .Clear => fail .WrongType { field: key.clone(), expected: "non-null" },
+    }
+}
+
+pub fn field_string(v: std.json.Value, key: str) -> std.FieldPatch<str> fails { WireError } {
+    match wire_field(v, key)? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set { value } => {
+            let .Some(s) = value.as_str() else { fail .WrongType { field: key.clone(), expected: "string" } }
+            .Set { value: move s }
+        }
+    }
+}
+
+pub fn field_u64(v: std.json.Value, key: str) -> std.FieldPatch<u64> fails { WireError } {
+    match wire_field(v, key)? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set { value } => {
+            let .Some(n) = exact_count(value) else { fail .WrongType { field: key.clone(), expected: "unsigned integer" } }
+            .Set { value: n }
+        }
+    }
+}
+
+priv fn required_string(v: std.json.Value, key: str) -> str fails { WireError } {
+    match field_string(v, key)? {
+        .Set { value } => value,
+        .Unchanged => fail .Missing { field: key.clone() },
+        .Clear => fail .WrongType { field: key.clone(), expected: "string" },
+    }
+}
+
+priv fn required_u64(v: std.json.Value, key: str) -> u64 fails { WireError } {
+    match field_u64(v, key)? {
+        .Set { value } => value,
+        .Unchanged => fail .Missing { field: key.clone() },
+        .Clear => fail .WrongType { field: key.clone(), expected: "unsigned integer" },
+    }
+}
+
+priv fn required_kind(v: std.json.Value, key: str, kind: std.json.Kind) -> std.json.Value fails { WireError } {
+    let value = required(v, key)?
+    if value.kind() != kind { fail .WrongType { field: key.clone(), expected: std.text.show(kind) } }
+    value
+}
+
+priv fn optional_kind(v: std.json.Value, key: str, kind: std.json.Kind) fails { WireError } {
+    match wire_field(v, key)? {
+        .Set { value } => {
+            if value.kind() != kind { fail .WrongType { field: key.clone(), expected: std.text.show(kind) } }
+        },
+        _ => {},
+    }
+}
+
+priv fn optional_content(v: std.json.Value, key: str) fails { WireError } {
+    match wire_field(v, key)? {
+        .Set { value } => {
+            if !value.is_str() && !value.is_array() {
+                fail .WrongType { field: key.clone(), expected: "string or array" }
+            }
+        },
+        _ => {},
+    }
+}
+
+priv fn array_at(v: std.json.Value, key: str, index: u64) -> std.json.Value fails { WireError } {
+    let array = required_kind(v, key, .Array)?
+    let .Some(item) = array.at_view(index) else { fail .OutOfRange { field: key.clone() } }
+    item.to_owned()
+}
+
+priv fn require_object(v: std.json.Value) fails { WireError } {
+    if !v.is_object() { fail .ExpectedObject }
+}
+
+priv fn require_counts(v: std.json.Value, names: [str]) fails { WireError } {
+    require_object(v)?
+    for name in names { let _ = required_u64(v, name)? }
+}
+
+priv fn validate_counts(v: std.json.Value, names: [str]) fails { WireError } {
+    require_object(v)?
+    for name in names {
+        match field_u64(v, name)? {
+            .Clear => fail .WrongType { field: name.clone(), expected: "unsigned integer" },
+            _ => {},
+        }
+    }
+}
+
+priv fn check_protocol(v: std.json.Value, expected: str) fails { WireError } {
+    if required_string(v, "object")? != expected { fail .WrongProtocol { expected: expected.clone() } }
+}

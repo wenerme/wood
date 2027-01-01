@@ -1,0 +1,32 @@
+namespace wood_api
+
+test "registry keeps known endpoint and capabilities distinct" {
+    let registry = builtin_registry()?
+    assert registry.len() == 6
+    let .Some(chat) = registry.resolve("openai-chat-completions") else { assert false; return }
+    assert chat.family.name == "openai"
+    assert chat.capability == .Some(ModelCapability { name: "message-generation" })
+    assert chat.endpoints[0].path == "/{version}/chat/completions"
+    let .Some(response) = registry.resolve("openai-responses") else { assert false; return }
+    assert response.endpoints[0].operation == "responses"
+    assert registry.resolve("openai-unknown").is_none()
+}
+
+test "registry rejects duplicate names" {
+    let defs = Vec.new<ApiTypeDef>()
+    let d = ApiTypeDef { api_type: ApiType { name: "x" }, title: "X", family: ApiFamily { name: "test" }, capability: .None, aliases: [], endpoints: [] }
+    defs.push(d.clone())
+    defs.push(move d)
+    let result = try ApiRegistry.new(move defs)
+    assert result.is_err()
+}
+
+test "registry resolves explicit alias and rejects cross-definition collision" {
+    let canonical = ApiTypeDef { api_type: ApiType { name: "native" }, title: "Native", family: ApiFamily { name: "fixture" }, capability: .None, aliases: ["alias"], endpoints: [] }
+    let registry = ApiRegistry.new([canonical.clone()])?
+    let .Some(found) = registry.resolve("alias") else { assert false; return }
+    assert found.api_type.name == "native"
+    let colliding = ApiTypeDef { api_type: ApiType { name: "alias" }, title: "Collision", family: ApiFamily { name: "fixture" }, capability: .None, aliases: [], endpoints: [] }
+    let result = try ApiRegistry.new([canonical, colliding])
+    assert result.is_err()
+}

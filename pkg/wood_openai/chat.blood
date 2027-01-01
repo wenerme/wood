@@ -1,0 +1,240 @@
+namespace wood_openai
+
+pub struct ChatRequest { priv value: std.json.Value }
+pub struct ChatResponse { priv value: std.json.Value }
+pub struct ChatChunk { priv value: std.json.Value }
+pub struct ChatMessage { priv value: std.json.Value }
+pub struct ChatUsage { priv value: std.json.Value }
+pub struct ChatContentPart { priv value: std.json.Value }
+
+pub enum ChatContentKind {
+    Text
+    Refusal
+    ImageUrl
+    InputAudio
+    File
+    Unknown { wire: str }
+}
+
+priv fn content_kind(wire: str) -> ChatContentKind {
+    if wire == "text" { return .Text }
+    if wire == "refusal" { return .Refusal }
+    if wire == "image_url" { return .ImageUrl }
+    if wire == "input_audio" { return .InputAudio }
+    if wire == "file" { return .File }
+    .Unknown { wire: wire.clone() }
+}
+
+priv fn validate_chat_content(v: std.json.Value) fails { WireError } {
+    optional_content(v, "content")?
+    match wire_field(v, "content")? {
+        .Set { value } => {
+            if value.is_array() {
+                for i in 0u64..value.len() {
+                    let .Some(part) = value.at_view(i) else { fail .OutOfRange { field: "content" } }
+                    let p = part.to_owned()
+                    match content_kind(required_string(p, "type")?) {
+                        .Text => { let _ = required_string(p, "text")? },
+                        .Refusal => { let _ = required_string(p, "refusal")? },
+                        .ImageUrl => { let image = required_kind(p, "image_url", .Object)?; let _ = required_string(image, "url")? },
+                        .InputAudio => { let audio = required_kind(p, "input_audio", .Object)?; let _ = required_string(audio, "data")?; let _ = required_string(audio, "format")? },
+                        .File => { let _ = required_kind(p, "file", .Object)? },
+                        .Unknown { .. } => {},
+                    }
+                }
+            }
+        },
+        _ => {},
+    }
+}
+
+pub enum ChatRole {
+    Developer
+    System
+    User
+    Assistant
+    Tool
+    Function
+    Unknown { wire: str }
+}
+
+priv fn role_kind(role: str) -> ChatRole {
+    if role == "developer" { return .Developer }
+    if role == "system" { return .System }
+    if role == "user" { return .User }
+    if role == "assistant" { return .Assistant }
+    if role == "tool" { return .Tool }
+    if role == "function" { return .Function }
+    .Unknown { wire: role.clone() }
+}
+
+priv fn validate_chat_message(v: std.json.Value) fails { WireError } {
+    require_object(v)?
+    let _ = required_string(v, "role")?
+    validate_chat_content(v)?
+    optional_kind(v, "tool_calls", .Array)?
+    optional_kind(v, "function_call", .Object)?
+    let _ = field_string(v, "tool_call_id")?
+    let _ = field_string(v, "refusal")?
+    // Known function argument strings are opaque JSON text, not nested JSON fields.
+    match wire_field(v, "tool_calls")? {
+        .Set { value } => {
+            if value.is_array() {
+                for i in 0u64..value.len() {
+                    let .Some(call) = value.at_view(i) else { fail .OutOfRange { field: "tool_calls" } }
+                    let owned = call.to_owned()
+                    require_object(owned)?
+                    let ty = required_string(owned, "type")?
+                    if ty == "function" {
+                        let f = required_kind(owned, "function", .Object)?
+                        let _ = required_string(f, "name")?
+                        let _ = required_string(f, "arguments")?
+                    }
+                }
+            }
+        },
+        _ => {},
+    }
+}
+
+priv fn validate_chat_usage(v: std.json.Value) fails { WireError } {
+    require_counts(v, ["prompt_tokens", "completion_tokens", "total_tokens"])?
+    match wire_field(v, "prompt_tokens_details")? {
+        .Set { value } => validate_counts(value, ["cached_tokens", "cache_write_tokens", "audio_tokens"])?,
+        _ => {},
+    }
+    match wire_field(v, "completion_tokens_details")? {
+        .Set { value } => validate_counts(value, ["reasoning_tokens", "audio_tokens", "accepted_prediction_tokens", "rejected_prediction_tokens"])?,
+        _ => {},
+    }
+}
+
+priv fn validate_optional_chat_usage(v: std.json.Value) fails { WireError } {
+    match wire_field(v, "usage")? {
+        .Set { value } => validate_chat_usage(value)?,
+        _ => {},
+    }
+}
+
+pub fn decode_chat_request(text: str) -> ChatRequest fails { std.json.Bad, WireError } {
+    let value = parse_object(text)?
+    let _ = required_string(value, "model")?
+    let messages = required_kind(value, "messages", .Array)?
+    if messages.len() == 0 { fail .EmptyArray { field: "messages" } }
+    for i in 0u64..messages.len() {
+        let .Some(message) = messages.at_view(i) else { fail .OutOfRange { field: "messages" } }
+        validate_chat_message(message.to_owned())?
+    }
+    optional_kind(value, "stream", .Bool)?
+    optional_kind(value, "stream_options", .Object)?
+    optional_kind(value, "tools", .Array)?
+    optional_kind(value, "temperature", .Number)?
+    optional_kind(value, "top_p", .Number)?
+    let _ = field_u64(value, "max_completion_tokens")?
+    let _ = field_u64(value, "n")?
+    let _ = field_string(value, "reasoning_effort")?
+    ChatRequest { value: move value }
+}
+
+pub fn ChatRequest.encode(v: ChatRequest) -> str { v.value.encode() }
+pub fn ChatRequest.wire(v: ChatRequest) -> std.json.Value { v.value.clone() }
+pub fn ChatRequest.model(v: ChatRequest) -> str fails { WireError } { required_string(v.value, "model")? }
+pub fn ChatRequest.message(v: ChatRequest, i: u64) -> ChatMessage fails { WireError } {
+    ChatMessage { value: array_at(v.value, "messages", i)? }
+}
+
+pub fn ChatMessage.wire(v: ChatMessage) -> std.json.Value { v.value.clone() }
+pub fn ChatMessage.role(v: ChatMessage) -> ChatRole fails { WireError } {
+    role_kind(required_string(v.value, "role")?)
+}
+pub fn ChatMessage.content(v: ChatMessage) -> std.FieldPatch<std.json.Value> fails { WireError } { wire_field(v.value, "content")? }
+pub fn ChatMessage.part(v: ChatMessage, i: u64) -> ChatContentPart fails { WireError } { ChatContentPart { value: array_at(v.value, "content", i)? } }
+pub fn ChatContentPart.wire(v: ChatContentPart) -> std.json.Value { v.value.clone() }
+pub fn ChatContentPart.kind(v: ChatContentPart) -> ChatContentKind fails { WireError } { content_kind(required_string(v.value, "type")?) }
+pub fn ChatMessage.tool_calls(v: ChatMessage) -> std.FieldPatch<std.json.Value> fails { WireError } { wire_field(v.value, "tool_calls")? }
+
+pub fn decode_chat_response(text: str) -> ChatResponse fails { std.json.Bad, WireError } {
+    let value = parse_object(text)?
+    check_protocol(value, "chat.completion")?
+    let _ = required_string(value, "id")?
+    let _ = required_string(value, "model")?
+    let _ = required_u64(value, "created")?
+    let choices = required_kind(value, "choices", .Array)?
+    for i in 0u64..choices.len() {
+        let .Some(choice) = choices.at_view(i) else { fail .OutOfRange { field: "choices" } }
+        let c = choice.to_owned()
+        let _ = required_u64(c, "index")?
+        validate_chat_message(required_kind(c, "message", .Object)?)?
+        let _ = field_string(c, "finish_reason")?
+        optional_kind(c, "logprobs", .Object)?
+    }
+    validate_optional_chat_usage(value)?
+    ChatResponse { value: move value }
+}
+
+pub fn ChatResponse.wire(v: ChatResponse) -> std.json.Value { v.value.clone() }
+pub fn ChatResponse.encode(v: ChatResponse) -> str { v.value.encode() }
+pub fn ChatResponse.message(v: ChatResponse, i: u64) -> ChatMessage fails { WireError } {
+    ChatMessage { value: required_kind(array_at(v.value, "choices", i)?, "message", .Object)? }
+}
+pub fn ChatResponse.finish_reason(v: ChatResponse, i: u64) -> std.FieldPatch<str> fails { WireError } {
+    field_string(array_at(v.value, "choices", i)?, "finish_reason")?
+}
+
+pub fn decode_chat_chunk(text: str) -> ChatChunk fails { std.json.Bad, WireError } {
+    let value = parse_object(text)?
+    check_protocol(value, "chat.completion.chunk")?
+    let _ = required_string(value, "id")?
+    let _ = required_string(value, "model")?
+    let _ = required_u64(value, "created")?
+    let choices = required_kind(value, "choices", .Array)?
+    for i in 0u64..choices.len() {
+        let .Some(choice) = choices.at_view(i) else { fail .OutOfRange { field: "choices" } }
+        let c = choice.to_owned()
+        let _ = required_u64(c, "index")?
+        let delta = required_kind(c, "delta", .Object)?
+        let _ = field_string(delta, "role")?
+        validate_chat_content(delta)?
+        optional_kind(delta, "tool_calls", .Array)?
+        match wire_field(delta, "tool_calls")? {
+            .Set { value } => {
+                for j in 0u64..value.len() {
+                    let .Some(call) = value.at_view(j) else { fail .OutOfRange { field: "tool_calls" } }
+                    let c = call.to_owned()
+                    let _ = required_u64(c, "index")?
+                    let _ = field_string(c, "id")?
+                    let _ = field_string(c, "type")?
+                    match wire_field(c, "function")? {
+                        .Set { value: f } => { let _ = field_string(f, "name")?; let _ = field_string(f, "arguments")? },
+                        _ => {},
+                    }
+                }
+            },
+            _ => {},
+        }
+        // Delta function arguments are fragments, never parse them as JSON.
+        let _ = field_string(c, "finish_reason")?
+    }
+    validate_optional_chat_usage(value)?
+    ChatChunk { value: move value }
+}
+
+pub fn ChatChunk.wire(v: ChatChunk) -> std.json.Value { v.value.clone() }
+pub fn ChatChunk.encode(v: ChatChunk) -> str { v.value.encode() }
+pub fn ChatChunk.delta(v: ChatChunk, i: u64) -> std.json.Value fails { WireError } {
+    required_kind(array_at(v.value, "choices", i)?, "delta", .Object)?
+}
+
+priv fn chat_usage(v: std.json.Value) -> std.FieldPatch<ChatUsage> fails { WireError } {
+    match wire_field(v, "usage")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set { value } => .Set { value: ChatUsage { value: move value } },
+    }
+}
+pub fn ChatResponse.usage(v: ChatResponse) -> std.FieldPatch<ChatUsage> fails { WireError } { chat_usage(v.value)? }
+pub fn ChatChunk.usage(v: ChatChunk) -> std.FieldPatch<ChatUsage> fails { WireError } { chat_usage(v.value)? }
+pub fn ChatUsage.wire(v: ChatUsage) -> std.json.Value { v.value.clone() }
+pub fn ChatUsage.prompt_tokens(v: ChatUsage) -> std.FieldPatch<u64> fails { WireError } { field_u64(v.value, "prompt_tokens")? }
+pub fn ChatUsage.completion_tokens(v: ChatUsage) -> std.FieldPatch<u64> fails { WireError } { field_u64(v.value, "completion_tokens")? }
+pub fn ChatUsage.total_tokens(v: ChatUsage) -> std.FieldPatch<u64> fails { WireError } { field_u64(v.value, "total_tokens")? }

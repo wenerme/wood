@@ -1,0 +1,39 @@
+namespace wood_openai
+
+test "chat message roles and content discriminators stay open" {
+    let text = "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hello\"},{\"type\":\"future_content\",\"x\":0}]},{\"role\":\"future_role\",\"content\":null}]}"
+    let req = decode_chat_request(text)?
+    let m = req.message(0)?
+    let .User = m.role()? else { assert false; return }
+    let .Text = m.part(0)?.kind()? else { assert false; return }
+    let .Unknown { wire } = m.part(1)?.kind()? else { assert false; return }
+    assert wire == "future_content"
+    let .Unknown { wire: role } = req.message(1)?.role()? else { assert false; return }
+    assert role == "future_role"
+    assert req.encode() == text
+}
+test "chat usage retains reasoning and cache details without additive totals" {
+    let text = "{\"id\":\"c\",\"object\":\"chat.completion\",\"model\":\"m\",\"created\":0,\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":null},\"finish_reason\":\"future_stop\"}],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":8,\"total_tokens\":28,\"prompt_tokens_details\":{\"cached_tokens\":4},\"completion_tokens_details\":{\"reasoning_tokens\":3}}}"
+    let response = decode_chat_response(text)?
+    assert response.finish_reason(0)? == .Set { value: "future_stop" }
+    let .Set { value: usage } = response.usage()? else { assert false; return }
+    assert usage.prompt_tokens()? == .Set { value: 20 }
+    assert usage.completion_tokens()? == .Set { value: 8 }
+    assert usage.total_tokens()? == .Set { value: 28 }
+    assert response.encode() == text
+}
+test "chat stream accepts incomplete function argument fragment and usage-only chunk" {
+    let fragment = "{\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"model\":\"m\",\"created\":0,\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\"}}]},\"finish_reason\":null}],\"usage\":null}"
+    let chunk = decode_chat_chunk(fragment)?
+    assert chunk.encode() == fragment
+    let .Clear = chunk.usage()? else { assert false; return }
+    let final = decode_chat_chunk("{\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"model\":\"m\",\"created\":0,\"choices\":[],\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":0,\"total_tokens\":0}}")?
+    let .Set { value: usage } = final.usage()? else { assert false; return }
+    assert usage.total_tokens()? == .Set { value: 0 }
+}
+test "chat rejects wrong known fields and nonintegral usage" {
+    let wrong: Option<ChatRequest> = try decode_chat_request("{\"model\":\"m\",\"messages\":[{\"role\":5}]}")
+    assert wrong.is_none()
+    let negative: Option<ChatResponse> = try decode_chat_response("{\"id\":\"c\",\"object\":\"chat.completion\",\"model\":\"m\",\"created\":0,\"choices\":[],\"usage\":{\"prompt_tokens\":-1,\"completion_tokens\":0,\"total_tokens\":0}}")
+    assert negative.is_none()
+}

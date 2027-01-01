@@ -1,0 +1,165 @@
+namespace wood_api
+
+// Open identifiers. The built-in catalog is not an exhaustive enum or a codec list.
+@derive(std.Eq)
+pub struct ApiType { pub name: str }
+
+@derive(std.Eq)
+pub struct ApiFamily { pub name: str }
+
+@derive(std.Eq)
+pub struct ModelCapability { pub name: str }
+
+@derive(std.Eq)
+pub struct ApiEndpointDef {
+    pub operation: str
+    pub path: str
+    pub methods: Option<Vec<str>>
+    pub transport: Option<str>
+    // The endpoint can carry a stream; absent is not false.
+    pub streaming: Option<bool>
+}
+
+@derive(std.Eq)
+pub struct ApiTypeDef {
+    pub api_type: ApiType
+    pub title: str
+    pub family: ApiFamily
+    pub capability: Option<ModelCapability>
+    pub aliases: Vec<str>
+    pub endpoints: Vec<ApiEndpointDef>
+}
+
+@derive(std.Eq)
+pub struct ProviderMetadata {
+    pub id: str
+    pub kind: str
+    pub title: str
+}
+
+@derive(std.Eq)
+pub struct ModelRef {
+    pub provider_id: str
+    pub model_id: str
+}
+
+@derive(std.Eq)
+pub struct ModelMetadata {
+    pub model: ModelRef
+    pub capabilities: Vec<ModelCapability>
+}
+
+@derive(std.Eq)
+pub struct ServiceMetadata {
+    pub id: str
+    pub capability: ModelCapability
+}
+
+@derive(Copy, std.Eq)
+pub enum RegistryError {
+    EmptyName
+    DuplicateName
+}
+
+pub struct ApiRegistry {
+    priv definitions: Vec<ApiTypeDef>
+}
+
+priv fn definition_matches(definition: ApiTypeDef, name: str) -> bool {
+    if definition.api_type.name == name {
+        return true
+    }
+    let i = 0u64
+    while i < definition.aliases.len() {
+        if definition.aliases[i] == name {
+            return true
+        }
+        i = i + 1
+    }
+    false
+}
+
+pub fn ApiRegistry.new(move definitions: Vec<ApiTypeDef>) -> ApiRegistry fails { RegistryError } {
+    let i = 0u64
+    while i < definitions.len() {
+        let d = definitions[i]
+        if d.api_type.name.len() == 0 || d.family.name.len() == 0 {
+            fail .EmptyName
+        }
+        let j = 0u64
+        while j < i {
+            if definition_matches(definitions[j], d.api_type.name) {
+                fail .DuplicateName
+            }
+            j = j + 1
+        }
+        let a = 0u64
+        while a < d.aliases.len() {
+            let alias = d.aliases[a]
+            if alias.len() == 0 { fail .EmptyName }
+            if alias == d.api_type.name { fail .DuplicateName }
+            let k = 0u64
+            while k < a {
+                if d.aliases[k] == alias { fail .DuplicateName }
+                k = k + 1
+            }
+            let previous = 0u64
+            while previous < i {
+                if definition_matches(definitions[previous], alias) { fail .DuplicateName }
+                previous = previous + 1
+            }
+            a = a + 1
+        }
+        i = i + 1
+    }
+    ApiRegistry { definitions: move definitions }
+}
+
+pub fn ApiRegistry.resolve(registry: ApiRegistry, name: str) -> Option<ApiTypeDef> {
+    let i = 0u64
+    while i < registry.definitions.len() {
+        if definition_matches(registry.definitions[i], name) {
+            return registry.definitions.get_cloned(i)
+        }
+        i = i + 1
+    }
+    .None
+}
+
+pub fn ApiRegistry.len(registry: ApiRegistry) -> u64 {
+    registry.definitions.len()
+}
+
+priv fn endpoint(operation: str, path: str, streaming: Option<bool>) -> ApiEndpointDef {
+    ApiEndpointDef { operation: operation.clone(), path: path.clone(), methods: .Some(["POST"]), transport: .None, streaming: streaming }
+}
+
+priv fn definition(move api_type: ApiType, title: str, move family: ApiFamily, move capability: ModelCapability, move endpoints: Vec<ApiEndpointDef>) -> ApiTypeDef {
+    ApiTypeDef {
+        api_type: move api_type,
+        title: title.clone(),
+        family: move family,
+        capability: .Some(move capability),
+        aliases: [],
+        endpoints: move endpoints
+    }
+}
+
+// Only six milestone protocols; catalog presence is not wire/transport coverage.
+pub fn builtin_registry() -> ApiRegistry fails { RegistryError } {
+    let defs = Vec.new<ApiTypeDef>()
+    defs.push(definition(ApiType { name: "openai-chat-completions" }, "OpenAI Chat Completions", ApiFamily { name: "openai" }, ModelCapability { name: "message-generation" },
+        [endpoint("chat/completions", "/{version}/chat/completions", .Some(true))]))
+    defs.push(definition(ApiType { name: "openai-responses" }, "OpenAI Responses", ApiFamily { name: "openai" }, ModelCapability { name: "message-generation" },
+        [endpoint("responses", "/{version}/responses", .Some(true))]))
+    defs.push(definition(ApiType { name: "anthropic-messages" }, "Anthropic Messages", ApiFamily { name: "anthropic" }, ModelCapability { name: "message-generation" },
+        [endpoint("messages", "/{version}/messages", .Some(true))]))
+    defs.push(definition(ApiType { name: "google-generative-ai" }, "Google Generative AI", ApiFamily { name: "google" }, ModelCapability { name: "message-generation" },
+        [endpoint("generateContent", "/{version}/models/{model}:generateContent", .Some(false)),
+         endpoint("streamGenerateContent", "/{version}/models/{model}:streamGenerateContent", .Some(true))]))
+    defs.push(definition(ApiType { name: "openai-embeddings" }, "OpenAI Embeddings", ApiFamily { name: "openai" }, ModelCapability { name: "embedding" },
+        [endpoint("embeddings", "/{version}/embeddings", .Some(false))]))
+    defs.push(definition(ApiType { name: "jina-rerank" }, "Jina Rerank", ApiFamily { name: "jina" }, ModelCapability { name: "reranking" },
+        [endpoint("rerank", "/{version}/rerank", .Some(false)), endpoint("reranking", "/{version}/reranking", .Some(false))]))
+    ApiRegistry.new(move defs)?
+}

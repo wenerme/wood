@@ -1,0 +1,41 @@
+namespace wood_openai
+
+test "Responses optional request preserves absent null and string or array" {
+    let empty = decode_responses_request("{}")?
+    assert empty.input()? == .Unchanged
+    let explicit = decode_responses_request("{\"input\":null,\"store\":false}")?
+    assert explicit.input()? == .Clear
+    assert explicit.encode() == "{\"input\":null,\"store\":false}"
+    assert decode_responses_request("{\"input\":\"\"}")?.encode() == "{\"input\":\"\"}"
+    assert decode_responses_request("{\"input\":[]}")?.encode() == "{\"input\":[]}"
+}
+test "Responses ordered heterogeneous output and opaque reasoning" {
+    let text = "{\"id\":\"r\",\"object\":\"response\",\"status\":\"completed\",\"output\":[{\"type\":\"reasoning\",\"encrypted_content\":\"opaque\"},{\"type\":\"function_call\",\"call_id\":\"call_a\",\"name\":\"tool\",\"arguments\":\"{}\"},{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello\",\"annotations\":[]}]},{\"type\":\"future_item\",\"x\":0}],\"usage\":{\"input_tokens\":0,\"output_tokens\":8,\"total_tokens\":8,\"output_tokens_details\":{\"reasoning_tokens\":3}}}"
+    let r = decode_responses_response(text)?
+    let .Reasoning = r.item(0)?.kind()? else { assert false; return }
+    let .FunctionCall = r.item(1)?.kind()? else { assert false; return }
+    let .OutputText = r.item(2)?.part(0)?.kind()? else { assert false; return }
+    let .Unknown { wire } = r.item(3)?.kind()? else { assert false; return }
+    assert wire == "future_item"
+    let .Set { value: usage } = r.usage()? else { assert false; return }
+    assert usage.input_tokens()? == .Set { value: 0 }
+    assert usage.output_tokens()? == .Set { value: 8 }
+    assert r.encode() == text
+}
+test "Responses event unknown, delta fragment and in-band incomplete preserve semantics" {
+    let partial = "{\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"f\",\"output_index\":0,\"delta\":\"{\",\"sequence_number\":1}"
+    let event = decode_responses_event(partial)?
+    let .FunctionArgumentsDelta = event.kind()? else { assert false; return }
+    assert event.encode() == partial
+    let text = "{\"type\":\"response.incomplete\",\"sequence_number\":2,\"response\":{\"id\":\"r\",\"object\":\"response\",\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"output\":[],\"usage\":null}}"
+    let incomplete = decode_responses_event(text)?
+    let .Incomplete = incomplete.kind()? else { assert false; return }
+    assert incomplete.encode() == text
+    let error = decode_openai_error("{\"error\":{\"message\":\"test\",\"code\":null,\"future\":false}}")?
+    assert error.message()? == "test"
+    assert error.encode() == "{\"error\":{\"message\":\"test\",\"code\":null,\"future\":false}}"
+}
+test "Responses known event malformed field is rejected" {
+    let bad: Option<ResponsesEvent> = try decode_responses_event("{\"type\":\"response.output_text.delta\",\"item_id\":\"i\",\"output_index\":0,\"content_index\":0,\"delta\":7}")
+    assert bad.is_none()
+}

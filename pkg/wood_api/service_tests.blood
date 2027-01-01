@@ -1,0 +1,25 @@
+namespace wood_api
+
+priv layer GenerateText.Fixture: GenerateText {
+    fn generate(request: GenerateTextRequest) -> GenerateTextResponse fails { GenerateTextError } {
+        if request.input.len() == 0 { fail .Unsupported }
+        GenerateTextResponse { text: request.input.clone(), usage: .None }
+    }
+}
+
+test "capability replaced independently of transport or protocol" {
+    provide { GenerateText.Fixture } {
+        let request = GenerateTextRequest { model: ModelRef { provider_id: "fixture", model_id: "fake" }, input: "hello" }
+        let result = generate_text(request)?
+        assert result.text == "hello"
+        assert result.usage.is_none()
+    }
+}
+
+test "capability propagates typed unsupported failure" {
+    provide { GenerateText.Fixture } {
+        let request = GenerateTextRequest { model: ModelRef { provider_id: "fixture", model_id: "fake" }, input: "" }
+        let outcome = try generate_text(request)
+        assert outcome.is_err()
+    }
+}

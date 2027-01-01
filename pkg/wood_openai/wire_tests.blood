@@ -1,0 +1,49 @@
+namespace wood_openai
+
+test "missing null zero are distinct and unknown values are retained" {
+    let text = "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"temperature\":null,\"max_completion_tokens\":0,\"future\":{\"a\":[null,0,false,\"\"]}}"
+    let req = decode_chat_request(text)?
+    let v = req.wire()
+    assert wire_field(v, "top_p")? == .Unchanged
+    assert wire_field(v, "temperature")? == .Clear
+    assert field_u64(v, "max_completion_tokens")? == .Set { value: 0u64 }
+    assert req.encode() == text
+}
+
+test "native Value preserves exact numeric lexemes and duplicate extension keys" {
+    let text = "{\"type\":\"response.future\",\"future\":1.00e+2,\"future\":1e1000,\"nested\":{\"x\":null}}"
+    let event = decode_responses_event(text)?
+    assert event.encode() == text
+    let .Unknown { wire } = event.kind()? else { assert false; return }
+    assert wire == "response.future"
+    let ambiguous = try wire_field(event.wire(), "future")
+    assert ambiguous.is_err()
+}
+
+test "duplicate known key invalid, lone surrogate and malformed JSON refused" {
+    let duplicate: Option<ChatRequest> = try decode_chat_request("{\"model\":\"a\",\"model\":\"b\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}]}")
+    assert duplicate.is_none()
+    let surrogate = try std.json.Doc.parse_with("{\"x\":\"\\uD800\"}", std.json.ParseOptions { surrogates: .Reject })
+    assert surrogate.is_err()
+    let bad = try std.json.Value.parse("{\"input\":")
+    assert bad.is_err()
+}
+
+test "native protocol must be explicitly selected" {
+    assert native_document_kind("unknown").is_none()
+    let .Some(kind) = native_document_kind("responses-request") else { assert false; return }
+    assert native_roundtrip(kind, "{}")? == "{}"
+}
+
+test "FieldPatch omission requires writer field_patch" {
+    let absent: std.FieldPatch<u64> = .Unchanged
+    let clear: std.FieldPatch<u64> = .Clear
+    let zero: std.FieldPatch<u64> = .Set { value: 0 }
+    let w = std.json.Writer.new()
+    w.object(|mut w| {
+        w.field_patch("absent", absent)
+        w.field_patch("clear", clear)
+        w.field_patch("zero", zero)
+    })
+    assert w.finish() == "{\"clear\":null,\"zero\":0}"
+}

@@ -14,7 +14,7 @@ command=${1:-help}
 case "$command" in
  bootstrap) exec "$root/scripts/bootstrap" "$@" ;;
  clean) rm -rf "$root/target" "$root/.blood"; exit 0 ;;
- help|-h|--help) echo "Usage: scripts/wood bootstrap|doctor|check|lint|test|build|run|bench|wasm|wasm-test|clean|ci [args]"; exit 0 ;;
+ help|-h|--help) echo "Usage: scripts/wood bootstrap|doctor|check|lint|test|build|run|bench|contracts|wasm|wasm-test|clean|ci [args]"; exit 0 ;;
 esac
 local_blood="$root/.wood/toolchains/blood-$version-$blood_host/blood"
 if [ -n "${BLOOD_BIN:-}" ]; then blood_bin=$BLOOD_BIN
@@ -44,14 +44,25 @@ check_cc() {
  "$cc_bin" --version | head -n 1
 }
 build() { mkdir -p target; blood build wood.main -o target/wood; }
-wasm() { mkdir -p target; blood build wood_wasm.wood_retry_delay_ms -o target/retry.wasm --emit cdylib --target wasm32-unknown-unknown; }
+wasm() {
+ mkdir -p target
+ blood build wood_wasm.wood_retry_delay_ms -o target/retry.wasm --emit cdylib --target wasm32-unknown-unknown
+ blood build wood_protocol_wasm.main -o target/protocol.wasm --target wasm32-wasip1
+}
+check_wasm_host() {
+ [ -n "$wasm_bin" ] || { echo "A WASM host is required. Run scripts/bootstrap --wasmtime." >&2; exit 1; }
+ actual_wasm=$("$wasm_bin" --version)
+ case "$actual_wasm" in "wasmtime $wasm_version"|"wasmtime $wasm_version "*) ;; *) echo "Expected Wasmtime $wasm_version, got: $actual_wasm" >&2; exit 1 ;; esac
+ printf '%s\n' "$actual_wasm"
+}
 wasm_test() {
- [ -n "$wasm_bin" ] || { echo "A compatible WASM host is required. Run scripts/bootstrap --wasmtime." >&2; exit 1; }
+ check_wasm_host
  for pair in '0 250' '3 2000' '100 30000'; do
   set -- $pair
   got=$("$wasm_bin" run --invoke wood_retry_delay_ms target/retry.wasm "$1")
   [ "$got" = "$2" ] || { echo "WASM retry-delay($1): expected $2, got $got" >&2; exit 1; }
  done
+ [ "$("$wasm_bin" run target/protocol.wasm)" = "Wood protocol WASM passed" ]
  echo "WASM host checks passed"
 }
 native_test() {
@@ -59,6 +70,7 @@ native_test() {
  [ "$(target/wood retry-delay 3)" = 2000 ]
  [ "$(target/wood retry-delay 100)" = 30000 ]
  target/wood --help >/dev/null
+ target/wood api-info openai-responses | grep -F '/{version}/responses' >/dev/null
  status=0
  target/wood retry-delay invalid >/dev/null 2>&1 || status=$?
  [ "$status" -eq 2 ]
@@ -70,7 +82,7 @@ native_test() {
 case "$command" in
  doctor)
   printf '%s\n' "$actual"; check_cc
-  if [ -n "$wasm_bin" ]; then "$wasm_bin" --version; else echo "Wasmtime optional; required for wasm-test/ci."; fi
+  if [ -n "$wasm_bin" ]; then check_wasm_host; else echo "Wasmtime optional; required for wasm-test/ci."; fi
   blood pkg graph ;;
  check) blood check --all-errors "$@" ;;
  lint) blood lint "$@" ;;
@@ -78,6 +90,7 @@ case "$command" in
  build) build ;;
  run) blood run wood.main -- "$@" ;;
  bench) blood bench "$@" ;;
+ contracts) build; python3 scripts/check-protocol-fixtures.py target/wood ;;
  wasm) wasm ;;
  wasm-test) wasm; wasm_test ;;
  ci)
@@ -92,6 +105,7 @@ case "$command" in
   blood test
   build
   native_test
+  python3 scripts/check-protocol-fixtures.py target/wood
   wasm
   wasm_test
   cmp package.lock "$before"
