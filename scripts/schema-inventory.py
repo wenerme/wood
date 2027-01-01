@@ -296,6 +296,60 @@ def target_ids(data, profile):
     return ids
 
 
+def declaration_sites(data, profile):
+    """Stable site identity and syntax facts, not resolved wire semantics."""
+    target_ids(data, profile)
+    sites = {}
+    for typ in data["types"]:
+        ident = typ["id"]
+        sites[ident] = {k: v for k, v in typ.items() if k not in ("fields", "variants")}
+        for variant in set(typ.get("variants", [])):
+            sites[ident + "@" + variant] = {"variant": variant}
+        for member in typ.get("fields", []):
+            field_id = ident + "." + member["wire_name"]
+            sites[field_id] = {k: v for k, v in member.items() if k != "variants"}
+            for variant in set(member.get("variants", [])):
+                sites[field_id + "@" + variant] = {"variant": variant}
+    return sites
+
+
+def compare_inventories(before, after, profile, ledger=None):
+    """Report syntactic changes; never migrate old coverage automatically."""
+    old = declaration_sites(before, profile)
+    new = declaration_sites(after, profile)
+    added = sorted(new.keys() - old.keys())
+    removed = sorted(old.keys() - new.keys())
+    changed = [{"id": ident, "before": old[ident], "after": new[ident]}
+               for ident in sorted(old.keys() & new.keys()) if old[ident] != new[ident]]
+    changed_ids = {row["id"] for row in changed}
+    impacted = set(added) | set(removed) | changed_ids
+    # An added/removed child can change the meaning of a still-present parent.
+    for ident in list(impacted):
+        path, member = ident.split("#", 1)
+        field = member.split("@", 1)[0]
+        impacted.add(path + "#" + field)
+        impacted.add(path + "#" + field.split(".", 1)[0])
+    old_modules = before["modules"]
+    new_modules = after["modules"]
+    modules = sorted(p for p in old_modules.keys() | new_modules.keys()
+                     if old_modules.get(p) != new_modules.get(p))
+    reviewed = []
+    if ledger is not None:
+        require(ledger["family"] == profile and
+                ledger["revision"] == before["source"]["revision"] and
+                ledger["inventory_sha256"] == sha(dump(before)), "stale baseline ledger")
+        # Conservatively include every reviewed site in a changed module;
+        # annotations can depend on other declarations without changing text.
+        reviewed = sorted(ident for ident in ledger["entries"]
+                          if ident in impacted or ident.split("#", 1)[0] in modules)
+    return {"family": profile, "before_revision": before["source"]["revision"],
+            "after_revision": after["source"]["revision"],
+            "counts": {"added": len(added), "removed": len(removed), "changed": len(changed)},
+            "added": added, "removed": removed, "changed": changed,
+            "changed_modules": modules, "reviewed_sites_requiring_attention": reviewed,
+            "coverage_migration": "manual review required; unchanged syntax does not prove unchanged wire semantics"}
+
+
 def evidence_exists(root, ref):
     path, sep, marker = ref.partition("#")
     require(sep and path and marker, f"evidence must be path#literal: {ref}")
@@ -370,6 +424,10 @@ def main(argv=None):
     generate.add_argument("--verify", action="store_true")
     check = commands.add_parser("check", help="validate checked-in inventory and coverage evidence offline")
     check.add_argument("--json", action="store_true")
+    diff = commands.add_parser("diff", help="compare pinned inventory to another immutable SDK revision without writing files")
+    diff.add_argument("family", choices=PROFILES)
+    diff.add_argument("sdk", type=Path)
+    diff.add_argument("revision")
     args = parser.parse_args(argv)
     if args.command == "generate":
         data = inventory(args.sdk, args.family, args.revision)
@@ -387,6 +445,12 @@ def main(argv=None):
             for path, content in outputs.items():
                 (args.directory / path).write_text(content)
         print(f"{args.family}: {len(data['modules'])} modules, {len(data['types'])} declarations")
+    elif args.command == "diff":
+        before = read_inventory(args.directory, args.family)
+        ledger = read(args.directory / (args.family + ".coverage.json"))
+        check_coverage(before, args.family, ledger, ROOT)
+        after = inventory(args.sdk, args.family, args.revision)
+        print(dump(compare_inventories(before, after, args.family, ledger)), end="")
     else:
         endpoints = check_endpoints(args.directory)
         reports = {}

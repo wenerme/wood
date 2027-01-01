@@ -67,3 +67,20 @@ python3 scripts/schema-inventory.py generate anthropic-messages /path/to/anthrop
 
 Without `--verify`, generation replaces the selected profile files.
 This intentionally fails the old coverage ledger until reassessed.
+
+## Reviewing upstream revisions
+
+Use the same local Git clone, with both immutable commits available, to compare
+a proposed revision against the checked-in inventory **without rewriting it**:
+
+```sh
+python3 scripts/schema-inventory.py diff openai-chat /path/to/openai-python <new-full-sha>
+```
+
+The deterministic JSON reports added and removed declaration/field/variant
+sites, changed annotations/requiredness/aliases/bases, changed module hashes, and
+reviewed sites needing attention (including existing claims in changed
+modules). It deliberately does not migrate coverage claims or assume unchanged
+syntactic declarations have unchanged wire behavior. Recheck official endpoint
+documentation, codec behavior and fixtures before regenerating the snapshot or
+reasserting coverage.

@@ -111,6 +111,39 @@ Alias: TypeAlias = Annotated[Union[Request, Response], PropertyInfo(discriminato
             with self.assertRaisesRegex(ValueError, "endpoint provenance differs"):
                 inv.check_endpoints(root)
 
+    def test_inventory_diff_is_exact_and_does_not_propagate_coverage(self):
+        before = self.data
+        after = copy.deepcopy(before)
+        after["source"]["revision"] = "a" * 40
+        typ = next(t for t in after["types"] if t["id"].endswith("#CompletionCreateParamsBase"))
+        base = typ["id"]
+        f = next(f for f in typ["fields"] if f["wire_name"] == "model")
+        f["annotation"] = "str"
+        f["variants"].append('literal:"future-model"')
+        removed = typ["fields"].pop(next(i for i, x in enumerate(typ["fields"]) if x["wire_name"] == "seed"))
+        typ["fields"].append({"name": "new_field", "wire_name": "new_field", "annotation": "bool",
+                              "required": False, "variants": []})
+        module = base.split("#")[0]
+        after["modules"][module] = "b" * 64
+        report = inv.compare_inventories(before, after, self.family, self.ledger)
+        self.assertIn(base + ".new_field", report["added"])
+        self.assertIn(base + '.model@literal:"future-model"', report["added"])
+        self.assertIn(base + "." + removed["wire_name"], report["removed"])
+        self.assertIn(base + ".model", [x["id"] for x in report["changed"]])
+        self.assertIn(module, report["changed_modules"])
+        self.assertIn(base + ".model", report["reviewed_sites_requiring_attention"])
+        self.assertNotIn("entries", report)
+        self.assertEqual(before["source"]["revision"], self.ledger["revision"])
+        self.ledger["inventory_sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "stale baseline ledger"):
+            inv.compare_inventories(before, after, self.family, self.ledger)
+
+    def test_same_revision_diff_has_no_changes(self):
+        report = inv.compare_inventories(self.data, copy.deepcopy(self.data), self.family, self.ledger)
+        self.assertEqual(report["counts"], {"added": 0, "removed": 0, "changed": 0})
+        self.assertEqual(report["changed_modules"], [])
+        self.assertEqual(report["reviewed_sites_requiring_attention"], [])
+
     def test_source_path_and_evidence_escape_rejected(self):
         self.data["source"]["revision"] = "main"
         with self.assertRaisesRegex(ValueError, "mutable revision"):
