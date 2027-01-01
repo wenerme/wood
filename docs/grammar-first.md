@@ -147,8 +147,7 @@ The bounded recognition API handles explicit start-rule admission, input, step,
 and depth limits and distinguishes resource faults from rejection. The
 [standalone capture backend](../tools/peg-capture/README.md) preserves nested
 arrays, UTF-16 text, null and undefined for the implemented action-free
-subset; 132 independent pinned Peggy result cases are checked. Host actions,
-character-class runtime semantics and external imports are not implemented.
+subset; 132 independent pinned Peggy result cases are checked. Host actions, dynamic semantic bounds and external import execution are not implemented.
 No arbitrary grammar actions are executed.
 
 Use `woody peg generate --capture` for result-capturing source. Repeat
@@ -160,3 +159,15 @@ Node; both preserve exact value shapes. Mixed failures still differ in
 exception construction, and neither is a claim of full parser performance.
 MiniQuery currently uses a [typed bootstrap subset](miniquery.md) and shares
 the existing query expression evaluator. It is not yet generated from PEG.
+
+
+The standalone generator now supports independently verified
+[character classes](../tools/peg-class/README.md) and
+[static delimited repetition](../tools/peg-delimited/README.md).
+Class coverage includes UTF-16/non-BMP/lone surrogate behaviour and a bounded
+ASCII case-fold subset; unsupported full Unicode case folding and ambiguous
+Peggy optimizer interactions fail closed. Delimited repetition preserves
+greedy matching, tentative pair rollback, item-only captures and explicit
+resource errors. The original recognition and capture benchmark artifacts are
+unchanged and regenerate byte-identically. These extensions are not a claim
+of JavaScript action compatibility.

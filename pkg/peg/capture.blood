@@ -29,7 +29,11 @@ priv fn capture_check_labels(g:Grammar,id:ExprId,mut env:Vec<LocatedName>,depth:
             capture_check_labels(g,expression,mut env,depth+1u64,mut visits)?
             if label is .Some(name){if env.len()>=128u64{generator_unsupported("prototype capture label scope limit",name.span)?};env.push(name.clone())}
         },
-        .Group{expression}|.Text{expression}|.And{expression}|.Not{expression}|.Optional{expression}|.ZeroOrMore{expression}|.OneOrMore{expression}|.Repeated{expression,..}=>{
+        .Group{expression}|.Text{expression}|.And{expression}|.Not{expression}|.Optional{expression}|.ZeroOrMore{expression}|.OneOrMore{expression}=>{
+            let local=env.clone();capture_check_labels(g,expression,mut local,depth+1u64,mut visits)?
+        },
+        .Repeated{expression,delimiter,..}=>{
+            if delimiter is .Some(separator){let local=env.clone();capture_check_labels(g,separator,mut local,depth+1u64,mut visits)?}
             let local=env.clone();capture_check_labels(g,expression,mut local,depth+1u64,mut visits)?
         },
         _=>{},
@@ -101,7 +105,10 @@ priv fn capture_emit(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64) fails {G
         .Optional{expression}=>{let n=generator_id(expression);b.push_str("    if peg_c${n}(input,pos,depth+1u64,mut budget)? is .Some(next){.Some(move next)}else{.Some(CaptureMatch{end:pos,value:.Null})}\n")},
         .ZeroOrMore{expression}=>capture_emit_repeat(mut b,expression,RecognitionRepeat{min:0,max:.None}),
         .OneOrMore{expression}=>capture_emit_repeat(mut b,expression,RecognitionRepeat{min:1,max:.None}),
-        .Repeated{expression,bounds,delimiter}=>{if delimiter.is_some(){generator_unsupported("delimited capture repetition",e.span)?};capture_emit_repeat(mut b,expression,generator_repeat(bounds,e.span)?)},
+        .Repeated{expression,bounds,delimiter}=>{
+            let repeat=generator_repeat(bounds,e.span)?
+            if delimiter is .Some(separator){capture_emit_delimited(mut b,expression,separator,repeat)}else{capture_emit_repeat(mut b,expression,repeat)}
+        },
         _=>generator_unsupported("unsupported capture expression",e.span)?,
     }
     b.push_str("}\n")

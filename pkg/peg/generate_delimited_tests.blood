@@ -1,0 +1,25 @@
+namespace wood.peg
+test "static delimited repeats permit nullable initial item when the pair progresses" {
+    for source in ["start='a'|1..2,','|","start='a'|..,''|","start=''|..,','|","start=''|2,''|","start='a'|2..,(',' ' '?)|"]{
+        let g=parse(source)?
+        assert (try generate_parser(g,"example.delimited")).is_ok()
+    }
+    for source in ["start=''|..,''|","start='a'|n,','|","start='a'|{return 2;},','|","start='a'|2048,','|"]{
+        let g=parse(source)?
+        assert (try generate_parser(g,"example.delimited")).is_err()
+    }
+}
+test "delimited capture values use recognition-only separator and rollback position" {
+    let g=parse("start='a'|..,','|")?
+    let source=generate_parser(g,"example.delimited")?
+    assert source.contains("let start=p")
+    assert source.contains("if count>0u64&&next.end<=p")
+    assert source.contains("after_delimiter)=peg_e")
+    assert !source.contains("after_delimiter)=peg_c")
+}
+test "delimiter label scope is separate from repeated item scope" {
+    let valid=parse("start=(x:'a')|2,x:','|")?
+    assert (try generate_parser(valid,"example.delimited")).is_ok()
+    let invalid=parse("start=x:'a' ('b'|2,x:','|)")?
+    assert (try generate_parser(invalid,"example.delimited")).is_err()
+}

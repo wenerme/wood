@@ -1,0 +1,109 @@
+namespace wood.peg
+
+@derive(Copy)
+priv struct ClassInterval { low:u32, high:u32 }
+
+// A class atom is exactly one UTF16 code unit or one valid surrogate pair.
+priv fn generator_class_atom(units:Vec<u16>,unicode:bool,span:Span)->u32 fails {GenerateError}{
+    if units.len()==1u64{return units[0].to_u32()}
+    if unicode&&units.len()==2u64{
+        let high=units[0].to_u32();let low=units[1].to_u32()
+        if high>=55296u32&&high<=56319u32&&low>=56320u32&&low<=57343u32{
+            return 65536u32+(high-55296u32)*1024u32+(low-56320u32)
+        }
+    }
+    fail .Invalid{message:"invalid UTF16 character class atom",span}
+}
+
+priv fn generator_class_interval(part:ClassPart,unicode:bool,span:Span)->ClassInterval fails {GenerateError}{
+    match part{
+        .Single{units}=>{let cp=generator_class_atom(units,unicode,span)?;ClassInterval{low:cp,high:cp}},
+        .Range{first,last}=>{
+            let lo=generator_class_atom(first,unicode,span)?
+            let hi=generator_class_atom(last,unicode,span)?
+            if lo>hi{fail .Invalid{message:"descending character class range",span}}
+            ClassInterval{low:lo,high:hi}
+        },
+        .UnicodeProperty{..}=>fail .Unsupported{feature:"Unicode property class",span},
+    }
+}
+priv fn generator_check_class(parts:Vec<ClassPart>,ignore_case:bool,unicode:bool,span:Span) fails {GenerateError}{
+    let previous_high=false
+    for part in parts{
+        let interval=generator_class_interval(part,unicode,span)?
+        // Adjacent separately escaped surrogate halves can be combined by
+        // JS regexp tokenization, even across range boundaries. Reject these
+        // until exact regexp lexical normalization is implemented.
+        if unicode&&previous_high&&interval.low>=56320u32&&interval.low<=57343u32{
+            fail .Unsupported{feature:"adjacent Unicode surrogate class atoms",span}
+        }
+        previous_high=interval.high>=55296u32&&interval.high<=56319u32
+        if ignore_case&&interval.high>127u32{
+            fail .Unsupported{feature:"non-ASCII case-insensitive class",span}
+        }
+    }
+}
+
+priv fn generator_emit_interval(mut b:std.text.Builder,lo:u32,hi:u32,fold:bool){
+    let low=std.text.show(lo);let high=std.text.show(hi)
+    b.push_str("    if cp>=${low}u32&&cp<=${high}u32{matched=true}\n")
+    if fold{
+        b.push_str("    if folded>=${low}u32&&folded<=${high}u32{matched=true}\n")
+    }
+}
+
+priv fn generator_emit_class(mut b:std.text.Builder,parts:Vec<ClassPart>,inverted:bool,ignore_case:bool,unicode:bool,span:Span) fails {GenerateError}{
+    let cost=std.text.show(parts.len())
+    b.push_str("    if pos>=input.len(){return .None}\n    peg_charge(depth,mut budget,${cost}u64)?\n")
+    // Empty non-Unicode classes need no code-unit read or folding.
+    if !unicode&&parts.len()==0u64 {
+        b.push_str(if inverted{"    .Some(pos+1u64)\n"}else{"    .None\n"})
+        return
+    }
+    b.push_str("    let cp=input[pos].to_u32()\n")
+    if unicode{
+        b.push_str("    let width=1u64\n    if cp>=55296u32&&cp<=56319u32&&pos+1u64<input.len(){\n        let low=input[pos+1u64].to_u32()\n        if low>=56320u32&&low<=57343u32{cp=65536u32+(cp-55296u32)*1024u32+(low-56320u32);width=2u64}\n    }\n")
+    }
+    if ignore_case&&parts.len()>0u64{
+        // ECMA legacy i does not match non-ASCII against ASCII. Unicode iu
+        // has two additional ASCII equivalents: Kelvin sign and long s.
+        if unicode{b.push_str("    if cp==8490u32{cp=75u32}else if cp==383u32{cp=83u32}\n")}
+        b.push_str("    let folded=if cp>=65u32&&cp<=90u32{cp+32u32}else if cp>=97u32&&cp<=122u32{cp-32u32}else{cp}\n")
+    }
+    b.push_str("    let matched=false\n")
+    for part in parts{
+        let interval=generator_class_interval(part,unicode,span)?
+        // Peggy 5.1.1 splitUnicodeRanges removes surrogate units only from
+        // a Unicode range whose endpoints lie on opposite sides of them.
+        if unicode&&interval.low<55296u32&&interval.high>57343u32{
+            generator_emit_interval(mut b,interval.low,55295u32,ignore_case)
+            generator_emit_interval(mut b,57344u32,interval.high,ignore_case)
+        }else{
+            generator_emit_interval(mut b,interval.low,interval.high,ignore_case)
+        }
+    }
+    let predicate=if inverted{"!matched"}else{"matched"}
+    let width=if unicode{"width"}else{"1u64"}
+    b.push_str("    if ${predicate}{.Some(pos+${width})}else{.None}\n")
+}
+
+// A direct merge can change Peggy 5.1.1's character semantics: its
+// optimizer merges Unicode ranges by UTF16 leading unit, not codepoint.
+// Do not silently claim equivalence for these cases. Simple aliases
+// and text/choice wrappers are conservatively possible merge targets.
+priv fn generator_class_choice(g:Grammar,alternatives:Vec<ExprId>,span:Span) fails {GenerateError}{
+    let previous=0u8
+    for child in alternatives{
+        let e=generator_expr(g,child.index())?
+        let shape:u8=match e.kind{
+            .Class{unicode,ignore_case,inverted,..}=>if inverted{0u8}else if unicode{if ignore_case{6u8}else{5u8}}else{if ignore_case{10u8}else{9u8}},
+            .Literal{units,ignore_case}=>if units.len()==1u64{if ignore_case{2u8}else{1u8}}else if units.len()==2u64&&units[0]>=55296u16&&units[0]<=56319u16&&units[1]>=56320u16&&units[1]<=57343u16{if ignore_case{18u8}else{17u8}}else{0u8},
+            .RuleRef{..}|.Text{..}|.Choice{..}=>19u8,
+            _=>0u8,
+        }
+        if (shape & previous & 3u8)!=0u8&&((shape | previous)&12u8)!=0u8&&((shape | previous)&20u8)!=0u8{
+            fail .Unsupported{feature:"Unicode character class choice optimizer interaction",span}
+        }
+        previous=shape
+    }
+}

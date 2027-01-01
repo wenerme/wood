@@ -1,0 +1,68 @@
+namespace wood.examples.peg_delimited_generated
+
+priv fn same_value(a:Capture,b:Capture)->bool{
+    match a{
+        .Text{units}=>{if b is .Text{units:other}{units==other}else{false}},
+        .List{items}=>{
+            let .List{items:other}=b else {return false}
+            if items.len()!=other.len(){return false}
+            for i in 0u64..items.len(){if !same_value(items[i],other[i]){return false}}
+            true
+        },
+        .Null=>b is .Null,
+        .Undefined=>b is .Undefined,
+    }
+}
+priv fn same_option(a:Option<Capture>,b:Option<Capture>)->bool{
+    match a{.None=>b.is_none(),.Some(v)=>{if b is .Some(w){same_value(v,w)}else{false}}}
+}
+pub fn oracle_cases()->bool{
+    let limits=RecognitionLimits.defaults()
+    for group in 0u64..expected_groups(){
+      for c in expected_cases(group){
+        let name:Option<Vec<u16>>=if c.start==0u8{.None}else if c.start==1u8{.Some([110u16,101u16,115u16,116u16,101u16,100u16])}else if c.start==2u8{.Some([101u16,109u16,112u16,116u16,121u16])}else{.Some([115u16,116u16,97u16,114u16,116u16])}
+        let captured:Result<Option<Capture>,RecognitionError> = try parse_capture_with(c.input,name,limits)
+        let .Ok{value}=captured else {return false}
+        if !same_option(value,c.value){return false}
+        let recognized:Option<bool> = try recognize_with(c.input,name,limits)
+        if recognized!=.Some(c.value.is_some()){return false}
+    }
+      }
+    true
+}
+pub fn resource_cases()->bool{
+    let text:Vec<u16> = [114u16,97u16,110u16,103u16,101u16,58u16,97u16,44u16,97u16]
+    // A capture costs steps even after recognition consumes its input.
+    let recognized_at=for steps in 0u64..256u64{
+        let r:Result<bool,RecognitionError> = try recognize_with(text,.None,RecognitionLimits{max_steps:steps,max_depth:256,max_input_units:1048576})
+        match r{.Err{error:.StepLimit}=>{},.Ok{value:true}=>break steps,_=>return false}
+    }else{256u64}
+    let captured_at=for steps in 0u64..256u64{
+        let r:Result<Option<Capture>,RecognitionError> = try parse_capture_with(text,.None,RecognitionLimits{max_steps:steps,max_depth:256,max_input_units:1048576})
+        match r{
+            .Err{error:.StepLimit}=>{},
+            .Ok{value:.Some(_)}=>break steps,
+            _=>return false,
+        }
+    }else{256u64}
+    if captured_at>=256u64||recognized_at>=captured_at{return false}
+    let long=Vec.new<u16>()
+    for _ in 0u64..128u64{long.push(97u16);long.push(44u16)}
+    long.push(97u16)
+    let repeat_start:Option<Vec<u16>>=.Some([101u16,109u16,112u16,116u16,121u16])
+    let bounded=RecognitionLimits{max_steps:30,max_depth:256,max_input_units:1048576}
+    let recognition:Result<bool,RecognitionError> = try recognize_with(long,repeat_start,bounded)
+    match recognition{.Err{error:.StepLimit}=>{},_=>return false}
+    let capture:Result<Option<Capture>,RecognitionError> = try parse_capture_with(long,repeat_start,bounded)
+    match capture{.Err{error:.StepLimit}=>{},_=>return false}
+    let deep=Vec.filled<u16>(200u64,40u16);deep.push(120u16);for _ in 0u64..200u64{deep.push(41u16)}
+    let name:Option<Vec<u16>>=.Some([110u16,101u16,115u16,116u16,101u16,100u16])
+    let limited:Result<Option<Capture>,RecognitionError> = try parse_capture_with(deep,name,RecognitionLimits.defaults())
+    match limited{.Err{error:.DepthLimit}=>{},_=>return false}
+    let invalid:Result<Option<Capture>,RecognitionError> = try parse_capture_with([],.Some([120u16]),RecognitionLimits.defaults())
+    match invalid{.Err{error:.InvalidStartRule}=>{},_=>return false}
+    true
+}
+@export("wood_peg_delimited_smoke")
+pub fn wood_peg_delimited_smoke()->u32{if oracle_cases()&&resource_cases(){1u32}else{0u32}}
+pub fn main()->u8{if oracle_cases()&&resource_cases(){0u8}else{1u8}}

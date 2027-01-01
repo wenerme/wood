@@ -12,8 +12,8 @@ test "recognizer emits deterministic native source and numeric UTF16 literals" {
 
 test "action-free recognizer admission rejects host code and unsupported syntax" {
     for source in ["start='a' {return 1;}", "start=&{true} 'a'", "{const x=1;}\nstart='a'",
-        "start='a'|n|", "start='a'|{return 2;}|", "start='a'|1..2,','|",
-        "start=[a-z]", "start='a'i", "start='a'|2048|"] {
+        "start='a'|n|", "start='a'|{return 2;}|",
+        "start=[é]i", "start='a'i", "start='a'|2048|"] {
         let g=parse(source)?
         let result:Result<str,GenerateError> = try generate_recognizer(g,"example.valid")
         assert result.is_err()
@@ -52,4 +52,23 @@ test "recognizer allowed starts must be explicit valid and ordered" {
     assert (try generate_recognizer_with(g,"wood.examples.generated",[utf16_units("missing")])).is_err()
     assert (try generate_recognizer_with(g,"wood.examples.generated",[utf16_units("first"),utf16_units("first")])).is_err()
     assert generate_recognizer(g,"wood.examples.generated")?==generate_recognizer_with(g,"wood.examples.generated",[])?
+}
+
+test "character class generator admits exact UTF16 and bounded ASCII case-fold subsets" {
+    for source in ["start=[a-z]i", "start=[^A-Z]iu", "start=[😀-🙏]", "start=[^]u", "start=[]", "start=[\\uD800]u"] {
+        let g=parse(source)?
+        assert (try generate_recognizer(g,"example.class")).is_ok()
+    }
+    for source in ["start=[é]i", "start=[😀] / [😇]", "start=[\\uD83D\\uDE00]u"] {
+        let g=parse(source)?
+        let result:Result<str,GenerateError> = try generate_recognizer(g,"example.class")
+        match result{.Err{error:.Unsupported{..}}=>{},_=>assert false}
+    }
+}
+test "class parts share a finite generation budget" {
+    let g=parse("start='x'")?
+    let root=g.arena.add(g.span,.Class{parts:Vec.filled<ClassPart>(4097u64,.Single{units:[97u16]}),inverted:false,ignore_case:false,unicode:false})?
+    g.rules[0].expression=root
+    let result:Result<str,GenerateError> = try generate_recognizer(g,"example.class")
+        match result{.Err{error:.Unsupported{feature,..}}=>assert feature=="prototype class-part limit",_=>assert false}
 }

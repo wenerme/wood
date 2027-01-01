@@ -48,17 +48,22 @@ priv fn generator_check_subset(g:Grammar) fails {GenerateError}{
     }
     let literal_units=0u64
     let branch_count=0u64
+    let class_parts=0u64
     for i in 0u64..g.arena.len(){
         let e=generator_expr(g,i)?
         match e.kind{
             .Action{..}|.SemanticAnd{..}|.SemanticNot{..}=>generator_unsupported("host action or semantic predicate",e.span)?,
             .LibraryRef{..}=>generator_unsupported("library rule reference",e.span)?,
             .Literal{units,ignore_case}=>{if ignore_case{generator_unsupported("case-insensitive literal",e.span)?};if units.len()>4096u64-literal_units{generator_unsupported("prototype literal-unit limit",e.span)?};literal_units=literal_units+units.len()},
-            .Class{..}=>generator_unsupported("character class",e.span)?,
+            .Class{parts,ignore_case,unicode,..}=>{
+                if parts.len()>4096u64-class_parts{generator_unsupported("prototype class-part limit",e.span)?}
+                class_parts=class_parts+parts.len()
+                generator_check_class(parts,ignore_case,unicode,e.span)?
+            },
             .Sequence{elements}=>{if elements.len()>4096u64-branch_count{generator_unsupported("prototype branch-count limit",e.span)?};branch_count=branch_count+elements.len()},
-            .Choice{alternatives}=>{if alternatives.len()>4096u64-branch_count{generator_unsupported("prototype branch-count limit",e.span)?};branch_count=branch_count+alternatives.len()},
+            .Choice{alternatives}=>{if alternatives.len()>4096u64-branch_count{generator_unsupported("prototype branch-count limit",e.span)?};branch_count=branch_count+alternatives.len();generator_class_choice(g,alternatives,e.span)?},
             .RuleRef{name}=>{let _=generator_rule(g,name)?},
-            .Repeated{bounds,delimiter,..}=>{if delimiter.is_some(){generator_unsupported("delimited repetition",e.span)?};let _=generator_repeat(bounds,e.span)?},
+            .Repeated{bounds,..}=>{let _=generator_repeat(bounds,e.span)?},
             _=>{},
         }
     }
@@ -106,6 +111,7 @@ priv fn generator_emit(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64) fails 
             for k in 0u64..units.len(){let offset=std.text.show(k);let unit=std.text.show(units[k]);b.push_str("    if input[pos+${offset}u64]!=${unit}u16{return .None}\n")}
             b.push_str("    .Some(pos+${size}u64)\n")
         },
+        .Class{parts,inverted,ignore_case,unicode}=>generator_emit_class(mut b,parts,inverted,ignore_case,unicode,e.span)?,
         .Any=>b.push_str("    if pos<input.len(){.Some(pos+1u64)}else{.None}\n"),
         .Sequence{elements}=>{
             b.push_str("    let p=pos\n")
@@ -123,7 +129,10 @@ priv fn generator_emit(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64) fails 
         .Optional{expression}=>{let n=generator_id(expression);b.push_str("    if peg_e${n}(input,pos,depth+1u64,mut budget)? is .Some(next){.Some(next)}else{.Some(pos)}\n")},
         .ZeroOrMore{expression}=>generator_emit_repeat(mut b,expression,RecognitionRepeat{min:0,max:.None}),
         .OneOrMore{expression}=>generator_emit_repeat(mut b,expression,RecognitionRepeat{min:1,max:.None}),
-        .Repeated{expression,bounds,..}=>generator_emit_repeat(mut b,expression,generator_repeat(bounds,e.span)?),
+        .Repeated{expression,bounds,delimiter}=>{
+            let repeat=generator_repeat(bounds,e.span)?
+            if delimiter is .Some(separator){generator_emit_delimited(mut b,expression,separator,repeat)}else{generator_emit_repeat(mut b,expression,repeat)}
+        },
         _=>generator_unsupported("unsupported recognizer expression",e.span)?,
     }
     b.push_str("}\n")

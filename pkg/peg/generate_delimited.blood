@@ -1,0 +1,33 @@
+namespace wood.peg
+
+// In a delimited repetition the first item stands alone. Every later
+// iteration is a tentative delimiter/item pair: commit its position and
+// value only when both succeed. No fallible resource fault is swallowed.
+// The first item may be nullable, even with an unbounded upper limit,
+// when the delimiter guarantees progress thereafter.
+priv fn generator_emit_delimited(mut b:std.text.Builder,expression:ExprId,separator:ExprId,repeated:RecognitionRepeat){
+    let item=generator_id(expression);let delim=generator_id(separator)
+    let min=std.text.show(repeated.min)
+    b.push_str("    let p=pos;let count=0u64\n")
+    if repeated.max is .Some(max){let hi=std.text.show(max);b.push_str("    while count<${hi}u64{\n")}
+    else{b.push_str("    while true{\n")}
+    b.push_str("        let start=p\n        if count>0u64{let .Some(after_delimiter)=peg_e${delim}(input,p,depth+1u64,mut budget)? else {break};start=after_delimiter}\n")
+    b.push_str("        let .Some(next)=peg_e${item}(input,start,depth+1u64,mut budget)? else {break}\n")
+    if repeated.max.is_none(){b.push_str("        if count>0u64&&next<=p{fail .NonProgress}\n")}
+    b.push_str("        p=next;count=count+1u64\n    }\n")
+    b.push_str("    if count<${min}u64{.None}else{.Some(p)}\n")
+}
+
+priv fn capture_emit_delimited(mut b:std.text.Builder,expression:ExprId,separator:ExprId,repeated:RecognitionRepeat){
+    let item=generator_id(expression);let delim=generator_id(separator)
+    let min=std.text.show(repeated.min)
+    b.push_str("    let p=pos;let count=0u64;let items=Vec.new<Capture>()\n")
+    if repeated.max is .Some(max){let hi=std.text.show(max);b.push_str("    while count<${hi}u64{\n")}
+    else{b.push_str("    while true{\n")}
+    // Recognition-only delimiter: the result never escapes the repetition.
+    b.push_str("        let start=p\n        if count>0u64{let .Some(after_delimiter)=peg_e${delim}(input,p,depth+1u64,mut budget)? else {break};start=after_delimiter}\n")
+    b.push_str("        let .Some(next)=peg_c${item}(input,start,depth+1u64,mut budget)? else {break}\n")
+    if repeated.max.is_none(){b.push_str("        if count>0u64&&next.end<=p{fail .NonProgress}\n")}
+    b.push_str("        p=next.end;items.push(move next.value);count=count+1u64\n    }\n")
+    b.push_str("    if count<${min}u64{.None}else{.Some(CaptureMatch{end:p,value:.List{items:move items}})}\n")
+}
