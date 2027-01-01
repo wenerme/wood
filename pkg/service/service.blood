@@ -110,6 +110,16 @@ pub fn encode_output<T: std.Json>(value: T) -> std.json.Value fails { Error } {
     output
 }
 
+/// Caller encoding uses the same service JSON admission as server output.
+pub fn encode_input<T: std.Json>(value: T) -> std.json.Value fails { Error } {
+    encode_output(value) catch { _ => fail .InvalidInput }
+}
+
+/// Decode and validate a returned DOM structurally, not semantically.
+pub fn decode_output<T: std.Json>(value: std.json.Value) -> T fails { Error } {
+    decode_input<T>(value) catch { _ => fail .InvalidOutput }
+}
+
 // No registry, reflection, implicit creation or transport. The selected layer
 // owns its local operation table and any external effects.
 pub service Runtime {
@@ -139,4 +149,13 @@ pub fn invoke(request: Call) -> std.json.Value needs { Runtime } fails { Error }
     let output = Runtime.call(request)?
     validate_result(output)?
     output
+}
+
+/// Direct typed caller of an already selected Runtime. No discovery, schema
+/// enforcement, retry or privilege changes. Domain validation stays explicit.
+pub fn invoke_typed<I: std.Json, O: std.Json>(service: str, operation: str, input: I) -> O needs { Runtime } fails { Error } {
+    let raw = encode_input(input)?
+    let output = invoke(Call {service:service.clone(),operation:operation.clone(),input:move raw})?
+    // invoke already validated the output DOM and duplicate keys.
+    std.json.decode<O>(output.encode()) catch { _ => fail .InvalidOutput }
 }

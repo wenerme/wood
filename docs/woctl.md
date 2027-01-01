@@ -432,3 +432,18 @@ Wode's pinned [ServiceSchema](https://github.com/wenerme/wode/blob/52f5cf44b9e2b
 and [HTTP discovery client](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/runtime/createHttpServiceRuntimeClient.ts)
 only define schema/call routes; the configured catalog is not a remote
 listing endpoint.
+
+### Typed local or remote service calls
+
+Applications with an existing typed contract can invoke the selected
+`wood.service.Runtime` directly through
+`wood.service.invoke_typed<Input, Output>(service, operation, input)`.
+The caller encodes the input and structurally decodes the validated response,
+reporting input and output codec errors separately. The runtime is invoked
+once; errors and cancellation propagate unchanged. No implicit discovery,
+schema enforcement, authentication, replay or transport selection is added.
+The caller retains domain validation, as in the service-window example.
+For dynamic raw JSON values use `invoke(Call)`, which checks the original DOM.
+A custom `std.Json` codec may normalize source values while encoding; the typed
+helper validates the encoded representation, not unobservable pre-encoding
+fields. This is not a general JSON Schema validator.

@@ -35,9 +35,8 @@ priv layer Runtime.Local: Runtime needs { Echo } {
 }
 
 priv fn call_echo() -> str needs { Runtime } fails { Error } {
-    let input = encode_output(EchoInput { text: "hello" })?
-    let output = invoke(Call { service: "fixture", operation: "echo", input: move input })?
-    output.encode()
+    let output = invoke_typed<EchoInput,EchoOutput>("fixture","echo",EchoInput{text:"hello"})?
+    std.json.encode(output)
 }
 
 test "typed local service is replaceable through native layer composition" {
@@ -95,4 +94,71 @@ test "operation annotations are optional descriptive hints and cannot contradict
     let .Some(a)=operation.annotations else {assert false;return}
     assert operation.title==.Some("") && a.read_only_hint==.Some(true)
     assert a.destructive_hint==.Some(false) && a.supports_dry_run.is_none()
+}
+
+@derive(std.Json, Copy)
+@std.Json(deny_unknown_fields)
+priv struct ClientInput { priv offset: u64, priv enabled: bool }
+@derive(std.Json, Copy)
+@std.Json(deny_unknown_fields)
+priv struct ClientOutput { priv next: u64, priv done: bool }
+priv service InvocationCount { fn calls() -> u64; }
+priv layer Runtime.ClientFixture(result: std.json.Value): Runtime, InvocationCount {
+    let counter:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0u64)
+    fn describe(_name: str) -> Schema fails { Error } {
+        assert false
+        fail .UnknownService
+    }
+    fn call(request: Call) -> std.json.Value fails { Error } {
+        std.sync.Shared.with_mutex<u64,()>(counter,|mut count:u64| {count=count+1u64; assert count==1u64})
+        assert request.service == "fixture" && request.operation == "page"
+        assert request.input.encode() == r#"{"offset":18446744073709551615,"enabled":false}"#
+        result.clone()
+    }
+    fn calls()->u64 { std.sync.Shared.with_mutex<u64,u64>(counter,|mut count:u64|->u64{count}) }
+}
+priv fn typed_input()->ClientInput { ClientInput{offset:18446744073709551615u64,enabled:false} }
+test "typed caller executes one operation without discovery and preserves exact u64 and false" {
+    let raw=wood.json.parse(r#"{"next":18446744073709551615,"done":false}"#)?
+    provide { Runtime.ClientFixture(raw) } {
+        let result=invoke_typed<ClientInput,ClientOutput>("fixture","page",typed_input())?
+        assert result.next == 18446744073709551615u64 && !result.done
+        assert InvocationCount.calls()==1u64
+    }
+}
+test "typed caller rejects ambiguous encoded input and empty selectors before runtime" {
+    provide { Runtime.ClientFixture(.Null) } {
+        let duplicate=wood.json.parse(r#"{"nested":{"n":1,"n":2}}"#)?
+        assert (try { let _=invoke_typed<std.json.Value,ClientOutput>("fixture","page",duplicate)?; false } catch { Error.InvalidInput=>true,_=>? })
+        assert (try { let _=invoke_typed<ClientInput,ClientOutput>("","page",typed_input())?; false } catch { Error.UnknownService=>true,_=>? })
+        assert (try { let _=invoke_typed<ClientInput,ClientOutput>("fixture","",typed_input())?; false } catch { Error.UnknownOperation=>true,_=>? })
+        assert InvocationCount.calls()==0u64
+    }
+}
+test "typed caller distinguishes rejected output shape after exactly one invocation" {
+    for text in ["null","{}",r#"{"next":0}"#,r#"{"next":-1,"done":false}"#,r#"{"next":18446744073709551616,"done":false}"#,r#"{"next":0,"done":"false"}"#,r#"{"next":0,"done":false,"future":null}"#,r#"{"next":0,"next":1,"done":false}"#] {
+        let raw=wood.json.parse(text)?
+        provide { Runtime.ClientFixture(raw.clone()) } {
+            assert (try { let _=invoke_typed<ClientInput,ClientOutput>("fixture","page",typed_input())?; false } catch { Error.InvalidOutput=>true,_=>? })
+            assert InvocationCount.calls()==1u64
+        }
+    }
+}
+test "typed output decode admits neither manually invalid numeric DOM nor skewed object buffers" {
+    let bad:std.json.Value=.Number{value:std.json.Number{text:"1e"}}
+    assert (try { let _=decode_output<std.json.Value>(bad)?; false } catch { Error.InvalidOutput=>true,_=>? })
+    let keys=std.buf.new<str>()
+    keys.push("orphan")
+    let values=std.buf.new<std.json.Value>()
+    let skewed:std.json.Value=.Object{keys:move keys,values:move values}
+    assert (try { let _=decode_output<std.json.Value>(skewed)?; false } catch { Error.InvalidOutput=>true,_=>? })
+}
+priv layer Runtime.ClientCancelled: Runtime {
+    fn describe(_name:str)->Schema fails { Error } { assert false; fail .Unavailable }
+    fn call(_request:Call)->std.json.Value fails { Error } { fail .Cancelled }
+}
+test "typed invocation does not remap runtime failures to codec errors" {
+    provide { Runtime.ClientCancelled } {
+        assert (try { let _=invoke_typed<ClientInput,ClientOutput>("fixture","page",typed_input())?; false } catch { Error.Cancelled=>true,_=>? })
+    }
 }
