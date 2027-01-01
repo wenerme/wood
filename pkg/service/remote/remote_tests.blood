@@ -1,0 +1,127 @@
+namespace wood.service.remote
+
+priv fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+priv fn response(status: u16,text: str) -> wood.req.Response { wood.req.Response { status, headers: [], body: bytes(text) } }
+priv fn fixture_config() -> Config { Config.new("https://fixture.test/api",.Some("Bearer fake-fixture")) }
+priv fn call_body(input: std.json.Value) -> wood.service.Call { wood.service.Call { service: "demo/id", operation: "echo", input: input.clone() } }
+priv fn header(r: wood.req.Request,name: str) -> Option<str> {
+    for p in r.headers { if p.name == name { return .Some(p.value.clone()) } }
+    .None
+}
+priv fn fixture_schema() -> str {
+    "{\"service\":{\"name\":\"demo\",\"readOnly\":true},\"identities\":[\"user\"],\"principalBinding\":true,\"tools\":{\"echo\":{\"title\":\"Echo\",\"inputSchema\":{},\"annotations\":{\"readOnlyHint\":true,\"supportsDryRun\":true}}},\"extra\":9007199254740993}"
+}
+priv layer wood.req.Transport.RemoteFixture: wood.req.Transport {
+    fn send(r: wood.req.Request) -> wood.req.Response fails { wood.req.TransportError } {
+        assert header(r,"authorization") == .Some("Bearer fake-fixture")
+        assert header(r,"accept") == .Some("application/json")
+        if r.operation_id == "wode.service.schema" {
+            assert r.url == "https://fixture.test/api/service/demo%2Fid/schema"
+            assert r.method == "GET" && r.body.is_none()
+            return response(200u16,fixture_schema())
+        }
+        assert r.method == "POST" && r.replay == .NonIdempotent
+        assert header(r,"content-type") == .Some("application/json")
+        let .Some(body) = r.body else { fail .Unavailable }
+        let text: Option<str> = try body.clone().into_str()
+        if r.operation_id == "wode.service.call-bound" {
+            assert r.url == "https://fixture.test/api/service/demo%2Fid/call-bound"
+            assert text == .Some("{\"toolName\":\"echo\",\"input\":null,\"identity\":\"user\",\"principal\":\"app:subject\"}")
+            return response(200u16,"null")
+        }
+        assert r.url == "https://fixture.test/api/service/demo%2Fid/call"
+        assert text == .Some("{\"toolName\":\"echo\",\"input\":null}") || text == .Some("{\"toolName\":\"echo\",\"input\":{\"dryRun\":true}}")
+        response(204u16,"")
+    }
+}
+priv layer wood.req.Transport.OldFixture: wood.req.Transport {
+    fn send(r: wood.req.Request) -> wood.req.Response fails { wood.req.TransportError } {
+        assert r.operation_id == "wode.service.schema"
+        response(200u16,"{\"tools\":{\"echo\":{\"inputSchema\":{}}}}")
+    }
+}
+priv layer wood.req.Transport.BoundRedirect: wood.req.Transport {
+    fn send(r: wood.req.Request) -> wood.req.Response fails { wood.req.TransportError } {
+        if r.operation_id == "wode.service.schema" { return response(200u16,fixture_schema()) }
+        assert r.operation_id == "wode.service.call-bound"
+        response(307u16,"fixture private error")
+    }
+}
+
+test "exact Wode discovery wire, explicit null, bound route and injected auth" {
+    provide { wood.req.Transport.RemoteFixture } {
+        let d = describe(fixture_config(),"demo/id")?
+        assert d.wire().encode() == fixture_schema()
+        let ctx = Context { identity: .Some("user"), principal: .Some("app:subject") }
+        assert call(fixture_config(),call_body(.Null),ctx)?.is_null()
+        assert call(fixture_config(),call_body(.Null),Context.new())?.is_null()
+        let preview = std.json.Value.parse("{\"dryRun\":true}")?
+        assert call(fixture_config(),call_body(preview),Context.new())?.is_null()
+    }
+}
+test "old remote rejects undeclared identity principal and preview without sending POST" {
+    provide { wood.req.Transport.OldFixture } {
+        assert (try { let _ = call(fixture_config(),call_body(.Null),Context { identity: .Some("user"), principal: .None })?; false } catch { Error.IdentityUnsupported => true, _ => ? })
+        assert (try { let _ = call(fixture_config(),call_body(.Null),Context { identity: .None, principal: .Some("app:subject") })?; false } catch { Error.PrincipalUnsupported => true, _ => ? })
+        let preview = std.json.Value.parse("{\"dryRun\":true}")?
+        assert (try { let _ = call(fixture_config(),call_body(preview),Context.new())?; false } catch { Error.DryRunUnsupported => true, _ => ? })
+    }
+}
+test "bound request rejects redirect or downgrade without legacy fallback" {
+    provide { wood.req.Transport.BoundRedirect } {
+        let failed = false
+        let _ = call(fixture_config(),call_body(.Null),Context { identity: .Some("user"), principal: .Some("app:subject") }) catch {
+            wood.req.ResponseError.HttpStatus { status } => { assert status == 307u16; failed = true; .Null },
+            _ => ?,
+        }
+        assert failed
+    }
+    assert (try { let _ = call_request(fixture_config(),call_body(.Null),Context { identity: .None, principal: .Some("app:subject") },.None)?; false } catch { Error.InvalidSchema => true, _ => ? })
+}
+test "strict discovery body validation and invalid selector rejection" {
+    for raw in ["{\"tools\":{\"echo\":{\"inputSchema\":null}}}","{\"tools\":{},\"principalBinding\":false}","{\"tools\":{},\"identities\":[null]}","{\"tools\":{\"echo\":{\"inputSchema\":{},\"annotations\":{\"supportsDryRun\":null}}}}","{\"tools\":{\"echo\":{\"inputSchema\":{}},\"echo\":{\"inputSchema\":{}}}}"] {
+        let v = std.json.Value.parse(raw)?
+        let rejected: Option<Discovery> = try Discovery.from_value(v)
+        assert rejected.is_none()
+    }
+    assert (try { let _ = schema_request(fixture_config(),"..")?; false } catch { Error.InvalidSelector => true, _ => ? })
+}
+priv layer Endpoint.Fixture: Endpoint {
+    fn config(name: str) -> Config fails { wood.service.Error } {
+        if name != "demo/id" { fail .UnknownService }
+        fixture_config()
+    }
+    fn context(name: str) -> Context fails { wood.service.Error } {
+        if name != "demo/id" { fail .UnknownService }
+        Context.new()
+    }
+}
+priv layer wood.service.Runtime.LocalEcho: wood.service.Runtime {
+    fn describe(name: str) -> wood.service.Schema fails { wood.service.Error } {
+        if name != "demo/id" { fail .UnknownService }
+        wood.service.Schema.new(name,[wood.service.Operation { name: "echo", description: .None, input_schema: wood.jsonschema.Schema.any(), output_schema: .None, read_only: true }])?
+    }
+    fn call(request: wood.service.Call) -> std.json.Value fails { wood.service.Error } {
+        if request.service != "demo/id" { fail .UnknownService }
+        if request.operation != "echo" { fail .UnknownOperation }
+        request.input.clone()
+    }
+}
+test "offline remote and local Runtime layers share discovery and invocation contract" {
+    let local_schema: Option<wood.service.Schema> = .None
+    provide { wood.service.Runtime.LocalEcho } {
+        local_schema = .Some(wood.service.describe("demo/id")?)
+        assert wood.service.invoke(call_body(.Null))?.is_null()
+    }
+    let .Some(l) = local_schema else { assert false; return }
+    let .Some(lop) = l.find("echo") else { assert false; return }
+    provide { Endpoint.Fixture, wood.req.Transport.RemoteFixture, wood.service.Runtime.Remote } {
+        let remote_schema = wood.service.describe("demo/id")?
+        let .Some(op) = remote_schema.find("echo") else { assert false; return }
+        assert remote_schema.name == l.name && op.name == lop.name && op.read_only == lop.read_only
+        assert op.input_schema.encode() == lop.input_schema.encode()
+        assert op.description == lop.description
+        assert op.output_schema.is_none() && lop.output_schema.is_none()
+        assert wood.service.invoke(call_body(.Null))?.is_null()
+    }
+}

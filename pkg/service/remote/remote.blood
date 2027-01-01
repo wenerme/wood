@@ -1,0 +1,213 @@
+namespace wood.service.remote
+
+// Wode HTTP discovery is provider-native. Keep the raw DOM for extensions.
+@derive(Copy, std.Show)
+pub enum Error {
+    InvalidSchema
+    InvalidSelector
+    IdentityUnsupported
+    PrincipalUnsupported
+    DryRunUnsupported
+}
+
+pub struct Discovery { priv raw: std.json.Value }
+pub fn Discovery.wire(d: Discovery) -> std.json.Value { d.raw.clone() }
+
+priv fn optional_string(v: std.json.Value, key: str) -> Option<str> fails { Error, wood.api.wire.WireError } {
+    match wood.api.wire.field_string(v,key)? {
+        .Set { value } => .Some(value.clone()),
+        .Unchanged => .None,
+        .Clear => fail .InvalidSchema,
+    }
+}
+priv fn optional_bool(v: std.json.Value, key: str) -> Option<bool> fails { Error, wood.api.wire.WireError } {
+    match wood.api.wire.field_bool(v,key)? {
+        .Set { value } => .Some(value),
+        .Unchanged => .None,
+        .Clear => fail .InvalidSchema,
+    }
+}
+priv fn optional_object(v: std.json.Value, key: str) -> Option<std.json.Value> fails { Error, wood.api.wire.WireError } {
+    match wood.api.wire.wire_field(v,key)? {
+        .Set { value } => { if !value.is_object() { fail .InvalidSchema }; .Some(value.clone()) },
+        .Unchanged => .None,
+        .Clear => fail .InvalidSchema,
+    }
+}
+priv fn validate_tool(v: std.json.Value) fails { Error, wood.api.wire.WireError } {
+    let _ = optional_string(v,"title")?
+    let _ = optional_string(v,"description")?
+    let _ = wood.api.wire.required_kind(v,"inputSchema",.Object)?
+    let _ = optional_object(v,"outputSchema")?
+    if optional_object(v,"annotations")? is .Some(a) {
+        for key in ["readOnlyHint","destructiveHint","supportsDryRun"] { let _ = optional_bool(a,key)? }
+    }
+}
+priv fn utf16_len(s: str) -> u64 {
+    let n = 0u64
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if b < 128u8 || b >= 192u8 { n = n+1; if b >= 240u8 { n = n+1 } }
+    }
+    n
+}
+pub fn Discovery.from_value(raw: std.json.Value) -> Discovery fails { Error, wood.api.wire.WireError } {
+    let tools = wood.api.wire.required_kind(raw,"tools",.Object)?
+    let .Object { keys, values } = tools else { fail .InvalidSchema }
+    if keys.len() != values.len() { fail .InvalidSchema }
+    for i in 0u64..keys.len() {
+        let _ = wood.api.wire.required(tools,keys.get(i))?
+        validate_tool(values.get(i))?
+    }
+    if optional_object(raw,"service")? is .Some(meta) {
+        for key in ["id","name","provider"] { let _ = optional_string(meta,key)? }
+        let _ = optional_bool(meta,"readOnly")?
+    }
+    match optional_bool(raw,"principalBinding")? { .Some(b) => { if !b { fail .InvalidSchema } }, _ => {} }
+    match wood.api.wire.wire_field(raw,"identities")? {
+        .Clear => fail .InvalidSchema,
+        .Unchanged => {},
+        .Set { value } => {
+            let .List { items } = value else { fail .InvalidSchema }
+            if items.len() > 32 { fail .InvalidSchema }
+            for i in 0u64..items.len() {
+                let .Some(s) = items.get(i).as_str() else { fail .InvalidSchema }
+                if s.len() == 0 || utf16_len(s) > 64 { fail .InvalidSchema }
+            }
+        },
+    }
+    Discovery { raw: raw.clone() }
+}
+
+pub struct Context { pub identity: Option<str>, pub principal: Option<str> }
+pub fn Context.new() -> Context { Context { identity: .None, principal: .None } }
+pub struct Config { pub base_url: str, priv authorization: Option<str> }
+pub fn Config.new(base_url: str, authorization: Option<str>) -> Config {
+    Config { base_url: base_url.clone(), authorization: authorization.clone() }
+}
+priv fn operation(id: str, method: str, suffix: str, replay: wood.req.Replay) -> wood.req.Operation {
+    wood.req.Operation { id: id.clone(), method: .Some(method.clone()), path: [.Literal { value: "service" }, .Parameter { name: "service" }, .Literal { value: suffix.clone() }], response_format: .Json, replay }
+}
+pub fn schema_operation() -> wood.req.Operation { operation("wode.service.schema","GET","schema",.Idempotent) }
+pub fn call_operation(bound: bool) -> wood.req.Operation {
+    if bound { operation("wode.service.call-bound","POST","call-bound",.NonIdempotent) } else { operation("wode.service.call","POST","call",.NonIdempotent) }
+}
+priv fn options(c: Config) -> wood.req.Options {
+    let o = wood.req.Options.new()
+    o.headers = [.Set { name: "accept", value: "application/json" }]
+    if c.authorization is .Some(value) { o.headers.push(.Set { name: "authorization", value: value.clone() }) }
+    move o
+}
+priv fn validate_selector(s: str) fails { Error } { if s.len() == 0 || s == "." || s == ".." { fail .InvalidSelector } }
+pub fn schema_request(c: Config, service: str) -> wood.req.Request fails { Error, wood.req.RequestError } {
+    validate_selector(service)?
+    wood.req.resolve(wood.req.Client.new(c.base_url),schema_operation(),options(c),[wood.req.Field { name: "service", value: service.clone() }])?
+}
+priv fn wants_preview(input: std.json.Value) -> bool fails { wood.api.wire.WireError } {
+    if !input.is_object() { return false }
+    match wood.api.wire.wire_field(input,"dryRun")? { .Set { value } => value.as_bool() == .Some(true), _ => false }
+}
+priv fn preflight(d: Discovery, body: wood.service.Call, ctx: Context) fails { Error, wood.api.wire.WireError } {
+    if ctx.identity is .Some(identity) {
+        let found = false
+        match wood.api.wire.wire_field(d.raw,"identities")? {
+            .Set { value } => {
+                let .List { items } = value else { fail .InvalidSchema }
+                for i in 0u64..items.len() { if items.get(i).as_str() == .Some(identity.clone()) { found = true } }
+            },
+            _ => {},
+        }
+        if !found { fail .IdentityUnsupported }
+    }
+    if ctx.principal.is_some() && optional_bool(d.raw,"principalBinding")? != .Some(true) { fail .PrincipalUnsupported }
+    if wants_preview(body.input)? {
+        let tools = wood.api.wire.required_kind(d.raw,"tools",.Object)?
+        let supported = false
+        if wood.api.wire.wire_field(tools,body.operation)? is .Set { value } {
+            if optional_object(value,"annotations")? is .Some(a) { supported = optional_bool(a,"supportsDryRun")? == .Some(true) }
+        }
+        if !supported { fail .DryRunUnsupported }
+    }
+}
+priv fn needs_preflight(body: wood.service.Call,ctx: Context) -> bool fails { wood.api.wire.WireError } {
+    ctx.identity.is_some() || ctx.principal.is_some() || wants_preview(body.input)?
+}
+/// Declaration only; execution discovers anew for each gated invocation.
+pub fn call_request(c: Config, body: wood.service.Call, ctx: Context, discovery: Option<Discovery>) -> wood.req.Request fails { Error, wood.req.RequestError, wood.api.wire.WireError } {
+    validate_selector(body.service)?
+    validate_selector(body.operation)?
+    if needs_preflight(body,ctx)? {
+        let .Some(d) = discovery else { fail .InvalidSchema }
+        preflight(d,body,ctx)?
+    }
+    let obj = std.json.object()
+    obj.push("toolName",.Str { value: body.operation.clone() })
+    obj.push("input",body.input)
+    if ctx.identity is .Some(identity) { obj.push("identity",.Str { value: identity.clone() }) }
+    if ctx.principal is .Some(principal) { obj.push("principal",.Str { value: principal.clone() }) }
+    let o = options(c)
+    o.body = .Set { value: .Json { value: obj.finish() } }
+    wood.req.resolve(wood.req.Client.new(c.base_url),call_operation(ctx.principal.is_some()),o,[wood.req.Field { name: "service", value: body.service.clone() }])?
+}
+// Host transport must not follow redirects. Do not expose HTTP error body.
+priv fn response_value(r: wood.req.Response) -> std.json.Value fails { wood.req.ResponseError } {
+    wood.req.require_success(r)?
+    if r.status == 204u16 { return .Null }
+    wood.req.decode_json(r)?
+}
+pub fn describe(c: Config, name: str) -> Discovery needs { wood.req.Transport } fails { Error, wood.req.RequestError, wood.req.TransportError, wood.req.ResponseError, wood.api.wire.WireError } {
+    let raw = wood.req.execute(schema_request(c,name)?)?
+    Discovery.from_value(response_value(raw)?)?
+}
+pub fn call(c: Config, body: wood.service.Call, ctx: Context) -> std.json.Value needs { wood.req.Transport } fails { Error, wood.req.RequestError, wood.req.TransportError, wood.req.ResponseError, wood.api.wire.WireError } {
+    validate_selector(body.service)?
+    validate_selector(body.operation)?
+    let discovery: Option<Discovery> = if needs_preflight(body,ctx)? { .Some(describe(c,body.service)?) } else { .None }
+    response_value(wood.req.execute(call_request(c,body,ctx,discovery)?)?)?
+}
+
+// Common projection, not a lossless replacement for the native wire model.
+pub fn Discovery.to_service_schema(d: Discovery, name: str) -> wood.service.Schema fails { Error, wood.api.wire.WireError, wood.jsonschema.Error, wood.service.Error } {
+    let tools = wood.api.wire.required_kind(d.raw,"tools",.Object)?
+    let .Object { keys, values } = tools else { fail .InvalidSchema }
+    let operations = Vec.new<wood.service.Operation>()
+    for i in 0u64..keys.len() {
+        let v = values.get(i)
+        let input = wood.jsonschema.Schema.from_value(wood.api.wire.required_kind(v,"inputSchema",.Object)?)?
+        let output: Option<wood.jsonschema.Schema> = match optional_object(v,"outputSchema")? {
+            .Some(raw) => .Some(wood.jsonschema.Schema.from_value(raw.clone())?),
+            .None => .None,
+        }
+        let read_only = false
+        if optional_object(v,"annotations")? is .Some(a) { read_only = optional_bool(a,"readOnlyHint")? == .Some(true) }
+        operations.push(wood.service.Operation { name: keys.get(i).clone(), description: optional_string(v,"description")?, input_schema: move input, output_schema: move output, read_only })
+    }
+    wood.service.Schema.new(name,move operations)?
+}
+
+// Selected host layer owns endpoint/credential configuration.
+pub service Endpoint {
+    fn config(name: str) -> Config fails { wood.service.Error };
+    fn context(name: str) -> Context fails { wood.service.Error };
+}
+
+pub layer wood.service.Runtime.Remote: wood.service.Runtime needs { Endpoint, wood.req.Transport } {
+    fn describe(name: str) -> wood.service.Schema fails { wood.service.Error } {
+        let c = Endpoint.config(name)?
+        let d = wood.service.remote.describe(c,name) catch {
+            wood.req.TransportError.Cancelled => fail .Cancelled,
+            wood.req.TransportError.Unavailable => fail .Unavailable,
+            _ => fail .InvocationFailed { message: "Remote service discovery failed" },
+        }
+        d.to_service_schema(name) catch { _ => fail .InvalidDefinition }
+    }
+    fn call(request: wood.service.Call) -> std.json.Value fails { wood.service.Error } {
+        let c = Endpoint.config(request.service)?
+        let ctx = Endpoint.context(request.service)?
+        wood.service.remote.call(c,request,ctx) catch {
+            wood.req.TransportError.Cancelled => fail .Cancelled,
+            wood.req.TransportError.Unavailable => fail .Unavailable,
+            _ => fail .InvocationFailed { message: "Remote service invocation failed" },
+        }
+    }
+}
