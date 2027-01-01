@@ -214,8 +214,7 @@ and segments. Ordered indices remain stream-wide observations, not validated
 against the current chunk array; confidence scores retain exact JSON number
 lexemes. Known chunk members may coexist during tolerant reading, with opt-in
 strict known-variant checking. Segment indices refer to bytes within a Part.
-Search entry point, retrieval metadata, maps and retrieved-context internals
-remain named DOM; future fields stay in extensions. This covers the documented
+Maps and retrieved-context internals remain named DOM; future fields stay in extensions. This covers the documented
 shape of these selected response objects, not their complete recursive
 inventory, Vertex compatibility, retrieval execution or stream collection.
 
@@ -228,3 +227,11 @@ lexemes, partial independently ordered choice lists, null and absent values
 and future nested members are preserved. REST/proto list logProbabilitySum
 while the SDK pin marks it unsupported for Gemini; decode preserves this
 field without asserting live availability or computing a sum.
+
+Grounding SearchEntryPoint and RetrievalMetadata now expose typed display
+HTML, opaque base64 SDK blob, and exact retrieval score number lexemes.
+Pinned Python GenAI types.py (bbd1aae3) and Google REST/protobuf blob
+6c3ff50b92d32f5c3d3eeef73a736761d5fa1990 identify those wire fields.
+Rendered content is not evaluated, links are not fetched, base64 is not
+decoded and scores are not recomputed or clamped. Unknown nested fields
+and null/absent/explicit-empty data remain preserved.

@@ -1,11 +1,11 @@
 namespace wood.api.google.generate_content
 
-/// Mldev grounding observations. Search entry and retrieval internals remain DOM-backed; no fetch/render/stream collection.
+/// Mldev grounding observations. No fetch, render or stream collection.
 pub struct GroundingMetadata {
-    pub search_entry_point:std.FieldPatch<std.json.Value> = .Unchanged
+    pub search_entry_point:std.FieldPatch<SearchEntryPoint> = .Unchanged
     pub grounding_chunks:std.FieldPatch<Vec<GroundingChunk>> = .Unchanged
     pub grounding_supports:std.FieldPatch<Vec<GroundingSupport>> = .Unchanged
-    pub retrieval_metadata:std.FieldPatch<std.json.Value> = .Unchanged
+    pub retrieval_metadata:std.FieldPatch<RetrievalMetadata> = .Unchanged
     pub web_search_queries:std.FieldPatch<Vec<str>> = .Unchanged
     pub image_search_queries:std.FieldPatch<Vec<str>> = .Unchanged
     pub google_maps_widget_context_token:std.FieldPatch<str> = .Unchanged
@@ -14,10 +14,10 @@ pub struct GroundingMetadata {
 pub fn GroundingMetadata.new()->GroundingMetadata{GroundingMetadata{}}
 pub fn GroundingMetadata.from_value(v:std.json.Value)->GroundingMetadata fails {wood.api.wire.WireError} {
     GroundingMetadata{
-        search_entry_point:read_shape(v,"searchEntryPoint",.Object)?,
+        search_entry_point:match wood.api.wire.wire_field(v,"searchEntryPoint")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:SearchEntryPoint.from_value(value)?}},
         grounding_chunks:match wood.api.wire.wire_field(v,"groundingChunks")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{if !value.is_array(){fail .WrongType{field:"groundingChunks",expected:"array"}};let items=Vec.new<GroundingChunk>();for i in 0u64..value.len(){let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"groundingChunks"}};items.push(GroundingChunk.from_value(entry.to_owned())?)};.Set{value:move items}}},
         grounding_supports:match wood.api.wire.wire_field(v,"groundingSupports")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{if !value.is_array(){fail .WrongType{field:"groundingSupports",expected:"array"}};let items=Vec.new<GroundingSupport>();for i in 0u64..value.len(){let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"groundingSupports"}};items.push(GroundingSupport.from_value(entry.to_owned())?)};.Set{value:move items}}},
-        retrieval_metadata:read_shape(v,"retrievalMetadata",.Object)?,
+        retrieval_metadata:match wood.api.wire.wire_field(v,"retrievalMetadata")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:RetrievalMetadata.from_value(value)?}},
         web_search_queries:read_generation_strings(v,"webSearchQueries")?,
         image_search_queries:read_generation_strings(v,"imageSearchQueries")?,
         google_maps_widget_context_token:wood.api.wire.field_string(v,"googleMapsWidgetContextToken")?,
@@ -25,10 +25,10 @@ pub fn GroundingMetadata.from_value(v:std.json.Value)->GroundingMetadata fails {
 }
 pub fn GroundingMetadata.to_value(v:GroundingMetadata)->std.json.Value fails {wood.api.wire.WireError} {
     let b=std.json.object()
-    emit_shape(mut b,"searchEntryPoint",v.search_entry_point,.Object)?
+    match v.search_entry_point{.Unchanged=>{},.Clear=>{b.push("searchEntryPoint",.Null)},.Set{value}=>{b.push("searchEntryPoint",value.to_value()?)}}
     match v.grounding_chunks{.Unchanged=>{},.Clear=>{b.push("groundingChunks",.Null)},.Set{value}=>{let items=std.buf.new<std.json.Value>();for entry in value{items.push(entry.to_value()?)};b.push("groundingChunks",.List{items:move items})}}
     match v.grounding_supports{.Unchanged=>{},.Clear=>{b.push("groundingSupports",.Null)},.Set{value}=>{let items=std.buf.new<std.json.Value>();for entry in value{items.push(entry.to_value()?)};b.push("groundingSupports",.List{items:move items})}}
-    emit_shape(mut b,"retrievalMetadata",v.retrieval_metadata,.Object)?
+    match v.retrieval_metadata{.Unchanged=>{},.Clear=>{b.push("retrievalMetadata",.Null)},.Set{value}=>{b.push("retrievalMetadata",value.to_value()?)}}
     emit_generation_strings(mut b,"webSearchQueries",v.web_search_queries)
     emit_generation_strings(mut b,"imageSearchQueries",v.image_search_queries)
     emit_string(mut b,"googleMapsWidgetContextToken",v.google_maps_widget_context_token)

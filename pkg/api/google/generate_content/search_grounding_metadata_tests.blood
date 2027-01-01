@@ -1,0 +1,44 @@
+namespace wood.api.google.generate_content
+
+test "typed native search display metadata is opaque and independent from retrieval score" {
+    let search=SearchEntryPoint{rendered_content:.Set{value:"<div>Example &amp; source</div>"},sdk_blob:.Set{value:"W10="}}
+    let retrieval=RetrievalMetadata{google_search_dynamic_retrieval_score:.Set{value:std.json.Number{text:"2.50e-1"}}}
+    let metadata=GroundingMetadata{search_entry_point:.Set{value:move search},retrieval_metadata:.Set{value:move retrieval},web_search_queries:.Set{value:["example"]}}
+    let candidate=Candidate{grounding_metadata:.Set{value:move metadata},extensions:wood.api.wire.Extensions.empty()}
+    let response=Response{candidates:.Set{value:[move candidate]},extensions:wood.api.wire.Extensions.empty()}
+    let golden=r#"{"candidates":[{"groundingMetadata":{"searchEntryPoint":{"renderedContent":"<div>Example &amp; source</div>","sdkBlob":"W10="},"retrievalMetadata":{"googleSearchDynamicRetrievalScore":2.50e-1},"webSearchQueries":["example"]}}]}"#
+    assert response.encode()?==golden
+    let round=Response.decode(golden)?
+    let .Set{value:cs}=round.candidates else {assert false;return}
+    let .Set{value:gm}=cs[0].grounding_metadata else {assert false;return}
+    let .Set{value:search_data}=gm.search_entry_point else {assert false;return}
+    let .Set{value:retrieval_data}=gm.retrieval_metadata else {assert false;return}
+    let .Set{value:score}=retrieval_data.google_search_dynamic_retrieval_score else {assert false;return}
+    assert search_data.rendered_content==.Set{value:"<div>Example &amp; source</div>"} && search_data.sdk_blob==.Set{value:"W10="}
+    assert score.text=="2.50e-1" && gm.grounding_chunks is .Unchanged
+}
+test "search metadata preserves absent null empty values and unknown nested pairs" {
+    let raw=r#"{"searchEntryPoint":{"renderedContent":"","sdkBlob":null,"future":1.00e50,"future":false},"retrievalMetadata":{"googleSearchDynamicRetrievalScore":-0.00e0,"future":null},"imageSearchQueries":[],"future":0}"#
+    let metadata=GroundingMetadata.decode(raw)?
+    assert metadata.encode()?==raw
+    let .Set{value:search_data}=metadata.search_entry_point else {assert false;return}
+    let .Set{value:retrieval_data}=metadata.retrieval_metadata else {assert false;return}
+    let .Set{value:score}=retrieval_data.google_search_dynamic_retrieval_score else {assert false;return}
+    assert search_data.rendered_content==.Set{value:""} && search_data.sdk_blob is .Clear
+    assert search_data.extensions.wire().encode()==r#"{"future":1.00e50,"future":false}"#
+    assert score.text=="-0.00e0" && retrieval_data.extensions.wire().encode()==r#"{"future":null}"#
+    assert SearchEntryPoint.new().encode()?=="{}"
+    assert RetrievalMetadata.new().encode()?=="{}"
+    assert GroundingMetadata.decode(r#"{"searchEntryPoint":null,"retrievalMetadata":{"googleSearchDynamicRetrievalScore":null}}"#)?.encode()?==r#"{"searchEntryPoint":null,"retrievalMetadata":{"googleSearchDynamicRetrievalScore":null}}"#
+    assert GroundingMetadata.decode("{}")?.search_entry_point is .Unchanged
+}
+test "known malformed search and retrieval metadata fails without search execution" {
+    for raw in [r#"{"searchEntryPoint":[]}"#,r#"{"searchEntryPoint":{"sdkBlob":0}}"#,r#"{"searchEntryPoint":{"renderedContent":false}}"#,r#"{"searchEntryPoint":{"renderedContent":null,"renderedContent":"x"}}"#,r#"{"retrievalMetadata":false}"#,r#"{"retrievalMetadata":{"googleSearchDynamicRetrievalScore":"0"}}"#] {
+        let invalid:Option<GroundingMetadata> = try GroundingMetadata.decode(raw);assert invalid is .None
+    }
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"sdkBlob":null}"#)?,[])?
+    let shadow=SearchEntryPoint{extensions:move ext}
+    let collision:Option<str> = try shadow.encode();assert collision is .None
+    let bad=RetrievalMetadata{google_search_dynamic_retrieval_score:.Set{value:std.json.Number{text:"NaN"}}}
+    let invalid:Option<str> = try bad.encode();assert invalid is .None
+}

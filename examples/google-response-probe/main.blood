@@ -27,7 +27,7 @@ pub fn metadata_probe()->bool fails {std.json.Bad,wood.api.wire.WireError} {
     if candidate.encode()?!=golden{return false}
     wood.api.google.generate_content.Candidate.decode(golden)?.encode()?==golden
 }
-priv fn all_probes()->bool fails {std.json.Bad,wood.api.wire.WireError} {probe()? && metadata_probe()? && url_metadata_probe()? && grounding_probe()? && logprobs_probe()?}
+priv fn all_probes()->bool fails {std.json.Bad,wood.api.wire.WireError} {probe()? && metadata_probe()? && url_metadata_probe()? && grounding_probe()? && logprobs_probe()? && search_metadata_probe()?}
 test "external typed Mldev citation and safety probe" {assert metadata_probe()?}
 
 priv fn url_metadata_probe()->bool fails {std.json.Bad,wood.api.wire.WireError} {
@@ -61,3 +61,12 @@ priv fn logprobs_probe()->bool fails {std.json.Bad,wood.api.wire.WireError} {
     candidate.encode()?==expected && wood.api.google.generate_content.Candidate.decode(expected)?.encode()?==expected
 }
 test "external typed Mldev logprobs probe" {assert logprobs_probe()?}
+
+priv fn search_metadata_probe()->bool fails {std.json.Bad,wood.api.wire.WireError} {
+    let search=wood.api.google.generate_content.SearchEntryPoint{rendered_content:.Set{value:"<p>fixture</p>"},sdk_blob:.Set{value:"W10="}}
+    let retrieval=wood.api.google.generate_content.RetrievalMetadata{google_search_dynamic_retrieval_score:.Set{value:std.json.Number{text:"2.50e-1"}}}
+    let grounding=wood.api.google.generate_content.GroundingMetadata{search_entry_point:.Set{value:move search},retrieval_metadata:.Set{value:move retrieval}}
+    let expected=r#"{"searchEntryPoint":{"renderedContent":"<p>fixture</p>","sdkBlob":"W10="},"retrievalMetadata":{"googleSearchDynamicRetrievalScore":2.50e-1}}"#
+    grounding.encode()?==expected && wood.api.google.generate_content.GroundingMetadata.decode(expected)?.encode()?==expected
+}
+test "external typed search display and retrieval score metadata" {assert search_metadata_probe()?}
