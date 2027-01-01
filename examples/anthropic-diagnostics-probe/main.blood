@@ -1,0 +1,19 @@
+namespace wood.examples.anthropic_diagnostics_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let req=wood.api.anthropic.messages.Request.new("fixture",16,[])
+    let p=wood.api.anthropic.messages.DiagnosticsParam.new();p.previous_message_id=.Set{value:"msg_fixture"};req.diagnostics=.Set{value:p}
+    let expected="{\"model\":\"fixture\",\"max_tokens\":16,\"messages\":[],\"diagnostics\":{\"previous_message_id\":\"msg_fixture\"}}"
+    if req.encode()?!=expected{return false}
+    let d=wood.api.anthropic.messages.Diagnostics.new();d.cache_miss_reason=.Set{value:.Changed{change:.Tools,cache_missed_input_tokens:9007199254740993,extensions:wood.api.wire.Extensions.empty()}}
+    let r=wood.api.anthropic.messages.Response.new("next","fixture",[],wood.api.anthropic.messages.Usage.new(0,0));r.diagnostics=.Set{value:d}
+    let golden="{\"type\":\"message\",\"id\":\"next\",\"model\":\"fixture\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":0,\"output_tokens\":0},\"diagnostics\":{\"cache_miss_reason\":{\"type\":\"tools_changed\",\"cache_missed_input_tokens\":9007199254740993}}}"
+    if r.encode()?!=golden{return false}
+    let replay=wood.api.anthropic.messages.Response.decode(golden)?
+    let .Set{value:diag}=replay.diagnostics else{return false}
+    let .Set{value:.Changed{change,cache_missed_input_tokens,..}}=diag.cache_miss_reason else{return false}
+    change is .Tools&&cache_missed_input_tokens==9007199254740993
+}
+@export("wood_anthropic_diagnostics_probe")
+pub fn wood_anthropic_diagnostics_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external native prompt cache diagnostics probe"{assert probe()?}

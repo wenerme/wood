@@ -210,3 +210,16 @@ an exact input-only server estimate, not final Usage or billing accounting.
 Offline native and freestanding WASM fixtures verify direct construction,
 typed projection, exact count beyond JS safe integer, and explicit absence,
 null and unknown field behavior; no live token-count request was made.
+
+Stable prompt-cache diagnostics are now explicit separate request
+DiagnosticsParam and response Diagnostics DTOs. The request's optional or
+explicit-null previous_message_id supports first-turn opt-in and later
+comparison reference. The response's optional/null cache_miss_reason keeps
+pending diagnosis distinct from known reasons. Four change categories
+(model, tools, system, messages) carry exact nonnegative input-token
+estimates, while previous_message_not_found and unavailable do not require
+a count. Future tags and extension values remain open; known malformed
+fields and reserved collisions fail typed admission. This does not infer
+cache hits, billing, cache performance or provider decisions. Offline
+native and freestanding WASM tests exercise direct request and response
+construction and the exact tool-change estimate, with no provider call.

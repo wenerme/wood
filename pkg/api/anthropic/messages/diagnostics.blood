@@ -1,0 +1,69 @@
+namespace wood.api.anthropic.messages
+
+/// Stable request opt-in; null previous_message_id requests diagnostics on the first turn.
+pub struct DiagnosticsParam {
+    pub previous_message_id:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn DiagnosticsParam.new()->DiagnosticsParam {DiagnosticsParam{extensions:wood.api.wire.Extensions.empty()}}
+pub fn DiagnosticsParam.from_value(v:std.json.Value)->DiagnosticsParam fails {wood.api.wire.WireError} {
+    DiagnosticsParam{previous_message_id:wood.api.wire.field_string(v,"previous_message_id")?,extensions:wood.api.wire.Extensions.from_object(v,["previous_message_id"])?}
+}
+pub fn DiagnosticsParam.to_value(v:DiagnosticsParam)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();put_string(mut b,"previous_message_id",v.previous_message_id);v.extensions.merge(b.finish(),["previous_message_id"])?
+}
+@derive(Copy)
+pub enum CacheChange { Model, Tools, System, Messages }
+pub fn CacheChange.wire(v:CacheChange)->str {
+    match v {.Model=>"model_changed",.Tools=>"tools_changed",.System=>"system_changed",.Messages=>"messages_changed"}
+}
+priv fn cache_change(s:str)->Option<CacheChange> {
+    match s {"model_changed"=>.Some(.Model),"tools_changed"=>.Some(.Tools),"system_changed"=>.Some(.System),"messages_changed"=>.Some(.Messages),_=>.None}
+}
+/// Provider-reported diagnosis. A cache miss estimate is not a billed count.
+pub enum CacheMissReason {
+    Changed{change:CacheChange,cache_missed_input_tokens:u64,extensions:wood.api.wire.Extensions}
+    PreviousMessageNotFound{extensions:wood.api.wire.Extensions}
+    Unavailable{extensions:wood.api.wire.Extensions}
+    Opaque{kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn CacheMissReason.from_value(v:std.json.Value)->CacheMissReason fails {wood.api.wire.WireError} {
+    let kind=wood.api.wire.required_string(v,"type")?
+    if cache_change(kind) is .Some(change) {
+        return .Changed{change,cache_missed_input_tokens:wood.api.wire.required_u64(v,"cache_missed_input_tokens")?,extensions:wood.api.wire.Extensions.from_object(v,["type","cache_missed_input_tokens"])?}
+    }
+    let ext=wood.api.wire.Extensions.from_object(v,["type"])?
+    if kind=="previous_message_not_found" {return .PreviousMessageNotFound{extensions:move ext}}
+    if kind=="unavailable" {return .Unavailable{extensions:move ext}}
+    .Opaque{kind:move kind,extensions:move ext}
+}
+priv fn cache_reason_tag(kind:str,ext:wood.api.wire.Extensions)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("type",.Str{value:kind.clone()});ext.merge(b.finish(),["type"])?
+}
+pub fn CacheMissReason.to_value(v:CacheMissReason)->std.json.Value fails {wood.api.wire.WireError} {
+    match v {
+        .Changed{change,cache_missed_input_tokens,extensions}=>{
+            let b=std.json.object();b.push("type",.Str{value:change.wire()});b.push("cache_missed_input_tokens",number_value(cache_missed_input_tokens));extensions.merge(b.finish(),["type","cache_missed_input_tokens"])?
+        },
+        .PreviousMessageNotFound{extensions}=>cache_reason_tag("previous_message_not_found",extensions)?,
+        .Unavailable{extensions}=>cache_reason_tag("unavailable",extensions)?,
+        .Opaque{kind,extensions}=>{
+            if cache_change(kind).is_some()||kind=="previous_message_not_found"||kind=="unavailable"{fail .WrongProtocol{expected:"typed cache miss reason"}}
+            cache_reason_tag(kind,extensions)?
+        },
+    }
+}
+/// Null reason denotes pending diagnosis, not a definitive cache hit or miss.
+pub struct Diagnostics {
+    pub cache_miss_reason:std.FieldPatch<CacheMissReason> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn Diagnostics.new()->Diagnostics {Diagnostics{extensions:wood.api.wire.Extensions.empty()}}
+pub fn Diagnostics.from_value(v:std.json.Value)->Diagnostics fails {wood.api.wire.WireError} {
+    Diagnostics{cache_miss_reason:match value_patch(v,"cache_miss_reason",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CacheMissReason.from_value(value)?}},extensions:wood.api.wire.Extensions.from_object(v,["cache_miss_reason"])?}
+}
+pub fn Diagnostics.to_value(v:Diagnostics)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v.cache_miss_reason {.Unchanged=>{},.Clear=>{b.push("cache_miss_reason",.Null)},.Set{value}=>{b.push("cache_miss_reason",value.to_value()?)}}
+    v.extensions.merge(b.finish(),["cache_miss_reason"])?
+}

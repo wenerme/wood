@@ -1,0 +1,53 @@
+namespace wood.api.anthropic.messages
+
+test "prompt cache diagnostics request opt-in and final response are distinct typed wire fields" {
+    let req=Request.new("fixture",16,[])
+    let param=DiagnosticsParam.new();param.previous_message_id=.Clear;req.diagnostics=.Set{value:param.clone()}
+    assert req.encode()?=="{\"model\":\"fixture\",\"max_tokens\":16,\"messages\":[],\"diagnostics\":{\"previous_message_id\":null}}"
+    param.previous_message_id=.Set{value:"msg_fixture"};req.diagnostics=.Set{value:param}
+    let raw="{\"model\":\"fixture\",\"max_tokens\":16,\"messages\":[],\"diagnostics\":{\"previous_message_id\":\"msg_fixture\"}}"
+    assert req.encode()?==raw
+    let decoded=Request.decode(raw)?;let .Set{value:p}=decoded.diagnostics else {assert false;return};assert p.previous_message_id==.Set{value:"msg_fixture"}
+    let res=Response.new("msg_next","fixture",[],Usage.new(0,0))
+    let diag=Diagnostics.new();diag.cache_miss_reason=.Set{value:.Changed{change:.Messages,cache_missed_input_tokens:9007199254740993,extensions:wood.api.wire.Extensions.empty()}}
+    res.diagnostics=.Set{value:diag}
+    let golden="{\"type\":\"message\",\"id\":\"msg_next\",\"model\":\"fixture\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":0,\"output_tokens\":0},\"diagnostics\":{\"cache_miss_reason\":{\"type\":\"messages_changed\",\"cache_missed_input_tokens\":9007199254740993}}}"
+    assert res.encode()?==golden
+    let replay=Response.decode(golden)?;let .Set{value:d}=replay.diagnostics else {assert false;return}
+    let .Set{value:.Changed{change,cache_missed_input_tokens,..}}=d.cache_miss_reason else {assert false;return}
+    assert change is .Messages&&cache_missed_input_tokens==9007199254740993u64
+}
+test "stable cache miss reasons and future nested extensions roundtrip" {
+    let changes=[CacheChange.Model,CacheChange.Tools,CacheChange.System,CacheChange.Messages]
+    let tags=["model_changed","tools_changed","system_changed","messages_changed"]
+    for i in 0u64..changes.len() {
+        let change=changes[i]
+        let reason:CacheMissReason=.Changed{change,cache_missed_input_tokens:0,extensions:wood.api.wire.Extensions.empty()}
+        let raw=reason.to_value()?;let round=CacheMissReason.from_value(raw)?
+        assert wood.api.wire.required_string(raw,"type")?==tags[i]
+        assert wood.api.wire.required_u64(raw,"cache_missed_input_tokens")?==0u64
+        assert round.to_value()?.encode()==raw.encode()
+        let .Changed{change:again,cache_missed_input_tokens,..}=round else {assert false;return}
+        assert again.wire()==change.wire()&&cache_missed_input_tokens==0u64
+    }
+    let none=wood.api.wire.Extensions.empty()
+    let not_found:CacheMissReason=.PreviousMessageNotFound{extensions:none.clone()}
+    let unavailable:CacheMissReason=.Unavailable{extensions:none}
+    assert not_found.to_value()?.encode()=="{\"type\":\"previous_message_not_found\"}"
+    assert unavailable.to_value()?.encode()=="{\"type\":\"unavailable\"}"
+    assert CacheMissReason.from_value(not_found.to_value()?)? is .PreviousMessageNotFound{..}
+    assert CacheMissReason.from_value(unavailable.to_value()?)? is .Unavailable{..}
+    for raw in ["{}","{\"cache_miss_reason\":null}","{\"cache_miss_reason\":{\"type\":\"tools_changed\",\"cache_missed_input_tokens\":0,\"future\":{\"n\":1.00e50,\"n\":0}},\"vendor\":false}","{\"cache_miss_reason\":{\"type\":\"future\",\"data\":null}}"] {
+        assert Diagnostics.from_value(wood.api.wire.parse_object(raw)?)?.to_value()?.encode()==raw
+    }
+    let pending=Diagnostics.from_value(wood.api.wire.parse_object("{\"cache_miss_reason\":null}")?)?;assert pending.cache_miss_reason is .Clear
+    let absent=Diagnostics.new();assert absent.cache_miss_reason is .Unchanged
+}
+test "diagnostics malformed counts and reserved collisions are rejected, unknown tags preserved" {
+    for raw in ["{\"type\":\"model_changed\"}","{\"type\":\"model_changed\",\"cache_missed_input_tokens\":null}","{\"type\":\"model_changed\",\"cache_missed_input_tokens\":-1}","{\"type\":\"model_changed\",\"cache_missed_input_tokens\":1,\"cache_missed_input_tokens\":0}","{\"type\":0}"] {
+        assert (try CacheMissReason.from_value(wood.api.wire.parse_object(raw)?)).is_err()
+    }
+    let forged:CacheMissReason=.Opaque{kind:"unavailable",extensions:wood.api.wire.Extensions.empty()};assert (try forged.to_value()).is_err()
+    let param=DiagnosticsParam.new();param.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"previous_message_id\":null}")?,[])?;assert (try param.to_value()).is_err()
+    let bad:Option<Request> = try Request.decode("{\"model\":\"m\",\"max_tokens\":1,\"messages\":[],\"diagnostics\":{\"previous_message_id\":0}}");assert bad.is_none()
+}

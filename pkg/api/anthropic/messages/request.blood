@@ -7,7 +7,7 @@ pub struct Request {
     pub messages:Vec<MessageParam>
     pub cache_control:std.FieldPatch<std.json.Value> = .Unchanged
     pub container:std.FieldPatch<std.json.Value> = .Unchanged
-    pub diagnostics:std.FieldPatch<std.json.Value> = .Unchanged
+    pub diagnostics:std.FieldPatch<DiagnosticsParam> = .Unchanged
     pub inference_geo:std.FieldPatch<str> = .Unchanged
     pub metadata:std.FieldPatch<Metadata> = .Unchanged
     pub output_config:std.FieldPatch<OutputConfig> = .Unchanged
@@ -33,7 +33,7 @@ pub fn Request.from_value(v:std.json.Value)->Request fails {wood.api.wire.WireEr
     let keys=request_keys()
     Request{
         model:wood.api.wire.required_string(v,"model")?,max_tokens:wood.api.wire.required_u64(v,"max_tokens")?,messages:move messages,
-        cache_control:value_patch(v,"cache_control",.Object)?,container:container_patch(v)?,diagnostics:value_patch(v,"diagnostics",.Object)?,inference_geo:wood.api.wire.field_string(v,"inference_geo")?,metadata:match value_patch(v,"metadata",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:Metadata.from_value(value)?}},output_config:match value_patch(v,"output_config",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:OutputConfig.from_value(value)?}},service_tier:wood.api.wire.field_string(v,"service_tier")?,speed:wood.api.wire.field_string(v,"speed")?,stop_sequences:string_list_patch(v,"stop_sequences")?,stream:wood.api.wire.field_bool(v,"stream")?,system:move system,thinking:match value_patch(v,"thinking",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ThinkingConfig.from_value(value)?}},tool_choice:match value_patch(v,"tool_choice",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ToolChoice.from_value(value)?}},tools:tool_list_patch(v)?,extensions:wood.api.wire.Extensions.from_object(v,keys)?,
+        cache_control:value_patch(v,"cache_control",.Object)?,container:container_patch(v)?,diagnostics:match value_patch(v,"diagnostics",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:DiagnosticsParam.from_value(value)?}},inference_geo:wood.api.wire.field_string(v,"inference_geo")?,metadata:match value_patch(v,"metadata",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:Metadata.from_value(value)?}},output_config:match value_patch(v,"output_config",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:OutputConfig.from_value(value)?}},service_tier:wood.api.wire.field_string(v,"service_tier")?,speed:wood.api.wire.field_string(v,"speed")?,stop_sequences:string_list_patch(v,"stop_sequences")?,stream:wood.api.wire.field_bool(v,"stream")?,system:move system,thinking:match value_patch(v,"thinking",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ThinkingConfig.from_value(value)?}},tool_choice:match value_patch(v,"tool_choice",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ToolChoice.from_value(value)?}},tools:tool_list_patch(v)?,extensions:wood.api.wire.Extensions.from_object(v,keys)?,
     }
 }
 pub fn Request.decode(text:str)->Request fails {std.json.Bad,wood.api.wire.WireError} {Request.from_value(wood.api.wire.parse_object(text)?)?}
@@ -42,7 +42,7 @@ pub fn Request.to_value(v:Request)->std.json.Value fails {wood.api.wire.WireErro
     let list=std.buf.new<std.json.Value>();for message in v.messages {list.push(message.to_value()?)};b.push("messages",.List{items:move list})
     put_kind(mut b,"cache_control",v.cache_control,.Object)?
     if v.container is .Set{value} && !value.is_object() && !value.is_str() {fail .WrongType{field:"container",expected:"string or object"}}
-    put_value(mut b,"container",v.container);put_kind(mut b,"diagnostics",v.diagnostics,.Object)?;put_string(mut b,"inference_geo",v.inference_geo)
+    put_value(mut b,"container",v.container);match v.diagnostics {.Unchanged=>{},.Clear=>{b.push("diagnostics",.Null)},.Set{value}=>{b.push("diagnostics",value.to_value()?)}};put_string(mut b,"inference_geo",v.inference_geo)
     match v.metadata {.Unchanged=>{},.Clear=>{b.push("metadata",.Null)},.Set{value}=>{b.push("metadata",value.to_value()?)}};match v.output_config {.Unchanged=>{},.Clear=>{b.push("output_config",.Null)},.Set{value}=>{b.push("output_config",value.to_value()?)}};put_string(mut b,"service_tier",v.service_tier);put_string(mut b,"speed",v.speed)
     put_strings(mut b,"stop_sequences",v.stop_sequences);put_bool(mut b,"stream",v.stream)
     match v.system {.Unchanged=>{},.Clear=>{b.push("system",.Null)},.Set{value}=>{b.push("system",value.to_value()?)}}
