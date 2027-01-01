@@ -209,7 +209,7 @@ export async function loadWoodCliRemote(wasm,{endpoint,fetchImpl=globalThis.fetc
       const exitCode=guest(()=>e.wood_cli_browser_remote_finish(handle,stdout,stdoutCapacity,stderr,stderrCapacity,outLen,errLen));
       if(exitCode<0)return abiError(exitCode);
       const nout=view().getUint32(outLen,true),nerr=view().getUint32(errLen,true);
-      if((exitCode!==0&&exitCode!==1)||nout>stdoutCapacity||nerr>stderrCapacity)throw new Error('Invalid guest result');
+      if((exitCode!==0&&exitCode!==1&&exitCode!==2)||nout>stdoutCapacity||nerr>stderrCapacity)throw new Error('Invalid guest result');
       finished=true;
       const result={exitCode,stdout:get(stdout,nout),stderr:get(stderr,nerr)};
       if(transportError!==undefined)result.transportError=transportError;

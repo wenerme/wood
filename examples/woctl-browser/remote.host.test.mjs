@@ -195,3 +195,33 @@ test('remote --input - consumes one bounded raw JSON snapshot without host decod
   failed(await remote.run(call('-'),{config:config(),stdin:encoder.encode(expected)}));
   assert.deepEqual(methods,['GET']);
 });
+
+test('remote description selects only the requested method or schema with one GET and no invocation',async()=>{
+  const methods=[];
+  const schema='{"tools":{"'+tool+'":{"title":"Fixture method","inputSchema":{"type":"object","x-number":1.00e+2},"outputSchema":{"type":"integer","x-max":9007199254740993},"annotations":{"readOnlyHint":false}},"legacy":{"inputSchema":{}}}}';
+  const remote=await loadWoodCliRemote(module,{endpoint,fetchImpl:async(url,options)=>{
+    methods.push(options.method);
+    assert.equal(options.method,'GET');assert.equal(url,endpoint+'/service/fixture/schema');assert.equal(options.body,undefined);
+    return response(schema);
+  }});
+  const selected=[...describe,'--method',tool];
+  const filtered=success(await remote.run(selected,{config:config()}));
+  assert.equal(filtered,'{"name":"fixture","operations":[{"name":"'+tool+'","inputSchema":{"type":"object","x-number":1.00e+2},"outputSchema":{"type":"integer","x-max":9007199254740993},"readOnly":false,"title":"Fixture method","annotations":{"readOnlyHint":false}}]}\n');
+  assert.equal(success(await remote.run([...selected,'--schema','input'],{config:config()})),'{"type":"object","x-number":1.00e+2}\n');
+  assert.equal(success(await remote.run([...selected,'--schema','output'],{config:config()})),'{"type":"integer","x-max":9007199254740993}\n');
+  for(const [args,expected] of [
+    [[...describe,'--method','missing'],'unknown operation\n'],
+    [[...describe,'--method','legacy','--schema','output'],'operation has no output schema\n'],
+  ]){
+    const result=await remote.run(args,{config:config()});
+    assert.equal(result.exitCode,2);assert.equal(text(result.stdout),'');assert.equal(text(result.stderr),expected);
+  }
+  assert.deepEqual(methods,['GET','GET','GET','GET','GET']);
+  for(const args of [[...describe,'--schema','input'],[...selected,'--schema','unknown'],[...describe,'--method','']]){
+    assert.equal((await remote.run(args,{config:config()})).abiError,'unsupported-command');
+  }
+  assert.equal(methods.length,5);
+  // A subsequent full description is independent of the previous selector.
+  assert.equal(JSON.parse(success(await remote.run(describe,{config:config()}))).operations.length,2);
+  assert.deepEqual(methods,['GET','GET','GET','GET','GET','GET']);
+});

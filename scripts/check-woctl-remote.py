@@ -55,9 +55,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.record(): return
         if self.path == '/service/demo/schema':
             self.reply(200, {'tools': {current[0]: {
-                'inputSchema': {'type':'object'}, 'outputSchema': {'type':'object'},
+                'inputSchema': {'type':'object','x-max':9007199254740993}, 'outputSchema': {'type':'integer'},
                 'description': 'Added after executable was built', 'title': 'Fixture method',
-                'annotations': {'readOnlyHint':True,'destructiveHint':False,'supportsDryRun':True}}}})
+                'annotations': {'readOnlyHint':True,'destructiveHint':False,'supportsDryRun':True}}, 'legacy':{'inputSchema':{}}}})
         else:
             self.reply(404, {'secret':secret})
 
@@ -116,10 +116,21 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
             assert json.loads(run('--context',bad,'service','list',auth=False)) == ['demo']
         assert not requests
         schema=json.loads(run('--context','loopback','service','describe','demo'))
-        assert [o['name'] for o in schema['operations']] == [method]
+        assert [o['name'] for o in schema['operations']] == [method,'legacy']
         assert schema['operations'][0]['title'] == 'Fixture method'
         assert schema['operations'][0]['readOnly'] is True
         assert schema['operations'][0]['annotations'] == {'readOnlyHint':True,'destructiveHint':False,'supportsDryRun':True}
+        begin=len(requests)
+        assert json.loads(run('--context','loopback','service','describe','demo','--method',method)) == {'name':'demo','operations':[schema['operations'][0]]}
+        assert json.loads(run('--context','loopback','service','describe','demo','--method',method,'--schema','input')) == schema['operations'][0]['inputSchema']
+        assert json.loads(run('--context','loopback','service','describe','demo','--method',method,'--schema','output')) == schema['operations'][0]['outputSchema']
+        run('--context','loopback','service','describe','demo','--method','missing',code=2)
+        run('--context','loopback','service','describe','demo','--method','legacy','--schema','output',code=2)
+        assert len(requests)==begin+5 and all(item[0]=='GET' for item in requests[begin:])
+        begin=len(requests)
+        run('--context','loopback','service','describe','demo','--schema','input',code=2)
+        run('--context','loopback','service','describe','demo','--method',method,'--schema','unsupported',code=2)
+        assert len(requests)==begin
         assert json.loads(run('--context','loopback','service','call','demo',method,'--input','{"large":9007199254740993,"empty":null}')) == {'method':method,'input':{'large':9007199254740993,'empty':None}}
         stdin_fixture = '{"large":9007199254740993,"text":"雪😀","empty":null}'.encode('utf-8')
         assert json.loads(run('--context','loopback','service','call','demo',method,'--input','-',input_bytes=stdin_fixture)) == {'method':method,'input':{'large':9007199254740993,'text':'雪😀','empty':None}}
@@ -129,7 +140,7 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
             assert len(requests)==before
         current[0] = next_method
         schema=json.loads(run('--context','loopback','service','describe','demo'))
-        assert [o['name'] for o in schema['operations']] == [next_method]
+        assert [o['name'] for o in schema['operations']] == [next_method,'legacy']
         assert json.loads(run('--context','loopback','service','call','demo',next_method,'--input','null')) == {'method':next_method,'input':None}
         run('--context','loopback','service','call','demo',method,code=1)
         before=len(requests)

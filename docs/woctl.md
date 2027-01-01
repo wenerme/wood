@@ -206,6 +206,28 @@ Example profile in the explicit `WOCTL_CONFIG` JSON document:
 `target/woctl --context loopback service list` lists the configured service
 ID without a network call. `service describe demo` and `service call demo
 METHOD --input '{}'` query or invoke the server using the same CLI core.
+For schema-driven callers, select a single discovered operation without invoking it:
+
+```sh
+woctl service describe retry --method delay
+woctl service describe retry --method delay --schema input
+woctl --context loopback service describe demo --method METHOD --schema output
+```
+
+Without options, `describe` retains the existing service JSON envelope. With
+`--method`, it returns the same envelope with exactly one operation (including
+known title, read-only and annotation metadata). `--schema input|output`
+requires `--method` and emits only that native JSON Schema document, preserving
+exact valid numeric lexemes and boolean-schema values. An unknown operation or
+absent output schema returns usage exit 2 with fixed stderr and no stdout.
+This selection is performed after one validated service discovery in both the
+native and browser stepped hosts; it never sends a POST or follows discovery
+with an automatic invocation. Invalid selector combinations fail before GET.
+These descriptions remain metadata, not an authorization or a schema instance
+validator. The programmatic browser host retains its existing unsupported-command
+ABI admission result for invalid argument combinations; valid selector queries
+and post-discovery absence have identical stdout/stderr/exit semantics.
+
 The host may supply `WOCTL_REMOTE_AUTHORIZATION` for the configured endpoint;
 no token is required for the public contract. Calls are limited to 1 MiB
 responses and a 5-second timeout. An unconfigured service ID fails locally.

@@ -27,6 +27,16 @@ Request and configured output allocations are bounded at 1 MiB. Response handlin
 
 The Node host tests use a compiled guest and an injected Fetch (no external calls), and raw ABI tests assert invalid/stale IDs, overflow, cancellation and close behavior directly. The Chromium acceptance gate serves the compiled guest and a dynamic offline Wode fixture on the same literal loopback origin; it verifies discovery/call without rebuilding, redirects not followed, bounded responses and in-flight cancellation at server admission. [Actions 53158807757](https://github.com/wenerme/wood/actions/runs/53158807757) on main decb4d0 ran and passed the actual Ubuntu Chromium remote and stream acceptance; macOS ran Native and WASM only. This is same-origin loopback, not production HTTPS or cross-origin acceptance. Do not claim browser acceptance from the Node tests alone.
 
+The same guest-owned `service describe NAME --method METHOD [--schema input|output]`
+projection is supported. The CLI records the presentation choice beside the
+stepped remote session, not in the Wode HTTP protocol; one GET returns the
+normal service description, then Blood emits only the chosen operation/schema.
+There is no POST, automatic execution, discovery-based permission grant, or
+JavaScript JSON Schema extraction. Invalid selector combinations are refused at
+admission before Fetch. A missing operation/output schema is a normal usage exit
+2 after discovery, just like native woctl. The unchanged raw ABI can retry
+copying a terminal result into a larger output buffer without repeating GET.
+
 The asynchronous mode admits configured `service describe NAME` and
 `service call NAME METHOD --input JSON`. Programmatic hosts can also supply
 one buffered raw stdin document: `cli.run(['service', 'call', 'demo', method,

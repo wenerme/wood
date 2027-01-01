@@ -111,3 +111,17 @@ test('additive remote stdin raw ABI leaves legacy start intact and rejects inval
     assert.equal(f.close(h),0);
   }finally{f.free();}
 });
+
+test('filtered remote description retains its presentation state through one GET and output budget retry',async()=>{
+  const f=await fixture();
+  try{
+    const {h,code}=f.start(['service','describe','fixture','--method','dynamic','--schema','output']);
+    assert.equal(code,0);assert.notEqual(h,0n);
+    const declaration=JSON.parse(f.next(h).body);assert.equal(declaration.method,'GET');assert.equal(declaration.body,null);
+    const wire='{"tools":{"dynamic":{"inputSchema":{},"outputSchema":{"maximum":9007199254740993}},"other":{"inputSchema":{}}}}';
+    assert.equal(f.resume(h,1n,200,wire),0);assert.equal(f.next(h).code,1);
+    assert.equal(f.finish(h,1).code,-2);
+    const done=f.finish(h);assert.equal(done.code,0);assert.equal(done.stdout,'{"maximum":9007199254740993}\n');assert.equal(done.stderr,'');
+    assert.equal(f.next(h).code,-5);assert.equal(f.close(h),0);
+  }finally{f.free();}
+});

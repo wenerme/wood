@@ -51,6 +51,10 @@ priv enum ServiceCommand {
     Describe {
         @cli.Command(positional: true)
         name: str
+        @cli.Command(help: "Select one exact operation from the discovered service")
+        method: Option<str>
+        @cli.Command(help: "Emit only the selected input or output JSON Schema (requires --method)")
+        schema: Option<str>
     }
     @cli.Command(help: "Invoke a service operation with JSON input")
     Call {
@@ -194,14 +198,14 @@ priv fn run_service(command: ServiceCommand, catalog: wood.service.Catalog, sele
     needs { wood.cli.io.Stdio, wood.service.Runtime } fails { wood.cli.io.Error, wood.config.Error } {
     match command {
         .List { details } => list_configured_services(catalog,selected,environment,backend,details)?,
-        .Describe { name } => {
+        .Describe { name,method,schema } => {
+            let .Some(presentation)=description_view(method,schema) else {return usage_error("invalid service description selection")?}
             if !backend_matches(selected,environment,backend)? {
                 return usage_error("selected service backend is not available in this host")?
             }
             try {
-                let schema = wood.service.describe(name)?
-                line(service_schema_json(schema).encode())?
-                0u8
+                let discovered = wood.service.describe(name)?
+                emit_description(describe_output(discovered,presentation))?
             } catch {
                 wood.service.Error.UnknownService => usage_error("unknown service")?,
                 wood.service.Error.UnknownOperation => service_failure(true, "failed: unknown operation", 1u8)?,
@@ -353,12 +357,15 @@ pub fn loopback_endpoint(url: str) -> bool {
     }
     port>0u64 && port<=65535u64
 }
-pub fn start_remote(args:Vec<str>,environment:std.sys.EnvMap,document:wood.config.Document) -> Option<wood.service.remote.Session> {
+/// CLI-only presentation state travels with the opaque remote session. The
+/// transport Goal/Outcome and Wode schema request remain unchanged.
+pub struct RemoteInvocation { pub session:wood.service.remote.Session, pub presentation:DescriptionView }
+pub fn start_remote(args:Vec<str>,environment:std.sys.EnvMap,document:wood.config.Document) -> Option<RemoteInvocation> {
     start_remote_with_stdin(args,environment,document,[])
 }
 /// A buffered host supplies raw stdin once at admission; the guest reads it
 /// only for --input -. JSON is parsed strictly before constructing any request.
-pub fn start_remote_with_stdin(args:Vec<str>,environment:std.sys.EnvMap,document:wood.config.Document,stdin:[u8]) -> Option<wood.service.remote.Session> {
+pub fn start_remote_with_stdin(args:Vec<str>,environment:std.sys.EnvMap,document:wood.config.Document,stdin:[u8]) -> Option<RemoteInvocation> {
     if stdin.len()>SERVICE_INPUT_MAX_BYTES { return .None }
     if environment.get("WOCTL_REMOTE_AUTHORIZATION").is_some() { return .None }
     let parsed:Option<Options> = try wood.cli.parse.parse<Options>(args.clone(),environment.clone())
@@ -372,9 +379,15 @@ pub fn start_remote_with_stdin(args:Vec<str>,environment:std.sys.EnvMap,document
     let .Some(.Some(url))=endpoint else { return .None }
     let .Some(.Some(service))=instance else { return .None }
     if !loopback_endpoint(url.value) || !wood.config.valid_name(service.value) { return .None }
+    let presentation:DescriptionView=.All
     let goal:wood.service.remote.Goal = match options.command {
         .Service { action } => match action {
-            .Describe { name } => { if name!=service.value { return .None }; .Describe{name:name.clone()} },
+            .Describe { name,method,schema } => {
+                if name!=service.value { return .None }
+                let .Some(view)=description_view(method,schema) else {return .None}
+                presentation=move view
+                .Describe{name:name.clone()}
+            },
             .Call { name,method,input } => {
                 if name!=service.value || input.len()>SERVICE_INPUT_MAX_BYTES { return .None }
                 let parsed_input:Option<std.json.Value> = if input=="-" { try wood.json.parse_bytes(stdin) } else { try wood.json.parse(input) }
@@ -386,12 +399,16 @@ pub fn start_remote_with_stdin(args:Vec<str>,environment:std.sys.EnvMap,document
         _ => return .None,
     }
     let session:Option<wood.service.remote.Session> = try wood.service.remote.Session.new(wood.service.remote.Config.new(url.value,.None),goal)
-    session
+    let .Some(value)=session else {return .None}
+    .Some(RemoteInvocation{session:move value,presentation:move presentation})
 }
 pub struct RemoteOutput {pub code:u8,pub stdout:str,pub stderr:str}
 pub fn remote_output(outcome:wood.service.remote.Outcome) -> RemoteOutput {
+    remote_output_with_view(outcome,.All)
+}
+pub fn remote_output_with_view(outcome:wood.service.remote.Outcome,presentation:DescriptionView) -> RemoteOutput {
     match outcome {
-        .Described{schema} => { let text=service_schema_json(schema).encode(); RemoteOutput{code:0u8,stdout:"$text\n",stderr:""} },
+        .Described{schema} => describe_output(schema,presentation),
         .Called{value} => { let text=value.encode(); RemoteOutput{code:0u8,stdout:"$text\n",stderr:""} },
         .Failed{describe} => RemoteOutput{code:1u8,stdout:"",stderr:if describe {"service discovery failed\n"} else {"service invocation failed\n"}},
     }

@@ -80,6 +80,13 @@ with tempfile.TemporaryDirectory() as temp:
     assert schema["operations"][0]["name"] == "delay"
     assert schema["operations"][0]["readOnly"] is True
     assert "title" not in schema["operations"][0] and "annotations" not in schema["operations"][0]
+    assert json.loads(run("service","describe","retry","--method","delay").stdout)==schema
+    assert json.loads(run("service","describe","retry","--method","delay","--schema","input").stdout)==schema["operations"][0]["inputSchema"]
+    assert json.loads(run("service","describe","retry","--method","delay","--schema","output").stdout)==schema["operations"][0]["outputSchema"]
+    missing=run("service","describe","retry","--method","never-echo-this",code=2)
+    assert not missing.stdout and missing.stderr==b"unknown operation\n"
+    invalid=run("service","describe","retry","--schema","input",code=2)
+    assert not invalid.stdout and invalid.stderr==b"invalid service description selection\n"
     assert json.loads(run("service","call","retry","delay","--input",'{"attempt":3}').stdout) == {"delay_ms":2000}
     assert json.loads(run("retry-delay","3").stdout) == {"delay_ms":2000}
     bad=run("retry-delay","bad",code=2)

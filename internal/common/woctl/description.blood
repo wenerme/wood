@@ -1,0 +1,48 @@
+namespace common.woctl
+
+@derive(Copy,std.Eq)
+pub enum DescriptionPart { Operation, Input, Output }
+pub enum DescriptionView {
+    All
+    Method { name:str, part:DescriptionPart }
+}
+priv fn description_view(method:Option<str>,schema:Option<str>)->Option<DescriptionView> {
+    let .Some(name)=method else {return if schema.is_none(){.Some(.All)}else{.None}}
+    if name.is_empty(){return .None}
+    let part:DescriptionPart = match schema {
+        .None=>.Operation,
+        .Some(value)=>match value {"input"=>.Input,"output"=>.Output,_=>return .None},
+    }
+    .Some(.Method{name:name.clone(),part})
+}
+priv fn description_json(value:std.json.Value)->RemoteOutput {
+    let text=value.encode()
+    RemoteOutput{code:0u8,stdout:"$text\n",stderr:""}
+}
+/// Presentation only, after a successful validated service discovery. No
+/// remote invocation, transport effect or authorization inference occurs.
+priv fn describe_output(schema:wood.service.Schema,presentation:DescriptionView)->RemoteOutput {
+    match presentation {
+        .All=>description_json(service_schema_json(schema)),
+        .Method{name,part}=>{
+            let .Some(operation)=schema.find(name) else {
+                return RemoteOutput{code:2u8,stdout:"",stderr:"unknown operation\n"}
+            }
+            match part {
+                .Operation=>description_json(service_schema_json(wood.service.Schema{name:schema.name.clone(),operations:[move operation]})),
+                .Input=>description_json(operation.input_schema.as_value().clone()),
+                .Output=>{
+                    let .Some(output)=operation.output_schema else {
+                        return RemoteOutput{code:2u8,stdout:"",stderr:"operation has no output schema\n"}
+                    }
+                    description_json(output.as_value().clone())
+                },
+            }
+        },
+    }
+}
+priv fn emit_description(output:RemoteOutput)->u8 needs {wood.cli.io.Stdio} fails {wood.cli.io.Error} {
+    if !output.stdout.is_empty(){wood.cli.io.write_text(.Stdout,output.stdout)?}
+    if !output.stderr.is_empty(){wood.cli.io.write_text(.Stderr,output.stderr)?}
+    output.code
+}

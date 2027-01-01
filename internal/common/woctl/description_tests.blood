@@ -1,0 +1,67 @@
+namespace common.woctl
+
+priv fn description_fixture()->wood.service.Schema fails {std.json.Bad,wood.service.Error} {
+    let raw=std.json.Value.parse(r#"{"tools":{"serverOnly":{"title":"Fixture","inputSchema":{"type":"object","x-number":1.00e+2},"outputSchema":{"type":"integer","x-max":9007199254740993},"annotations":{"readOnlyHint":false,"supportsDryRun":true}},"legacy":{"inputSchema":{}}}}"#)?
+    let discovery=wood.service.remote.Discovery.from_value(raw) catch {_=>fail .InvalidDefinition}
+    discovery.to_service_schema("demo") catch {_=>fail .InvalidDefinition}
+}
+
+test "description view selects one operation and retains exact native schema lexemes" {
+    let schema=description_fixture()?
+    let .Some(method)=description_view(.Some("serverOnly"),.None) else {assert false;return}
+    let filtered=describe_output(schema,method)
+    assert filtered.code==0u8 && filtered.stderr==""
+    assert filtered.stdout=="{\"name\":\"demo\",\"operations\":[{\"name\":\"serverOnly\",\"inputSchema\":{\"type\":\"object\",\"x-number\":1.00e+2},\"outputSchema\":{\"type\":\"integer\",\"x-max\":9007199254740993},\"readOnly\":false,\"title\":\"Fixture\",\"annotations\":{\"readOnlyHint\":false,\"supportsDryRun\":true}}]}\n"
+    let .Some(input)=description_view(.Some("serverOnly"),.Some("input")) else {assert false;return}
+    assert describe_output(schema,input).stdout=="{\"type\":\"object\",\"x-number\":1.00e+2}\n"
+    let .Some(output)=description_view(.Some("serverOnly"),.Some("output")) else {assert false;return}
+    assert describe_output(schema,output).stdout=="{\"type\":\"integer\",\"x-max\":9007199254740993}\n"
+    let .Some(legacy)=description_view(.Some("legacy"),.Some("output")) else {assert false;return}
+    let absent=describe_output(schema,legacy)
+    assert absent.code==2u8 && absent.stdout=="" && absent.stderr=="operation has no output schema\n"
+    let .Some(missing)=description_view(.Some("never-echo-this"),.None) else {assert false;return}
+    let error=describe_output(schema,missing)
+    assert error.code==2u8 && error.stdout=="" && error.stderr=="unknown operation\n"
+    // Boolean JSON Schema is a valid local contract and distinct from absent.
+    let boolean=wood.service.Schema.new("local",[wood.service.Operation{name:"bool",description:.None,input_schema:wood.jsonschema.Schema.boolean(true),output_schema:.Some(wood.jsonschema.Schema.boolean(false)),read_only:false}])?
+    let .Some(bool_view)=description_view(.Some("bool"),.Some("output")) else {assert false;return}
+    assert describe_output(boolean,bool_view).stdout=="false\n"
+}
+
+priv layer wood.service.Runtime.DescribeOnlyFixture: wood.service.Runtime {
+    fn describe(name:str)->wood.service.Schema fails {wood.service.Error} {
+        assert name=="demo"
+        description_fixture() catch {_=>fail .InvalidDefinition}
+    }
+    fn call(_request:wood.service.Call)->std.json.Value fails {wood.service.Error}{assert false;fail .Unavailable}
+}
+priv layer wood.service.Runtime.NoDiscoveryFixture: wood.service.Runtime {
+    fn describe(_name:str)->wood.service.Schema fails {wood.service.Error}{assert false;fail .Unavailable}
+    fn call(_request:wood.service.Call)->std.json.Value fails {wood.service.Error}{assert false;fail .Unavailable}
+}
+priv layer wood.config.Store.DescriptionFixture:wood.config.Store {
+    fn load()->wood.config.Document {wood.config.Document.new()}
+    fn save(_d:wood.config.Document) fails {wood.config.StoreError}{assert false;fail .Unavailable}
+}
+priv fn description_buffer()->wood.cli.io.BufferConfig {
+    wood.cli.io.BufferConfig{input:[],read_chunk_bytes:1u64,stdout_limit:8192u64,stderr_limit:8192u64}
+}
+test "portable service describe projection never invokes a method and invalid selector syntax never discovers" {
+    let environment=std.sys.EnvMap.empty_in(.Exact)
+    provide {wood.cli.io.Stdio.Buffered(description_buffer()),wood.config.Store.DescriptionFixture,wood.service.Runtime.DescribeOnlyFixture} {
+        assert run(["service","describe","demo","--method","serverOnly","--schema","output"],environment,local_catalog(),"local")?==0u8
+        assert run(["service","describe","demo","--method","legacy","--schema","output"],environment,local_catalog(),"local")?==2u8
+        assert run(["service","describe","demo","--method","never-echo-this"],environment,local_catalog(),"local")?==2u8
+        let snapshot=wood.cli.io.Capture.snapshot()
+        assert std.bytes.to_str(snapshot.stdout.view_of())?=="{\"type\":\"integer\",\"x-max\":9007199254740993}\n"
+        assert std.bytes.to_str(snapshot.stderr.view_of())?=="operation has no output schema\nunknown operation\n"
+    }
+    provide {wood.cli.io.Stdio.Buffered(description_buffer()),wood.config.Store.DescriptionFixture,wood.service.Runtime.NoDiscoveryFixture} {
+        assert run(["service","describe","demo","--schema","input"],environment,local_catalog(),"local")?==2u8
+        assert run(["service","describe","demo","--method","serverOnly","--schema","never-echo-this"],environment,local_catalog(),"local")?==2u8
+        assert run(["service","describe","demo","--method",""],environment,local_catalog(),"local")?==2u8
+        let snapshot=wood.cli.io.Capture.snapshot()
+        assert snapshot.stdout.is_empty()
+        assert std.bytes.to_str(snapshot.stderr.view_of())?=="invalid service description selection\ninvalid service description selection\ninvalid service description selection\n"
+    }
+}

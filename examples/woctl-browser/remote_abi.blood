@@ -42,7 +42,7 @@ pub fn remote_start_with_stdin(request:[u8],stdin:[u8],mut handle:u64)->i32 {
     let env:Option<std.sys.EnvMap> = try std.sys.EnvMap.from_in(.Exact,entries.view_of())
     let .Some(environment)=env else { return -1 }
     let .Some(session)=common.woctl.start_remote_with_stdin(invocation.argv,environment,document,stdin) else { return -4 }
-    match std.hot.try_box_new<wood.service.remote.Session>(move session) {
+    match std.hot.try_box_new<common.woctl.RemoteInvocation>(move session) {
         .Ok{value}=>{handle=value;0},
         .Err{..}=>-3,
     }
@@ -62,11 +62,11 @@ pub fn remote_next(handle:u64,mut output:[u8],mut out_len:u32,mut request_id:u64
     out_len=0u32
     request_id=0u64
     if output.len()>REMOTE_ABI_LIMIT { return -1 }
-    let key=std.hot.box_key<wood.service.remote.Session>()
-    match std.hot.try_box_lease<wood.service.remote.Session>(handle,key) {
+    let key=std.hot.box_key<common.woctl.RemoteInvocation>()
+    match std.hot.try_box_lease<common.woctl.RemoteInvocation>(handle,key) {
         .Claimed{value}=>{
             let (lease,session)=move value
-            let code=next_remote(mut session,mut output,mut out_len,mut request_id)
+            let code=next_remote(mut session.session,mut output,mut out_len,mut request_id)
             std.hot.box_restore(move lease,move session)
             code
         },
@@ -76,16 +76,16 @@ pub fn remote_next(handle:u64,mut output:[u8],mut out_len:u32,mut request_id:u64
 @export("wood_cli_browser_remote_resume")
 pub fn remote_resume(handle:u64,request_id:u64,status:u32,body:[u8])->i32 {
     if body.len()>REMOTE_ABI_LIMIT || (status!=0u32 && (status<100u32 || status>599u32)) || (status==0u32 && body.len()!=0u64) { return -1 }
-    let key=std.hot.box_key<wood.service.remote.Session>()
-    match std.hot.try_box_lease<wood.service.remote.Session>(handle,key) {
+    let key=std.hot.box_key<common.woctl.RemoteInvocation>()
+    match std.hot.try_box_lease<common.woctl.RemoteInvocation>(handle,key) {
         .Claimed{value}=>{
             let (lease,session)=move value
-            let code=if session.session_state()==.Cancelled { -6 } else {
+            let code=if session.session.session_state()==.Cancelled { -6 } else {
                 let response:Option<wood.req.Response> = if status==0u32 { .None } else {
                     let bytes=Vec.new<u8>();bytes.push_bytes(body)
                     .Some(wood.req.Response{status:status.to_u16(),headers:[],body:move bytes})
                 }
-                if session.resume(request_id,response) { 0 } else { -5 }
+                if session.session.resume(request_id,response) { 0 } else { -5 }
             }
             std.hot.box_restore(move lease,move session)
             code
@@ -93,24 +93,24 @@ pub fn remote_resume(handle:u64,request_id:u64,status:u32,body:[u8])->i32 {
         .Invalid|.Busy=>-5,
     }
 }
-priv fn finish_remote(mut s:wood.service.remote.Session,mut stdout:[u8],mut stderr:[u8],mut out_len:u32,mut err_len:u32)->i32 {
-    if s.session_state()==.Cancelled { return -6 }
-    let .Some(result)=s.outcome() else { return -5 }
-    let presented=common.woctl.remote_output(result)
+priv fn finish_remote(mut s:common.woctl.RemoteInvocation,mut stdout:[u8],mut stderr:[u8],mut out_len:u32,mut err_len:u32)->i32 {
+    if s.session.session_state()==.Cancelled { return -6 }
+    let .Some(result)=s.session.outcome() else { return -5 }
+    let presented=common.woctl.remote_output_with_view(result,s.presentation)
     let out=std.bytes.of_str(presented.stdout)
     let err=std.bytes.of_str(presented.stderr)
     if out.len()>stdout.len() || err.len()>stderr.len() { return -2 }
     assert copy_bytes(out.view_of(),mut stdout,mut out_len)
     assert copy_bytes(err.view_of(),mut stderr,mut err_len)
-    assert s.finish()
+    assert s.session.finish()
     presented.code.to_i32()
 }
 @export("wood_cli_browser_remote_finish")
 pub fn remote_finish(handle:u64,mut stdout:[u8],mut stderr:[u8],mut out_len:u32,mut err_len:u32)->i32 {
     out_len=0u32;err_len=0u32
     if stdout.len()>REMOTE_ABI_LIMIT || stderr.len()>REMOTE_ABI_LIMIT { return -1 }
-    let key=std.hot.box_key<wood.service.remote.Session>()
-    match std.hot.try_box_lease<wood.service.remote.Session>(handle,key) {
+    let key=std.hot.box_key<common.woctl.RemoteInvocation>()
+    match std.hot.try_box_lease<common.woctl.RemoteInvocation>(handle,key) {
         .Claimed{value}=>{
             let (lease,session)=move value
             let code=finish_remote(mut session,mut stdout,mut stderr,mut out_len,mut err_len)
@@ -122,11 +122,11 @@ pub fn remote_finish(handle:u64,mut stdout:[u8],mut stderr:[u8],mut out_len:u32,
 }
 @export("wood_cli_browser_remote_cancel")
 pub fn remote_cancel(handle:u64)->i32 {
-    let key=std.hot.box_key<wood.service.remote.Session>()
-    match std.hot.try_box_lease<wood.service.remote.Session>(handle,key) {
+    let key=std.hot.box_key<common.woctl.RemoteInvocation>()
+    match std.hot.try_box_lease<common.woctl.RemoteInvocation>(handle,key) {
         .Claimed{value}=>{
             let (lease,session)=move value
-            let cancelled=session.cancel()
+            let cancelled=session.session.cancel()
             std.hot.box_restore(move lease,move session)
             if cancelled {0}else{-5}
         },
@@ -135,5 +135,5 @@ pub fn remote_cancel(handle:u64)->i32 {
 }
 @export("wood_cli_browser_remote_close")
 pub fn remote_close(handle:u64)->i32 {
-    if std.hot.try_box_drop<wood.service.remote.Session>(handle){0}else{-5}
+    if std.hot.try_box_drop<common.woctl.RemoteInvocation>(handle){0}else{-5}
 }
