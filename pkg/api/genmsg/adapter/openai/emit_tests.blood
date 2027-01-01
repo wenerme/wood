@@ -71,3 +71,60 @@ test "Anthropic cross-provider projection refuses system, tools, thinking, stop 
     let req = wood.api.genmsg.adapter.anthropic.messages_request(wood.api.anthropic.decode_messages_request("{\"model\":\"m\",\"max_tokens\":42,\"messages\":[{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"opaque\",\"signature\":\"sig\"}]}]}")?)?
     let .Rejected {diagnostics:_,source:_} = emit_request_to_model(req,.Chat,"explicit",.AllowLoss)? else {assert false;return}
 }
+
+test "Gemini text projection binds an explicit target model and preserves ordered text and zero" {
+    let original = "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"雪\"},{\"text\":\"\"}]},{\"role\":\"model\",\"parts\":[{\"text\":\"prior\"}]}],\"generationConfig\":{\"maxOutputTokens\":0}}"
+    let req = wood.api.genmsg.adapter.google.generate_content_request(wood.api.google.decode_generate_content_request(original)?)?
+    let .Rejected {diagnostics,..} = emit_request(req,.Chat,.AllowLoss)? else {assert false;return}
+    assert diagnostics[0].path == "/model"
+    let .Emitted {json,diagnostics:notes,source} = emit_request_to_model(req,.Chat,"chosen-model",.RejectLoss)? else {assert false;return}
+    assert notes.len() == 0
+    assert source.wire.encode() == original
+    assert json == "{\"model\":\"chosen-model\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"雪\"},{\"type\":\"text\",\"text\":\"\"}]},{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"prior\"}]}],\"max_completion_tokens\":0}"
+    let .Emitted {json: response,..} = emit_request_to_model(req,.Responses,"chosen-model",.RejectLoss)? else {assert false;return}
+    assert response == "{\"model\":\"chosen-model\",\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"雪\"},{\"type\":\"input_text\",\"text\":\"\"}]},{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"input_text\",\"text\":\"prior\"}]}],\"max_output_tokens\":0}"
+}
+test "Gemini source configuration and nested extensions never silently disappear" {
+    let cases: Vec<(str,str)> = [
+        (",\"systemInstruction\":{\"parts\":[{\"text\":\"rules\"}]}","/systemInstruction"),
+        (",\"tools\":[]","/tools"),
+        (",\"safetySettings\":[]","/safetySettings"),
+        (",\"cachedContent\":\"cachedContents/c\"","/cachedContent"),
+        (",\"generationConfig\":{\"maxOutputTokens\":0,\"temperature\":0}","/generationConfig/temperature"),
+        (",\"generationConfig\":null","/generationConfig"),
+        (",\"generationConfig\":{}","/generationConfig"),
+        (",\"future\":true","/future")
+    ]
+    for pair in cases {
+        let text = "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"hi\"}]}]"
+        text.push(pair.0)
+        text.push("}")
+        let req = wood.api.genmsg.adapter.google.generate_content_request(wood.api.google.decode_generate_content_request(text)?)?
+        let .Rejected {diagnostics,source} = emit_request_to_model(req,.Chat,"explicit",.AllowLoss)? else {assert false;return}
+        let found = false
+        for note in diagnostics {if note.blocking && note.path == pair.1 {found = true}}
+        assert found
+        assert source.wire.encode() == text
+    }
+    let cases = ["{\"text\":\"hi\",\"thought\":true}","{\"text\":\"hi\",\"thoughtSignature\":\"opaque\"}","{\"functionCall\":{\"name\":\"f\",\"args\":{}}}","{\"text\":\"hi\",\"unknown\":true}"]
+    for part in cases {
+        let text = "{\"contents\":[{\"role\":\"model\",\"parts\":["
+        text.push(part)
+        text.push("]}]}")
+        let req = wood.api.genmsg.adapter.google.generate_content_request(wood.api.google.decode_generate_content_request(text)?)?
+        let .Rejected {diagnostics,..} = emit_request_to_model(req,.Responses,"explicit",.AllowLoss)? else {assert false;return}
+        let found = false
+        for note in diagnostics {if note.blocking && note.path.starts_with("/contents/0/parts/0") {found = true}}
+        assert found
+    }
+}
+test "Gemini absent and explicit null output limits remain distinct" {
+    let plain = "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"hi\"}]}]}"
+    let clear = "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"hi\"}]}],\"generationConfig\":{\"maxOutputTokens\":null}}"
+    let a = wood.api.genmsg.adapter.google.generate_content_request(wood.api.google.decode_generate_content_request(plain)?)?
+    let b = wood.api.genmsg.adapter.google.generate_content_request(wood.api.google.decode_generate_content_request(clear)?)?
+    let .Emitted {json: absent,..} = emit_request_to_model(a,.Responses,"explicit",.RejectLoss)? else {assert false;return}
+    let .Emitted {json: null_value,..} = emit_request_to_model(b,.Responses,"explicit",.RejectLoss)? else {assert false;return}
+    assert wood.api.wire.wire_field(wood.api.wire.parse_object(absent)?,"max_output_tokens")? is .Unchanged
+    assert wood.api.wire.wire_field(wood.api.wire.parse_object(null_value)?,"max_output_tokens")? is .Clear
+}

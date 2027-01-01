@@ -6,13 +6,13 @@ Responses wire request. It is independent of `Source.native_json`, which
 replays an original document on its own protocol. Both emission and rejection
 return the original semantic source DOM and explicit path/reason diagnostics.
 
-- Sources: Chat Completions, Responses, and Anthropic Messages text-only. Targets: `RequestTarget.Chat` and `RequestTarget.Responses`.
+- Sources: Chat Completions, Responses, Anthropic Messages, and Gemini GenerateContent text-only. Targets: `RequestTarget.Chat` and `RequestTarget.Responses`.
 - `LossPolicy.RejectLoss`: any unsupported field rejects the projection.
 - `LossPolicy.AllowLoss`: opt-in omission of unmodeled optional top-level
   fields, with a diagnostic at the escaped source-field path. It cannot drop
   message content, tools, reasoning, provider-bound state, storage settings,
   instructions, output-shape constraints, or nested extensions. These are
-  blocking diagnostics under either policy. All unmodeled Anthropic options
+  blocking diagnostics under either policy. All unmodeled Anthropic or Gemini options
   are blocking because their cross-provider semantics are unverified.
 - Explicit model and nonempty message list are required. Developer, system,
   user, assistant roles and ordered text parts are supported. Responses input
@@ -26,7 +26,8 @@ return the original semantic source DOM and explicit path/reason diagnostics.
   The caller explicitly selects the OpenAI model: a foreign identifier is not
   reused. Text message order and `max_tokens` map across; system (including
   structured blocks), stop sequences, thinking, tools, and unknown options
-  reject under both policies. Gemini outbound is not yet supported.
+  reject under both policies.
+- Gemini GenerateContent also requires `emit_request_to_model`: model in the resource path is not inferred. Ordered user/model text maps to user/assistant; `generationConfig.maxOutputTokens` is mapped while all other configuration, instruction, tool, safety, cached content, opaque/thought-bearing Parts, and unknown fields reject under both policies. Absent/null token limits are distinct; an explicit null or empty generationConfig itself is unsupported.
 - The target native decoder validates the generated JSON before successful
   return. Local schema validation does not guarantee hosted model availability,
   runtime acceptance of a token limit, or identical inference behavior.

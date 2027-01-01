@@ -59,8 +59,8 @@ priv fn emit_fields(v: std.json.Value, allowed: Vec<str>, path: str, mut diagnos
     }
 }
 
-priv fn emit_message(m: wood.api.genmsg.Message, target: RequestTarget, source_chat: bool, path: str, mut diagnostics: Vec<ConversionDiagnostic>) -> std.json.Value {
-    let allowed: Vec<str> = if source_chat { ["role","content","id","status"] } else { ["type","role","content","id","status"] }
+priv fn emit_message(m: wood.api.genmsg.Message, target: RequestTarget, source_chat: bool, source_google: bool, path: str, mut diagnostics: Vec<ConversionDiagnostic>) -> std.json.Value {
+    let allowed: Vec<str> = if source_google { ["role","parts"] } else if source_chat { ["role","content","id","status"] } else { ["type","role","content","id","status"] }
     emit_fields(m.raw,allowed,path,mut diagnostics,true)
     if !(m.id is .Unchanged) || !(m.status is .Unchanged) {
         emit_note(mut diagnostics,path,"Provider-bound message identity/status is not transferable",true)
@@ -68,14 +68,16 @@ priv fn emit_message(m: wood.api.genmsg.Message, target: RequestTarget, source_c
     if m.role != "user" && m.role != "assistant" && m.role != "system" && m.role != "developer" {
         emit_note(mut diagnostics,emit_path(path,"role"),"Unsupported role in text-only projection",true)
     }
+    let content_key = if source_google { "parts" } else { "content" }
     let parts = std.buf.new<std.json.Value>()
     if m.content is .Set {value: content} {
-        if content.len() == 0 { emit_note(mut diagnostics,emit_path(path,"content"),"Empty content list has no portable text message meaning",true) }
+        if content.len() == 0 { emit_note(mut diagnostics,emit_path(path,content_key),"Empty content list has no portable text message meaning",true) }
         for i in 0u64..content.len() {
-            let part_path = emit_path(emit_path(path,"content"),std.text.show(i))
+            let part_path = emit_path(emit_path(path,content_key),std.text.show(i))
             match content[i] {
                 .Text {text,raw} => {
-                    emit_fields(raw,["type","text"],part_path,mut diagnostics,true)
+                    let part_fields: Vec<str> = if source_google { ["text"] } else { ["type","text"] }
+                    emit_fields(raw,part_fields,part_path,mut diagnostics,true)
                     let p = std.json.object()
                     p.push("type",emit_str(if target == .Chat { "text" } else { "input_text" }))
                     p.push("text",emit_str(text))
@@ -84,7 +86,7 @@ priv fn emit_message(m: wood.api.genmsg.Message, target: RequestTarget, source_c
                 _ => { emit_note(mut diagnostics,part_path,"Non-text content cannot be omitted or projected",true) },
             }
         }
-    } else { emit_note(mut diagnostics,emit_path(path,"content"),"Absent or null message content cannot be projected as text",true) }
+    } else { emit_note(mut diagnostics,emit_path(path,content_key),"Absent or null message content cannot be projected as text",true) }
     let obj = std.json.object()
     if target == .Responses { obj.push("type",emit_str("message")) }
     obj.push("role",emit_str(m.role))
@@ -107,22 +109,37 @@ priv fn emit_request_impl(req: wood.api.genmsg.Request,target: RequestTarget,pol
     let diagnostics = Vec.new<ConversionDiagnostic>()
     let original = req.source.protocol.name
     let anthropic = original == "anthropic-messages"
-    if original != "openai-chat-completions" && original != "openai-responses" && !anthropic {
+    let google = original == "google-generative-ai"
+    if original != "openai-chat-completions" && original != "openai-responses" && !anthropic && !google {
         emit_note(mut diagnostics,"/","Source protocol is not supported by this text-only projection",true)
     }
     let allowed: Vec<str> = if original == "openai-chat-completions" {
         ["model","messages","stream","max_completion_tokens","tools","store"]
     } else if anthropic {
         ["model","messages","stream","max_tokens","tools","system"]
+    } else if google {
+        ["model","contents","generationConfig"]
     } else {
         ["model","input","stream","max_output_tokens","tools","store","instructions","previous_response_id"]
     }
-    emit_fields(req.source.wire,allowed,"",mut diagnostics,anthropic)
-    if anthropic && target_model.is_none() {
+    emit_fields(req.source.wire,allowed,"",mut diagnostics,anthropic || google)
+    if (anthropic || google) && target_model.is_none() {
         emit_note(mut diagnostics,"/model","An explicit target model is required when crossing providers",true)
     }
     if anthropic && !(wood.api.wire.wire_field(req.source.wire,"system")? is .Unchanged) {
         emit_note(mut diagnostics,"/system","Anthropic system blocks cannot be silently moved or discarded",true)
+    }
+    if google {
+        match wood.api.wire.wire_field(req.source.wire,"generationConfig")? {
+            .Unchanged => {},
+            .Clear => { emit_note(mut diagnostics,"/generationConfig","Explicit null generation config cannot be transferred",true) },
+            .Set {value} => {
+                emit_fields(value,["maxOutputTokens"],"/generationConfig",mut diagnostics,true)
+                if wood.api.wire.wire_field(value,"maxOutputTokens")? is .Unchanged {
+                    emit_note(mut diagnostics,"/generationConfig","Generation config lacks a portable output-token limit",true)
+                }
+            },
+        }
     }
     if !(req.instructions is .Unchanged) || !(wood.api.wire.wire_field(req.source.wire,"instructions")? is .Unchanged) {
         emit_note(mut diagnostics,"/instructions","Instruction placement is not equivalent across protocols",true)
@@ -155,7 +172,7 @@ priv fn emit_request_impl(req: wood.api.genmsg.Request,target: RequestTarget,pol
         obj.push("model",emit_str(model))
     } else { emit_note(mut diagnostics,"/model","Model must be explicit",true) }
     let items = std.buf.new<std.json.Value>()
-    let input_path = if original == "openai-chat-completions" || anthropic {"/messages"} else {"/input"}
+    let input_path = if google {"/contents"} else if original == "openai-chat-completions" || anthropic {"/messages"} else {"/input"}
     if req.input is .Set {value: input} {
         match input {
             .Text {text} => {items.push(emit_user(text,target))},
@@ -163,7 +180,7 @@ priv fn emit_request_impl(req: wood.api.genmsg.Request,target: RequestTarget,pol
                 for i in 0u64..source_items.len() {
                     let path = emit_path(input_path,std.text.show(i))
                     match source_items[i] {
-                        .Message {message} => { items.push(emit_message(message,target,original == "openai-chat-completions" || anthropic,path,mut diagnostics)) },
+                        .Message {message} => { items.push(emit_message(message,target,original == "openai-chat-completions" || anthropic,google,path,mut diagnostics)) },
                         _ => { emit_note(mut diagnostics,path,"Tool, reasoning and opaque items cannot be discarded",true) },
                     }
                 }
@@ -185,7 +202,7 @@ priv fn emit_request_impl(req: wood.api.genmsg.Request,target: RequestTarget,pol
     .Emitted {json:move json,diagnostics:move diagnostics,source:req.source.clone()}
 }
 
-// Original same-provider convenience entry. Anthropic conversion must use the
+// Original same-provider convenience entry. Anthropic and Gemini conversion must use the
 // explicit model entry below; a foreign model identifier is never reused.
 pub fn emit_request(req: wood.api.genmsg.Request,target: RequestTarget,policy:LossPolicy) -> RequestEmission fails {std.json.Bad,wood.api.wire.WireError} {
     emit_request_impl(req,target,policy,.None)?
