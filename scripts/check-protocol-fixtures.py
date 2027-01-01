@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-FIXTURES = ROOT / "pkg" / "wood_openai" / "fixtures"
+FIXTURES = ROOT / "pkg" / "api" / "openai" / "fixtures"
 
 def parse(raw):
     return json.loads(

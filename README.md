@@ -21,9 +21,12 @@ Bootstrap downloads the pinned released compiler and optional Wasmtime host, val
 | Directory | Responsibility |
 |---|---|
 | apps/wood | Native CLI. I/O and composition root. |
-| pkg/wood_core | Portable retry policy, typed errors, service/layer, tests and benchmark. |
-| pkg/wood_api | Transport-independent API metadata, registry and typed capability service. |
-| pkg/wood_openai | OpenAI Chat and Responses native wire schema and fixtures. |
+| pkg/core | Portable retry policy, typed errors, service/layer, tests and benchmark. |
+| pkg/api | Transport-independent API type/registry, provider metadata and typed capability service. |
+| pkg/api/openai | OpenAI protocol metadata, Chat and Responses wire schemas and fixtures. |
+| pkg/api/anthropic, pkg/api/google, pkg/api/jina | Concrete native protocol and provider metadata; schemas are planned. |
+| pkg/api/openrouter | Provider bindings to compatible existing wire protocols and explicit Responses state policy. |
+| pkg/api/catalog | Composition of protocol definitions and a separate provider catalog. |
 | examples/protocol-wasm | Portable protocol parsing and registry in WASI. |
 | examples/wasm | Scalar freestanding WASM export calling the same portable logic. |
 | scripts | Pinned bootstrap and thin development recipes. |
@@ -59,11 +62,11 @@ The compiled CLI and WASM use the same reusable package; no host capabilities ar
 
 ## AI protocol foundations
 
-The first schema milestone includes six API metadata definitions and native OpenAI Chat Completions / Responses wire documents. Inspect metadata and round-trip a fixture without contacting a provider:
+The API catalog includes six protocol metadata definitions, five provider identities and native OpenAI Chat Completions / Responses wire documents. Inspect metadata and round-trip a fixture without contacting a provider:
 
     ./scripts/wood build
     target/wood api-info openai-responses
-    target/wood protocol-roundtrip chat-request < pkg/wood_openai/fixtures/chat-request.json
+    target/wood protocol-roundtrip chat-request < pkg/api/openai/fixtures/chat-request.json
 
 See [protocol architecture, coverage and compatibility](docs/protocols.md). Wire schemas retain unknown fields and distinguish absent/null/zero; neither protocol client nor cross-protocol conversion is implemented yet.
 

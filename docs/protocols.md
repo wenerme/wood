@@ -4,8 +4,11 @@ Wood intentionally invests in established, externally specified contracts before
 
 ## Boundaries
 
-- `wood_api`: open API type, family and capability identifiers; endpoint metadata; immutable-by-API registry; separate provider, model and service metadata; a small typed text-generation service contract. An API family is a wire convention, not a provider or model identity. A provider may support several API types. Model capabilities do not imply that any particular provider offers an endpoint. A service describes a capability contract, not a transport.
-- `wood_openai`: independent, capability-free native wire documents, typed views and codecs for Chat Completions and Responses. No HTTP, credentials, routing, provider dispatch, network or host dependency.
+- `api` (pkg/api): open API type, family and capability identifiers; endpoint metadata; immutable-by-API registry; separate provider, model and service metadata; a small typed text-generation service contract. It has no provider-specific dependencies. An API family is a wire convention, not a provider or model identity. A provider may support several API types. Model capabilities do not imply that any particular provider offers an endpoint. A service describes a capability contract, not a transport.
+- `api.openai` (pkg/api/openai): capability-free OpenAI protocol metadata, native wire documents, typed views and codecs for Chat Completions and Responses. No HTTP, credentials, routing, provider dispatch, network or host dependency.
+- `api.anthropic`, `api.google`, `api.jina`: concrete protocol metadata and distinct official-provider identities under the corresponding nested directories. Their wire schemas are not implemented yet. Gemini belongs to the Google protocol family.
+- `api.openrouter`: a distinct provider with compatible Chat and Responses endpoint bindings to existing protocol IDs, not a new alias or a new native protocol. Its [documented Responses API](https://www.openrouter.ai/docs/api_reference/responses/overview) is stateless; the metadata deliberately does not imply server-side conversation persistence, full OpenAI parity, or all OpenRouter endpoints.
+- `api.catalog`: explicit composition of six native protocol definitions and five provider identities; provider modules depend only on shared `api`, not the composition package or each other.
 - `apps/wood`: native I/O and explicit document selection; offline round-trip and metadata inspection.
 - Later packages: other native wire families; normalized multi-message/tool/reasoning IR; explicit adapters between native protocols and IR; provider clients; runtime routing; agent abstractions, in that order of dependencies. Native schemas never depend on these layers.
 
@@ -13,7 +16,7 @@ The actual `GenerateText` service is deliberately text-only, with an explicit Mo
 
 ## Coverage matrix (milestone 1)
 
-Registry entries are metadata, not a promise of codecs or provider support. Endpoint paths are version/model templates, not a URL matcher.
+Registry entries are metadata, not a promise of codecs or provider support. Provider bindings are separate from protocol definitions; the OpenRouter profile presently records Chat and Responses only. Endpoint paths are version/model templates, not a URL matcher.
 
 | API type | Requests / responses | Streaming JSON | Errors / usage | Status |
 |---|---|---|---|---|
@@ -24,7 +27,7 @@ Registry entries are metadata, not a promise of codecs or provider support. Endp
 | openai-embeddings | — | n/a | — | planned |
 | jina-rerank | — | n/a | — | planned |
 
-The first two families are structural, forward-compatible wire schemas with selected known-field validation, not exhaustive official API request validators. Unknown extensions are intentionally not validated against speculative constraints. No live provider, SSE framing or assembly, tool execution, token estimation, retry or credential behavior is implemented. Transport termination markers such as Chat's `[DONE]` are not JSON documents. No provider-side validity is implied by a successful decode.
+The first two implemented wire schemas are structural, forward-compatible wire schemas with selected known-field validation, not exhaustive official API request validators. Unknown extensions are intentionally not validated against speculative constraints. No live provider, SSE framing or assembly, tool execution, token estimation, retry or credential behavior is implemented. Transport termination markers such as Chat's `[DONE]` are not JSON documents. No provider-side validity is implied by a successful decode.
 
 ## Wire fidelity
 
@@ -42,6 +45,6 @@ Primary wire references: [Chat create](https://developers.openai.com/api/referen
 
 The original synthetic fixtures contain no production traffic, secrets or private model data. The corpus includes requests, responses, individual stream events, error bodies, null/absent/zero and unknown values, large numbers and rejection cases. Run `scripts/wood contracts` for an independent Python standard-library JSON pair/number oracle against the compiled Blood CLI, including round-trip idempotence. Run `scripts/wood wasm-test` for a WASI protocol example and the existing freestanding export. Sibling Blood tests cover the actual typed APIs.
 
-Optional differential comparison: `scripts/verify-wode-reference.sh pkg/wood_openai/fixtures` uses Node 24+ only in a disposable directory, fetches the immutable Wode revision, installs pinned integrity-checked Zod with scripts disabled, and checks the same manifest. It is not a normal Blood development dependency. Wode's JS JSON.parse loses duplicate pairs and numeric spelling before validation; this test compares JS semantic acceptance, not lexical fidelity.
+Optional differential comparison: `scripts/verify-wode-reference.sh pkg/api/openai/fixtures` uses Node 24+ only in a disposable directory, fetches the immutable Wode revision, installs pinned integrity-checked Zod with scripts disabled, and checks the same manifest. It is not a normal Blood development dependency. Wode's JS JSON.parse loses duplicate pairs and numeric spelling before validation; this test compares JS semantic acceptance, not lexical fidelity.
 
 Intentional current deviations: rejecting duplicate queried fields, rejecting lone UTF-16 surrogates, enforcing nonnegative token counts, and rejecting malformed payloads of recognized Responses delta events instead of accepting a loose fallback. All other corpus acceptance results match; this is not a proof of full schema parity. The optional differential test records these exceptions in the manifest.

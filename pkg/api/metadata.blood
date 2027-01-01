@@ -1,4 +1,4 @@
-namespace wood_api
+namespace api
 
 // Open identifiers. The built-in catalog is not an exhaustive enum or a codec list.
 @derive(std.Eq)
@@ -35,6 +35,13 @@ pub struct ProviderMetadata {
     pub id: str
     pub kind: str
     pub title: str
+}
+
+// A provider-specific endpoint uses a protocol; it does not define a new one.
+@derive(std.Eq)
+pub struct ProviderProtocolDef {
+    pub api_type: ApiType
+    pub endpoint: ApiEndpointDef
 }
 
 @derive(std.Eq)
@@ -130,11 +137,11 @@ pub fn ApiRegistry.len(registry: ApiRegistry) -> u64 {
     registry.definitions.len()
 }
 
-priv fn endpoint(operation: str, path: str, streaming: Option<bool>) -> ApiEndpointDef {
+pub fn post_endpoint(operation: str, path: str, streaming: Option<bool>) -> ApiEndpointDef {
     ApiEndpointDef { operation: operation.clone(), path: path.clone(), methods: .Some(["POST"]), transport: .None, streaming: streaming }
 }
 
-priv fn definition(move api_type: ApiType, title: str, move family: ApiFamily, move capability: ModelCapability, move endpoints: Vec<ApiEndpointDef>) -> ApiTypeDef {
+pub fn define_protocol(move api_type: ApiType, title: str, move family: ApiFamily, move capability: ModelCapability, move endpoints: Vec<ApiEndpointDef>) -> ApiTypeDef {
     ApiTypeDef {
         api_type: move api_type,
         title: title.clone(),
@@ -143,23 +150,4 @@ priv fn definition(move api_type: ApiType, title: str, move family: ApiFamily, m
         aliases: [],
         endpoints: move endpoints
     }
-}
-
-// Only six milestone protocols; catalog presence is not wire/transport coverage.
-pub fn builtin_registry() -> ApiRegistry fails { RegistryError } {
-    let defs = Vec.new<ApiTypeDef>()
-    defs.push(definition(ApiType { name: "openai-chat-completions" }, "OpenAI Chat Completions", ApiFamily { name: "openai" }, ModelCapability { name: "message-generation" },
-        [endpoint("chat/completions", "/{version}/chat/completions", .Some(true))]))
-    defs.push(definition(ApiType { name: "openai-responses" }, "OpenAI Responses", ApiFamily { name: "openai" }, ModelCapability { name: "message-generation" },
-        [endpoint("responses", "/{version}/responses", .Some(true))]))
-    defs.push(definition(ApiType { name: "anthropic-messages" }, "Anthropic Messages", ApiFamily { name: "anthropic" }, ModelCapability { name: "message-generation" },
-        [endpoint("messages", "/{version}/messages", .Some(true))]))
-    defs.push(definition(ApiType { name: "google-generative-ai" }, "Google Generative AI", ApiFamily { name: "google" }, ModelCapability { name: "message-generation" },
-        [endpoint("generateContent", "/{version}/models/{model}:generateContent", .Some(false)),
-         endpoint("streamGenerateContent", "/{version}/models/{model}:streamGenerateContent", .Some(true))]))
-    defs.push(definition(ApiType { name: "openai-embeddings" }, "OpenAI Embeddings", ApiFamily { name: "openai" }, ModelCapability { name: "embedding" },
-        [endpoint("embeddings", "/{version}/embeddings", .Some(false))]))
-    defs.push(definition(ApiType { name: "jina-rerank" }, "Jina Rerank", ApiFamily { name: "jina" }, ModelCapability { name: "reranking" },
-        [endpoint("rerank", "/{version}/rerank", .Some(false)), endpoint("reranking", "/{version}/reranking", .Some(false))]))
-    ApiRegistry.new(move defs)?
 }
