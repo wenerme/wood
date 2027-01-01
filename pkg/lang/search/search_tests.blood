@@ -1,0 +1,77 @@
+namespace wood.lang.search
+
+priv fn parse_test(text:str)->Query fails {ParseError}{
+    parse_units(Text.from_utf8(text).utf16(),Limits.defaults())?
+}
+test "Search typed syntax retains mentions, ranges, dates and binary64 -0" {
+    let q=parse_test("owner:@me -@AI:\"x\" a:(,3] d:2024-01-01 n:-0")?
+    assert q.items.len()==5u64
+    let .Compare{value:owner}=q.items[0] else{assert false;return}
+    assert owner.field.as_str()=="owner"
+    let .Mention{operator,value}=owner.condition else{assert false;return}
+    assert operator==.Eq&&value.as_str()=="me"
+    let .Compare{value:ai}=q.items[1] else{assert false;return}
+    assert ai.negative
+    let .MentionQualifier{value}=ai.condition else{assert false;return}
+    assert value.to_utf8()?=="x"
+    let .Compare{value:range}=q.items[2] else{assert false;return}
+    let .Range{value}=range.condition else{assert false;return}
+    assert value.minimum.is_none()
+    let .Some(.Number{value:maximum})=value.maximum else{assert false;return}
+    assert maximum.as_f64()==3.0
+    let .Interval{minimum_exclusive,maximum_exclusive}=value.form else{assert false;return}
+    assert minimum_exclusive&&!maximum_exclusive
+    let .Compare{value:date}=q.items[3] else{assert false;return}
+    let .Match{value:.Date{raw,format}}=date.condition else{assert false;return}
+    assert raw=="2024-01-01"&&format==.Date
+    let .Compare{value:number}=q.items[4] else{assert false;return}
+    let .Match{value:.Number{value:n}}=number.condition else{assert false;return}
+    assert n.bits()==9223372036854775808u64
+}
+test "Search syntax preserves exact, grouped, logical and comment forms" {
+    let q=parse_test("\"quoted\" NOT(a OR b) /* hi */")?
+    assert q.items.len()==3u64
+    let .Keyword{value,negative,exact}=q.items[0] else{assert false;return}
+    assert value.to_utf8()?=="quoted"&&!negative&&exact
+    let .Not{operand}=q.items[1] else{assert false;return}
+    let .Group{items}=operand.view() else{assert false;return}
+    assert items.len()==1u64
+    let .Logical{operator,items:children}=items[0] else{assert false;return}
+    assert operator==.Or&&children.len()==2u64
+    let .Comment{value}=q.items[2] else{assert false;return}
+    assert value.to_utf8()?=="hi"
+}
+test "Search text never silently loses lone surrogates" {
+    let q=parse_test("\"\\uD800\"")?
+    let .Keyword{value,exact,..}=q.items[0] else{assert false;return}
+    assert exact&&value.utf16()==[55296u16]
+    let decoded:Result<str,std.Malformed> = try value.to_utf8()
+    assert decoded is .Err{..}
+    assert Text.from_utf8("🌱").utf16()==[55356u16,57137u16]
+    assert Text.new([55356u16,57137u16]).to_utf8()?=="🌱"
+}
+test "Search values reject invalid identifiers and nonfinite public numbers" {
+    let field:Result<Field,ValueError> = try Field.new("a..b")
+    assert field is .Err{error:.InvalidField}
+    let mention:Result<MentionName,ValueError> = try MentionName.new("a.b")
+    assert mention is .Err{error:.InvalidMention}
+    let number:Result<Number,ValueError> = try Number.new(std.f64.INFINITY)
+    assert number is .Err{error:.NonFiniteNumber}
+}
+test "Search input and step limits remain typed, never keyword fallback" {
+    let units=Text.from_utf8("a OR b").utf16()
+    let small=Limits{max_steps:1,max_depth:256,max_input_units:1048576}
+    let step:Result<Query,ParseError> = try parse_units(units,small)
+    assert step is .Err{error:.StepLimit}
+    let tiny=Limits{max_steps:1000000,max_depth:256,max_input_units:1}
+    let limited:Result<Query,ParseError> = try parse_units(units,tiny)
+    assert limited is .Err{error:.InputLimit}
+}
+test "Search capture projection rejects unknown or invalid shapes" {
+    let unknown:Capture=.List{items:[.Text{units:[120u16]}]}
+    let projected:Result<Query,ParseError> = try project_query(.List{items:[move unknown]})
+    assert projected is .Err{error:.CaptureInvariant}
+    let invalid_literal:Capture=.List{items:[.Text{units:std.utf16.utf8_to_utf16("literal")},.List{items:[.Text{units:std.utf16.utf8_to_utf16("f64")},.Integer{value:65536i64},.Integer{value:0i64},.Integer{value:0i64},.Integer{value:0i64}]},.List{items:[]}]}
+    let literal:Result<Literal,ParseError> = try project_literal(invalid_literal)
+    assert literal is .Err{error:.CaptureInvariant}
+}

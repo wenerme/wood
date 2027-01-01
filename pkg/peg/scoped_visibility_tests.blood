@@ -1,0 +1,19 @@
+namespace wood.peg
+
+test "private scoped parser emits no public dynamic value or parser API" {
+    let g=parse("start=x:'a' { action(); }")?
+    let site=semantic_sites(g)?[0]
+    let bindings:Vec<ScopedHookBinding>=[ScopedHookBinding{binding:HookBinding{kind:site.kind,code_span:site.code.span,expected_body:" action(); ",function_name:"hook_value"},labels:[utf16_units("x")]}]
+    let public_source=generate_scoped_bound_parser(g,"example.private_parser",[],bindings)?
+    let private_source=generate_scoped_private_bound_parser(g,"example.private_parser",[],bindings)?
+    for name in ["enum RecognitionError","struct RecognitionLimits","fn recognize_with","fn recognize(","enum Capture","struct NamedCapture","fn parse_capture_with","fn parse_capture("]{
+        assert public_source.contains("pub ${name}")
+        assert private_source.contains("priv ${name}")
+        assert !private_source.contains("pub ${name}")
+    }
+    assert public_source.contains("pub fn RecognitionLimits.defaults")
+    assert private_source.contains("priv fn peg_limits_defaults")
+    assert !private_source.contains("RecognitionLimits.defaults")
+    assert private_source.contains("hook_value(input,pos,p,move labels)")
+    assert !private_source.contains(" action(); ")
+}

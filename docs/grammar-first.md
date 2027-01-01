@@ -300,3 +300,19 @@ values. Numeric bits, open ranges, dates, whitespace and known objects
 are normalized without changing recognition. This is the exact grammar
 rule closure, not yet the public typed Search parser, wrapper fast paths,
 optimizer, formatter or the entire independent Peggy language surface.
+
+The public `wood.lang.search` package uses a checked-in Main-only generated
+parser with a private capture/projection boundary. Its closed typed AST,
+exact UTF-16 text and finite binary64 values, and bounded `parse_units`
+entry point are independently consumed without a runtime PEG compiler
+dependency. Seventy-five pinned original Wode typed AST goldens provide
+separate evidence from grammar capture tests. The Wode wrapper, formatting,
+optimization, and optional query lowering are not implicitly provided.
+
+The [typed Search host bridge](../examples/search-query-browser/README.md)
+shares the existing v1 UTF-16 transport while calling the Main-only typed
+package and encoding exact normalized results in Blood. It is verified
+against 512 accepted Main cases, with fixed 64 KiB output capacity and
+explicit resource errors in fresh and reused host modes. Hosted browser
+execution is a separate gate; kernel throughput and end-to-end host
+latency remain distinct measurements.

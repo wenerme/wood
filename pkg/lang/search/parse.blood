@@ -1,0 +1,29 @@
+namespace wood.lang.search
+
+/// The bounded grammar parser, not the JS parseSearch wrapper.
+/// All source counts are UTF-16 units; no fallback masks limits.
+@derive(Copy,Eq,Show)
+pub struct Limits { pub max_steps:u64, pub max_depth:u64, pub max_input_units:u64 }
+pub fn Limits.defaults()->Limits{Limits{max_steps:1000000,max_depth:256,max_input_units:1048576}}
+@derive(Copy,Eq,Show)
+pub enum ParseError {
+    StepLimit
+    DepthLimit
+    InputLimit
+    InvalidLimits
+    /// Main is lenient; no-match and internal errors remain distinguishable.
+    NoMatch
+    CaptureInvariant
+}
+pub fn parse_units(units:Vec<u16>,limits:Limits)->Query fails {ParseError}{
+    let parser_limits=RecognitionLimits{max_steps:limits.max_steps,max_depth:limits.max_depth,max_input_units:limits.max_input_units}
+    let capture=parse_capture_with(units,.None,parser_limits) catch {
+        RecognitionError.StepLimit=>fail .StepLimit,
+        RecognitionError.DepthLimit=>fail .DepthLimit,
+        RecognitionError.InputLimit=>fail .InputLimit,
+        RecognitionError.InvalidLimits=>fail .InvalidLimits,
+        RecognitionError.InvalidStartRule|RecognitionError.NonProgress|RecognitionError.SemanticHookFailed=>fail .CaptureInvariant,
+    }
+    let .Some(value)=capture else{fail .NoMatch}
+    project_query(value)?
+}

@@ -1,0 +1,62 @@
+namespace wood.examples.search_typed
+
+priv struct TypedExpected { input:Vec<u16>, query:wood.lang.search.Query }
+priv fn same_text(a:wood.lang.search.Text,b:wood.lang.search.Text)->bool{a.utf16()==b.utf16()}
+priv fn same_literal(a:wood.lang.search.Literal,b:wood.lang.search.Literal)->bool{
+    match a{
+        .Text{value}=>{if b is .Text{value:other}{same_text(value,other)}else{false}},
+        .Number{value}=>{if b is .Number{value:other}{value.bits()==other.bits()}else{false}},
+        .Date{raw,format}=>{if b is .Date{raw:other,format:other_format}{raw==other&&format==other_format}else{false}},
+    }
+}
+priv fn same_bound(a:Option<wood.lang.search.Literal>,b:Option<wood.lang.search.Literal>)->bool{
+    match a{.None=>b.is_none(),.Some(value)=>{if b is .Some(other){same_literal(value,other)}else{false}}}
+}
+priv fn same_range(a:wood.lang.search.Range,b:wood.lang.search.Range)->bool{
+    if !same_bound(a.minimum,b.minimum)||!same_bound(a.maximum,b.maximum){return false}
+    match a.form{
+        .InclusiveDots=>b.form is .InclusiveDots,
+        .Interval{minimum_exclusive,maximum_exclusive}=>{
+            if b.form is .Interval{minimum_exclusive:lo,maximum_exclusive:hi}{minimum_exclusive==lo&&maximum_exclusive==hi}else{false}
+        },
+    }
+}
+priv fn same_condition(a:wood.lang.search.Condition,b:wood.lang.search.Condition)->bool{
+    match a{
+        .Match{value}=>{if b is .Match{value:other}{same_literal(value,other)}else{false}},
+        .Compare{operator,value}=>{if b is .Compare{operator:op,value:other}{operator==op&&same_literal(value,other)}else{false}},
+        .MentionQualifier{value}=>{if b is .MentionQualifier{value:other}{same_text(value,other)}else{false}},
+        .Mention{operator,value}=>{if b is .Mention{operator:op,value:other}{operator==op&&value.as_str()==other.as_str()}else{false}},
+        .Range{value}=>{if b is .Range{value:other}{same_range(value,other)}else{false}},
+    }
+}
+priv fn same_exprs(a:Vec<wood.lang.search.Expr>,b:Vec<wood.lang.search.Expr>)->bool{
+    if a.len()!=b.len(){return false}
+    for i in 0u64..a.len(){if !same_expr(a[i],b[i]){return false}}
+    true
+}
+priv fn same_expr(a:wood.lang.search.Expr,b:wood.lang.search.Expr)->bool{
+    match a{
+        .Comment{value}=>{if b is .Comment{value:other}{same_text(value,other)}else{false}},
+        .Group{items}=>{if b is .Group{items:other}{same_exprs(items,other)}else{false}},
+        .Keyword{value,negative,exact}=>{if b is .Keyword{value:other,negative:n,exact:e}{negative==n&&exact==e&&same_text(value,other)}else{false}},
+        .Logical{operator,items}=>{if b is .Logical{operator:op,items:other}{operator==op&&same_exprs(items,other)}else{false}},
+        .Not{operand}=>{if b is .Not{operand:other}{same_expr(operand.view(),other.view())}else{false}},
+        .Compare{value}=>{if b is .Compare{value:other}{value.field.as_str()==other.field.as_str()&&value.negative==other.negative&&same_condition(value.condition,other.condition)}else{false}},
+    }
+}
+priv fn typed_golden_cases()->bool{
+    let count=0u64
+    for group in 0u64..typed_expected_groups(){
+        let expected:Result<Vec<TypedExpected>,wood.lang.search.ValueError> = try typed_expected_cases(group)
+        let .Ok{value:cases}=expected else{return false}
+        for c in cases{
+            let actual:Result<wood.lang.search.Query,wood.lang.search.ParseError> = try wood.lang.search.parse_units(c.input,wood.lang.search.Limits.defaults())
+            let .Ok{value}=actual else{return false}
+            if !same_exprs(c.query.items,value.items){return false}
+            count=count+1u64
+        }
+    }
+    count==75u64
+}
+test "75 independent Wode Main test expectations match the public typed Search AST" {assert typed_golden_cases()}

@@ -155,17 +155,21 @@ priv fn generator_start_rules(g:Grammar,allowed:Vec<Vec<u16>>)->Vec<u64> fails {
     }
     move selected
 }
-priv fn generator_emit_runtime(mut out:std.text.Builder,bound:bool){
-    if bound{out.push_str("@derive(Copy,std.Eq)\npub enum RecognitionError { StepLimit, DepthLimit, InputLimit, InvalidStartRule, InvalidLimits, NonProgress, SemanticHookFailed }\n")}
-    else{out.push_str("@derive(Copy,std.Eq)\npub enum RecognitionError { StepLimit, DepthLimit, InputLimit, InvalidStartRule, InvalidLimits, NonProgress }\n")}
-    out.push_str("@derive(Copy)\npub struct RecognitionLimits { pub max_steps:u64, pub max_depth:u64, pub max_input_units:u64 }\n")
-    out.push_str("pub fn RecognitionLimits.defaults()->RecognitionLimits{RecognitionLimits{max_steps:1000000,max_depth:256,max_input_units:1048576}}\n")
+priv fn generator_emit_runtime(mut out:std.text.Builder,bound:bool){generator_emit_runtime_visibility(mut out,bound,"pub")}
+priv fn generator_emit_runtime_visibility(mut out:std.text.Builder,bound:bool,visibility:str){
+    let defaults=if visibility=="priv"{"peg_limits_defaults"}else{"RecognitionLimits.defaults"}
+    if bound{out.push_str("@derive(Copy,std.Eq)\n${visibility} enum RecognitionError { StepLimit, DepthLimit, InputLimit, InvalidStartRule, InvalidLimits, NonProgress, SemanticHookFailed }\n")}
+    else{out.push_str("@derive(Copy,std.Eq)\n${visibility} enum RecognitionError { StepLimit, DepthLimit, InputLimit, InvalidStartRule, InvalidLimits, NonProgress }\n")}
+    out.push_str("@derive(Copy)\n${visibility} struct RecognitionLimits { pub max_steps:u64, pub max_depth:u64, pub max_input_units:u64 }\n")
+    out.push_str("${visibility} fn ${defaults}()->RecognitionLimits{RecognitionLimits{max_steps:1000000,max_depth:256,max_input_units:1048576}}\n")
     out.push_str("@derive(Copy)\npriv struct PegBudget { remaining:u64, max_depth:u64 }\n")
     out.push_str("priv fn peg_charge(depth:u64,mut budget:PegBudget,cost:u64) fails {RecognitionError}{\n    if depth>budget.max_depth{fail .DepthLimit}\n    if cost>budget.remaining{fail .StepLimit}\n    budget.remaining=budget.remaining-cost\n}\n")
 }
-priv fn generator_emit_dispatch(mut out:std.text.Builder,g:Grammar,starts:Vec<u64>){
+priv fn generator_emit_dispatch(mut out:std.text.Builder,g:Grammar,starts:Vec<u64>){generator_emit_dispatch_visibility(mut out,g,starts,"pub")}
+priv fn generator_emit_dispatch_visibility(mut out:std.text.Builder,g:Grammar,starts:Vec<u64>,visibility:str){
+    let defaults=if visibility=="priv"{"peg_limits_defaults"}else{"RecognitionLimits.defaults"}
     let default_rule=std.text.show(starts[0])
-    out.push_str("pub fn recognize_with(input:Vec<u16>,start:Option<Vec<u16>>,limits:RecognitionLimits)->bool fails {RecognitionError}{\n")
+    out.push_str("${visibility} fn recognize_with(input:Vec<u16>,start:Option<Vec<u16>>,limits:RecognitionLimits)->bool fails {RecognitionError}{\n")
     out.push_str("    if limits.max_steps>1000000u64||limits.max_depth>256u64||limits.max_input_units>1048576u64{fail .InvalidLimits}\n")
     out.push_str("    if input.len()>limits.max_input_units{fail .InputLimit}\n")
     out.push_str("    let budget=PegBudget{remaining:limits.max_steps,max_depth:limits.max_depth}\n")
@@ -182,7 +186,7 @@ priv fn generator_emit_dispatch(mut out:std.text.Builder,g:Grammar,starts:Vec<u6
     }
     out.push_str("        fail .InvalidStartRule\n    }\n")
     out.push_str("    peg_r${default_rule}(input,0u64,1u64,mut budget)?==.Some(input.len())\n}\n")
-    out.push_str("pub fn recognize(input:Vec<u16>)->bool{let result:Option<bool> = try recognize_with(input,.None,RecognitionLimits.defaults());result==.Some(true)}\n")
+    out.push_str("${visibility} fn recognize(input:Vec<u16>)->bool{let result:Option<bool> = try recognize_with(input,.None,${defaults}());result==.Some(true)}\n")
 }
 /// Recognition-only source. The empty allowed-start list defaults to the first
 /// grammar rule; a nonempty list exposes exactly those names in order.

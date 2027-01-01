@@ -30,6 +30,7 @@ Wood's extended standard-library and application infrastructure use a semantic `
 | wood.api.genmsg.adapter.anthropic, wood.api.genmsg.adapter.google | pkg/api/genmsg/adapter/<family> | native-to-IR projections; native family, wire, genmsg |
 | common | internal/common | internal shared protocol smoke, no public contract; schema, catalog, native OpenAI, wire, genmsg, SSE, adapter and collector |
 | wood.peg | pkg/peg | typed grammar AST, bootstrap syntax parser and inspection; none |
+| wood.lang.search | pkg/lang/search | typed Wode Search syntax, private generated Main parser; none |
 | wood.query.expr | pkg/query/expr | portable typed expression and truth contracts; none |
 | wood.query.eval | pkg/query/eval | compiled typed expression evaluation; query.expr, json |
 | wood.query.doc | pkg/query/doc | direct structured document query lowering; query.expr, query.eval, json |

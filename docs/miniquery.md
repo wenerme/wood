@@ -40,3 +40,15 @@ blood test pkg/lang/miniquery examples/miniquery
 The formatter rejects invalid or reserved field names, strings containing both quote delimiters (the source grammar does not support escapes), non-finite or non-roundtripping numeric representations, and outputs beyond the parser's source/collection/depth bounds. Finite binary64 values use the standard formatter with explicit plain-decimal expansion and a parse-back equality guard; the tested cases include maximum finite and smallest subnormal, small decimals and negative zero. This is a normalized typed AST formatter, not a lossless source formatter or a general SQL formatter. It has no evaluator or PEG dependency.
 
 The same optional pinned reference tool imports Wode `formatQuery.ts` and checks both the actual original and canonical texts through the real Wode parser and evaluator. Only two adjustments to Wode's native AST formatting are intentional: lower BETWEEN to ordered comparisons and normalize `<>` to `!=`; enclosing groups preserve logical precedence. Native tests verify the resulting canonical string, deterministic `format(parse(format(expr)))`, and reference-equivalent original/roundtrip evaluation across the same matrix (89 × 38 × two passes). Do not infer full Wode syntax coverage from this subset.
+
+## Distinct native Search grammar
+
+`wood.lang.search` is the independently reusable native Wode Search syntax
+package. It owns a closed typed AST and a private checked-in generated
+Main parser, with no runtime dependency on the PEG compiler or query evaluator.
+It accepts raw UTF-16 units explicitly, retains escaped lone surrogates and
+finite binary64 bits, and exposes bounded parse errors. The handwritten
+MiniQuery predicate frontend above remains distinct: native Search keywords,
+mentions and ranges require explicit semantic lowering before reuse by
+`wood.query.expr`. Wode wrapper shortcuts, formatter and optimizer have
+not yet been ported.

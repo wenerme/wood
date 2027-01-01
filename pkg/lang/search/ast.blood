@@ -1,0 +1,105 @@
+namespace wood.lang.search
+
+/// Wode's search grammar is UTF-16, including escaped lone surrogates.
+/// Do not replace an unpaired surrogate or silently convert to UTF-8.
+pub struct Text { priv units:Vec<u16> }
+pub fn Text.new(move units:Vec<u16>)->Text{Text{units:move units}}
+pub fn Text.from_utf8(value:str)->Text{Text.new(std.utf16.utf8_to_utf16(value))}
+pub fn Text.utf16(value:Text)->Vec<u16>{value.units.clone()}
+pub fn Text.to_utf8(value:Text)->str fails {std.Malformed}{std.utf16.utf16_to_utf8_strict(value.units)?}
+
+@derive(Copy,Eq,Show)
+pub enum ValueError { InvalidField, InvalidMention, NonFiniteNumber }
+
+/// Dotted ASCII search field name. Each component is an identifier.
+pub struct Field { priv name:str }
+/// ASCII mention name, without the leading @ and without dots.
+pub struct MentionName { priv name:str }
+priv fn ident_start(c:u8)->bool{(c>=65u8&&c<=90u8)||(c>=97u8&&c<=122u8)||c==95u8}
+priv fn ident_continue(c:u8)->bool{ident_start(c)||(c>=48u8&&c<=57u8)}
+priv fn valid_identifier(name:str,dotted:bool)->bool{
+    if name.len()==0u64{return false}
+    let start=true
+    for i in 0u64..name.len(){
+        let c=name.byte(i)
+        if start{if !ident_start(c){return false};start=false}
+        else if dotted&&c==46u8{start=true}
+        else if !ident_continue(c){return false}
+    }
+    !start
+}
+pub fn Field.new(name:str)->Field fails {ValueError}{
+    if !valid_identifier(name,true){fail .InvalidField}
+    Field{name:name.clone()}
+}
+pub fn Field.as_str(value:Field)->str{value.name.clone()}
+pub fn MentionName.new(name:str)->MentionName fails {ValueError}{
+    if !valid_identifier(name,false){fail .InvalidMention}
+    MentionName{name:name.clone()}
+}
+pub fn MentionName.as_str(value:MentionName)->str{value.name.clone()}
+
+/// Finite binary64 exactly; -0 is retained, not canonicalized to +0.
+@derive(Copy)
+pub struct Number { priv value:f64 }
+pub fn Number.new(value:f64)->Number fails {ValueError}{
+    if !value.is_finite(){fail .NonFiniteNumber}
+    Number{value}
+}
+pub fn Number.as_f64(number:Number)->f64{number.value}
+pub fn Number.bits(number:Number)->u64{number.value.to_bits()}
+@derive(Copy,Eq,Show)
+pub enum DateFormat { Date, DateTime }
+
+/// A date carries its original syntax; the grammar does not validate
+/// calendar dates, offsets or clock ranges. Text and number are distinct.
+pub enum Literal {
+    Text { value:Text }
+    Number { value:Number }
+    Date { raw:str, format:DateFormat }
+}
+/// Inclusive dotted form has no interval flags. Interval carries both
+/// flags explicitly even if false. None denotes an open endpoint.
+@derive(Copy)
+pub enum RangeForm {
+    InclusiveDots
+    Interval { minimum_exclusive:bool, maximum_exclusive:bool }
+}
+pub struct Range {
+    pub minimum:Option<Literal>
+    pub maximum:Option<Literal>
+    pub form:RangeForm
+}
+@derive(Copy,Eq,Show)
+pub enum CompareOp { Eq, Ne, Gt, Gte, Lt, Lte }
+@derive(Copy,Eq,Show)
+pub enum EqualityOp { Eq, Ne }
+/// The value/operator combinations are distinct syntax, not a single
+/// permissive bag of optional fields.
+pub enum Condition {
+    Match { value:Literal }
+    Compare { operator:CompareOp, value:Literal }
+    /// @field:"text"
+    MentionQualifier { value:Text }
+    /// field:@name, field:=@name or field:!=@name
+    Mention { operator:EqualityOp, value:MentionName }
+    Range { value:Range }
+}
+pub struct Comparison {
+    pub field:Field
+    pub negative:bool
+    pub condition:Condition
+}
+@derive(Copy,Eq,Show)
+pub enum LogicalOp { And, Or }
+pub enum Expr {
+    Comment { value:Text }
+    Group { items:Vec<Expr> }
+    Keyword { value:Text, negative:bool, exact:bool }
+    Logical { operator:LogicalOp, items:Vec<Expr> }
+    Not { operand:Box<Expr> }
+    Compare { value:Comparison }
+}
+/// The top-level list preserves juxtaposition and order. This is syntax,
+/// not a boolean filter or the shared wood.query.expr evaluation model.
+pub struct Query { pub items:Vec<Expr> }

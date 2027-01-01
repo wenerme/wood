@@ -1,0 +1,23 @@
+namespace wood.examples.search_typed
+
+/// Consumer reaches only the public typed API; no PEG compiler dependency.
+pub fn smoke()->bool{
+    let units=wood.lang.search.Text.from_utf8("owner:@me n:-0 a:(,3]").utf16()
+    let parsed:Result<wood.lang.search.Query,wood.lang.search.ParseError> = try wood.lang.search.parse_units(units,wood.lang.search.Limits.defaults())
+    let .Ok{value}=parsed else{return false}
+    if value.items.len()!=3u64{return false}
+    let .Compare{value:owner}=value.items[0] else{return false}
+    let .Mention{operator,value:name_value}=owner.condition else{return false}
+    if owner.field.as_str()!="owner"||operator!=.Eq||name_value.as_str()!="me"{return false}
+    let .Compare{value:number}=value.items[1] else{return false}
+    let .Match{value:.Number{value:n}}=number.condition else{return false}
+    if n.bits()!=9223372036854775808u64{return false}
+    let .Compare{value:range}=value.items[2] else{return false}
+    let .Range{value:r}=range.condition else{return false}
+    let .Interval{minimum_exclusive,maximum_exclusive}=r.form else{return false}
+    r.minimum.is_none()&&r.maximum.is_some()&&minimum_exclusive&&!maximum_exclusive&&typed_golden_cases()
+}
+@export("wood_search_typed_smoke")
+pub fn wood_search_typed_smoke()->u32{if smoke(){1u32}else{0u32}}
+pub fn main()->u8{if smoke(){0u8}else{1u8}}
+test "standalone consumer uses the typed Search API" {assert smoke()}

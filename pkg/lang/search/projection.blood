@@ -1,0 +1,151 @@
+namespace wood.lang.search
+
+// Private, closed projection: the generated Capture is an implementation
+// detail, not a public dynamic value. Inspect borrowed structure and copy
+// leaf UTF-16 units only. Unknown shape or impossible state fails closed.
+priv fn tag(c:Capture,name:str)->bool{
+    let .Text{units}=c else{return false}
+    if units.len()!=name.len(){return false}
+    for i in 0u64..units.len(){if units[i]!=name.byte(i).to_u16(){return false}}
+    true
+}
+priv fn text_capture(c:Capture)->Text fails {ParseError}{
+    let .Text{units}=c else{fail .CaptureInvariant}
+    Text.new(units.clone())
+}
+priv fn ascii_capture(c:Capture)->str fails {ParseError}{
+    let .Text{units}=c else{fail .CaptureInvariant}
+    let bytes=std.bytes.Bytes.with_capacity(units.len())
+    for unit in units{if unit>127u16{fail .CaptureInvariant};bytes.push_byte(unit.to_u8())}
+    bytes.into_str() catch {std.Malformed{..}=>fail .CaptureInvariant}
+}
+@derive(Copy)
+priv struct Flags { first:bool, second:bool }
+priv fn flags_from(c:Capture,a:str,b:str)->Flags fails {ParseError}{
+    let .List{items}=c else{fail .CaptureInvariant}
+    let first=false;let second=false
+    for item in items{
+        if tag(item,a){if first||second{fail .CaptureInvariant};first=true}
+        else if tag(item,b){if second{fail .CaptureInvariant};second=true}
+        else{fail .CaptureInvariant}
+    }
+    Flags{first,second}
+}
+priv fn format_name(c:Capture)->Option<str> fails {ParseError}{
+    let .List{items}=c else{fail .CaptureInvariant}
+    if items.len()==0u64{return .None}
+    if items.len()!=1u64{fail .CaptureInvariant}
+    .Some(ascii_capture(items[0])?)
+}
+priv fn finite_number(c:Capture)->Number fails {ParseError}{
+    let .List{items}=c else{fail .CaptureInvariant}
+    if items.len()!=5u64||!tag(items[0],"f64"){fail .CaptureInvariant}
+    let bits=0u64
+    for i in 1u64..5u64{
+        let .Integer{value}=items[i] else{fail .CaptureInvariant}
+        if value<0i64||value>65535i64{fail .CaptureInvariant}
+        bits=(bits<<16u64)|value.to_u64()
+    }
+    Number.new(std.f64.from_bits(bits)) catch {
+        ValueError.InvalidField|ValueError.InvalidMention|ValueError.NonFiniteNumber=>fail .CaptureInvariant
+    }
+}
+priv fn project_literal(c:Capture)->Literal fails {ParseError}{
+    let .List{items}=c else{fail .CaptureInvariant}
+    if items.len()!=3u64||!tag(items[0],"literal"){fail .CaptureInvariant}
+    match format_name(items[2])?{
+        .None=>{
+            if items[1] is .Text{..}{.Text{value:text_capture(items[1])?}}
+            else{.Number{value:finite_number(items[1])?}}
+        },
+        .Some(format)=>{
+            let date_format:DateFormat=if format=="date"{.Date}else if format=="date-time"{.DateTime}else{fail .CaptureInvariant}
+            .Date{raw:ascii_capture(items[1])?,format:date_format}
+        },
+    }
+}
+priv fn open_bound(c:Capture)->Option<Literal> fails {ParseError}{
+    if c is .Undefined{.None}else{.Some(project_literal(c)?)}
+}
+priv fn bool_flag(c:Capture)->bool fails {ParseError}{
+    let .Integer{value}=c else{fail .CaptureInvariant}
+    if value==0i64{false}else if value==1i64{true}else{fail .CaptureInvariant}
+}
+priv fn project_range(c:Capture)->Range fails {ParseError}{
+    let .List{items}=c else{fail .CaptureInvariant}
+    if (items.len()!=3u64&&items.len()!=5u64)||!tag(items[0],"range"){fail .CaptureInvariant}
+    let form:RangeForm=if items.len()==3u64{.InclusiveDots}else{.Interval{minimum_exclusive:bool_flag(items[3])?,maximum_exclusive:bool_flag(items[4])?}}
+    Range{minimum:open_bound(items[1])?,maximum:open_bound(items[2])?,form}
+}
+priv fn comparison_op(c:Capture)->CompareOp fails {ParseError}{
+    if tag(c,"eq"){.Eq}else if tag(c,"ne"){.Ne}else if tag(c,"gt"){.Gt}else if tag(c,"gte"){.Gte}else if tag(c,"lt"){.Lt}else if tag(c,"lte"){.Lte}else{fail .CaptureInvariant}
+}
+priv fn project_condition(op:Capture,value:Capture,qualified:bool)->Condition fails {ParseError}{
+    if qualified{
+        if !tag(op,"match"){fail .CaptureInvariant}
+        let .Text{value:text}=project_literal(value)? else{fail .CaptureInvariant}
+        return .MentionQualifier{value:text}
+    }
+    if tag(op,"range"){return .Range{value:project_range(value)?}}
+    let .List{items}=value else{fail .CaptureInvariant}
+    if items.len()!=3u64||!tag(items[0],"literal"){fail .CaptureInvariant}
+    if format_name(items[2])?==.Some("mention"){
+        let operator:EqualityOp=if tag(op,"eq"){.Eq}else if tag(op,"ne"){.Ne}else{fail .CaptureInvariant}
+        let raw_name=ascii_capture(items[1])?
+        let name=MentionName.new(raw_name) catch {
+            ValueError.InvalidField|ValueError.InvalidMention|ValueError.NonFiniteNumber=>fail .CaptureInvariant
+        }
+        return .Mention{operator,value:move name}
+    }
+    let literal=project_literal(value)?
+    if tag(op,"match"){.Match{value:move literal}}
+    else{.Compare{operator:comparison_op(op)?,value:move literal}}
+}
+priv fn project_exprs(c:Capture,depth:u64)->Vec<Expr> fails {ParseError}{
+    let .List{items}=c else{fail .CaptureInvariant}
+    let out=Vec.new<Expr>()
+    for item in items{out.push(project_expr(item,depth)?)}
+    move out
+}
+priv fn project_expr(c:Capture,depth:u64)->Expr fails {ParseError}{
+    if depth>256u64{fail .CaptureInvariant}
+    let .List{items}=c else{fail .CaptureInvariant}
+    if items.len()==0u64{fail .CaptureInvariant}
+    if tag(items[0],"comment"){
+        if items.len()!=2u64{fail .CaptureInvariant}
+        return .Comment{value:text_capture(items[1])?}
+    }
+    if tag(items[0],"keyword"){
+        if items.len()!=3u64{fail .CaptureInvariant}
+        let flags=flags_from(items[2],"negative","exact")?
+        return .Keyword{value:text_capture(items[1])?,negative:flags.first,exact:flags.second}
+    }
+    if tag(items[0],"parentheses"){
+        if items.len()!=2u64{fail .CaptureInvariant}
+        let children=project_exprs(items[1],depth+1u64)?
+        if children.len()==0u64{fail .CaptureInvariant}
+        return .Group{items:move children}
+    }
+    if tag(items[0],"not"){
+        if items.len()!=2u64{fail .CaptureInvariant}
+        return .Not{operand:Box.new(project_expr(items[1],depth+1u64)?)}
+    }
+    if tag(items[0],"logical"){
+        if items.len()!=3u64{fail .CaptureInvariant}
+        let operator:LogicalOp=if tag(items[1],"or"){.Or}else if tag(items[1],"and"){.And}else{fail .CaptureInvariant}
+        let children=project_exprs(items[2],depth+1u64)?
+        if children.len()<2u64{fail .CaptureInvariant}
+        return .Logical{operator,items:move children}
+    }
+    if tag(items[0],"compare"){
+        if items.len()!=5u64{fail .CaptureInvariant}
+        let flags=flags_from(items[4],"mention","negative")?
+        let raw_field=ascii_capture(items[1])?
+        let field=Field.new(raw_field) catch {
+            ValueError.InvalidField|ValueError.InvalidMention|ValueError.NonFiniteNumber=>fail .CaptureInvariant
+        }
+        return .Compare{value:Comparison{field:move field,negative:flags.second,condition:project_condition(items[2],items[3],flags.first)?}}
+    }
+    fail .CaptureInvariant
+}
+priv fn project_query(c:Capture)->Query fails {ParseError}{Query{items:project_exprs(c,0u64)?}}
