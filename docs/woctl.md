@@ -287,8 +287,10 @@ service. The argument and stdin paths are bounded to 1 MiB; stdin is read in
 chunks until EOF, with a separate exact-limit EOF probe. Invalid encoding,
 malformed/trailing JSON and overflow fail before invoking the service, with
 no replay. This is buffered JSON execution, not incremental service output;
-the native cat pre-EOF behavior is distinct. An asynchronous remote host
-must not treat the sentinel as a literal request body.
+the native cat pre-EOF behavior is distinct. The asynchronous browser remote host
+accepts an explicit bounded Uint8Array stdin via an additive guest export;
+it does not parse the JSON in JavaScript or forward incidental UI editor input.
+See [browser remote Fetch](browser-remote-fetch.md).
 
 ## Next implementation stages
 

@@ -27,14 +27,22 @@ Request and configured output allocations are bounded at 1 MiB. Response handlin
 
 The Node host tests use a compiled guest and an injected Fetch (no external calls), and raw ABI tests assert invalid/stale IDs, overflow, cancellation and close behavior directly. The Chromium acceptance gate serves the compiled guest and a dynamic offline Wode fixture on the same literal loopback origin; it verifies discovery/call without rebuilding, redirects not followed, bounded responses and in-flight cancellation at server admission. [Actions 53158807757](https://github.com/wenerme/wood/actions/runs/53158807757) on main decb4d0 ran and passed the actual Ubuntu Chromium remote and stream acceptance; macOS ran Native and WASM only. This is same-origin loopback, not production HTTPS or cross-origin acceptance. Do not claim browser acceptance from the Node tests alone.
 
-The initial asynchronous mode admits configured `service describe NAME` and
-`service call NAME METHOD --input JSON` only. `--input -` is rejected before
-issuing requests because this host does not yet receive a bounded stdin
-snapshot. The existing buffered local ABI supports stdin. The capability-free
+The asynchronous mode admits configured `service describe NAME` and
+`service call NAME METHOD --input JSON`. Programmatic hosts can also supply
+one buffered raw stdin document: `cli.run(['service', 'call', 'demo', method,
+'--input', '-'], {config, stdin: new TextEncoder().encode(jsonText)})`. The
+additive `wood_cli_browser_remote_start_with_stdin` export receives the raw
+buffer separately from the unchanged legacy request envelope; original
+`remote_start` callers continue to work and reject `--input -` without stdin.
+The host snapshots a `Uint8Array` of at most 1 MiB. Blood alone parses and
+validates the document (including duplicate keys and strict Unicode), before
+creating a request or even dryRun preflight. Inline input ignores stdin; the
+standard declaration and body limits still apply. Old guests without the new
+export report `stdin-not-supported` when the option is supplied. The capability-free
 session supports typed preflight context; browser invocation currently supplies
 empty context, while dryRun input triggers fresh discovery. Remote results are
 buffered JSON, not live SSE or binary service streaming. Validated locally with
-Blood 0.0.30, 141/141 native tests, 17/17 Node tests against the compiled
+Blood 0.0.30 at the original remote baseline, 141/141 native tests, 17/17 Node tests against the compiled
 zero-import WASM, and eight Wasmtime builds/host checks. The real Chromium gate ran separately and passed for this baseline; later UI changes require their own CI result.
 
 ## Browser demo controls
@@ -56,7 +64,7 @@ remote service implementation.
 
 This demo has no credential input and does not read or write persisted
 configuration in remote mode. Local profile persistence remains explicit and
-metadata-only. Remote mode does not consume stdin. **Cancel** aborts an active
+metadata-only. The demo intentionally retains inline remote input only; it does not forward incidental stdin-editor contents. Programmatic remote hosts may explicitly supply stdin as above. **Cancel** aborts an active
 async invocation; replacing the WASM module also retires pending output.
 Neither action implies that a POST already admitted by the server was undone.
 

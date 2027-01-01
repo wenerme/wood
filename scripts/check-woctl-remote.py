@@ -91,9 +91,9 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
           profile('invalid-http','http://example.test:80'),profile('invalid-tls',url.replace('http:','https:')),
           profile('invalid-authority',url+'@example.test')]}))
         env = {'WOCTL_CONFIG':str(config), 'WOCTL_REMOTE_AUTHORIZATION':secret}
-        def run(*args, code=0, auth=True):
+        def run(*args, code=0, auth=True, input_bytes=None):
             overrides = env if auth else {'WOCTL_CONFIG':str(config)}
-            p = subprocess.run([exe,*args], env=overrides, capture_output=True,timeout=15,check=False)
+            p = subprocess.run([exe,*args], env=overrides, capture_output=True,input=input_bytes,timeout=15,check=False)
             assert p.returncode == code, (args,p.returncode,p.stderr)
             assert secret.encode() not in p.stdout + p.stderr
             if code == 0: assert not p.stderr,(args,p.stderr)
@@ -114,6 +114,12 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
         assert schema['operations'][0]['readOnly'] is True
         assert schema['operations'][0]['annotations'] == {'readOnlyHint':True,'destructiveHint':False,'supportsDryRun':True}
         assert json.loads(run('--context','loopback','service','call','demo',method,'--input','{"large":9007199254740993,"empty":null}')) == {'method':method,'input':{'large':9007199254740993,'empty':None}}
+        stdin_fixture = '{"large":9007199254740993,"text":"雪😀","empty":null}'.encode('utf-8')
+        assert json.loads(run('--context','loopback','service','call','demo',method,'--input','-',input_bytes=stdin_fixture)) == {'method':method,'input':{'large':9007199254740993,'text':'雪😀','empty':None}}
+        before=len(requests)
+        for invalid in [b'',b'\xff',b'{} {}',b'{"nested":{"a":1,"a":2}}',b'{"a":"\\uD800"}']:
+            run('--context','loopback','service','call','demo',method,'--input','-',code=2,input_bytes=invalid)
+            assert len(requests)==before
         current[0] = next_method
         schema=json.loads(run('--context','loopback','service','describe','demo'))
         assert [o['name'] for o in schema['operations']] == [next_method]

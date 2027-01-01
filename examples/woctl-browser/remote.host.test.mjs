@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFile} from 'node:fs/promises';
-import {loadWoodCliRemote} from './remote-host.mjs';
+import {loadWoodCliRemote,REMOTE_LIMIT} from './remote-host.mjs';
 
 const file=process.argv[2]??new URL('../../target/woctl-browser.wasm',import.meta.url);
 const wasm=await readFile(file);
@@ -155,4 +155,43 @@ test('admission rejects ambiguous or invalid call before fetch and ambiguous res
   }
   failed(await remote.run(call(),{config:config()}));
   assert.deepEqual(calls,['POST']);
+});
+
+test('remote --input - consumes one bounded raw JSON snapshot without host decoding or re-encoding',async()=>{
+  const methods=[],encoder=new TextEncoder();
+  let expected='{"n":9007199254740993,"text":"雪😀","empty":null}';
+  let allow=true;
+  const remote=await loadWoodCliRemote(module,{endpoint,fetchImpl:async(_url,options)=>{
+    methods.push(options.method);
+    if(options.method==='GET')return response(discovery(allow));
+    assert.equal(text(options.body),'{"toolName":"'+tool+'","input":'+expected+'}');
+    return response('{"ok":true}');
+  }});
+  for(const input of [encoder.encode(expected+'\n'),Buffer.from(expected+'\n')]){
+    const pending=remote.run(call('-'),{config:config(),stdin:input});
+    input.fill(0); // guest sees the admitted snapshot, never a later caller edit
+    assert.equal(success(await pending),'{"ok":true}\n');
+  }
+  assert.deepEqual(methods,['POST','POST']);
+  methods.length=0;
+  for(const bad of [new Uint8Array(),new Uint8Array([255]),encoder.encode('{} {}'),
+      encoder.encode('{"nested":{"a":1,"a":2}}'),encoder.encode('{"a":"\\uD800"}')]){
+    assert.equal((await remote.run(call('-'),{config:config(),stdin:bad})).abiError,'unsupported-command');
+    assert.deepEqual(methods,[]);
+  }
+  await assert.rejects(()=>remote.run(call('-'),{config:config(),stdin:new Uint8Array(REMOTE_LIMIT+1)}),/stdin length/);
+  await assert.rejects(()=>remote.run(call('-'),{config:config(),stdin:'{"invalid":"type"}'}),/Uint8Array/);
+  assert.deepEqual(methods,[]);
+  // Unused stdin must not be parsed or included in any inline invocation.
+  expected='null';
+  assert.equal(success(await remote.run(call('null'),{config:config(),stdin:new Uint8Array([255])})),'{"ok":true}\n');
+  assert.deepEqual(methods,['POST']);
+  // JSON dryRun from stdin uses the same guest-owned preflight; a declined
+  // schema never emits a POST. No JS inspection of stdin is required.
+  expected='{"dryRun":true}';methods.length=0;
+  assert.equal(success(await remote.run(call('-'),{config:config(),stdin:encoder.encode(expected)})),'{"ok":true}\n');
+  assert.deepEqual(methods,['GET','POST']);
+  methods.length=0;allow=false;
+  failed(await remote.run(call('-'),{config:config(),stdin:encoder.encode(expected)}));
+  assert.deepEqual(methods,['GET']);
 });

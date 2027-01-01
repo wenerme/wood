@@ -23,7 +23,10 @@ test('Chromium Fetch drives actual Blood remote CLI, dynamic discovery, no retry
       let bytes=0;const chunks=[];
       try{
         for await(const part of req){bytes+=part.length;if(bytes>65536){res.writeHead(413).end();return;}chunks.push(part);}
-        const body=JSON.parse(Buffer.concat(chunks).toString('utf8'));posts.push(body.toolName);
+        const raw=Buffer.concat(chunks).toString('utf8');const body=JSON.parse(raw);posts.push(body.toolName);
+        if(body.toolName===second){
+          assert.equal(raw,'{"toolName":"'+second+'","input":{"n":9007199254740993,"text":"雪😀"}}');
+        }
         if(body.toolName==='redirect'){res.writeHead(302,{location:'/trap'}).end();return;}
         if(body.toolName==='oversize'){res.writeHead(200,{'content-type':'application/json'}).end('{"value":"'+ 'x'.repeat(128)+'"}');return;}
         if(body.toolName==='slow'){
@@ -59,13 +62,17 @@ test('Chromium Fetch drives actual Blood remote CLI, dynamic discovery, no retry
       const call=name=>['service','call','fixture',name,'--input','{}'];
       const describe=async()=>JSON.parse(text((await remote.run(['service','describe','fixture'],{config})).stdout)).operations[0].name;
       const before=await describe(),one=summarize(await remote.run(call(first),{config}));
-      const after=await describe(),two=summarize(await remote.run(call(second),{config}));
+      const after=await describe();
+      const stdinCall=['service','call','fixture',second,'--input','-'];
+      const badStdin=summarize(await remote.run(stdinCall,{config,stdin:new Uint8Array([255])}));
+      const two=summarize(await remote.run(stdinCall,{config,stdin:new TextEncoder().encode('{"n":9007199254740993,"text":"雪😀"}\n')}));
       const redirect=summarize(await remote.run(call('redirect'),{config}));
       const oversize=summarize(await limited.run(call('oversize'),{config}));
       window.beginSlow=()=>{window.abortSlow=new AbortController();return remote.run(call('slow'),{config,signal:window.abortSlow.signal}).then(summarize);};
-      return {before,after,one,two,redirect,oversize};
+      return {before,after,one,two,badStdin,redirect,oversize};
     },{endpoint,first,second});
     assert.equal(actual.before,first);assert.equal(actual.after,second);
+    assert.equal(actual.badStdin.abiError,'unsupported-command');
     for(const result of [actual.one,actual.two]){assert.equal(result.exitCode,0);assert.equal(result.stdout,'{"n":9007199254740993}\n');assert.equal(result.stderr,'');}
     assert.equal(actual.redirect.exitCode,1);assert.equal(actual.redirect.transportError,'fetch-failed');assert.equal(trap,0);
     assert.equal(actual.oversize.exitCode,1);assert.equal(actual.oversize.transportError,'response-limit');

@@ -140,8 +140,16 @@ export async function loadWoodCliRemote(wasm,{endpoint,fetchImpl=globalThis.fetc
   if(WebAssembly.Module.imports(module).length!==0)throw new TypeError('Remote CLI requires no host imports');
   const exports=new Set(WebAssembly.Module.exports(module).map(x=>x.name));
   if(!['memory','blood_alloc','blood_free',...ABI].every(name=>exports.has(name)))throw new TypeError('Unexpected Wood remote ABI');
-  return {async run(argv,{env={},config,authorization,signal,stdoutCapacity=65536,stderrCapacity=65536}={}){
+  return {async run(argv,{env={},config,stdin,authorization,signal,stdoutCapacity=65536,stderrCapacity=65536}={}){
     const request=encodeInvocation(argv,env,config);
+    // No JS parsing or coercion of command input. New guest export accepts
+    // bounded raw bytes; an older guest remains usable without stdin.
+    if(stdin!==undefined){
+      if(!(stdin instanceof Uint8Array))throw new TypeError('stdin must be Uint8Array');
+      integer(stdin.byteLength,'stdin length',0,REMOTE_LIMIT);
+      if(!exports.has('wood_cli_browser_remote_start_with_stdin'))return {abiError:'stdin-not-supported'};
+    }
+    const input=stdin===undefined?undefined:new Uint8Array(stdin);
     if(authorization!==undefined){text(authorization,'authorization');integer(encoder.encode(authorization).length,'authorization length',1,8192);}
     if(signal!==undefined&&!(signal instanceof AbortSignal))throw new TypeError('signal must be an AbortSignal');
     integer(stdoutCapacity,'stdout capacity',0,REMOTE_LIMIT);integer(stderrCapacity,'stderr capacity',0,REMOTE_LIMIT);
@@ -161,7 +169,12 @@ export async function loadWoodCliRemote(wasm,{endpoint,fetchImpl=globalThis.fetc
       const req=allocate(request.length),hptr=allocate(8),decl=allocate(REMOTE_LIMIT),declLen=allocate(4),idptr=allocate(8);
       const resp=allocate(maxResponseBytes),stdout=allocate(stdoutCapacity),stderr=allocate(stderrCapacity),outLen=allocate(4),errLen=allocate(4);
       put(req,request);view().setBigUint64(hptr,0n,true);
-      const start=guest(()=>e.wood_cli_browser_remote_start(req,request.length,hptr));
+      let start;
+      if(input===undefined)start=guest(()=>e.wood_cli_browser_remote_start(req,request.length,hptr));
+      else {
+        const inptr=allocate(input.byteLength);put(inptr,input);
+        start=guest(()=>e.wood_cli_browser_remote_start_with_stdin(req,request.length,inptr,input.byteLength,hptr));
+      }
       if(start!==0)return abiError(start);
       handle=view().getBigUint64(hptr,true);
       if(handle===0n)throw new Error('Guest returned invalid handle');

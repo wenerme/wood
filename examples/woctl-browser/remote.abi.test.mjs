@@ -16,9 +16,15 @@ async function fixture(){
   const read=(ptr,len)=>decoder.decode(new Uint8Array(e.memory.buffer,ptr,len));
   const req=alloc(65536),out=alloc(65536),resp=alloc(65536),stderr=alloc(4096),len=alloc(4),errlen=alloc(4),id=alloc(8),handlePtr=alloc(8);
   return {
-    start(argv){
+    start(argv,stdin){
       const bytes=encoder.encode(JSON.stringify({argv,env:{},config_json:JSON.stringify(config)}));put(req,bytes);view().setBigUint64(handlePtr,0n,true);
-      const code=e.wood_cli_browser_remote_start(req,bytes.length,handlePtr);return {code,h:view().getBigUint64(handlePtr,true)};
+      let code;
+      if(stdin===undefined)code=e.wood_cli_browser_remote_start(req,bytes.length,handlePtr);
+      else {
+        assert.ok(stdin.length<=65536);put(resp,stdin);
+        code=e.wood_cli_browser_remote_start_with_stdin(req,bytes.length,resp,stdin.length,handlePtr);
+      }
+      return {code,h:view().getBigUint64(handlePtr,true)};
     },
     next(h,cap=65536){
       view().setUint32(len,0xffffffff,true);view().setBigUint64(id,123n,true);
@@ -87,5 +93,21 @@ test('raw ABI cancellation retires an awaiting request and rejects late response
     assert.equal(f.next(h).code,-6);assert.equal(f.finish(h).code,-6);
     assert.equal(f.close(h),0);
     assert.equal(f.resume(h,request.id,200,'{"later":true}'),-5);
+  }finally{f.free();}
+});
+
+
+test('additive remote stdin raw ABI leaves legacy start intact and rejects invalid input with zero handle',async()=>{
+  const f=await fixture();
+  try{
+    assert.deepEqual(f.start(call('-')),{code:-4,h:0n});
+    assert.deepEqual(f.start(call('-'),new Uint8Array([255])),{code:-4,h:0n});
+    const {h,code}=f.start(call('-'),encoder.encode('{"n":9007199254740993}'));
+    assert.equal(code,0);assert.notEqual(h,0n);
+    const declaration=JSON.parse(f.next(h).body);
+    assert.equal(declaration.body,'{"toolName":"dynamic","input":{"n":9007199254740993}}');
+    assert.equal(f.resume(h,1n,200,'{"ok":true}'),0);
+    assert.equal(f.next(h).code,1);assert.equal(f.finish(h).stdout,'{"ok":true}\n');
+    assert.equal(f.close(h),0);
   }finally{f.free();}
 });

@@ -70,3 +70,36 @@ test "service description retains known Wode tool title and annotation presence"
     assert output.code == 0u8 && output.stderr == ""
     assert output.stdout == "{\"name\":\"fixture\",\"operations\":[{\"name\":\"preview\",\"inputSchema\":{},\"readOnly\":false,\"title\":\"Preview\",\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":true,\"supportsDryRun\":true}},{\"name\":\"legacy\",\"inputSchema\":{},\"readOnly\":false},{\"name\":\"noPreview\",\"inputSchema\":{},\"readOnly\":false,\"annotations\":{\"supportsDryRun\":false}},{\"name\":\"empty\",\"inputSchema\":{},\"readOnly\":false,\"annotations\":{}},{\"name\":\"read\",\"inputSchema\":{},\"readOnly\":true,\"title\":\"\",\"annotations\":{\"readOnlyHint\":true,\"destructiveHint\":false}}]}\n"
 }
+
+test "remote buffered stdin admits one strict JSON document before request construction" {
+    let document = wood.config.Document {
+        current_context:"local", defaults:[], profiles:[
+            wood.config.Profile{name:"local", entries:[]},
+            wood.config.Profile{name:"remote", entries:[
+                wood.config.Entry{key:"backend",value:"remote"},
+                wood.config.Entry{key:"remote_url",value:"http://127.0.0.1:43210"},
+                wood.config.Entry{key:"remote_service",value:"fixture"},
+            ]},
+        ],
+    }
+    let env=std.sys.EnvMap.from_in(.Exact,[("WOCTL_CONTEXT","local")])?
+    let args:Vec<str>=["--context","remote","service","call","fixture","dynamic","--input","-"]
+    let raw=std.bytes.of_str(r#"{"n":9007199254740993,"text":"雪😀","empty":null}"#)
+    assert start_remote(args,env,document).is_none()
+    let .Some(session)=start_remote_with_stdin(args,env,document,raw.view_of()) else {assert false;return}
+    let .Some(pending)=session.pending() else {assert false;return}
+    assert pending.id==1u64 && pending.request.method=="POST"
+    let .Some(body)=pending.request.body else {assert false;return}
+    let expected=std.bytes.of_str(r#"{"toolName":"dynamic","input":{"n":9007199254740993,"text":"雪😀","empty":null}}"#)
+    assert body==expected
+    for bad in ["",r#"{} {}"#,r#"{"a":1,"a":2}"#,r#"{"nested":{"a":1,"a":2}}"#,r#"{"a":"\uD800"}"#] {
+        let bytes=std.bytes.of_str(bad)
+        assert start_remote_with_stdin(args,env,document,bytes.view_of()).is_none()
+    }
+    assert start_remote_with_stdin(args,env,document,[255u8]).is_none()
+    let inline:Vec<str>=["--context","remote","service","call","fixture","dynamic","--input","null"]
+    let .Some(ignored)=start_remote_with_stdin(inline,env,document,[255u8]) else {assert false;return}
+    let .Some(post)=ignored.pending() else {assert false;return}
+    let .Some(payload)=post.request.body else {assert false;return}
+    assert payload==std.bytes.of_str(r#"{"toolName":"dynamic","input":null}"#)
+}

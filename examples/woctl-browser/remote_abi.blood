@@ -26,8 +26,14 @@ priv fn request_bytes(r:wood.req.Request) -> Option<Vec<u8>> {
 }
 @export("wood_cli_browser_remote_start")
 pub fn remote_start(request:[u8],mut handle:u64)->i32 {
+    remote_start_with_stdin(request,[],mut handle)
+}
+// Additive ABI: request envelope and legacy export stay byte-for-byte
+// compatible. stdin is a separate raw caller-owned buffer, just as local ABI.
+@export("wood_cli_browser_remote_start_with_stdin")
+pub fn remote_start_with_stdin(request:[u8],stdin:[u8],mut handle:u64)->i32 {
     handle=0u64
-    if request.len()>REMOTE_ABI_LIMIT { return -1 }
+    if request.len()>REMOTE_ABI_LIMIT || stdin.len()>REMOTE_ABI_LIMIT { return -1 }
     let parsed:Option<ConfigRequest> = try admit_config(request)
     let .Some(invocation)=parsed else { return -1 }
     let admitted:Option<wood.config.Document> = try admit_document(invocation.config_json)
@@ -35,7 +41,7 @@ pub fn remote_start(request:[u8],mut handle:u64)->i32 {
     let entries=invocation.env.entries()
     let env:Option<std.sys.EnvMap> = try std.sys.EnvMap.from_in(.Exact,entries.view_of())
     let .Some(environment)=env else { return -1 }
-    let .Some(session)=common.woctl.start_remote(invocation.argv,environment,document) else { return -4 }
+    let .Some(session)=common.woctl.start_remote_with_stdin(invocation.argv,environment,document,stdin) else { return -4 }
     match std.hot.try_box_new<wood.service.remote.Session>(move session) {
         .Ok{value}=>{handle=value;0},
         .Err{..}=>-3,

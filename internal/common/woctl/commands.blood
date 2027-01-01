@@ -308,6 +308,12 @@ pub fn loopback_endpoint(url: str) -> bool {
     port>0u64 && port<=65535u64
 }
 pub fn start_remote(args:Vec<str>,environment:std.sys.EnvMap,document:wood.config.Document) -> Option<wood.service.remote.Session> {
+    start_remote_with_stdin(args,environment,document,[])
+}
+/// A buffered host supplies raw stdin once at admission; the guest reads it
+/// only for --input -. JSON is parsed strictly before constructing any request.
+pub fn start_remote_with_stdin(args:Vec<str>,environment:std.sys.EnvMap,document:wood.config.Document,stdin:[u8]) -> Option<wood.service.remote.Session> {
+    if stdin.len()>SERVICE_INPUT_MAX_BYTES { return .None }
     if environment.get("WOCTL_REMOTE_AUTHORIZATION").is_some() { return .None }
     let parsed:Option<Options> = try wood.cli.parse.parse<Options>(args.clone(),environment.clone())
     let .Some(options)=parsed else { return .None }
@@ -324,8 +330,8 @@ pub fn start_remote(args:Vec<str>,environment:std.sys.EnvMap,document:wood.confi
         .Service { action } => match action {
             .Describe { name } => { if name!=service.value { return .None }; .Describe{name:name.clone()} },
             .Call { name,method,input } => {
-                if name!=service.value || input=="-" || input.len()>SERVICE_INPUT_MAX_BYTES { return .None }
-                let parsed_input:Option<std.json.Value> = try wood.json.parse(input)
+                if name!=service.value || input.len()>SERVICE_INPUT_MAX_BYTES { return .None }
+                let parsed_input:Option<std.json.Value> = if input=="-" { try wood.json.parse_bytes(stdin) } else { try wood.json.parse(input) }
                 let .Some(value)=parsed_input else { return .None }
                 .Call{body:wood.service.Call{service:name.clone(),operation:method.clone(),input:move value},context:wood.service.remote.Context.new()}
             },
