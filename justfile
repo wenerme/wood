@@ -121,3 +121,7 @@ peg-query-bun-test:
 
 peg-query-browser-test:
     PEG_QUERY_WASM=target/peg-query.wasm PEG_QUERY_CORPUS=tools/peg-broader-bench/class-corpus.json node --test examples/peg-query-browser/browser.test.mjs
+
+# Check recorded parser benchmark provenance and raw statistics offline.
+peg-receipts-test:
+    python3 -m unittest discover -s tools/peg-receipts -v
