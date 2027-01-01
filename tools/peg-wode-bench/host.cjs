@@ -3,39 +3,90 @@ const assert=require("node:assert/strict");
 const {performance}=require("node:perf_hooks");
 const [mode,corpusFile,grammarFile,wasmFile]=process.argv.slice(2);
 const preflightOnly=process.argv.includes("--preflight-only");
-assert(!preflightOnly||mode==="js","source-only preflight uses trusted Peggy reference only");
+assert(!preflightOnly||mode==="js"||mode==="wasm");
 const hash=x=>require("node:crypto").createHash("sha256").update(x).digest("hex");
 const corpus=JSON.parse(fs.readFileSync(corpusFile,"utf8"));
 assert.equal(corpus.peggy,"5.1.1");
-const suite=corpusFile.match(/(string|logic|boundary|search-full)-corpus\.json$/)?.[1];
+const suite=corpusFile.match(/(string|logic|boundary|search-full|search-grammar)-corpus\.json$/)?.[1];
 const specs={
  string:{base:475,accepted:283,sha:"27797e169534a9511aa553f87102ead964ca17b509ca70aaa35adcef21e61463"},
  logic:{base:184,accepted:57,sha:"bd61138a7032b998a6e1c08709b7f63c1f0ef37fae4ea696326c583730234060"},
  boundary:{base:216,accepted:94,sha:"4956adaef0c09aa01efc39da6b3ca894d2d635936362230564180c9efd50f8ea",init:"c39897ee06bcfc6e5b9fc3a613a8187445de3ec92c6b706817e9b07fb5693796"},
  "search-full":{base:607,accepted:454,sha:"276b908caf81d5cb0b334cad71a1a99ade464d5e60214b813c7d00219bbbcb28",
    init:"d2c9180bc6300894dc5f40d83ee7a9c1fc86efe397eb6800974f69edbf91d657",
-   corpus:"510fde5dd328f5328befce72b69921cc59a40bc79bfae43fd2a1cc311c71c5a4"}
+   corpus:"510fde5dd328f5328befce72b69921cc59a40bc79bfae43fd2a1cc311c71c5a4"},
+ "search-grammar":{base:1256,accepted:1050,sha:"24e85f6b002abbe999b02b299317cee636a37d5f4274fe69b076983c49ac6464",
+   init:"f293c1efc9d1a8a48c3ca7b90a91089c8c678418d5c89a815d12eddb93813a78",
+   corpus:"aea817a131e2f0238ad82abd78f9b1002123f6e2867410bf310e7f8c023130a2"}
 };
 const spec=specs[suite];assert(spec);
 if(spec.corpus)assert.equal(hash(fs.readFileSync(corpusFile)),spec.corpus);
 const all=corpus.cases.map(c=>({...c,text:String.fromCharCode(...c.units),startRule:corpus.allowedStarts[c.start]}));
 const base=all.slice(0,spec.base),extended=all.slice(spec.base);
 assert.equal(base.length,spec.base);assert.equal(base.filter(c=>c.accepted).length,spec.accepted);
-assert.equal(extended.length,suite==="string"?18:0);
+assert.equal(extended.length,suite==="string"||suite==="search-grammar"?18:0);
 const threshold=suite==="string"?3:8;
 const groups=[base,base.filter(c=>c.accepted),base.filter(c=>!c.accepted),
   base.filter(c=>c.units.length<=threshold),base.filter(c=>c.units.length>threshold)];
-if(extended.length)groups.push(extended.filter(c=>c.accepted),extended.filter(c=>!c.accepted));
-if(suite==="search-full"){
+if(extended.length&&suite!=="search-grammar")groups.push(extended.filter(c=>c.accepted),extended.filter(c=>!c.accepted));
+if(suite==="search-full"||suite==="search-grammar"){
   const main=base.filter(c=>c.start===0), goldens=corpus.upstreamGoldens.indices;
-  assert.equal(goldens.length,30);assert.equal(new Set(goldens).size,30);
+  const expectedGoldens=suite==="search-grammar"?75:30;
+  assert.equal(goldens.length,expectedGoldens);assert.equal(new Set(goldens).size,expectedGoldens);
   assert(goldens.every(i=>base[i]&&base[i].start===0&&base[i].accepted));
   assert(main.every(c=>c.accepted));
   groups.push(main,[...goldens].sort((a,b)=>a-b).map(i=>base[i]));
+  if(suite==="search-grammar"){
+    for(const category of ["realistic_main","long_accepted","late_rejected"]){
+      const group=extended.filter(c=>c.benchmarkGroup===category);
+      assert.equal(group.length,6);
+      assert(group.every(c=>c.accepted===(category!=="late_rejected")));
+      assert(group.every(c=>category==="realistic_main"?c.start===0:[17,29].includes(c.start)));
+      groups.push(group);
+    }
+  }
 }
 function normalize(v,validate=true){
   if(v&&typeof v==="object"&&!Array.isArray(v)){
-    if(suite==="search-full"){
+    if(suite==="search-full"||suite==="search-grammar"){
+      if(suite==="search-grammar"){
+        if(v.type==="compare"){
+          const keys=["type","field","operator","value"],flags=[];
+          if(validate){assert.equal(typeof v.field,"string");assert.equal(typeof v.operator,"string");}
+          for(const flag of ["mention","negative"])if(Object.hasOwn(v,flag)){
+            if(validate)assert.equal(v[flag],true);
+            keys.push(flag);flags.push(flag);
+          }
+          if(validate)assert.deepEqual(Object.keys(v).sort(),keys.sort());
+          return ["compare",v.field,v.operator,normalize(v.value,validate),flags];
+        }
+        if(v.type==="literal"){
+          const keys=["type","value"],flags=[];
+          if(validate)assert(["string","number"].includes(typeof v.value));
+          if(Object.hasOwn(v,"format")){
+            if(validate)assert(["mention","date","date-time"].includes(v.format));
+            keys.push("format");flags.push(v.format);
+          }
+          if(validate)assert.deepEqual(Object.keys(v).sort(),keys.sort());
+          let value=v.value;
+          if(typeof value==="number"){
+            if(validate)assert(Number.isFinite(value));
+            const d=new DataView(new ArrayBuffer(8));d.setFloat64(0,value,false);
+            value=["f64",...Array.from({length:4},(_,i)=>d.getUint16(i*2,false))];
+          }
+          return ["literal",value,flags];
+        }
+        if(v.type==="range"){
+          const keys=["maximum","minimum","type"];
+          const result=["range",normalize(v.minimum,validate),normalize(v.maximum,validate)];
+          if(Object.hasOwn(v,"minimumExclusive")||Object.hasOwn(v,"maximumExclusive")){
+            if(validate){assert.equal(typeof v.minimumExclusive,"boolean");assert.equal(typeof v.maximumExclusive,"boolean");}
+            keys.push("minimumExclusive","maximumExclusive");result.push(+v.minimumExclusive,+v.maximumExclusive);
+          }
+          if(validate)assert.deepEqual(Object.keys(v).sort(),keys.sort());
+          return result;
+        }
+      }
       // Exactly the fixture's normalized Search shape. Strict checks run
       // before timing; measured normalization still preserves all flags.
       if(v.type==="keyword"){
@@ -161,11 +212,11 @@ if(mode==="js"){
     };
 }else if(mode==="wasm"){
     const bytes=fs.readFileSync(wasmFile);
-    const before=performance.now();
+    const before=preflightOnly?0:performance.now();
     const module=new WebAssembly.Module(bytes);
     assert.deepEqual(WebAssembly.Module.imports(module),[]);
     const inst=new WebAssembly.Instance(module,{});
-    output.instantiate_ns=Math.round((performance.now()-before)*1e6);
+    if(!preflightOnly)output.instantiate_ns=Math.round((performance.now()-before)*1e6);
     output.wasm_bytes=bytes.length;
     output.wasm_memory_before=inst.exports.memory?.buffer.byteLength??null;
     assert.equal(inst.exports.wood_peg_broader_bench_verify(),1);

@@ -40,6 +40,47 @@ SEARCH_PINS={
     "tools/peg-wode-bench/search-full-corpus.json":"510fde5dd328f5328befce72b69921cc59a40bc79bfae43fd2a1cc311c71c5a4",
 }
 
+GRAMMAR_SUITE="wode-search-grammar"
+SUITES[GRAMMAR_SUITE]=(1256,1050,"2875ed7124804d4564477c15faec7b7a780072a01d10ee741a2dc76514b18c81")
+GRAMMAR_SCOPE="exact normalized Wode Search full rule closure capture; same structural checksum incl IEEE f64 words; rejected JS exceptions vs Blood None; no parseSearch wrapper or wider MiniQuery dialect parity"
+GRAMMAR_PINS={
+    "tools/peg-wode-search-grammar/capture.peggy":"24e85f6b002abbe999b02b299317cee636a37d5f4274fe69b076983c49ac6464",
+    "tools/peg-wode-search-grammar/reference_init.peggy":"f293c1efc9d1a8a48c3ca7b90a91089c8c678418d5c89a815d12eddb93813a78",
+    "tools/peg-wode-search-grammar/bindings.json":"30179c605712d08b1c7f50991b901288b54b1160e053382577f9fc04f69e7ce9",
+    "tools/peg-wode-search-grammar/origin.json":"db9d3289feb12194154346aff87b252fa4a6c74db78ae9b4847d4be8bf883110",
+    "tools/peg-wode-search-grammar/wode-test-cases.json":"d8204864d274467ff16bc5e0a011f59e5d17dd2d509e560e8313928562ceeba1",
+    "tools/peg-wode-search-grammar/full-test-cases.json":"5d8679e4024c0fae0a5a35e46130b3acc2b8880922d901e9061fd5b284a7786b",
+    "tools/peg-wode-search-grammar/comparison-test-cases.json":"8b1cd99a9e4d5c632469f8ba3328f5b33276ffca053495541d4799a9f1f0ab8b",
+    "tools/peg-wode-search-grammar/oracle.cjs":"89d02d502239d4eb5f192e375dcbe496d76f604ceb4dca134f2b726a01ce1437",
+    "examples/peg-wode-search-grammar-generated/generated.blood":"2875ed7124804d4564477c15faec7b7a780072a01d10ee741a2dc76514b18c81",
+    "examples/peg-wode-search-grammar-generated/expected.blood":"b6dc261d8f6346f91e7d96effad6f79621adf790fda8da53af27882862344a85",
+    "examples/peg-wode-search-grammar-generated/oracle.blood":"5149ee9eff2669489be994349bb8dfe3be1e8f87dfbe716f248cbe7f65cc4224",
+    "examples/peg-wode-search-grammar-generated/hooks.blood":"84db934d78154ee47751a98b15635e9a5faa08459e414ebff6b3ec51103e5326",
+    "tools/peg-wode-bench/search-grammar-corpus.json":"aea817a131e2f0238ad82abd78f9b1002123f6e2867410bf310e7f8c023130a2",
+}
+GRAMMAR_ORACLE_PATH="examples/peg-wode-search-grammar-generated/oracle.blood"
+GRAMMAR_ORACLE_NORMALIZED="49553972be4961c02523fa5589f76092f9683dac248a23f43bd94b9ba6d6c524"
+SEARCH_SUITE_PINS={SEARCH_SUITE:SEARCH_PINS,GRAMMAR_SUITE:GRAMMAR_PINS}
+
+
+def grammar_oracle_variant(path):
+    # The owner reviewed exactly 20 trailing ASCII spaces (one per line)
+    # in the original fixture; root integration normalizes only these.
+    # Both exact digests are admissible, with no semantic/hash wildcard.
+    raw=path.read_bytes()
+    actual=hashlib.sha256(raw).hexdigest()
+    original=GRAMMAR_PINS[GRAMMAR_ORACLE_PATH]
+    if actual not in (original,GRAMMAR_ORACLE_NORMALIZED):
+        raise RuntimeError("Full Search oracle source pin drift")
+    normalized=b"".join(line.rstrip(b"\r\n").rstrip(b" \t")+(b"\n" if line.endswith(b"\n") else b"")
+                        for line in raw.splitlines(keepends=True))
+    changed=sum(a!=b for a,b in zip(raw.splitlines(),normalized.splitlines()))
+    if hashlib.sha256(normalized).hexdigest()!=GRAMMAR_ORACLE_NORMALIZED or changed!=(20 if actual==original else 0):
+        raise RuntimeError("Full Search oracle whitespace-equivalence mismatch")
+    return {"actual_variant":"original" if actual==original else "normalized",
+            "original_sha256":original,"normalized_sha256":GRAMMAR_ORACLE_NORMALIZED,
+            "changed_lines_original":20,"actual_sha256":actual}
+
 NAMES=("mixed","accepted_only","rejected_only","short_base","long_base","extended_accepted","extended_rejected")
 def selected_groups(ref,suite):
     base=ref["cases"][:ref.get("baseCount",len(ref["cases"]))]
@@ -47,14 +88,20 @@ def selected_groups(ref,suite):
     threshold=3 if suite=="wode-string" else 8
     groups=[base,[c for c in base if c["accepted"]],[c for c in base if not c["accepted"]],
             [c for c in base if len(c["units"])<=threshold],[c for c in base if len(c["units"])>threshold]]
-    if long: groups.extend([[c for c in long if c["accepted"]],[c for c in long if not c["accepted"]]])
-    if suite==SEARCH_SUITE:
-        assert not long
+    if long and suite!=GRAMMAR_SUITE: groups.extend([[c for c in long if c["accepted"]],[c for c in long if not c["accepted"]]])
+    if suite in SEARCH_SUITE_PINS:
+        if suite==SEARCH_SUITE: assert not long
+        else: assert len(long)==18
+        golden_count=30 if suite==SEARCH_SUITE else 75
+        pins=SEARCH_SUITE_PINS[suite]
         main=[c for c in base if c["start"]==0]
         goldens=ref["upstreamGoldens"]
         indices=goldens["indices"]
-        assert goldens["count"]==len(indices)==len(set(indices))==30
-        assert goldens["fixtureSha256"]==SEARCH_PINS["tools/peg-wode-search-full/wode-test-cases.json"]
+        assert goldens["count"]==len(indices)==len(set(indices))==golden_count
+        assert goldens["fixtureSha256"]==pins[f"tools/peg-{suite}/wode-test-cases.json"]
+        if suite==GRAMMAR_SUITE:
+            assert goldens["fullFixtureSha256"]==pins[f"tools/peg-{suite}/full-test-cases.json"]
+            assert goldens["comparisonFixtureSha256"]==pins[f"tools/peg-{suite}/comparison-test-cases.json"]
         assert goldens["sourceBlob"]=="44c78b2c41a6ee56426e8a1c1e70211a36980b4e"
         assert goldens["sourceCommit"]=="52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d"
         assert all(0<=i<len(base) and base[i]["start"]==0 and base[i]["accepted"] for i in indices)
@@ -62,11 +109,19 @@ def selected_groups(ref,suite):
         # avoid a duplicate main_accepted timing group.
         assert all(c["accepted"] for c in main)
         groups.extend([main,[base[i] for i in sorted(indices)]])
+        if suite==GRAMMAR_SUITE:
+            for category in ("realistic_main","long_accepted","late_rejected"):
+                group=[c for c in long if c["benchmarkGroup"]==category]
+                assert len(group)==6
+                assert all(c["accepted"]==(category!="late_rejected") for c in group)
+                assert all(c["start"]==0 if category=="realistic_main" else c["start"] in (17,29) for c in group)
+                groups.append(group)
     return groups
 
 
 def group_names(suite,count):
-    names=NAMES[:5]+("main_only","upstream_goldens") if suite==SEARCH_SUITE else NAMES
+    names=NAMES[:5]+("main_only","upstream_goldens") if suite in SEARCH_SUITE_PINS else NAMES
+    if suite==GRAMMAR_SUITE: names+=("realistic_main","long_accepted","late_rejected")
     return list(names[:count])
 
 
@@ -98,8 +153,11 @@ def validate_inputs(suite,args,env):
     oracle=ROOT/f"tools/peg-{suite}/oracle.cjs"
     corpus=HERE/f"{suite.removeprefix('wode-')}-corpus.json"
     source=ROOT/f"examples/peg-{suite}-generated/generated.blood"
-    if suite==SEARCH_SUITE:
-        for path,expected in SEARCH_PINS.items():
+    if suite in SEARCH_SUITE_PINS:
+        for path,expected in SEARCH_SUITE_PINS[suite].items():
+            if suite==GRAMMAR_SUITE and path==GRAMMAR_ORACLE_PATH:
+                grammar_oracle_variant(ROOT/path)
+                continue
             if sha(ROOT/path)!=expected:
                 raise RuntimeError(f"Search benchmark source pin drift: {path}; review before executing reference")
     assert sha(source)==gen_hash,f"{suite} generated source drift; review baseline"
@@ -147,15 +205,35 @@ def prepare(suite,args,env,common):
     group_src="".join(f"priv fn input_group_{i}()->Vec<InputCase>{{[\n"+"\n".join(g)+"\n]}\n" for i,g in enumerate(groups))
     group_match="\n".join(f"            {i}u64=>input_group_{i}()," for i in range(len(groups)))
     kernel_source=(HERE/"kernel.blood.in").read_text()
-    if suite==SEARCH_SUITE:
+    if suite in SEARCH_SUITE_PINS:
         old="if !@@PARSER@@.oracle_cases()||!@@PARSER@@.resource_cases(){return false}"
         assert kernel_source.count(old)==1
         kernel_source=kernel_source.replace(old,"if !@@PARSER@@.oracle_cases()||!@@PARSER@@.resource_cases()||!@@PARSER@@.trim_contract(){return false}")
     (kernel/"kernel.blood").write_text(kernel_source.replace("@@PARSER@@",namespace).replace("@@GROUPS@@",group_src)
                                       .replace("@@GROUP_COUNT@@",str(len(groups))).replace("@@GROUP_MATCH@@",group_match).replace("@@STARTS@@",starts).replace("@@EXTENDED@@",extended))
     native=work/"examples/peg-broader-bench-native"
-    package(native,"wood.examples.peg_broader_bench_native",deps='Dep{name:"wood.examples.peg_broader_bench_kernel",caps:[]}',caps=".Clock,.Stdio")
-    (native/"main.blood").write_text((HERE/"native.blood.in").read_text().replace("@@TOTALS@@",",".join(f"{n}u64" for n in totals)).replace("@@MODES@@",",".join(f"{i}u32" for i in range(len(counts)))))
+    native_source=(HERE/"native.blood.in").read_text()
+    native_caps=".Clock,.Stdio"
+    if suite==GRAMMAR_SUITE:
+        # Verify the actual would-be timed native binary without timing it.
+        native_caps+=",.Env"
+        signature="needs {std.sys.Clock,std.sys.Stdio}"
+        assert native_source.count(signature)==1
+        native_source=native_source.replace(signature,"needs {std.sys.Clock,std.sys.Stdio,std.sys.Env}")
+        guard="if !wood.examples.peg_broader_bench_kernel.verify(){return 2u8}"
+        assert native_source.count(guard)==1
+        native_source=native_source.replace(guard,guard+"""
+    let args=std.os.args()
+    if args.len()==1u64&&args[0]=="--preflight-only"{
+        let totals:Vec<u64>=[@@TOTALS@@]
+        for mode in [@@MODES@@]{
+            if wood.examples.peg_broader_bench_kernel.run(1u32,mode)!=totals[mode.to_u64()]{return 3u8}
+        }
+        return 0u8
+    }
+    if args.len()!=0u64{return 4u8}""")
+    package(native,"wood.examples.peg_broader_bench_native",deps='Dep{name:"wood.examples.peg_broader_bench_kernel",caps:[]}',caps=native_caps)
+    (native/"main.blood").write_text(native_source.replace("@@TOTALS@@",",".join(f"{n}u64" for n in totals)).replace("@@MODES@@",",".join(f"{i}u32" for i in range(len(counts)))))
     target=work/"target";target.mkdir()
     build=[args.blood,"--frozen","build"];generator=target/"gen"
     print(f"[{suite}] Building exact generator…",flush=True)
@@ -186,17 +264,38 @@ def prepare(suite,args,env,common):
                      "wasm_sha256":sha(wasm_bin)},
         "passes":[]
     }
-    if suite==SEARCH_SUITE:
+    if suite in SEARCH_SUITE_PINS:
         # New suite is not the historical c70c35a baseline. Record the
         # actual integrated source revision plus exact reviewed fixture pins.
-        result.update(scope=SEARCH_SCOPE,
+        pins=SEARCH_SUITE_PINS[suite]
+        result.update(scope=GRAMMAR_SCOPE if suite==GRAMMAR_SUITE else SEARCH_SCOPE,
             baseline_main_commit=run(["git","rev-parse","HEAD"],ROOT,env)[0].decode().strip(),
             source_dirty=bool(run(["git","status","--porcelain"],ROOT,env)[0].strip()),
-            reference_init_sha256=SEARCH_PINS["tools/peg-wode-search-full/reference_init.peggy"],
-            hooks_sha256=SEARCH_PINS["examples/peg-wode-search-full-generated/hooks.blood"],
-            upstream_goldens_sha256=SEARCH_PINS["tools/peg-wode-search-full/wode-test-cases.json"],
+            reference_init_sha256=pins[f"tools/peg-{suite}/reference_init.peggy"],
+            hooks_sha256=pins[f"examples/peg-{suite}-generated/hooks.blood"],
+            upstream_goldens_sha256=pins[f"tools/peg-{suite}/wode-test-cases.json"],
             upstream_goldens=ref["upstreamGoldens"],generated_kernel_sha256=sha(kernel/"kernel.blood"),
             peg_package_tree_sha256=peg_tree.hexdigest())
+        if suite==GRAMMAR_SUITE:
+            result.update(full_goldens_sha256=pins[f"tools/peg-{suite}/full-test-cases.json"],
+                comparison_goldens_sha256=pins[f"tools/peg-{suite}/comparison-test-cases.json"],
+                benchmark_only_extension_count=len(cases)-len(base_cases),
+                generated_native_sha256=sha(native/"main.blood"),
+                oracle_whitespace_variant=grammar_oracle_variant(source.parent/"oracle.blood"))
+            # Before the requested timing window, execute exact canonical
+            # and extension preflights in the *same built artifacts*.
+            run([native_bin,"--preflight-only"],work,env)
+            readiness={"native":{"exact_capture_and_resource_preflight":True,"timed_samples":0}}
+            for host,executable in [("node",args.node)]+([("bun",args.bun)] if args.bun else []):
+                for mode in ("js","wasm"):
+                    m=json.loads(run([executable,HERE/"host.cjs",mode,corpus,grammar,wasm_bin,"--preflight-only"],work,env)[0])
+                    assert m["exact_capture_preflight"] and not m["samples"]
+                    assert m["checksum_per_round"]==totals
+                    if host=="bun":assert m["runtime"].get("bun")
+                    readiness[f"{host}/{mode}"]={"runtime":m["runtime"].get(host),"exact_capture_preflight":True,"timed_samples":0}
+            result["before_timing_preflight"]=readiness
+            (work/"preflight.json").write_text(json.dumps(result,indent=2,sort_keys=True)+"\n")
+            print(f"[{suite}] READY after exact preflights: {work}/preflight.json",flush=True)
     return {"suite":suite,"work":work,"native":native_bin,"wasm":wasm_bin,"corpus":corpus,"grammar":grammar,"result":result}
 
 
@@ -239,12 +338,16 @@ def main():
         if args.suite=="all":
             p.error("--verify-inputs requires an explicit suite")
         grammar,oracle,corpus,source,ref,cases,base,selected,totals,counts=validate_inputs(args.suite,args,env)
-        host=json.loads(run([args.node,HERE/"host.cjs","js",corpus,grammar,"--preflight-only"],ROOT,env)[0])
-        assert host["exact_capture_preflight"] and not host["samples"]
-        assert host["checksum_per_round"]==totals
+        runtimes={}
+        for name,executable in [("node",args.node)]+([("bun",args.bun)] if args.bun else []):
+            host=json.loads(run([executable,HERE/"host.cjs","js",corpus,grammar,"--preflight-only"],ROOT,env)[0])
+            assert host["exact_capture_preflight"] and not host["samples"]
+            assert host["checksum_per_round"]==totals
+            if name=="bun": assert host["runtime"].get("bun")
+            runtimes[name]=host["runtime"].get(name)
         print(json.dumps({"suite":args.suite,"group_names":group_names(args.suite,len(counts)),
                           "corpus_counts":counts,"checksum_per_round":totals,"exact_js_preflight":True,
-                          "blood_builds":False,"timed_samples":0}))
+                          "blood_builds":False,"timed_samples":0,"verified_runtimes":runtimes}))
         return
     if args.scratch is None or args.output is None:
         p.error("--scratch and --output are required for timed benchmarks")
@@ -263,7 +366,7 @@ def main():
             "build_flags":{"native":["--frozen","--release"],"wasm":["--frozen","--release","--emit","cdylib","--target","wasm32-unknown-unknown"]},
             "samples_per_group":7,"warmup_batches":2,"calibration_consecutive_probes":2,"calibration_target_ns":100000000,
             "bun_requested":bool(args.bun)}
-    states=[prepare(s,args,env,common) for s in SUITES if args.suite==s or (args.suite=="all" and s!=SEARCH_SUITE)]
+    states=[prepare(s,args,env,common) for s in SUITES if args.suite==s or (args.suite=="all" and s not in SEARCH_SUITE_PINS)]
     print("ALL_BUILDS_READY",flush=True)
     if args.pause_file:
         import time

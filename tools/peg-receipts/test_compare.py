@@ -29,6 +29,7 @@ class ReceiptTests(unittest.TestCase):
         ]
         for suite, rows in (("string", 70), ("logic", 50), ("boundary", 50)):
             cases.append(("peg-wode-bench", f"wode-{suite}-linux-x86_64.json", f"{suite}-corpus.json", rows, True))
+        cases.append(("peg-wode-bench","wode-search-grammar-linux-x86_64.json","search-grammar-corpus.json",100,True))
         for directory, name, corpus, rows, exact in cases:
             with self.subTest(receipt=name):
                 result = tool.inspect(path(directory, name), path(directory, corpus))
@@ -118,7 +119,7 @@ class ReceiptTests(unittest.TestCase):
                 tool.inspect(receipt, p)
 
     def test_wode_origin_and_bindings(self):
-        for suite in ("string", "logic", "boundary"):
+        for suite in ("string", "logic", "boundary", "search-grammar"):
             d = "peg-wode-" + suite
             r = tool.inspect(path("peg-wode-bench", f"wode-{suite}-linux-x86_64.json"),
                              path("peg-wode-bench", f"{suite}-corpus.json"), path(d, "capture.peggy"), path(d, "bindings.json"))

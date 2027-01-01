@@ -161,4 +161,54 @@ const output=path.resolve(__dirname,"../../examples/peg-wode-search-grammar-gene
 assert.throws(()=>parser.parse("x",{startRule:"unknown"}),/Can't start parsing from rule/);
 if(process.argv[2]==="--write")fs.writeFileSync(output,content);
 else assert.equal(fs.readFileSync(output,"utf8"),content,"capture oracle drift");
-console.log(JSON.stringify({peggy:p.VERSION,cases:unique.length,accepted,rejected,wodeTests:wodeCases.cases.length,comparisonGoldens:comparisonGolden.cases.length,fullGoldens:completeGoldens.cases.length}));
+if(process.argv[2]==="--corpus"){
+  // Reuse the reviewed grammar and exact canonical oracle above. The
+  // additional workload is benchmark-only and must independently pass
+  // exact native/WASM preflight before it can be timed.
+  function project(v){
+    if(v===undefined)return {kind:"undefined"};
+    if(v===null)return {kind:"null"};
+    if(typeof v==="number"){assert(Number.isSafeInteger(v));return {kind:"integer",value:v};}
+    if(typeof v==="string")return {kind:"text",units:Array.from({length:v.length},(_,i)=>v.charCodeAt(i))};
+    if(Array.isArray(v))return {kind:"list",items:v.map(project)};
+    throw Error("unexpected projection");
+  }
+  function row(text,start,group){
+    const out={units:Array.from({length:text.length},(_,i)=>text.charCodeAt(i)),start};
+    if(group)out.benchmarkGroup=group;
+    try{return {...out,accepted:true,value:project(normalize(parser.parse(text,{startRule:names[start]})))};}
+    catch(e){if(!(e instanceof parser.SyntaxError))throw e;return {...out,accepted:false};}
+  }
+  const projected=unique.map(([text,start])=>row(text,start));
+  const goldens=[...new Set([...wodeCases.cases,...completeGoldens.cases,...comparisonGolden.cases].map(c=>c.input))];
+  assert.equal(goldens.length,75);
+  const goldenIndices=goldens.map(input=>unique.findIndex(([text,start])=>text===input&&start===0));
+  assert(goldenIndices.every(i=>i>=0&&projected[i].accepted));assert.equal(new Set(goldenIndices).size,75);
+  const realistic=[
+    'status:open AND owner:@me OR project:"wood api"',
+    'NOT (archived:true OR severity:low) score:[1,10)',
+    'created:>=2024-01-01 updated:<2025-02-01T09:30Z tag:"schema first"',
+    '/* triage */ -owner:@me +label:"needs review" @AI:"find pending items"',
+    Array.from({length:8},(_,i)=>'score:>='+i+' owner:@me').join(' OR '),
+    Array.from({length:24},(_,i)=>'(status:open AND score:['+i+','+(i+10)+'))').join(' OR ')
+  ];
+  const extension=realistic.map(text=>row(text,0,"realistic_main"));
+  // Strict start rules have real late errors; Main is lenient and must not
+  // be mislabeled as rejecting malformed strict subrule input.
+  for(const size of [32,128,512]){
+    const number="2"+"0".repeat(size)+"e-"+size;
+    const quoted='"'+"a".repeat(size)+'"';
+    extension.push(row(number,29,"long_accepted"),row(number+"x",29,"late_rejected"));
+    extension.push(row(quoted,17,"long_accepted"),row(quoted+"x",17,"late_rejected"));
+  }
+  assert.equal(extension.length,18);
+  assert(extension.every(c=>c.accepted===(c.benchmarkGroup!=="late_rejected")));
+  const keys=new Set(projected.map(c=>JSON.stringify([c.units,c.start])));
+  for(const c of extension){const key=JSON.stringify([c.units,c.start]);assert(!keys.has(key));keys.add(key);}
+  const hash=file=>require("node:crypto").createHash("sha256").update(fs.readFileSync(path.join(__dirname,file))).digest("hex");
+  console.log(JSON.stringify({peggy:p.VERSION,allowedStarts:names,baseCount:projected.length,
+    cases:projected.concat(extension),upstreamGoldens:{count:75,indices:goldenIndices,
+      sourceBlob:wodeCases.blob,sourceCommit:wodeCases.commit,
+      fixtureSha256:hash("wode-test-cases.json"),fullFixtureSha256:hash("full-test-cases.json"),
+      comparisonFixtureSha256:hash("comparison-test-cases.json")}}));
+}else console.log(JSON.stringify({peggy:p.VERSION,cases:unique.length,accepted,rejected,wodeTests:wodeCases.cases.length,comparisonGoldens:comparisonGolden.cases.length,fullGoldens:completeGoldens.cases.length}));

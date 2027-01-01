@@ -211,3 +211,145 @@ in all selected runtime targets. If measuring the parseSearch wrapper,
 also establish its null/undefined and extreme-nesting policy equivalence;
 otherwise label it grammar-only. Do not overwrite or compare unlike
 reduced/full corpus receipts as a performance improvement.
+
+## Optional exact Wode Search rule closure
+
+The distinct opt-in suite `wode-search-grammar` uses all 5,991 bytes of
+the exact pinned Search rule section ([2185,8176) in
+`parser.peggy` at Wode commit 52f5cf44...), not the reduced Search
+fixture above. The original reference initializer is SHA-pinned and
+trusted reference-only; Blood executes native semantic hooks, never
+arbitrary grammar JavaScript. The exact grammar now includes field
+comparison, mention, range, interval, date/date-time, number and other
+original value rules. This is still the **Search grammar**, not the
+Wode parseSearch wrapper (including null/undefined input and extreme
+nesting fallback), formatting/optimization, or the wider MiniQuery
+dialect. See `tools/peg-wode-search-grammar/README.md` for exact scope.
+
+Finite JS Number values normalize to a tagged list of four unsigned
+16-bit IEEE-754 words in big-endian bit order, not approximate decimal
+equality. Negative zero, subnormals, round-to-even, nonfinite original
+text, comparison flags, absent literal format and explicit range
+undefined endpoints are preserved. Independent reference normalization
+is checked against every tagged recursive value before timing.
+
+The 1,256 canonical cases include 75 unique upstream string-only test
+expectations (not 1,256 + 75). A separate benchmark-only extension
+contains six realistic Main queries (47–826 UTF-16 code units), six
+long strict number/string accepts (34–518 units), and six strict
+late-rejects (35–519 units). These are not new canonical oracle cases.
+Main is lenient: all 506 selected canonical Main inputs are accepted.
+Long late rejections use strict starts intentionally; they do not imply
+Main would reject the same input. The 18 extension cases must pass
+independent exact Native/WASM verification before a benchmark can
+proceed, not merely a JS admission check.
+
+| Group | Cases | Structural checksum per round |
+|---|---:|---:|
+| Mixed canonical | 1256 | 12958540 |
+| Accepted canonical | 1050 | 12952154 |
+| Rejected canonical | 206 | 6386 |
+| Short canonical (<=8 units) | 858 | 7785883 |
+| Long canonical (>8 units) | 398 | 5172657 |
+| Main public start | 506 | 6022512 |
+| Selected upstream goldens | 75 | 529853 |
+| Realistic Main extension | 6 | 1318052 |
+| Long accepted strict extension | 6 | 118629 |
+| Late-rejected strict extension | 6 | 186 |
+
+Source admission (actual Node/Bun exact reference checks; no timing):
+
+```sh
+export PEGGY_MODULE=/absolute/path/to/node_modules/peggy
+node tools/peg-wode-search-grammar/oracle.cjs --corpus > \
+  tools/peg-wode-bench/search-grammar-corpus.json
+python tools/peg-wode-bench/bench.py --suite wode-search-grammar \
+  --verify-inputs --bun /absolute/path/to/bun
+```
+
+The existing timed harness is reused, with the whole canonical fixture
+and benchmark-only extensions verified in the **same** Native and WASM
+artifacts that would be timed. The Native benchmark adds
+`--preflight-only` (checks exact capture/resource/trim tests and every
+group checksum before exiting). The JS/WASM host has an equivalent
+non-timing mode. Every requested host variant must pass before any
+runtime measurements. `--pause-file PATH` pauses after builds and
+preflights for controlled timing coordination.
+
+```sh
+python tools/peg-wode-bench/bench.py --suite wode-search-grammar \
+  --blood /absolute/path/to/blood --bun /absolute/path/to/bun \
+  --scratch /absolute/path/to/scratch --output tools/peg-wode-bench \
+  --pause-file /absolute/path/to/start-timing-signal
+```
+
+The default `--suite all` remains the original three historical
+families. Both Search suites are opt-in. Scope, grammar/source/golden
+pins, exact corpus hash, actual integrated or dirty base revision,
+complete PEG package digest, generated benchmark source digests and
+preflight status are distinct from all historical benchmarks.
+The original full-grammar native oracle and its trailing-space-only
+normalized integration source are two specifically reviewed SHA256
+variants. Normalization removes exactly 20 trailing ASCII spaces on
+20 lines. Source admission verifies the actual hash and normalized
+digest, records which variant was used, and refuses every other
+variant. Strict receipt comparison does not treat these different
+source identities as identical.
+
+WASM timing is an internal guest kernel, not per-query host transfer,
+JSON encoding, browser startup or UI latency. Rejected Peggy exceptions
+and Blood None differ. Preserve accepted/rejected and real input
+groups, individual runtime/host identities, multiple measurement
+orders and raw samples; do not infer an overall speedup from one group.
+
+### Measured exact-rule closure baseline
+
+All 1,274 tagged captures (including benchmark-only extensions), resource
+and trim checks and ten group checksums passed pre-timing in the actual
+Native binary, Node/Bun Peggy, and Node/Bun freestanding guest kernels.
+The Blood generator reproduced the reviewed parser byte-for-byte nine
+times. The generated parser is 386,664 source bytes; the Native benchmark
+artifact is 1,433,792 bytes and the freestanding guest is 1,601,040 bytes
+(413,079 deterministic gzip bytes). These artifacts include the embedded
+corpus/preflight code, not just parser implementation. Both WASM hosts
+verified zero imports.
+
+[Raw full-rule receipt](wode-search-grammar-linux-x86_64.json): 700 measured
+samples, two reversed engine orders, all ten groups. Blood 0.0.30,
+clang/LLD19.1.7, Peggy5.1.1, Node24.24.0, Bun1.4.5, Linux x86_64 AMD EPYC
+9V74, 9 reported CPUs. Coordinated quiet window UTC21:38:59–21:42:57,
+no concurrent team compiler jobs observed; shared host, not exclusive
+physical hardware. Loadavg 1/5/15 min start2.26/3.88/4.87 →
+end1.33/2.59/4.11. Build timings in the receipt predate the quiet window
+and should not be read as controlled compilation performance.
+
+p50 microseconds per input, forward → reverse pass (batch throughput,
+not request-tail latency):
+
+| Workload | Blood Native | Node Peggy | Node WASM kernel | Bun Peggy | Bun WASM kernel |
+|---|---:|---:|---:|---:|---:|
+| Accepted canonical1050 | 3.900→4.855 | 23.850→13.930 | 10.211→8.240 | 18.762→33.867 | 14.107→16.293 |
+| Main506 | 5.847→4.762 | 13.407→10.897 | 16.676→17.402 | 23.639→44.007 | 32.287→23.493 |
+| Upstream goldens75 | 5.044→5.150 | 27.091→11.487 | 13.662→17.099 | 31.432→41.061 | 26.437→26.051 |
+| Realistic Main6 | 109.174→99.874 | 134.845→108.393 | 233.380→228.448 | 189.947→192.185 | 220.496→243.636 |
+| Long accepted6 | 10.473→8.459 | 25.596→18.238 | 21.910→20.601 | 39.678→68.249 | 32.740→20.354 |
+| Late rejected6 | 11.152→8.922 | 26.895→24.790 | 23.361→22.034 | 40.083→37.278 | 31.252→24.718 |
+
+Native had the lowest observed p50 in both orders for these selected
+groups, but the realistic Main advantage over Node Peggy narrowed almost
+to parity, and Node WASM was slower than Node Peggy on Main/realistic
+queries in both orders. Runtime rankings and speedup magnitude depend
+on workload, not one universal ratio. Negative exceptions vs None
+remain non-equivalent; see all mixed, rejected, short and long groups in
+the raw receipt.
+
+The measured source was the reviewed exact fixture and generator package
+overlaid on dirty base `7bb683d`, before root whitespace-only normalization.
+Actual native oracle SHA256 `5149ee9e…`; the separate normalized
+integration source is `49553972…`. Both are reviewed pinned variants;
+the actual measured receipt retains the original identity and exact
+generator/package/kernel/host hashes. The final harness only adds
+source admission/provenance support for the normalized equivalent.
+Strict comparison refuses a different recorded source identity. No
+claim is made about wrapper behavior, other MiniQuery dialects, or
+end-to-end host/browser speed.

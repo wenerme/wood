@@ -19,6 +19,7 @@ SCOPES = {
     "action-free exact capture; same structural checksum; rejected JS exceptions vs Blood None; no full Peggy parity": "kernel-capture",
     "exact normalized Wode rule-family capture; same structural checksum; rejected JS exceptions vs Blood None; reduced dependencies for logic/boundary; no full MiniQuery parity": "kernel-wode",
     "exact normalized Wode Search boolean/keyword subset capture; same structural checksum; rejected JS exceptions vs Blood None; ComparisonExpr reduced to KeywordExpr; no full MiniQuery parity": "kernel-wode",
+    "exact normalized Wode Search full rule closure capture; same structural checksum incl IEEE f64 words; rejected JS exceptions vs Blood None; no parseSearch wrapper or wider MiniQuery dialect parity": "kernel-wode",
     "action-free same-result capture subset, exact recursive preflight; parse + value traversal checksum; negative cases still JS SyntaxError vs Blood None": "kernel-capture-legacy",
     "recognition-only action-free subset; Peggy returns values/throws SyntaxError; Blood native/WASM bounded bool recognition": "kernel-recognition-legacy",
     "one-query Blood capture + deterministic tagged JSON via explicit wasm ABI; allocation/copy/free and JS decode/checksum included": "host-fresh",
@@ -134,22 +135,35 @@ def corpus_groups(corpus, scope, receipt):
         threshold = 3 if receipt["suite"] == "wode-string" else 8
         groups["short_base"] = [c for c in base if len(c["units"]) <= threshold]
         groups["long_base"] = [c for c in base if len(c["units"]) > threshold]
-        if extended:
+        if extended and receipt["suite"] != "wode-search-grammar":
             groups["extended_accepted"] = partition(extended, True)
             groups["extended_rejected"] = partition(extended, False)
-        if receipt["suite"] == "wode-search-full":
-            require(not extended, "unexpected extended Search corpus")
+        if receipt["suite"] in ("wode-search-full", "wode-search-grammar"):
+            full = receipt["suite"] == "wode-search-grammar"
+            require(len(extended) == (18 if full else 0), "unexpected extended Search corpus")
             goldens = corpus["upstreamGoldens"]
+            if full:
+                equal(receipt["benchmark_only_extension_count"], len(extended), "Search benchmark extension count")
+                equal(receipt["full_goldens_sha256"], goldens["fullFixtureSha256"], "full Search golden digest")
+                equal(receipt["comparison_goldens_sha256"], goldens["comparisonFixtureSha256"], "comparison Search golden digest")
             equal(receipt["upstream_goldens"], goldens, "Search upstream goldens")
             equal(receipt["upstream_goldens_sha256"], goldens["fixtureSha256"], "Search golden digest")
             indices = goldens["indices"]
-            equal(goldens["count"], 30, "Search golden count")
-            require(len(indices) == len(set(indices)) == 30 and all(type(i) is int and 0 <= i < len(base) for i in indices), "Search golden indices")
+            expected = 75 if full else 30
+            equal(goldens["count"], expected, "Search golden count")
+            require(len(indices) == len(set(indices)) == expected and all(type(i) is int and 0 <= i < len(base) for i in indices), "Search golden indices")
             main = [c for c in base if c["start"] == 0]
             require(all(c["accepted"] for c in main), "unexpected reduced Search Main rejection")
             require(all(base[i]["start"] == 0 and base[i]["accepted"] for i in indices), "invalid Search golden case")
             groups["main_only"] = main
             groups["upstream_goldens"] = [base[i] for i in sorted(indices)]
+            if full:
+                for category in ("realistic_main", "long_accepted", "late_rejected"):
+                    group = [c for c in extended if c["benchmarkGroup"] == category]
+                    require(len(group) == 6, f"{category} extension count")
+                    require(all(c["accepted"] == (category != "late_rejected") for c in group), f"{category} acceptance")
+                    require(all(c["start"] == 0 if category == "realistic_main" else c["start"] in (17,29) for c in group), f"{category} start rules")
+                    groups[category] = group
     else:
         require(not extended, "extended cases outside Wode scope")
     require(all(groups.values()), "empty benchmark group")
@@ -249,6 +263,17 @@ def kernel_rows(receipt, scope, counts, sums):
                 equal({s["rounds"] for s in selected}, {summary["rounds"]}, "summary rounds")
                 check_summary(value, summary, style="kernel")
                 rows.append({"pass": i, "engine": label, "group": group, "order": run.get("order"), **value})
+    if receipt.get("suite") == "wode-search-grammar":
+        ready=receipt["before_timing_preflight"]
+        expected={"native","node/js","node/wasm"} | ({"bun/js","bun/wasm"} if receipt.get("bun_requested") else set())
+        equal(set(ready),expected,"Search pre-timing engine coverage")
+        require(ready["native"]["exact_capture_and_resource_preflight"] is True and ready["native"]["timed_samples"]==0,"missing Search native pre-timing proof")
+        for name in expected-{"native"}:
+            host,mode=name.split("/")
+            row=ready[name]
+            require(row["exact_capture_preflight"] is True and row["timed_samples"]==0,"missing Search host pre-timing proof")
+            label=host+("/peggy" if mode=="js" else "/wasm-kernel")
+            equal(row["runtime"],versions[label][host],"Search pre-timing runtime version")
     return rows, versions, exact
 
 
