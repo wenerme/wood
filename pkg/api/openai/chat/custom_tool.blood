@@ -1,0 +1,18 @@
+namespace wood.api.openai.chat
+
+pub struct CustomTool {
+    pub name:str
+    pub description:std.FieldPatch<str> = .Unchanged
+    pub format:std.FieldPatch<CustomFormat> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn CustomTool.new(name:str)->CustomTool {CustomTool{name:name.clone(),extensions:wood.api.wire.Extensions.empty()}}
+pub fn CustomTool.from_value(v:std.json.Value)->CustomTool fails {wood.api.wire.WireError} {
+    let f:std.FieldPatch<CustomFormat> = match wood.api.wire.wire_field(v,"format")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CustomFormat.from_value(value)?}}
+    CustomTool{name:wood.api.wire.required_string(v,"name")?,description:wood.api.wire.field_string(v,"description")?,format:move f,extensions:wood.api.wire.Extensions.from_object(v,["name","description","format"])?}
+}
+pub fn CustomTool.wire(v:CustomTool)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("name",.Str{value:v.name.clone()});push_string(mut b,"description",v.description)
+    match v.format{.Unchanged=>{},.Clear=>{b.push("format",.Null)},.Set{value}=>{b.push("format",value.wire()?)}}
+    v.extensions.merge(b.finish(),["name","description","format"])?
+}

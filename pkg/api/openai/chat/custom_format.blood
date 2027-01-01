@@ -1,0 +1,38 @@
+namespace wood.api.openai.chat
+
+pub enum GrammarSyntax { Lark, Regex, Unknown{wire:str} }
+pub struct Grammar {
+    pub definition:str
+    pub syntax:GrammarSyntax
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn Grammar.new(definition:str,syntax:GrammarSyntax)->Grammar {Grammar{definition:definition.clone(),syntax:syntax.clone(),extensions:wood.api.wire.Extensions.empty()}}
+pub fn Grammar.from_value(v:std.json.Value)->Grammar fails {wood.api.wire.WireError} {
+    let syntax=wood.api.wire.required_string(v,"syntax")?
+    Grammar{definition:wood.api.wire.required_string(v,"definition")?,syntax:if syntax=="lark"{.Lark}else if syntax=="regex"{.Regex}else{.Unknown{wire:syntax.clone()}},extensions:wood.api.wire.Extensions.from_object(v,["definition","syntax"])?}
+}
+pub fn Grammar.wire(v:Grammar)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("definition",.Str{value:v.definition.clone()})
+    let syntax=match v.syntax{.Lark=>"lark",.Regex=>"regex",.Unknown{wire}=>wire.clone()};b.push("syntax",.Str{value:move syntax})
+    v.extensions.merge(b.finish(),["definition","syntax"])?
+}
+/// Custom tool format, including a future open discriminator; never executes grammar.
+pub enum CustomFormat {
+    Text {extensions:wood.api.wire.Extensions}
+    Grammar {grammar:Grammar,extensions:wood.api.wire.Extensions}
+    Unknown {kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn CustomFormat.from_value(v:std.json.Value)->CustomFormat fails {wood.api.wire.WireError} {
+    let k=wood.api.wire.required_string(v,"type")?
+    if k=="text"{return .Text{extensions:wood.api.wire.Extensions.from_object(v,["type"])?}}
+    if k=="grammar"{return .Grammar{grammar:Grammar.from_value(wood.api.wire.required_kind(v,"grammar",.Object)?)?,extensions:wood.api.wire.Extensions.from_object(v,["type","grammar"])?}}
+    .Unknown{kind:move k,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn CustomFormat.wire(v:CustomFormat)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v {
+        .Text{extensions}=>{b.push("type",.Str{value:"text"});extensions.merge(b.finish(),["type"])?},
+        .Grammar{grammar,extensions}=>{b.push("type",.Str{value:"grammar"});b.push("grammar",grammar.wire()?);extensions.merge(b.finish(),["type","grammar"])?},
+        .Unknown{kind,extensions}=>{if kind=="text"||kind=="grammar"{fail .WrongProtocol{expected:"typed custom format"}};b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}

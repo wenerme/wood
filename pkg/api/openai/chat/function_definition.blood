@@ -1,0 +1,36 @@
+namespace wood.api.openai.chat
+
+/// Function tool declaration (not a tool call or server-side execution).
+/// Parameters use Wood's reusable JSON Schema representation; OpenAI declares
+/// an object, not boolean schema, and provider-specific restrictions are separate.
+pub struct FunctionDefinition {
+    pub name:str
+    pub description:std.FieldPatch<str> = .Unchanged
+    pub parameters:std.FieldPatch<wood.jsonschema.Schema> = .Unchanged
+    pub strict:std.FieldPatch<bool> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn FunctionDefinition.new(name:str)->FunctionDefinition {FunctionDefinition{name:name.clone(),extensions:wood.api.wire.Extensions.empty()}}
+pub fn FunctionDefinition.from_value(v:std.json.Value)->FunctionDefinition fails {wood.api.wire.WireError} {
+    let parameters:std.FieldPatch<wood.jsonschema.Schema> = match wood.api.wire.wire_field(v,"parameters")? {
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{
+            if !value.is_object(){fail .WrongType{field:"parameters",expected:"JSON Schema object"}}
+            let schema=wood.jsonschema.Schema.from_value(value.clone()) catch {_=>fail .WrongType{field:"parameters",expected:"valid JSON Schema object"}}
+            .Set{value:move schema}
+        },
+    }
+    FunctionDefinition{name:wood.api.wire.required_string(v,"name")?,description:wood.api.wire.field_string(v,"description")?,strict:wood.api.wire.field_bool(v,"strict")?,parameters:move parameters,extensions:wood.api.wire.Extensions.from_object(v,["name","description","strict","parameters"])?}
+}
+pub fn FunctionDefinition.wire(v:FunctionDefinition)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("name",.Str{value:v.name.clone()});push_string(mut b,"description",v.description);push_bool(mut b,"strict",v.strict)
+    match v.parameters {
+        .Unchanged=>{},.Clear=>{b.push("parameters",.Null)},
+        .Set{value}=>{
+            let schema=value.as_value().to_owned()
+            if !schema.is_object(){fail .WrongType{field:"parameters",expected:"JSON Schema object"}}
+            b.push("parameters",schema)
+        },
+    }
+    v.extensions.merge(b.finish(),["name","description","strict","parameters"])?
+}

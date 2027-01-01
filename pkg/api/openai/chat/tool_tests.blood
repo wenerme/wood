@@ -1,0 +1,73 @@
+namespace wood.api.openai.chat
+
+test "public Chat tool definitions use typed JSON Schema and custom grammar, choice and call" {
+    let schema=wood.jsonschema.Schema.typed(.Object).with_property("query",wood.jsonschema.Schema.typed(.String))?.with_required(["query"])?
+    let function=FunctionDefinition.new("lookup")
+    function.parameters=.Set{value:move schema};function.strict=.Set{value:false};function.description=.Set{value:"Find a record"}
+    let custom=CustomTool.new("format")
+    custom.format=.Set{value:.Grammar{grammar:Grammar.new("[a-z]+",.Regex),extensions:wood.api.wire.Extensions.empty()}}
+    let m=Message{role:.Assistant,content:.Clear,tool_calls:.Set{value:[.Function{id:"call1",function:FunctionCall.new("lookup","{\"query\":\"木\"}"),extensions:wood.api.wire.Extensions.empty()},.Custom{id:"call2",custom:CustomCall.new("format","oak"),extensions:wood.api.wire.Extensions.empty()}]},extensions:wood.api.wire.Extensions.empty()}
+    let request=Request{model:"fixture",messages:[m],extensions:wood.api.wire.Extensions.empty()}
+    request.tools=.Set{value:[.Function{function,extensions:wood.api.wire.Extensions.empty()},.Custom{custom,extensions:wood.api.wire.Extensions.empty()}]}
+    request.tool_choice=.Set{value:.Function{function:NamedToolChoice.new("lookup"),extensions:wood.api.wire.Extensions.empty()}}
+    let encoded=encode_request(request)?
+    let expected="{\"model\":\"fixture\",\"messages\":[{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"type\":\"function\",\"id\":\"call1\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{\\\"query\\\":\\\"木\\\"}\"}},{\"type\":\"custom\",\"id\":\"call2\",\"custom\":{\"name\":\"format\",\"input\":\"oak\"}}]}],\"tool_choice\":{\"type\":\"function\",\"function\":{\"name\":\"lookup\"}},\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"description\":\"Find a record\",\"strict\":false,\"parameters\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"}},\"required\":[\"query\"]}}},{\"type\":\"custom\",\"custom\":{\"name\":\"format\",\"format\":{\"type\":\"grammar\",\"grammar\":{\"definition\":\"[a-z]+\",\"syntax\":\"regex\"}}}}]}"
+    assert encoded==expected
+    let decoded=decode_request(encoded)?
+    let .Set{value:tools}=decoded.tools else {assert false;return}
+    let .Function{function:f,..}=tools[0] else {assert false;return}
+    assert f.strict==.Set{value:false}
+    let .Set{value:parameters}=f.parameters else {assert false;return}
+    assert parameters.encode()=="{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"}},\"required\":[\"query\"]}"
+    let .Set{value:calls}=decoded.messages[0].tool_calls else {assert false;return}
+    let .Function{id,function:call,..}=calls[0] else {assert false;return}
+    assert id=="call1"&&call.arguments=="{\"query\":\"木\"}"
+}
+test "tool and call unknown variants, nested extensions and allowed reference types survive edits" {
+    let raw="{\"model\":\"m\",\"messages\":[{\"role\":\"assistant\",\"tool_calls\":[{\"type\":\"custom\",\"id\":\"id\",\"custom\":{\"name\":\"c\",\"input\":\"text\",\"future\":1.00e50}},{\"type\":\"future\",\"payload\":9007199254740993}]}],\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"f\",\"parameters\":{\"type\":\"object\",\"x-future\":9007199254740993},\"future\":null}},{\"type\":\"future\",\"extra\":false}],\"tool_choice\":{\"type\":\"allowed_tools\",\"allowed_tools\":{\"mode\":\"future_mode\",\"tools\":[{\"type\":\"function\",\"name\":\"f\",\"vendor\":1},{\"type\":\"future\",\"detail\":null}],\"vendor\":0}}}"
+    let req=decode_request(raw)?
+    let .Set{value:tools}=req.tools else {assert false;return}
+    let .Function{function,..}=tools[0] else {assert false;return}
+    let .Set{value:schema}=function.parameters else {assert false;return}
+    assert schema.encode()=="{\"type\":\"object\",\"x-future\":9007199254740993}"
+    assert function.extensions.wire().encode()=="{\"future\":null}"
+    let .Unknown{kind,extensions}=tools[1] else {assert false;return}
+    assert kind=="future"&&extensions.wire().encode()=="{\"extra\":false}"
+    let .Set{value:.Allowed{allowed_tools,..}}=req.tool_choice else {assert false;return}
+    let .Unknown{wire}=allowed_tools.mode else {assert false;return}
+    assert wire=="future_mode"
+    let .Function{name,extensions:ref_ext}=allowed_tools.tools[0] else {assert false;return}
+    assert name=="f"&&ref_ext.wire().encode()=="{\"vendor\":1}"
+    req.model="edited"
+    let encoded=encode_request(req)?
+    assert encode_request(decode_request(encoded)?)?==encoded
+    assert encoded.contains("1.00e50")&&encoded.contains("9007199254740993")
+}
+test "modeled tool shapes and extensions cannot be forged or silently dropped" {
+    for s in ["{\"type\":\"function\",\"function\":{\"name\":\"f\",\"parameters\":true}}","{\"type\":\"custom\",\"custom\":{\"name\":\"x\",\"format\":{\"type\":\"grammar\",\"grammar\":{\"syntax\":\"regex\"}}}}","{\"type\":\"function\",\"function\":{\"name\":\"f\",\"name\":\"g\"}}"] {
+        assert (try Tool.from_value(wood.api.wire.parse_object(s)?)).is_err()
+    }
+    let opaque:Tool=.Unknown{kind:"function",extensions:wood.api.wire.Extensions.empty()}
+    assert (try opaque.wire()).is_err()
+    let f=FunctionDefinition.new("x")
+    f.parameters=.Set{value:wood.jsonschema.Schema.boolean(true)}
+    assert (try f.wire()).is_err()
+    let bad=ToolCall.from_value(wood.api.wire.parse_object("{\"type\":\"function\",\"id\":\"t\",\"function\":{\"name\":\"x\",\"arguments\":\"{\"}}")?)?
+    // The wire contract carries partial/malformed argument TEXT; execution validation is separate.
+    assert bad.wire()?.encode()=="{\"type\":\"function\",\"id\":\"t\",\"function\":{\"name\":\"x\",\"arguments\":\"{\"}}"
+    let duplicate=wood.api.wire.parse_object("{\"type\":\"allowed_tools\",\"allowed_tools\":{\"mode\":\"auto\",\"tools\":[{\"type\":\"function\",\"name\":false}]}}")?
+    assert (try ToolChoice.from_value(duplicate)).is_err()
+}
+
+test "final Chat response call uses distinct final typed messages and open custom payload" {
+    let raw="{\"id\":\"r\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"t\",\"type\":\"custom\",\"custom\":{\"name\":\"x\",\"input\":\"a\",\"future\":9007199254740993}}]}}]}"
+    let response=decode_response(raw)?
+    let first=response.choices[0]
+    assert first.message.content is .Clear
+    let .Set{value:.ToolCalls}=first.finish_reason else {assert false;return}
+    let .Set{value:calls}=first.message.tool_calls else {assert false;return}
+    let .Custom{id,custom,..}=calls[0] else {assert false;return}
+    assert id=="t"&&custom.name=="x"&&custom.input=="a"
+    assert custom.extensions.wire().encode()=="{\"future\":9007199254740993}"
+    assert encode_response(decode_response(encode_response(response)?)?)?==encode_response(response)?
+}

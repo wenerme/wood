@@ -13,7 +13,7 @@ pub struct ResponseMessage {
     pub annotations:std.FieldPatch<std.json.Value> = .Unchanged
     pub audio:std.FieldPatch<std.json.Value> = .Unchanged
     pub function_call:std.FieldPatch<std.json.Value> = .Unchanged
-    pub tool_calls:std.FieldPatch<std.json.Value> = .Unchanged
+    pub tool_calls:std.FieldPatch<Vec<ToolCall>> = .Unchanged
     pub extensions:wood.api.wire.Extensions
 }
 pub struct Choice {
@@ -74,7 +74,7 @@ priv fn tier_wire(value:ServiceTier) -> str {
 }
 priv fn response_message_from_wire(value:std.json.Value) -> ResponseMessage fails {wood.api.wire.WireError} {
     let role=wood.api.wire.required_string(value,"role")?
-    ResponseMessage {role:if role=="assistant" {.Assistant} else {.Unknown {wire:role.clone()}},content:wood.api.wire.field_string(value,"content")?,refusal:wood.api.wire.field_string(value,"refusal")?,annotations:read_shape(value,"annotations",.Array)?,audio:read_shape(value,"audio",.Object)?,function_call:read_shape(value,"function_call",.Object)?,tool_calls:read_shape(value,"tool_calls",.Array)?,extensions:wood.api.wire.Extensions.from_object(value,response_message_fields())?}
+    ResponseMessage {role:if role=="assistant" {.Assistant} else {.Unknown {wire:role.clone()}},content:wood.api.wire.field_string(value,"content")?,refusal:wood.api.wire.field_string(value,"refusal")?,annotations:read_shape(value,"annotations",.Array)?,audio:read_shape(value,"audio",.Object)?,function_call:read_shape(value,"function_call",.Object)?,tool_calls:read_tool_calls(value)?,extensions:wood.api.wire.Extensions.from_object(value,response_message_fields())?}
 }
 priv fn choice_from_wire(value:std.json.Value) -> Choice fails {wood.api.wire.WireError} {
     let finish:std.FieldPatch<FinishReason> = match wood.api.wire.field_string(value,"finish_reason")? {.Unchanged=>.Unchanged, .Clear=>.Clear, .Set {value:wire}=>.Set {value:finish_from_wire(wire)}}
@@ -108,7 +108,7 @@ priv fn response_message_wire(message:ResponseMessage) -> std.json.Value fails {
     emit_shape(mut obj,"annotations",message.annotations,.Array)?
     emit_shape(mut obj,"audio",message.audio,.Object)?
     emit_shape(mut obj,"function_call",message.function_call,.Object)?
-    emit_shape(mut obj,"tool_calls",message.tool_calls,.Array)?
+    emit_tool_calls(mut obj,message.tool_calls)?
     message.extensions.merge(obj.finish(),response_message_fields())?
 }
 priv fn choice_wire(choice:Choice) -> std.json.Value fails {wood.api.wire.WireError} {

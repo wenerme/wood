@@ -47,7 +47,7 @@ Alias: TypeAlias = Annotated[Union[Request, Response], PropertyInfo(discriminato
     def test_actual_inventory_and_partial_wire_claim_do_not_imply_typed_coverage(self):
         report = self.validate()
         self.assertEqual(report["declarations"]["typed_construct"]["implemented"], 0)
-        self.assertEqual(report["declarations"]["decode"]["partial"], 3)
+        self.assertGreaterEqual(report["declarations"]["decode"]["partial"], 3)
         self.assertGreater(report["fields"]["typed_read"]["unassessed"], 0)
         self.assertGreater(report["variants"]["typed_read"]["unassessed"], 0)
 

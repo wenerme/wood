@@ -1,0 +1,31 @@
+namespace wood.api.openai.chat
+
+/// Provider-native function or custom tool declaration, distinct from invocation.
+pub enum Tool {
+    Function {function:FunctionDefinition,extensions:wood.api.wire.Extensions}
+    Custom {custom:CustomTool,extensions:wood.api.wire.Extensions}
+    Unknown {kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn Tool.from_value(v:std.json.Value)->Tool fails {wood.api.wire.WireError} {
+    let k=wood.api.wire.required_string(v,"type")?
+    if k=="function"{return .Function{function:FunctionDefinition.from_value(wood.api.wire.required_kind(v,"function",.Object)?)?,extensions:wood.api.wire.Extensions.from_object(v,["type","function"])?}}
+    if k=="custom"{return .Custom{custom:CustomTool.from_value(wood.api.wire.required_kind(v,"custom",.Object)?)?,extensions:wood.api.wire.Extensions.from_object(v,["type","custom"])?}}
+    .Unknown{kind:move k,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn Tool.wire(v:Tool)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v {
+        .Function{function,extensions}=>{b.push("type",.Str{value:"function"});b.push("function",function.wire()?);extensions.merge(b.finish(),["type","function"])?},
+        .Custom{custom,extensions}=>{b.push("type",.Str{value:"custom"});b.push("custom",custom.wire()?);extensions.merge(b.finish(),["type","custom"])?},
+        .Unknown{kind,extensions}=>{if kind=="function"||kind=="custom"{fail .WrongProtocol{expected:"typed tool declaration"}};b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+priv fn read_tools(v:std.json.Value)->std.FieldPatch<Vec<Tool>> fails {wood.api.wire.WireError} {
+    match read_shape(v,"tools",.Array)? {
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{let out=Vec.new<Tool>();for i in 0u64..value.len(){let .Some(item)=value.at_view(i) else {fail .OutOfRange{field:"tools"}};out.push(Tool.from_value(item.to_owned())?)};.Set{value:move out}},
+    }
+}
+priv fn emit_tools(mut b:std.json.ObjectBuilder, p:std.FieldPatch<Vec<Tool>>) fails {wood.api.wire.WireError} {
+    match p {.Unchanged=>{},.Clear=>{b.push("tools",.Null)},.Set{value}=>{let out=std.buf.new<std.json.Value>();for item in value{out.push(item.wire()?)};b.push("tools",.List{items:move out})}}
+}

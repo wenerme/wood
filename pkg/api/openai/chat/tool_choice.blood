@@ -1,0 +1,86 @@
+namespace wood.api.openai.chat
+
+pub enum ToolMode { NoneMode, Auto, Required, Unknown{wire:str} }
+pub enum AllowedMode { Auto, Required, Unknown{wire:str} }
+pub struct NamedToolChoice {
+    pub name:str
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn NamedToolChoice.new(name:str)->NamedToolChoice {NamedToolChoice{name:name.clone(),extensions:wood.api.wire.Extensions.empty()}}
+priv fn named_read(v:std.json.Value)->NamedToolChoice fails {wood.api.wire.WireError} {NamedToolChoice{name:wood.api.wire.required_string(v,"name")?,extensions:wood.api.wire.Extensions.from_object(v,["name"])?}}
+priv fn named_wire(v:NamedToolChoice)->std.json.Value fails {wood.api.wire.WireError} {let b=std.json.object();b.push("name",.Str{value:v.name.clone()});v.extensions.merge(b.finish(),["name"])?}
+/// Allowed-tools descriptors have intentionally loose upstream SDK schema;
+/// function and custom name references are typed; other shapes remain raw.
+pub enum AllowedTool {
+    Function {name:str,extensions:wood.api.wire.Extensions}
+    Custom {name:str,extensions:wood.api.wire.Extensions}
+    Unknown {value:std.json.Value}
+}
+priv fn allowed_read(v:std.json.Value)->AllowedTool fails {wood.api.wire.WireError} {
+    wood.api.wire.require_object(v)?
+    match wood.api.wire.field_string(v,"type")? {
+        .Set{value:k}=>{
+            if k=="function"{return .Function{name:wood.api.wire.required_string(v,"name")?,extensions:wood.api.wire.Extensions.from_object(v,["type","name"])?}}
+            if k=="custom"{return .Custom{name:wood.api.wire.required_string(v,"name")?,extensions:wood.api.wire.Extensions.from_object(v,["type","name"])?}}
+            .Unknown{value:v.clone()}
+        },
+        _=>.Unknown{value:v.clone()},
+    }
+}
+priv fn allowed_wire(v:AllowedTool)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v {
+        .Function{name,extensions}=>{b.push("type",.Str{value:"function"});b.push("name",.Str{value:name.clone()});extensions.merge(b.finish(),["type","name"])?},
+        .Custom{name,extensions}=>{b.push("type",.Str{value:"custom"});b.push("name",.Str{value:name.clone()});extensions.merge(b.finish(),["type","name"])?},
+        .Unknown{value}=>{let decoded=allowed_read(value)?;if !(decoded is .Unknown{..}){fail .WrongProtocol{expected:"typed allowed tool reference"}};value.clone()},
+    }
+}
+pub struct AllowedTools {
+    pub mode:AllowedMode
+    pub tools:Vec<AllowedTool>
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn AllowedTools.new(mode:AllowedMode,tools:Vec<AllowedTool>)->AllowedTools {AllowedTools{mode:mode.clone(),tools:tools.clone(),extensions:wood.api.wire.Extensions.empty()}}
+priv fn allowed_tools_read(v:std.json.Value)->AllowedTools fails {wood.api.wire.WireError} {
+    let mode=wood.api.wire.required_string(v,"mode")?
+    let raw=wood.api.wire.required_kind(v,"tools",.Array)?
+    let items=Vec.new<AllowedTool>()
+    for i in 0u64..raw.len(){let .Some(item)=raw.at_view(i) else {fail .OutOfRange{field:"tools"}};items.push(allowed_read(item.to_owned())?)}
+    AllowedTools{mode:if mode=="auto"{.Auto}else if mode=="required"{.Required}else{.Unknown{wire:mode.clone()}},tools:move items,extensions:wood.api.wire.Extensions.from_object(v,["mode","tools"])?}
+}
+priv fn allowed_tools_wire(v:AllowedTools)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();let mode=match v.mode{.Auto=>"auto",.Required=>"required",.Unknown{wire}=>wire.clone()};b.push("mode",.Str{value:move mode})
+    let tools=std.buf.new<std.json.Value>();for item in v.tools{tools.push(allowed_wire(item)?)};b.push("tools",.List{items:move tools})
+    v.extensions.merge(b.finish(),["mode","tools"])?
+}
+pub enum ToolChoice {
+    Mode {value:ToolMode}
+    Function {function:NamedToolChoice,extensions:wood.api.wire.Extensions}
+    Custom {custom:NamedToolChoice,extensions:wood.api.wire.Extensions}
+    Allowed {allowed_tools:AllowedTools,extensions:wood.api.wire.Extensions}
+    Unknown {kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn ToolChoice.from_value(v:std.json.Value)->ToolChoice fails {wood.api.wire.WireError} {
+    if v.as_str() is .Some(s){return .Mode{value:if s=="none"{.NoneMode}else if s=="auto"{.Auto}else if s=="required"{.Required}else{.Unknown{wire:s.clone()}}}}
+    let k=wood.api.wire.required_string(v,"type")?
+    if k=="function"{return .Function{function:named_read(wood.api.wire.required_kind(v,"function",.Object)?)?,extensions:wood.api.wire.Extensions.from_object(v,["type","function"])?}}
+    if k=="custom"{return .Custom{custom:named_read(wood.api.wire.required_kind(v,"custom",.Object)?)?,extensions:wood.api.wire.Extensions.from_object(v,["type","custom"])?}}
+    if k=="allowed_tools"{return .Allowed{allowed_tools:allowed_tools_read(wood.api.wire.required_kind(v,"allowed_tools",.Object)?)?,extensions:wood.api.wire.Extensions.from_object(v,["type","allowed_tools"])?}}
+    .Unknown{kind:move k,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn ToolChoice.wire(v:ToolChoice)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v {
+        .Mode{value}=>.Str{value:match value{.NoneMode=>"none",.Auto=>"auto",.Required=>"required",.Unknown{wire}=>wire.clone()}},
+        .Function{function,extensions}=>{b.push("type",.Str{value:"function"});b.push("function",named_wire(function)?);extensions.merge(b.finish(),["type","function"])?},
+        .Custom{custom,extensions}=>{b.push("type",.Str{value:"custom"});b.push("custom",named_wire(custom)?);extensions.merge(b.finish(),["type","custom"])?},
+        .Allowed{allowed_tools,extensions}=>{b.push("type",.Str{value:"allowed_tools"});b.push("allowed_tools",allowed_tools_wire(allowed_tools)?);extensions.merge(b.finish(),["type","allowed_tools"])?},
+        .Unknown{kind,extensions}=>{if kind=="function"||kind=="custom"||kind=="allowed_tools"{fail .WrongProtocol{expected:"typed tool choice"}};b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+priv fn read_tool_choice(v:std.json.Value)->std.FieldPatch<ToolChoice> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v,"tool_choice")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ToolChoice.from_value(value)?}}
+}
+priv fn emit_tool_choice(mut b:std.json.ObjectBuilder,p:std.FieldPatch<ToolChoice>) fails {wood.api.wire.WireError} {
+    match p{.Unchanged=>{},.Clear=>{b.push("tool_choice",.Null)},.Set{value}=>{b.push("tool_choice",value.wire()?)}}
+}

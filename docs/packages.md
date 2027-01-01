@@ -15,7 +15,7 @@ Wood's extended standard-library and application infrastructure use a semantic `
 | wood.jsonschema | pkg/jsonschema | schema representation/builders + std derivation bridge; json |
 | wood.api.wire | pkg/api/wire | protocol shape helpers and wire diagnostics; json |
 | wood.sse | pkg/sse | bounded incremental SSE framing; none |
-| wood.api.openai | pkg/api/openai | OpenAI metadata and native Chat/Responses/Embeddings; schema, wire, json |
+| wood.api.openai | pkg/api/openai | OpenAI metadata and native Chat/Responses/Embeddings; schema, wire, json; jsonschema (typed function parameters) |
 | wood.api.anthropic, wood.api.google | pkg/api/<family> | native Messages/GenerateContent views and metadata; schema, wire |
 | wood.api.jina | pkg/api/jina | Rerank native views and metadata; schema, wire |
 | wood.api.openrouter | pkg/api/openrouter | provider bindings; schema |

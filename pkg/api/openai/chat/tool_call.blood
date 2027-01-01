@@ -1,0 +1,54 @@
+namespace wood.api.openai.chat
+
+/// A function tool call contains an opaque argument string (not decoded JSON).
+pub struct FunctionCall {
+    pub name:str
+    pub arguments:str
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn FunctionCall.new(name:str,arguments:str)->FunctionCall {FunctionCall{name:name.clone(),arguments:arguments.clone(),extensions:wood.api.wire.Extensions.empty()}}
+pub fn FunctionCall.from_value(v:std.json.Value)->FunctionCall fails {wood.api.wire.WireError} {
+    FunctionCall{name:wood.api.wire.required_string(v,"name")?,arguments:wood.api.wire.required_string(v,"arguments")?,extensions:wood.api.wire.Extensions.from_object(v,["name","arguments"])?}
+}
+pub fn FunctionCall.wire(v:FunctionCall)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("name",.Str{value:v.name.clone()});b.push("arguments",.Str{value:v.arguments.clone()});v.extensions.merge(b.finish(),["name","arguments"])?
+}
+pub struct CustomCall {
+    pub name:str
+    pub input:str
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn CustomCall.new(name:str,input:str)->CustomCall {CustomCall{name:name.clone(),input:input.clone(),extensions:wood.api.wire.Extensions.empty()}}
+pub fn CustomCall.from_value(v:std.json.Value)->CustomCall fails {wood.api.wire.WireError} {
+    CustomCall{name:wood.api.wire.required_string(v,"name")?,input:wood.api.wire.required_string(v,"input")?,extensions:wood.api.wire.Extensions.from_object(v,["name","input"])?}
+}
+pub fn CustomCall.wire(v:CustomCall)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("name",.Str{value:v.name.clone()});b.push("input",.Str{value:v.input.clone()});v.extensions.merge(b.finish(),["name","input"])?
+}
+/// Fully formed native call shared by request assistant history and final response.
+/// Delta fragments are intentionally not this type.
+pub enum ToolCall {
+    Function {id:str,function:FunctionCall,extensions:wood.api.wire.Extensions}
+    Custom {id:str,custom:CustomCall,extensions:wood.api.wire.Extensions}
+    Unknown {kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn ToolCall.from_value(v:std.json.Value)->ToolCall fails {wood.api.wire.WireError} {
+    let k=wood.api.wire.required_string(v,"type")?
+    if k=="function"{return .Function{id:wood.api.wire.required_string(v,"id")?,function:FunctionCall.from_value(wood.api.wire.required_kind(v,"function",.Object)?)?,extensions:wood.api.wire.Extensions.from_object(v,["type","id","function"])?}}
+    if k=="custom"{return .Custom{id:wood.api.wire.required_string(v,"id")?,custom:CustomCall.from_value(wood.api.wire.required_kind(v,"custom",.Object)?)?,extensions:wood.api.wire.Extensions.from_object(v,["type","id","custom"])?}}
+    .Unknown{kind:move k,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn ToolCall.wire(v:ToolCall)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v {
+        .Function{id,function,extensions}=>{b.push("type",.Str{value:"function"});b.push("id",.Str{value:id.clone()});b.push("function",function.wire()?);extensions.merge(b.finish(),["type","id","function"])?},
+        .Custom{id,custom,extensions}=>{b.push("type",.Str{value:"custom"});b.push("id",.Str{value:id.clone()});b.push("custom",custom.wire()?);extensions.merge(b.finish(),["type","id","custom"])?},
+        .Unknown{kind,extensions}=>{if kind=="function"||kind=="custom"{fail .WrongProtocol{expected:"typed tool call"}};b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+priv fn read_tool_calls(v:std.json.Value)->std.FieldPatch<Vec<ToolCall>> fails {wood.api.wire.WireError} {
+    match read_shape(v,"tool_calls",.Array)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{let out=Vec.new<ToolCall>();for i in 0u64..value.len(){let .Some(item)=value.at_view(i) else {fail .OutOfRange{field:"tool_calls"}};out.push(ToolCall.from_value(item.to_owned())?)};.Set{value:move out}}}
+}
+priv fn emit_tool_calls(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<ToolCall>>) fails {wood.api.wire.WireError} {
+    match p {.Unchanged=>{},.Clear=>{b.push("tool_calls",.Null)},.Set{value}=>{let out=std.buf.new<std.json.Value>();for item in value{out.push(item.wire()?)};b.push("tool_calls",.List{items:move out})}}
+}

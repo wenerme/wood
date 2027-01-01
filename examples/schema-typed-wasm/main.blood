@@ -7,7 +7,15 @@ pub fn chat_typed_smoke()->bool fails {std.json.Bad,wood.api.wire.WireError} {
     request.stream=.Set{value:false}
     request.seed=.Set{value:-9007199254740993i64}
     request.store=.Clear
+    let function=wood.api.openai.chat.FunctionDefinition.new("lookup")
+    function.parameters=.Set{value:wood.jsonschema.Schema.typed(.Object)}
+    function.strict=.Set{value:false}
+    request.tools=.Set{value:[.Function{function,extensions:wood.api.wire.Extensions.empty()}]}
+    request.tool_choice=.Set{value:.Function{function:wood.api.openai.chat.NamedToolChoice.new("lookup"),extensions:wood.api.wire.Extensions.empty()}}
     let decoded=wood.api.openai.chat.decode_request(wood.api.openai.chat.encode_request(request)?)?
+    let .Set{value:tools}=decoded.tools else {return false}
+    let .Function{function:f,..}=tools[0] else {return false}
+    if f.name!="lookup" || f.strict!=(.Set{value:false}) {return false}
     let response=wood.api.openai.chat.Response{id:"c",created:9007199254740993u64,model:"fixture-model",choices:[wood.api.openai.chat.Choice{index:0,message:wood.api.openai.chat.ResponseMessage{role:.Assistant,content:.Set{value:"answer"},extensions:wood.api.wire.Extensions.empty()},finish_reason:.Set{value:.Stop},extensions:wood.api.wire.Extensions.empty()}],extensions:wood.api.wire.Extensions.empty()}
     let read=wood.api.openai.chat.decode_response(wood.api.openai.chat.encode_response(response)?)?
     decoded.stream==.Set{value:false} && decoded.seed==.Set{value:-9007199254740993i64} && decoded.store is .Clear && read.created==9007199254740993u64 && read.choices[0].message.content==.Set{value:"answer"}
