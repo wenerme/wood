@@ -100,3 +100,18 @@ Inspect blood pkg search, blood pkg show and blood pkg graph before adding depen
 Run just wasm. Builds a freestanding wasm32-unknown-unknown cdylib with an explicit scalar export. No JS build tooling or browser dependencies. To test with any compatible host, call wood_retry_delay_ms(3) and expect 2000. Wasmtime's scalar invoke flags currently carry an experimental notice; no host APIs are required. Extend WASM at separate boundary packages rather than granting host capabilities to portable domain code.
 
 For protocol changes, run just contracts (Python 3 standard library only) and just wasm. The optional Wode reference comparison is documented in docs/protocols.md; Node is not needed for ordinary Blood development or the local native/WASM CI recipe; the Linux Actions browser-host/Chromium integration is a separate pinned host-specific gate.
+
+### Search development loop
+
+Woody exposes developer-only `lang search parse`, `fmt` and `normalize`
+over the portable public Search package. Use the documented positional
+query or explicit bounded UTF-8 stdin; parse and normalize return a
+versioned AST JSON format, while format is strict UTF-8 text.
+See [Woody Search commands](../tools/woody-lang-search/README.md)
+and the independent Wode reference fixtures. This is not part of woctl.
+
+The [host phase evidence](../tools/search-host-phases/README.md) reproduces
+exact per-case bytes and eight previous WASM transport counter totals,
+and checks a fixed resident result without timing. Output/input length
+alone does not identify a bottleneck. Keep the public interface unchanged
+until separate encoding and host replay measurements have exact controls.

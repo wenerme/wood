@@ -147,6 +147,8 @@ jsonschema-reference:
     python3 scripts/check-jsonschema-contains.py
     python3 scripts/check-jsonschema-dependencies.py
     python3 scripts/check-jsonschema-conditional.py
+    python3 scripts/check-jsonschema-exclusive.py
+    python3 scripts/check-jsonschema-property-names.py
 
 # Optional pinned Wode format/optimizer references. Pass the verified
 # ts-pattern 5.9.2 dist/index.cjs path documented in the tool READMEs.
@@ -157,3 +159,8 @@ search-format-reference ts_pattern:
 search-normalize-reference ts_pattern:
     node tools/peg-wode-search-normalize/prepare-reference.mjs
     TS_PATTERN_MODULE="{{ts_pattern}}" node tools/peg-wode-search-normalize/oracle.mjs
+
+# Development-only, exact byte accounting. This does not execute the parser or time anything.
+search-host-byte-accounting:
+    node tools/search-host-phases/lengths.mjs | cmp - tools/search-host-phases/lengths.json
+    python3 tools/search-host-phases/audit-receipt.py | cmp - tools/search-host-phases/transport-accounting.json
