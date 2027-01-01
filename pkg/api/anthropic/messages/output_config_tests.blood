@@ -1,0 +1,40 @@
+namespace wood.api.anthropic.messages
+
+test "stable structured output effort and schema are directly constructed" {
+    let schema=wood.jsonschema.Schema.typed(.Object).with_property("answer",wood.jsonschema.Schema.typed(.String))?.with_required(["answer"])?
+    let out=OutputConfig.new();out.effort=.Set{value:.XHigh};out.format=.Set{value:OutputFormat.json_schema(schema)}
+    let metadata=Metadata.new();metadata.user_id=.Set{value:"opaque-fixture"}
+    let request=Request.new("fixture",16,[]);request.metadata=.Set{value:metadata};request.output_config=.Set{value:out}
+    let golden="{\"model\":\"fixture\",\"max_tokens\":16,\"messages\":[],\"metadata\":{\"user_id\":\"opaque-fixture\"},\"output_config\":{\"effort\":\"xhigh\",\"format\":{\"type\":\"json_schema\",\"schema\":{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"}},\"required\":[\"answer\"]}}}}"
+    assert request.encode()?==golden
+    let replay=Request.decode(golden)?
+    let .Set{value:cfg}=replay.output_config else {assert false;return}
+    assert cfg.effort is .Set{value:.XHigh}
+    let .Set{value:.JsonSchema{schema:result,..}}=cfg.format else {assert false;return}
+    assert result.encode()==schema.encode()
+    let .Set{value:m}=replay.metadata else {assert false;return}
+    assert m.user_id==.Set{value:"opaque-fixture"}
+}
+test "structured output preserves missing null and unknown format or effort" {
+    for raw in ["{}","{\"effort\":null,\"format\":null}","{\"effort\":\"future\",\"format\":{\"type\":\"future_format\",\"data\":{\"k\":1e50,\"k\":0}},\"vendor\":false}","{\"effort\":\"max\",\"format\":{\"type\":\"json_schema\",\"schema\":{\"type\":\"number\",\"default\":1.00e50,\"future\":9007199254740993},\"vendor\":null}}"] {
+        assert OutputConfig.decode(raw)?.encode()?==raw
+    }
+    let empty=OutputConfig.decode("{}")?;assert empty.effort is .Unchanged&&empty.format is .Unchanged
+    let cleared=OutputConfig.decode("{\"effort\":null,\"format\":null}")?;assert cleared.effort is .Clear&&cleared.format is .Clear
+    let future=OutputConfig.decode("{\"effort\":\"future\",\"format\":{\"type\":\"future_format\",\"x\":0}}")?
+    assert future.effort is .Set{value:.Unknown{..}}
+    let .Set{value:.Opaque{kind,extensions}}=future.format else {assert false;return}
+    assert kind=="future_format"&&extensions.wire().encode()=="{\"x\":0}"
+    for s in ["low","medium","high","xhigh","max"] {assert OutputEffort.from_wire(s).wire()==s}
+    for raw in ["{\"model\":\"fixture\",\"max_tokens\":0,\"messages\":[]}","{\"model\":\"fixture\",\"max_tokens\":0,\"messages\":[],\"metadata\":null,\"output_config\":null}","{\"model\":\"fixture\",\"max_tokens\":0,\"messages\":[],\"metadata\":{\"user_id\":null,\"vendor\":false},\"output_config\":{}}"] {assert Request.decode(raw)?.encode()?==raw}
+}
+test "structured output rejects malformed reserved fields and duplicate schema keys" {
+    for raw in ["{\"effort\":false}","{\"format\":[]}","{\"format\":{}}","{\"format\":{\"type\":\"json_schema\"}}","{\"format\":{\"type\":\"json_schema\",\"schema\":true}}","{\"format\":{\"type\":\"json_schema\",\"schema\":{\"type\":\"object\",\"type\":\"number\"}}}","{\"effort\":null,\"effort\":\"low\"}"] {
+        let bad:Option<OutputConfig> = try OutputConfig.decode(raw);assert bad.is_none()
+    }
+    let bad:Option<Request> = try Request.decode("{\"model\":\"m\",\"max_tokens\":1,\"messages\":[],\"metadata\":{\"user_id\":0}}");assert bad.is_none()
+    let forged=OutputFormat.json_schema(wood.jsonschema.Schema.boolean(false));assert (try forged.to_value()).is_err()
+    let opaque:OutputFormat=.Opaque{kind:"json_schema",extensions:wood.api.wire.Extensions.empty()};assert (try opaque.to_value()).is_err()
+    let out=OutputConfig.new();out.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"format\":null}")?,[])?;assert (try out.to_value()).is_err()
+    let m=Metadata.new();m.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"user_id\":null}")?,[])?;assert (try m.to_value()).is_err()
+}

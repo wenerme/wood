@@ -184,3 +184,13 @@ additional tool declaration are implied. The native and freestanding WASM
 consumer validates Bash file-reference and PDF-view wire replay only.
 There is no shell, interpreter, path resolution, file read/write,
 content decoding or editing capability in these DTOs.
+
+Stable Messages request structured output now uses public OutputConfig,
+OutputEffort and OutputFormat DTOs. Metadata has an opaque optional user_id.
+Both retain absent/null, unknown fields and future effort/format identifiers.
+The json_schema branch requires a JSON Schema object and reuses the portable
+wood.jsonschema representation and duplicate-key policy; no full provider
+schema validation or constrained generation is implemented. The independent
+native and freestanding WASM probe constructs and reads the request, verifies
+exact schema numbers, and preserves explicit-null metadata. Count-token raw
+accessors and generation-response behavior are unchanged.

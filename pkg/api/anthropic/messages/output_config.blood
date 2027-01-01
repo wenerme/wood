@@ -1,0 +1,62 @@
+namespace wood.api.anthropic.messages
+
+/// Stable Messages output effort wire values; future identifiers remain open.
+pub enum OutputEffort { Low, Medium, High, XHigh, Max, Unknown{wire:str} }
+pub fn OutputEffort.from_wire(s:str)->OutputEffort {
+    match s {"low"=>.Low,"medium"=>.Medium,"high"=>.High,"xhigh"=>.XHigh,"max"=>.Max,_=>.Unknown{wire:s.clone()}}
+}
+pub fn OutputEffort.wire(v:OutputEffort)->str {
+    match v {.Low=>"low",.Medium=>"medium",.High=>"high",.XHigh=>"xhigh",.Max=>"max",.Unknown{wire}=>wire.clone()}
+}
+
+/// Schema representation only, not provider-specific schema validation or generation.
+pub enum OutputFormat {
+    JsonSchema{schema:wood.jsonschema.Schema,extensions:wood.api.wire.Extensions}
+    Opaque{kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn OutputFormat.json_schema(schema:wood.jsonschema.Schema)->OutputFormat {
+    .JsonSchema{schema:schema.clone(),extensions:wood.api.wire.Extensions.empty()}
+}
+pub fn OutputFormat.from_value(v:std.json.Value)->OutputFormat fails {wood.api.wire.WireError} {
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="json_schema" {
+        let raw=wood.api.wire.required_kind(v,"schema",.Object)?
+        let schema=wood.jsonschema.Schema.from_value(raw.clone()) catch {_=>fail .WrongType{field:"schema",expected:"valid JSON Schema object"}}
+        return .JsonSchema{schema:move schema,extensions:wood.api.wire.Extensions.from_object(v,["type","schema"])?}
+    }
+    .Opaque{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn OutputFormat.to_value(v:OutputFormat)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v {
+        .JsonSchema{schema,extensions}=>{
+            let raw=schema.as_value().to_owned();if !raw.is_object(){fail .WrongType{field:"schema",expected:"JSON Schema object"}}
+            b.push("type",.Str{value:"json_schema"});b.push("schema",raw);extensions.merge(b.finish(),["type","schema"])?
+        },
+        .Opaque{kind,extensions}=>{
+            if kind=="json_schema"{fail .WrongProtocol{expected:"typed json_schema output format"}}
+            b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?
+        },
+    }
+}
+pub struct OutputConfig {
+    pub effort:std.FieldPatch<OutputEffort> = .Unchanged
+    pub format:std.FieldPatch<OutputFormat> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn OutputConfig.new()->OutputConfig {OutputConfig{extensions:wood.api.wire.Extensions.empty()}}
+pub fn OutputConfig.from_value(v:std.json.Value)->OutputConfig fails {wood.api.wire.WireError} {
+    OutputConfig{
+        effort:match wood.api.wire.field_string(v,"effort")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:OutputEffort.from_wire(value)}},
+        format:match value_patch(v,"format",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:OutputFormat.from_value(value)?}},
+        extensions:wood.api.wire.Extensions.from_object(v,["effort","format"])?,
+    }
+}
+pub fn OutputConfig.to_value(v:OutputConfig)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v.effort {.Unchanged=>{},.Clear=>{b.push("effort",.Null)},.Set{value}=>{b.push("effort",.Str{value:value.wire()})}}
+    match v.format {.Unchanged=>{},.Clear=>{b.push("format",.Null)},.Set{value}=>{b.push("format",value.to_value()?)}}
+    v.extensions.merge(b.finish(),["effort","format"])?
+}
+pub fn OutputConfig.decode(text:str)->OutputConfig fails {std.json.Bad,wood.api.wire.WireError} {OutputConfig.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn OutputConfig.encode(v:OutputConfig)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}

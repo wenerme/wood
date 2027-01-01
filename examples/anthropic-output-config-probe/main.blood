@@ -1,0 +1,18 @@
+namespace wood.examples.anthropic_output_config_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError,wood.jsonschema.Error}{
+    let schema=wood.jsonschema.Schema.parse("{\"type\":\"number\",\"default\":1.00e50,\"vendor\":9007199254740993}")?
+    let out=wood.api.anthropic.messages.OutputConfig.new();out.effort=.Set{value:.High};out.format=.Set{value:wood.api.anthropic.messages.OutputFormat.json_schema(schema)}
+    let metadata=wood.api.anthropic.messages.Metadata.new();metadata.user_id=.Clear
+    let req=wood.api.anthropic.messages.Request.new("fixture",16,[]);req.metadata=.Set{value:metadata};req.output_config=.Set{value:out}
+    let expected="{\"model\":\"fixture\",\"max_tokens\":16,\"messages\":[],\"metadata\":{\"user_id\":null},\"output_config\":{\"effort\":\"high\",\"format\":{\"type\":\"json_schema\",\"schema\":{\"type\":\"number\",\"default\":1.00e50,\"vendor\":9007199254740993}}}}"
+    if req.encode()?!=expected{return false}
+    let decoded=wood.api.anthropic.messages.Request.decode(expected)?
+    let .Set{value:c}=decoded.output_config else{return false}
+    let .Set{value:.JsonSchema{schema:s,..}}=c.format else{return false}
+    let .Set{value:m}=decoded.metadata else{return false}
+    c.effort is .Set{value:.High}&&m.user_id is .Clear&&s.encode()==schema.encode()
+}
+@export("wood_anthropic_output_config_probe")
+pub fn wood_anthropic_output_config_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external native Anthropic structured output probe"{assert probe()?}
