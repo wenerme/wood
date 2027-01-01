@@ -15,5 +15,17 @@ pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError} {
     round.model_version is .Unchanged && round.response_id is .Clear && candidates[0].finish_reason==.Set{value:"FUTURE_REASON"} && candidates[0].extensions.wire().encode()=="{\"future\":1.00e50}" && usage.prompt_token_count==.Set{value:0} && usage.total_token_count==.Set{value:9007199254740993} && details[0].token_count is .Clear
 }
 @export("wood_google_response_probe")
-pub fn wood_google_response_probe()->u32 {let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+pub fn wood_google_response_probe()->u32 {let ok:Option<bool> = try all_probes();if ok==.Some(true){1u32}else{0u32}}
 test "external typed Mldev response probe" { assert probe()? }
+
+pub fn metadata_probe()->bool fails {std.json.Bad,wood.api.wire.WireError} {
+    let rating=wood.api.google.generate_content.SafetyRating{blocked:.Set{value:false},category:.Set{value:"FUTURE"}}
+    let source=wood.api.google.generate_content.CitationSource{start_index:.Set{value:0},end_index:.Set{value:3},uri:.Set{value:"https://example.invalid"}}
+    let citations=wood.api.google.generate_content.CitationMetadata{citation_sources:.Set{value:[move source]}}
+    let candidate=wood.api.google.generate_content.Candidate{citation_metadata:.Set{value:move citations},safety_ratings:.Set{value:[move rating]}}
+    let golden=r#"{"citationMetadata":{"citationSources":[{"startIndex":0,"endIndex":3,"uri":"https://example.invalid"}]},"safetyRatings":[{"blocked":false,"category":"FUTURE"}]}"#
+    if candidate.encode()?!=golden{return false}
+    wood.api.google.generate_content.Candidate.decode(golden)?.encode()?==golden
+}
+priv fn all_probes()->bool fails {std.json.Bad,wood.api.wire.WireError} {probe()? && metadata_probe()?}
+test "external typed Mldev citation and safety probe" {assert metadata_probe()?}

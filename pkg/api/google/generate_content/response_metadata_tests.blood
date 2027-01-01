@@ -1,0 +1,50 @@
+namespace wood.api.google.generate_content
+
+test "typed Mldev candidate source citations and prompt safety feedback" {
+    let citation=CitationSource{start_index:.Set{value:0},end_index:.Set{value:3},uri:.Set{value:"https://example.invalid/source"},license:.Set{value:"MIT"},extensions:wood.api.wire.Extensions.empty()}
+    let citations=CitationMetadata{citation_sources:.Set{value:[move citation]},extensions:wood.api.wire.Extensions.empty()}
+    let candidate_rating=SafetyRating{blocked:.Set{value:false},category:.Set{value:"FUTURE_CATEGORY"},probability:.Set{value:"LOW"},extensions:wood.api.wire.Extensions.empty()}
+    let prompt_rating=SafetyRating{blocked:.Clear,category:.Set{value:"HARM_CATEGORY_HARASSMENT"},probability:.Set{value:"NEGLIGIBLE"},extensions:wood.api.wire.Extensions.empty()}
+    let candidate=Candidate{citation_metadata:.Set{value:move citations},safety_ratings:.Set{value:[move candidate_rating]},extensions:wood.api.wire.Extensions.empty()}
+    let feedback=PromptFeedback{safety_ratings:.Set{value:[move prompt_rating]},extensions:wood.api.wire.Extensions.empty()}
+    let response=Response{candidates:.Set{value:[move candidate]},prompt_feedback:.Set{value:move feedback},extensions:wood.api.wire.Extensions.empty()}
+    let golden=r#"{"candidates":[{"citationMetadata":{"citationSources":[{"startIndex":0,"endIndex":3,"uri":"https://example.invalid/source","license":"MIT"}]},"safetyRatings":[{"blocked":false,"category":"FUTURE_CATEGORY","probability":"LOW"}]}],"promptFeedback":{"safetyRatings":[{"blocked":null,"category":"HARM_CATEGORY_HARASSMENT","probability":"NEGLIGIBLE"}]}}"#
+    assert response.encode()?==golden
+    let parsed=Response.decode(golden)?
+    let .Set{value:cs}=parsed.candidates else {assert false;return}
+    let .Set{value:ratings}=cs[0].safety_ratings else {assert false;return}
+    assert ratings[0].blocked==.Set{value:false} && ratings[0].category==.Set{value:"FUTURE_CATEGORY"} && ratings[0].severity is .Unchanged
+    let .Set{value:meta}=cs[0].citation_metadata else {assert false;return}
+    let .Set{value:sources}=meta.citation_sources else {assert false;return}
+    assert sources[0].start_index==.Set{value:0} && sources[0].end_index==.Set{value:3}
+    let .Set{value:pf}=parsed.prompt_feedback else {assert false;return}
+    let .Set{value:pr}=pf.safety_ratings else {assert false;return}
+    assert pr[0].blocked is .Clear && pf.block_reason is .Unchanged
+}
+test "response metadata retains exact numbers and nested unmatched wire members" {
+    let raw=r#"{"candidates":[{"citationMetadata":{"citationSources":[{"startIndex":null,"endIndex":0,"uri":"","title":"vendor","future":false,"future":0}],"citations":[{"publicationDate":{"year":2026}}]},"safetyRatings":[{"blocked":false,"category":"FUTURE","overwrittenThreshold":null,"probability":"UNKNOWN","probabilityScore":1.00e-2,"severity":"FUTURE","severityScore":-0.00e0,"future":null,"future":0}]}],"promptFeedback":{"safetyRatings":null}}"#
+    let got=Response.decode(raw)?
+    assert got.encode()?==raw
+    let .Set{value:cs}=got.candidates else {assert false;return}
+    let .Set{value:ratings}=cs[0].safety_ratings else {assert false;return}
+    let .Set{value:score}=ratings[0].probability_score else {assert false;return}
+    assert score.text=="1.00e-2" && ratings[0].overwritten_threshold is .Clear
+    assert ratings[0].extensions.wire().encode()==r#"{"future":null,"future":0}"#
+    let .Set{value:citations}=cs[0].citation_metadata else {assert false;return}
+    assert citations.extensions.wire().encode()==r#"{"citations":[{"publicationDate":{"year":2026}}]}"#
+    let .Set{value:sources}=citations.citation_sources else {assert false;return}
+    assert sources[0].start_index is .Clear && sources[0].license is .Unchanged
+    assert Candidate.decode(r#"{"safetyRatings":[],"citationMetadata":{}}"#)?.encode()?==r#"{"citationMetadata":{},"safetyRatings":[]}"#
+    assert PromptFeedback.decode("{}")?.safety_ratings is .Unchanged
+}
+test "known malformed response metadata fails while unknown fields remain opaque" {
+    for raw in [r#"{"candidates":[{"safetyRatings":[null]}]}"#,r#"{"promptFeedback":{"safetyRatings":[{"blocked":0}]}}"#,r#"{"candidates":[{"safetyRatings":[{"probabilityScore":"0"}]}]}"#,r#"{"promptFeedback":{"safetyRatings":[{"category":null,"category":"x"}]}}"#,r#"{"candidates":[{"citationMetadata":{"citationSources":[{"startIndex":-1}]}}]}"#,r#"{"candidates":[{"citationMetadata":{"citationSources":[false]}}]}"#,r#"{"candidates":[{"citationMetadata":{"citationSources":{}}}]}"#] {
+        let invalid:Option<Response> = try Response.decode(raw)
+        assert invalid is .None
+    }
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"blocked":true}"#)?,[])?
+    let shadow:Option<str> = try SafetyRating{extensions:move ext}.encode()
+    assert shadow is .None
+    let invalid_num:Option<str> = try SafetyRating{probability_score:.Set{value:std.json.Number{text:"NaN"}},extensions:wood.api.wire.Extensions.empty()}.encode()
+    assert invalid_num is .None
+}

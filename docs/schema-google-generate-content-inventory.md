@@ -178,8 +178,7 @@ request is required.
 
 The Mldev final response slice adds typed Response, Candidate, UsageMetadata,
 ModalityTokenCount and PromptFeedback. Counts and numeric confidence retain
-exact wire values, absent/null/zero values and unknown extensions. Citation,
-safety, grounding, URL/logprob metadata, tokenCount/modelStatus and other
+exact wire values, absent/null/zero values and unknown extensions. Grounding, URL/logprob metadata, tokenCount/modelStatus and other
 complex paths remain named or unknown DOM, not full typed coverage. The
 external consumer fixture tests independently authored Mldev wire shape.
 No Vertex parity or provider admission/actual model request is implied.
@@ -190,3 +189,15 @@ restrictions. Sampling and penalty number lexemes remain exact; explicit
 nullable/zero/false values are preserved. Complex schema, routing and
 related named DOM fields remain partial. The legacy wrapper's stricter
 integer topK admission is unchanged when callers explicitly choose it.
+
+The Mldev response now models the shared seven-field SDK SafetyRating, with
+`category`, `probability` and `blocked` documented by Gemini REST and four
+additional SDK/Vertex-observed members preserved without inferring Mldev
+admission rules. Candidate and PromptFeedback reuse the typed rating.
+CitationMetadata uses native `citationSources` with four Gemini REST
+fields, including byte (not Unicode character) indices. SDK-normalized
+`citations` and Vertex-only title and publication date remain opaque
+extensions without an alias rewrite. Source: SDK pin bbd1aae3 (3.12.0)
+`types.py::SafetyRating/Citation/CitationMetadata` and
+`models.py::_CitationMetadata_from_mldev`, [Gemini REST](https://aistudio.google.com/api-reference/generate-content#Resource:CitationMetadata).
+These are scoped typed response contracts, not all-Google or Vertex parity.

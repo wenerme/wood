@@ -1,0 +1,55 @@
+namespace wood.api.google.generate_content
+
+/// Mldev citation source: offsets are bytes (end exclusive), not character indices. Vertex-only title/date remain opaque.
+pub struct CitationSource {
+    pub start_index:std.FieldPatch<u64> = .Unchanged
+    pub end_index:std.FieldPatch<u64> = .Unchanged
+    pub uri:std.FieldPatch<str> = .Unchanged
+    pub license:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CitationSource.from_value(v:std.json.Value)->CitationSource fails {wood.api.wire.WireError} {
+    CitationSource{
+        start_index:wood.api.wire.field_u64(v,"startIndex")?,
+        end_index:wood.api.wire.field_u64(v,"endIndex")?,
+        uri:wood.api.wire.field_string(v,"uri")?,
+        license:wood.api.wire.field_string(v,"license")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["startIndex","endIndex","uri","license"])?}
+}
+pub fn CitationSource.to_value(v:CitationSource)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    emit_response_u64(mut b,"startIndex",v.start_index)
+    emit_response_u64(mut b,"endIndex",v.end_index)
+    emit_string(mut b,"uri",v.uri)
+    emit_string(mut b,"license",v.license)
+    v.extensions.merge(b.finish(),["startIndex","endIndex","uri","license"])?
+}
+pub fn CitationSource.decode(text:str)->CitationSource fails {std.json.Bad,wood.api.wire.WireError} {CitationSource.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CitationSource.encode(v:CitationSource)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}
+
+priv fn read_nested_citation_sources(v:std.json.Value,key:str)->std.FieldPatch<Vec<CitationSource>> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v,key)? {
+        .Unchanged=>.Unchanged,
+        .Clear=>.Clear,
+        .Set{value}=>{
+            if !value.is_array() {fail .WrongType{field:key.clone(),expected:"array"}}
+            let items=Vec.new<CitationSource>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:key.clone()}}
+                items.push(CitationSource.from_value(entry.to_owned())?)
+            }
+            .Set{value:move items}
+        },
+    }
+}
+priv fn emit_nested_citation_sources(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<Vec<CitationSource>>) fails {wood.api.wire.WireError} {
+    match p {
+        .Unchanged=>{},
+        .Clear=>{b.push(key,.Null)},
+        .Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for entry in value{items.push(entry.to_value()?)}
+            b.push(key,.List{items:move items})
+        },
+    }
+}
