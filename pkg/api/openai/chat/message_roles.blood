@@ -1,0 +1,85 @@
+namespace wood.api.openai.chat
+
+/// Optional strict validation for documented message roles. Native decoding
+/// remains open for compatible providers. This is not conversation policy.
+pub fn Message.validate_role(v: Message) fails {wood.api.wire.WireError} {
+    if v.role is .Unknown {..} {return}
+    if v.role is .Tool && !(v.tool_call_id is .Set {..}) {
+        fail .WrongType {field: "tool_call_id", expected: "required string for tool message"}
+    }
+    if v.role is .Function {
+        if !(v.name is .Set {..}) {
+            fail .WrongType {field: "name", expected: "required string for function message"}
+        }
+        match v.content {
+            .Unchanged => fail .WrongType {field: "content", expected: "required string or null for function message"},
+            .Clear => {},
+            .Set {value} => {
+                if !(value is .Text {..}) {fail .WrongType {field: "content", expected: "string or null for function message"}}
+            },
+        }
+        return
+    }
+    match v.content {
+        .Unchanged => {
+            if !(v.role is .Assistant) || (!(v.tool_calls is .Set {..}) && !(v.function_call is .Set {..})) {
+                fail .WrongType {field: "content", expected: "required content unless assistant specifies a call"}
+            }
+        },
+        .Clear => {
+            if !(v.role is .Assistant) {fail .WrongType {field: "content", expected: "non-null content for message role"}}
+        },
+        .Set {value} => {
+            if value is .Parts {parts} {
+                for part in parts {
+                    let allowed = match part {
+                        .Text {..} => true,
+                        .Opaque {..} => true,
+                        .Refusal {..} => v.role is .Assistant,
+                        .Image {..} => v.role is .User,
+                        .Audio {..} => v.role is .User,
+                        .File {..} => v.role is .User,
+                    }
+                    if !allowed {fail .WrongType {field: "content", expected: "part supported by message role"}}
+                }
+            }
+        },
+    }
+}
+pub fn Request.validate_roles(v: Request) fails {wood.api.wire.WireError} {
+    for message in v.messages {message.validate_role()?}
+}
+priv fn text_message(role: Role, content: Content) -> Message fails {wood.api.wire.WireError} {
+    let message = Message {role: role.clone(), content: .Set {value: content.clone()}, extensions: wood.api.wire.Extensions.empty()}
+    message.validate_role()?
+    message
+}
+pub fn Message.user(content: Content) -> Message fails {wood.api.wire.WireError} {
+    text_message(.User, content)?
+}
+pub fn Message.developer(content: Content) -> Message fails {wood.api.wire.WireError} {
+    text_message(.Developer, content)?
+}
+pub fn Message.system(content: Content) -> Message fails {wood.api.wire.WireError} {
+    text_message(.System, content)?
+}
+pub fn Message.tool_result(tool_call_id: str, content: Content) -> Message fails {wood.api.wire.WireError} {
+    let message = Message {
+        role: .Tool, tool_call_id: .Set {value: tool_call_id.clone()},
+        content: .Set {value: content.clone()}, extensions: wood.api.wire.Extensions.empty(),
+    }
+    message.validate_role()?
+    message
+}
+pub fn Message.assistant_calls(calls: Vec<ToolCall>) -> Message {
+    Message {role: .Assistant, tool_calls: .Set {value: calls.clone()}, extensions: wood.api.wire.Extensions.empty()}
+}
+pub fn Message.function_result(name: str, content: std.FieldPatch<str>) -> Message fails {wood.api.wire.WireError} {
+    let result: std.FieldPatch<Content> = match content {
+        .Unchanged => .Unchanged, .Clear => .Clear,
+        .Set {value} => .Set {value: .Text {text: value.clone()}},
+    }
+    let message = Message {role: .Function, name: .Set {value: name.clone()}, content: move result, extensions: wood.api.wire.Extensions.empty()}
+    message.validate_role()?
+    message
+}

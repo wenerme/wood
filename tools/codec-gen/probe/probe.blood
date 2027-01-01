@@ -1,0 +1,39 @@
+namespace wood.examples.codec_gen_probe
+
+priv const RAW:str = "{\"future\":9007199254740993,\"stream\":false,\"model\":\"m\",\"max_output_tokens\":1.00e2,\"background\":false,\"background_options\":{\"x\":1.00},\"context_management\":[],\"conversation\":\"c\",\"include\":[],\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"hi\",\"future\":1.00e3}]}],\"instructions\":\"\",\"reasoning\":{\"effort\":\"future_effort\",\"future\":false},\"store\":null,\"temperature\":1.00,\"text\":{\"verbosity\":\"low\"},\"tool_choice\":\"future_mode\",\"tools\":[{\"type\":\"function\",\"name\":\"f\",\"parameters\":null,\"strict\":false,\"vendor\":0}],\"future\":null}"
+priv const EXPECTED:str = "{\"background\":false,\"background_options\":{\"x\":1.00},\"context_management\":[],\"conversation\":\"c\",\"include\":[],\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"hi\",\"future\":1.00e3}]}],\"instructions\":\"\",\"max_output_tokens\":100,\"model\":\"m\",\"reasoning\":{\"effort\":\"future_effort\",\"future\":false},\"store\":null,\"temperature\":1.00,\"text\":{\"verbosity\":\"low\"},\"tool_choice\":\"future_mode\",\"tools\":[{\"type\":\"function\",\"name\":\"f\",\"parameters\":null,\"strict\":false,\"vendor\":0}],\"stream\":false,\"future\":9007199254740993,\"future\":null}"
+priv const ALL_NULL:str = "{\"access_programs\":null,\"background\":null,\"background_options\":null,\"context_management\":null,\"conversation\":null,\"image\":null,\"include\":null,\"input\":null,\"instructions\":null,\"max_output_tokens\":null,\"max_tool_calls\":null,\"metadata\":null,\"model\":null,\"moderation\":null,\"parallel_tool_calls\":null,\"previous_response_id\":null,\"prompt\":null,\"prompt_cache_key\":null,\"prompt_cache_options\":null,\"prompt_cache_retention\":null,\"reasoning\":null,\"safety_identifier\":null,\"service_tier\":null,\"storage_routing\":null,\"store\":null,\"stream_options\":null,\"temperature\":null,\"text\":null,\"tool_choice\":null,\"tools\":null,\"top_logprobs\":null,\"top_p\":null,\"truncation\":null,\"user\":null,\"stream\":null}"
+
+pub fn fixture() -> bool fails {std.json.Bad,wood.api.wire.WireError} {
+    // Both hand-authored and generated implementations use the same public
+    // compatibility entry points and must match these independent goldens.
+    let request=wood.api.openai.responses.decode_create_request(RAW)?
+    if request.encode()?!=EXPECTED {return false}
+    if request.extensions.wire().encode()!="{\"future\":9007199254740993,\"future\":null}" {return false}
+    if request.background!=.Set(false)||!(request.store is .Clear)||request.max_output_tokens!=.Set(100u64){return false}
+    let all=wood.api.openai.responses.decode_create_request(ALL_NULL)?
+    if all.encode()?!=ALL_NULL || all.extensions.wire().encode()!="{}" {return false}
+    let blank=wood.api.openai.responses.CreateRequest.new()
+    if blank.encode()?!="{}" {return false}
+    request.store=.Unchanged
+    request.background=.Clear
+    request.max_output_tokens=.Set(0u64)
+    request.model=.Set("changed")
+    let edited=wood.api.openai.responses.decode_create_request(request.encode()?)?
+    if !(edited.store is .Unchanged) || !(edited.background is .Clear) ||
+        edited.model!=.Set("changed") || edited.max_output_tokens!=.Set(0u64) {return false}
+    for raw in ["{\"model\":\"a\",\"model\":\"b\"}","{\"context_management\":{}}",
+        "{\"include\":[false]}","{\"max_output_tokens\":1.2}",
+        "{\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\"}]}]}",
+        "{\"tools\":[{\"type\":\"function\",\"name\":\"f\"}]}"]{
+        let bad:Option<wood.api.openai.responses.CreateRequest> = try wood.api.openai.responses.decode_create_request(raw)
+        if bad.is_some(){return false}
+    }
+    blank.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"user\":\"collision\"}")?,[])?
+    let invalid:Option<str>=try blank.encode()
+    invalid.is_none()
+}
+priv fn ok()->bool { let result:Option<bool> = try fixture(); result==.Some(true) }
+pub fn main()->u8 {if ok(){0u8}else{1u8}}
+@export("wood_codec_gen_smoke")
+pub fn wood_codec_gen_smoke()->u32 {if ok(){1u32}else{0u32}}

@@ -12,9 +12,9 @@ pub struct ResponseMessage {
     pub refusal:std.FieldPatch<str> = .Unchanged
     pub annotations:std.FieldPatch<Vec<Annotation>> = .Unchanged
     pub audio:std.FieldPatch<ResponseAudio> = .Unchanged
-    pub function_call:std.FieldPatch<std.json.Value> = .Unchanged
+    pub function_call:std.FieldPatch<FunctionCall> = .Unchanged
     pub tool_calls:std.FieldPatch<Vec<ToolCall>> = .Unchanged
-    pub extensions:wood.api.wire.Extensions
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
 }
 pub struct Choice {
     pub index:u64
@@ -22,7 +22,7 @@ pub struct Choice {
     // The SDK declares a required string; compatible wire presence remains explicit.
     pub finish_reason:std.FieldPatch<FinishReason> = .Unchanged
     pub logprobs:std.FieldPatch<std.json.Value> = .Unchanged
-    pub extensions:wood.api.wire.Extensions
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
 }
 pub struct Usage {
     pub prompt_tokens:u64
@@ -30,7 +30,7 @@ pub struct Usage {
     pub total_tokens:u64
     pub prompt_tokens_details:std.FieldPatch<PromptTokensDetails> = .Unchanged
     pub completion_tokens_details:std.FieldPatch<CompletionTokensDetails> = .Unchanged
-    pub extensions:wood.api.wire.Extensions
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
 }
 pub struct Response {
     pub id:str
@@ -43,7 +43,7 @@ pub struct Response {
     pub system_fingerprint:std.FieldPatch<str> = .Unchanged
     pub metadata:std.FieldPatch<std.json.Value> = .Unchanged
     pub moderation:std.FieldPatch<std.json.Value> = .Unchanged
-    pub extensions:wood.api.wire.Extensions
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
 }
 priv fn response_fields() -> Vec<str> { ["id","object","created","model","choices","usage","service_tier","system_fingerprint","metadata","moderation"] }
 priv fn choice_fields() -> Vec<str> { ["index","message","finish_reason","logprobs"] }
@@ -74,7 +74,7 @@ priv fn tier_wire(value:ServiceTier) -> str {
 }
 priv fn response_message_from_wire(value:std.json.Value) -> ResponseMessage fails {wood.api.wire.WireError} {
     let role=wood.api.wire.required_string(value,"role")?
-    ResponseMessage {role:if role=="assistant" {.Assistant} else {.Unknown {wire:role.clone()}},content:wood.api.wire.field_string(value,"content")?,refusal:wood.api.wire.field_string(value,"refusal")?,annotations:read_annotations(value)?,audio:read_response_audio(value)?,function_call:read_shape(value,"function_call",.Object)?,tool_calls:read_tool_calls(value)?,extensions:wood.api.wire.Extensions.from_object(value,response_message_fields())?}
+    ResponseMessage {role:if role=="assistant" {.Assistant} else {.Unknown {wire:role.clone()}},content:wood.api.wire.field_string(value,"content")?,refusal:wood.api.wire.field_string(value,"refusal")?,annotations:read_annotations(value)?,audio:read_response_audio(value)?,function_call:read_function_call(value)?,tool_calls:read_tool_calls(value)?,extensions:wood.api.wire.Extensions.from_object(value,response_message_fields())?}
 }
 priv fn choice_from_wire(value:std.json.Value) -> Choice fails {wood.api.wire.WireError} {
     let finish:std.FieldPatch<FinishReason> = match wood.api.wire.field_string(value,"finish_reason")? {.Unchanged=>.Unchanged, .Clear=>.Clear, .Set {value:wire}=>.Set {value:finish_from_wire(wire)}}
@@ -85,8 +85,11 @@ priv fn usage_from_wire(value:std.json.Value) -> Usage fails {wood.api.wire.Wire
     let completion:std.FieldPatch<CompletionTokensDetails> = match wood.api.wire.wire_field(value,"completion_tokens_details")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value:raw}=>.Set{value:CompletionTokensDetails.from_value(raw)?}}
     Usage {prompt_tokens:wood.api.wire.required_u64(value,"prompt_tokens")?,completion_tokens:wood.api.wire.required_u64(value,"completion_tokens")?,total_tokens:wood.api.wire.required_u64(value,"total_tokens")?,prompt_tokens_details:move prompt,completion_tokens_details:move completion,extensions:wood.api.wire.Extensions.from_object(value,usage_fields())?}
 }
-pub fn decode_response(text:str) -> Response fails {std.json.Bad,wood.api.wire.WireError} {
-    let value=wood.api.wire.parse_object(text)?
+pub fn Response.new(id: str, created: u64, model: str, choices: Vec<Choice>) -> Response {
+    Response { id: id.clone(), created, model: model.clone(), choices: choices.clone(), extensions: wood.api.wire.Extensions.empty() }
+}
+
+pub fn Response.from_value(value: std.json.Value) -> Response fails {wood.api.wire.WireError} {
     wood.api.openai.validate_chat_response_value(value)?
     let raw=wood.api.wire.required_kind(value,"choices",.Array)?
     let choices=Vec.new<Choice>()
@@ -107,7 +110,7 @@ priv fn response_message_wire(message:ResponseMessage) -> std.json.Value fails {
     push_string(mut obj,"refusal",message.refusal)
     emit_annotations(mut obj,message.annotations)?
     emit_response_audio(mut obj,message.audio)?
-    emit_shape(mut obj,"function_call",message.function_call,.Object)?
+    emit_function_call(mut obj,message.function_call)?
     emit_tool_calls(mut obj,message.tool_calls)?
     message.extensions.merge(obj.finish(),response_message_fields())?
 }
@@ -126,7 +129,7 @@ priv fn usage_wire(usage:Usage) -> std.json.Value fails {wood.api.wire.WireError
     match usage.completion_tokens_details {.Unchanged=>{},.Clear=>{obj.push("completion_tokens_details",.Null)},.Set{value}=>{obj.push("completion_tokens_details",value.to_value()?)}}
     usage.extensions.merge(obj.finish(),usage_fields())?
 }
-pub fn encode_response(response:Response) -> str fails {wood.api.wire.WireError} {
+pub fn Response.to_value(response: Response) -> std.json.Value fails {wood.api.wire.WireError} {
     let obj=std.json.object();obj.push("id",.Str {value:response.id.clone()})
     let object=match response.object {.ChatCompletion=>"chat.completion"}
     obj.push("object",.Str {value:move object});push_count(mut obj,"created",response.created);obj.push("model",.Str {value:response.model.clone()})
@@ -140,5 +143,21 @@ pub fn encode_response(response:Response) -> str fails {wood.api.wire.WireError}
     emit_shape(mut obj,"moderation",response.moderation,.Object)?
     let value=response.extensions.merge(obj.finish(),response_fields())?
     wood.api.openai.validate_chat_response_value(value)?
-    value.encode()
+    value
+}
+
+pub fn Response.decode(text: str) -> Response fails {std.json.Bad, wood.api.wire.WireError} {
+    Response.from_value(wood.api.wire.parse_object(text)?)?
+}
+
+pub fn Response.encode(response: Response) -> str fails {wood.api.wire.WireError} {
+    response.to_value()?.encode()
+}
+
+pub fn decode_response(text: str) -> Response fails {std.json.Bad, wood.api.wire.WireError} {
+    Response.decode(text)?
+}
+
+pub fn encode_response(response: Response) -> str fails {wood.api.wire.WireError} {
+    response.encode()?
 }

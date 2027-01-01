@@ -70,3 +70,8 @@ schema-inventory:
     python3 scripts/schema-inventory.py check
     python3 scripts/test-schema-inventory.py
     python3 scripts/test-google-schema-inventory.py
+
+# Opt-in producer tooling; no runtime consumer dependency.
+codec-gen-check:
+    python3 tools/codec-gen/generate.py tools/codec-gen/create_request.blood.in tools/codec-gen/create_request.generated.blood --check
+    python3 tools/codec-gen/test_codec_gen.py

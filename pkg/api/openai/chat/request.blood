@@ -12,8 +12,8 @@ pub struct Request {
     pub reasoning_effort:std.FieldPatch<ReasoningEffort> = .Unchanged
     pub audio:std.FieldPatch<OutputAudioOptions> = .Unchanged
     pub frequency_penalty:std.FieldPatch<std.json.Number> = .Unchanged
-    pub function_call:std.FieldPatch<std.json.Value> = .Unchanged
-    pub functions:std.FieldPatch<std.json.Value> = .Unchanged
+    pub function_call:std.FieldPatch<LegacyFunctionChoice> = .Unchanged
+    pub functions:std.FieldPatch<Vec<LegacyFunction>> = .Unchanged
     pub logit_bias:std.FieldPatch<std.json.Value> = .Unchanged
     pub logprobs:std.FieldPatch<bool> = .Unchanged
     pub max_tokens:std.FieldPatch<u64> = .Unchanged
@@ -41,7 +41,7 @@ pub struct Request {
     pub user:std.FieldPatch<str> = .Unchanged
     pub verbosity:std.FieldPatch<str> = .Unchanged
     pub web_search_options:std.FieldPatch<std.json.Value> = .Unchanged
-    pub extensions:wood.api.wire.Extensions
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
 }
 priv fn request_fields() -> Vec<str> { ["model","messages","stream","store","max_completion_tokens","reasoning_effort","audio","frequency_penalty","function_call","functions","logit_bias","logprobs","max_tokens","metadata","modalities","moderation","n","parallel_tool_calls","prediction","presence_penalty","prompt_cache_key","prompt_cache_options","prompt_cache_retention","response_format","safety_identifier","seed","service_tier","stop","stream_options","temperature","tool_choice","tools","top_logprobs","top_p","user","verbosity","web_search_options"] }
 priv fn effort_from_wire(value:str) -> ReasoningEffort {
@@ -60,8 +60,12 @@ priv fn effort_wire(value:ReasoningEffort) -> str {
         .High => "high", .XHigh => "xhigh", .Max => "max", .Unknown {wire} => wire.clone(),
     }
 }
-pub fn decode_request(text:str) -> Request fails {std.json.Bad,wood.api.wire.WireError} {
-    let value=wood.api.wire.parse_object(text)?
+/// Construct a request without initializing optional values or extensions.
+pub fn Request.new(model: str, messages: Vec<Message>) -> Request {
+    Request { model: model.clone(), messages: messages.clone(), extensions: wood.api.wire.Extensions.empty() }
+}
+
+pub fn Request.from_value(value: std.json.Value) -> Request fails {wood.api.wire.WireError} {
     wood.api.openai.validate_chat_request_value(value)?
     let messages=Vec.new<Message>()
     let raw=wood.api.wire.required_kind(value,"messages",.Array)?
@@ -73,14 +77,14 @@ pub fn decode_request(text:str) -> Request fails {std.json.Bad,wood.api.wire.Wir
         .Unchanged => .Unchanged, .Clear => .Clear,
         .Set {value:wire} => .Set {value:effort_from_wire(wire)},
     }
-    let tier:std.FieldPatch<ServiceTier> = match wood.api.wire.field_string(value,"service_tier")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:tier_from_wire(value)}}
+    let tier:std.FieldPatch<ServiceTier> = match wood.api.wire.field_string(value,"service_tier")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value:wire}=>.Set{value:tier_from_wire(wire)}}
     Request {model:wood.api.wire.required_string(value,"model")?,messages:move messages,
         stream:wood.api.wire.field_bool(value,"stream")?,store:wood.api.wire.field_bool(value,"store")?,
         max_completion_tokens:wood.api.wire.field_u64(value,"max_completion_tokens")?,reasoning_effort:move effort,
         audio:read_output_audio(value)?,
         frequency_penalty:wood.api.wire.field_number(value,"frequency_penalty")?,
-        function_call:read_union(value,"function_call")?,
-        functions:read_shape(value,"functions",.Array)?,
+        function_call:read_legacy_choice(value)?,
+        functions:read_legacy_functions(value)?,
         logit_bias:read_shape(value,"logit_bias",.Object)?,
         logprobs:wood.api.wire.field_bool(value,"logprobs")?,
         max_tokens:wood.api.wire.field_u64(value,"max_tokens")?,
@@ -116,7 +120,7 @@ priv fn push_bool(mut obj:std.json.ObjectBuilder,key:str,value:std.FieldPatch<bo
         .Set {value:flag} => {obj.push(key,.Bool {value:flag})},
     }
 }
-pub fn encode_request(request:Request) -> str fails {wood.api.wire.WireError} {
+pub fn Request.to_value(request: Request) -> std.json.Value fails {wood.api.wire.WireError} {
     let obj=std.json.object()
     obj.push("model",.Str {value:request.model.clone()})
     let messages=std.buf.new<std.json.Value>()
@@ -134,8 +138,8 @@ pub fn encode_request(request:Request) -> str fails {wood.api.wire.WireError} {
     }
     emit_output_audio(mut obj,request.audio)?
     emit_number(mut obj,"frequency_penalty",request.frequency_penalty)
-    emit_union(mut obj,"function_call",request.function_call)?
-    emit_shape(mut obj,"functions",request.functions,.Array)?
+    emit_legacy_choice(mut obj,request.function_call)?
+    emit_legacy_functions(mut obj,request.functions)?
     emit_shape(mut obj,"logit_bias",request.logit_bias,.Object)?
     push_bool(mut obj,"logprobs",request.logprobs)
     emit_u64(mut obj,"max_tokens",request.max_tokens)
@@ -165,5 +169,22 @@ pub fn encode_request(request:Request) -> str fails {wood.api.wire.WireError} {
     emit_shape(mut obj,"web_search_options",request.web_search_options,.Object)?
     let value=request.extensions.merge(obj.finish(),request_fields())?
     wood.api.openai.validate_chat_request_value(value)?
-    value.encode()
+    value
+}
+
+pub fn Request.decode(text: str) -> Request fails {std.json.Bad, wood.api.wire.WireError} {
+    Request.from_value(wood.api.wire.parse_object(text)?)?
+}
+
+pub fn Request.encode(request: Request) -> str fails {wood.api.wire.WireError} {
+    request.to_value()?.encode()
+}
+
+// Compatibility entry points delegate to the DTO itself.
+pub fn decode_request(text: str) -> Request fails {std.json.Bad, wood.api.wire.WireError} {
+    Request.decode(text)?
+}
+
+pub fn encode_request(request: Request) -> str fails {wood.api.wire.WireError} {
+    request.encode()?
 }

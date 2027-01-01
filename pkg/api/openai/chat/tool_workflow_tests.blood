@@ -1,0 +1,74 @@
+namespace wood.api.openai.chat
+
+test "direct consumer multi-turn native tool call and typed tool result" {
+    let developer = Message.developer(.Text {text: "Use the lookup tool."})?
+    let user = Message.user(.Text {text: "Find Shanghai."})?
+    let request = Request.new("m", [developer.clone(), user.clone()])
+    request.tools = .Set {value: [.Function {function: FunctionDefinition.new("lookup"), extensions: wood.api.wire.Extensions.empty()}]}
+    request.tool_choice = .Set {value: .Mode {value: .Auto}}
+    request.validate_roles()?
+    assert request.encode()? == "{\"model\":\"m\",\"messages\":[{\"role\":\"developer\",\"content\":\"Use the lookup tool.\"},{\"role\":\"user\",\"content\":\"Find Shanghai.\"}],\"tool_choice\":\"auto\",\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\"}}]}"
+    let first = Response.decode("{\"id\":\"c1\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"type\":\"function\",\"id\":\"call-1\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{\\\"city\\\":\\\"Shanghai\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}")?
+    let .Set {value: calls} = first.choices[0].message.tool_calls else {assert false; return}
+    let .Function {id, function, ..} = calls[0] else {assert false; return}
+    assert id == "call-1" && function.name == "lookup" && function.arguments == "{\"city\":\"Shanghai\"}"
+    let history = Message.assistant_calls(calls)
+    let tool = Message.tool_result(id, .Text {text: "{\"found\":true}"})?
+    request.messages = [move developer, move user, move history, move tool]
+    request.validate_roles()?
+    let expected = "{\"model\":\"m\",\"messages\":[{\"role\":\"developer\",\"content\":\"Use the lookup tool.\"},{\"role\":\"user\",\"content\":\"Find Shanghai.\"},{\"role\":\"assistant\",\"tool_calls\":[{\"type\":\"function\",\"id\":\"call-1\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{\\\"city\\\":\\\"Shanghai\\\"}\"}}]},{\"role\":\"tool\",\"content\":\"{\\\"found\\\":true}\",\"tool_call_id\":\"call-1\"}],\"tool_choice\":\"auto\",\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\"}}]}"
+    assert request.encode()? == expected
+    let replay = Request.decode(expected)?
+    replay.validate_roles()?
+    assert replay.messages[3].tool_call_id == .Set {value: "call-1"}
+    assert replay.encode()? == expected
+}
+
+test "legacy function declarations and history have typed contracts" {
+    let legacy = LegacyFunction.new("lookup")
+    legacy.parameters = .Set {value: wood.jsonschema.Schema.typed(.Object)}
+    let history = Message {
+        role: .Assistant,
+        function_call: .Set {value: FunctionCall.new("lookup", "not valid JSON")},
+        audio: .Set {value: PriorAudio.new("audio-1")},
+        extensions: wood.api.wire.Extensions.empty(),
+    }
+    let request = Request.new("m", [Message.user(.Text {text: "x"})?, move history, Message.function_result("lookup", .Clear)?])
+    request.functions = .Set {value: [move legacy]}
+    request.function_call = .Set {value: .Named {function: NamedToolChoice.new("lookup")}}
+    request.validate_roles()?
+    let golden = "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"},{\"role\":\"assistant\",\"function_call\":{\"name\":\"lookup\",\"arguments\":\"not valid JSON\"},\"audio\":{\"id\":\"audio-1\"}},{\"role\":\"function\",\"content\":null,\"name\":\"lookup\"}],\"function_call\":{\"name\":\"lookup\"},\"functions\":[{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}]}"
+    assert request.encode()? == golden
+    let replay = Request.decode(golden)?
+    replay.validate_roles()?
+    let .Set {value: call} = replay.messages[1].function_call else {assert false; return}
+    assert call.arguments == "not valid JSON"
+    let .Set {value: previous} = replay.messages[1].audio else {assert false; return}
+    assert previous.id == "audio-1"
+    let final_raw = "{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"function_call\":{\"name\":\"lookup\",\"arguments\":\"opaque\",\"vendor\":1.00e50}},\"finish_reason\":\"function_call\"}]}"
+    let final = Response.decode(final_raw)?
+    assert final.encode()? == final_raw
+    let .Set {value: legacy_call} = final.choices[0].message.function_call else {assert false; return}
+    assert legacy_call.arguments == "opaque" && legacy_call.extensions.wire().encode() == "{\"vendor\":1.00e50}"
+}
+
+test "role validation is explicit while malformed known legacy calls fail typed decoding" {
+    let raw = "{\"model\":\"m\",\"messages\":[{\"role\":\"user\"}],\"function_call\":\"future\",\"functions\":[{\"name\":\"f\",\"description\":null,\"parameters\":{\"unknown_keyword\":9007199254740993},\"strict\":false}]}"
+    let request = Request.decode(raw)?
+    assert request.encode()? == raw
+    assert (try request.validate_roles()).is_err()
+    let missing = Message {role: .Tool, content: .Set {value: .Text {text: "result"}}, extensions: wood.api.wire.Extensions.empty()}
+    assert (try missing.validate_role()).is_err()
+    let invalid_assistant = Message {role: .Assistant, extensions: wood.api.wire.Extensions.empty()}
+    assert (try invalid_assistant.validate_role()).is_err()
+    let unknown = Message {role: .Unknown {wire: "vendor_role"}, extensions: wood.api.wire.Extensions.empty()}
+    unknown.validate_role()?
+    let image: Content = .Parts {parts: [.Image {image_url: ImageUrl.new("u"), prompt_cache_breakpoint: .Unchanged, extensions: wood.api.wire.Extensions.empty()}]}
+    let invalid: Option<Message> = try Message.developer(image)
+    assert invalid.is_none()
+    Message.user(image)?.validate_role()?
+    let partial = "{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"function_call\":{\"name\":\"f\"}}}]}"
+    assert wood.api.openai.decode_chat_response(partial)?.encode() == partial
+    let invalid_final: Option<Response> = try Response.decode(partial)
+    assert invalid_final.is_none()
+}

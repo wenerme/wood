@@ -6,6 +6,14 @@ The declaration functions `chat_operation(stream)` and `responses_operation(stre
 
 `prepare_chat(client, options, native_request)` and `prepare_responses(...)` use the validated native wire document as JSON body. The `stream` field selects the response format; absent/null/false select ordinary JSON, true selects streaming. The operation determines the method and typed body, superseding caller `Options.method` and `.body` to prevent accidental divergence between the declaration and validated native schema. The reusable configuration and caller options still control URL prefix, credentials through header edits, other headers, query, metadata and timeout. No credential discovery, logging, retry or live calls are included.
 
+For typed consumers, `prepare_typed_chat` and `prepare_typed_responses` bind the
+DTO's `to_value()` directly without serializing and reparsing a legacy wrapper.
+`decode_typed_chat` and `decode_typed_responses` return public response DTOs
+through `Response.decode`. Typed Responses uses the typed contract, not every
+legacy opaque-wrapper assumption. Both routes preserve HTTP bytes, status and
+error behavior, and select the appropriate streaming transport. Existing raw
+prepare/decode entry points remain available.
+
 Application composition:
 
 1. Decode or construct the native request using its provider-specific wire API.
@@ -16,4 +24,9 @@ Application composition:
 
 This package deliberately implements operation definitions, not a second request framework or full client class. The nested package `pkg/api/openai/operations` has an independent declared dependency boundary; pinned Blood 0.0.30 discovers it with the workspace's recursive `pkg/**` member rule. Its dependencies are the OpenAI wire package, wire field semantics and the portable request contract.
 
-Validated offline: `blood check --all-errors`, `blood lint` (0 findings), `blood test wood.api.openai.operations` (3 tests). Tests use locally injected transport services with synthetic bodies and token strings, check exact encoded body and endpoint, retain unknown fields/large integers, distinguish HTTP/provider failures, and select/execute the byte-stream transport with both Chat and Responses. No network execution or real credentials are required. These focused native tests do not establish actual HTTP, TLS, or browser streaming behavior.
+Validated offline: `blood check --all-errors`, `blood lint` (0 findings), `blood test wood.api.openai.operations` (7 tests, including four direct typed cases). Tests use locally injected transport services with synthetic bodies and token strings, check exact encoded body and endpoint, retain unknown fields/large integers, distinguish HTTP/provider failures, and select/execute the byte-stream transport with both Chat and Responses. No network execution or real credentials are required. These focused native tests do not establish actual HTTP, TLS, or browser streaming behavior.
+
+The independent `examples/typed-openai-operations` package constructs request
+DTOs and uses injected ordinary and streaming transports against golden offline
+wire documents. Native tests and freestanding WASM both exercise that same
+example, without a provider client or network connection.

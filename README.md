@@ -1,6 +1,6 @@
 # Wood
 
-**Schema First:** independently reusable native DTOs and external protocol contracts are fundamental long-term assets. See [architecture, coverage and roadmap](docs/schema-first.md).
+**Schema First:** independently reusable native DTOs and external protocol contracts are fundamental long-term assets. See [architecture, coverage and roadmap](docs/schema-first.md) and [DTO conventions](docs/dto-conventions.md).
 
 Wener's Blood monorepo for native applications, WebAssembly, developer tools, reusable libraries and agent infrastructure.
 
@@ -67,6 +67,7 @@ Additional apps and packages are created when they have concrete responsibility;
 | just bench | Native statistical benchmark |
 | just size | Reproducible release binary/WASM sizes and compile timings, see docs/size.md |
 | just contracts | Verify fixture contracts against the compiled CLI |
+| just codec-gen-check | Verify experimental deterministic codec generation output |
 | just wasm | Build and execute freestanding and WASI examples |
 | just clean | Remove generated target and workspace .blood |
 | just ci | Dependency resolution, checks and execution tests |

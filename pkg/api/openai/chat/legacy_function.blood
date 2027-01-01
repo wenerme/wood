@@ -1,0 +1,130 @@
+namespace wood.api.openai.chat
+
+/// Deprecated functions declaration. Vendor-only fields are extensions,
+/// not modern function-tool parameters such as strict.
+pub struct LegacyFunction {
+    pub name: str
+    pub description: std.FieldPatch<str> = .Unchanged
+    pub parameters: std.FieldPatch<wood.jsonschema.Schema> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+
+pub fn LegacyFunction.new(name: str) -> LegacyFunction {
+    LegacyFunction { name: name.clone(), extensions: wood.api.wire.Extensions.empty() }
+}
+
+pub fn LegacyFunction.from_value(v: std.json.Value) -> LegacyFunction fails {wood.api.wire.WireError} {
+    let parameters: std.FieldPatch<wood.jsonschema.Schema> = match wood.api.wire.wire_field(v, "parameters")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set {value} => {
+            if !value.is_object() { fail .WrongType {field: "parameters", expected: "JSON Schema object"} }
+            let schema = wood.jsonschema.Schema.from_value(value.clone()) catch {
+                _ => fail .WrongType {field: "parameters", expected: "valid JSON Schema object"}
+            }
+            .Set {value: move schema}
+        },
+    }
+    LegacyFunction {
+        name: wood.api.wire.required_string(v, "name")?,
+        description: wood.api.wire.field_string(v, "description")?,
+        parameters: move parameters,
+        extensions: wood.api.wire.Extensions.from_object(v, ["name", "description", "parameters"])?,
+    }
+}
+
+pub fn LegacyFunction.to_value(v: LegacyFunction) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("name", .Str {value: v.name.clone()})
+    push_string(mut b, "description", v.description)
+    match v.parameters {
+        .Unchanged => {},
+        .Clear => {b.push("parameters", .Null)},
+        .Set {value} => {
+            let schema = value.as_value().to_owned()
+            if !schema.is_object() {fail .WrongType {field: "parameters", expected: "JSON Schema object"}}
+            b.push("parameters", schema)
+        },
+    }
+    v.extensions.merge(b.finish(), ["name", "description", "parameters"])?
+}
+
+pub enum LegacyFunctionChoice {
+    NoneMode
+    Auto
+    Named {function: NamedToolChoice}
+    Unknown {wire: str}
+}
+
+pub fn LegacyFunctionChoice.from_value(v: std.json.Value) -> LegacyFunctionChoice fails {wood.api.wire.WireError} {
+    if v.as_str() is .Some(wire) {
+        if wire == "none" {return .NoneMode}
+        if wire == "auto" {return .Auto}
+        return .Unknown {wire: move wire}
+    }
+    if !v.is_object() {fail .WrongType {field: "function_call", expected: "string or named function object"}}
+    .Named {function: named_read(v)?}
+}
+
+pub fn LegacyFunctionChoice.to_value(v: LegacyFunctionChoice) -> std.json.Value fails {wood.api.wire.WireError} {
+    match v {
+        .NoneMode => .Str {value: "none"},
+        .Auto => .Str {value: "auto"},
+        .Named {function} => named_wire(function)?,
+        .Unknown {wire} => .Str {value: wire.clone()},
+    }
+}
+
+priv fn read_legacy_choice(v: std.json.Value) -> std.FieldPatch<LegacyFunctionChoice> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v, "function_call")? {
+        .Unchanged => .Unchanged, .Clear => .Clear,
+        .Set {value} => .Set {value: LegacyFunctionChoice.from_value(value)?},
+    }
+}
+
+priv fn emit_legacy_choice(mut b: std.json.ObjectBuilder, p: std.FieldPatch<LegacyFunctionChoice>) fails {wood.api.wire.WireError} {
+    match p {
+        .Unchanged => {}, .Clear => {b.push("function_call", .Null)},
+        .Set {value} => {b.push("function_call", value.to_value()?)},
+    }
+}
+
+priv fn read_legacy_functions(v: std.json.Value) -> std.FieldPatch<Vec<LegacyFunction>> fails {wood.api.wire.WireError} {
+    match read_shape(v, "functions", .Array)? {
+        .Unchanged => .Unchanged, .Clear => .Clear,
+        .Set {value} => {
+            let functions = Vec.new<LegacyFunction>()
+            for i in 0u64..value.len() {
+                let .Some(item) = value.at_view(i) else {fail .OutOfRange {field: "functions"}}
+                functions.push(LegacyFunction.from_value(item.to_owned())?)
+            }
+            .Set {value: move functions}
+        },
+    }
+}
+
+priv fn emit_legacy_functions(mut b: std.json.ObjectBuilder, p: std.FieldPatch<Vec<LegacyFunction>>) fails {wood.api.wire.WireError} {
+    match p {
+        .Unchanged => {}, .Clear => {b.push("functions", .Null)},
+        .Set {value} => {
+            let items = std.buf.new<std.json.Value>()
+            for item in value {items.push(item.to_value()?)}
+            b.push("functions", .List {items: move items})
+        },
+    }
+}
+
+/// The complete history and final output call share a contract, unlike Delta.
+priv fn read_function_call(v: std.json.Value) -> std.FieldPatch<FunctionCall> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v, "function_call")? {
+        .Unchanged => .Unchanged, .Clear => .Clear,
+        .Set {value} => .Set {value: FunctionCall.from_value(value)?},
+    }
+}
+
+priv fn emit_function_call(mut b: std.json.ObjectBuilder, p: std.FieldPatch<FunctionCall>) fails {wood.api.wire.WireError} {
+    match p {
+        .Unchanged => {}, .Clear => {b.push("function_call", .Null)},
+        .Set {value} => {b.push("function_call", value.wire()?)},
+    }
+}

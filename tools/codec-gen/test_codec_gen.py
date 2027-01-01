@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Offline deterministic generator tests (real Blood behavior is in probe/)."""
+from pathlib import Path
+import tempfile
+import unittest
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+import generate
+
+ROOT = Path(__file__).resolve().parent
+TEMPLATE = (ROOT / "create_request.blood.in").read_text()
+
+
+class GeneratorTests(unittest.TestCase):
+    def test_checked_in_output_and_complete_single_source_key_order(self):
+        name, fields, _, _ = generate.parse_template(TEMPLATE)
+        self.assertEqual(name, "CreateRequest")
+        self.assertEqual(len(fields), 35)
+        self.assertEqual([f.name for f in fields], [
+            "access_programs", "background", "background_options", "context_management",
+            "conversation", "image", "include", "input", "instructions", "max_output_tokens",
+            "max_tool_calls", "metadata", "model", "moderation", "parallel_tool_calls",
+            "previous_response_id", "prompt", "prompt_cache_key", "prompt_cache_options",
+            "prompt_cache_retention", "reasoning", "safety_identifier", "service_tier",
+            "storage_routing", "store", "stream_options", "temperature", "text",
+            "tool_choice", "tools", "top_logprobs", "top_p", "truncation", "user", "stream",
+        ])
+        result = generate.generate(TEMPLATE)
+        self.assertEqual(result, (ROOT / "create_request.generated.blood").read_text())
+        self.assertEqual(result, generate.generate(TEMPLATE))
+        self.assertIn('read_tools(v,true)?', result)
+        self.assertIn('emit_tools(mut b,x.tools,true)?', result)
+        self.assertIn('Extensions.from_object(v,create_request_keys().view_of())?', result)
+        self.assertIn('x.extensions.merge(b.finish(),create_request_keys().view_of())?', result)
+
+    def test_field_added_once_drives_all_four_generated_sites(self):
+        amended = TEMPLATE.replace(
+            "    pub extensions:", "    pub extra_count: std.FieldPatch<u64> = .Unchanged\n    pub extensions:"
+        )
+        code = generate.generate(amended)
+        self.assertIn('pub extra_count: std.FieldPatch<u64> = .Unchanged', code)
+        self.assertIn('"stream","extra_count"]', code)
+        self.assertIn('extra_count:wood.api.wire.field_u64(v,"extra_count")?', code)
+        self.assertIn('emit_count(mut b,"extra_count",x.extra_count)', code)
+
+    def test_duplicate_required_untyped_or_unsupported_codec_rejected(self):
+        variants = [
+            TEMPLATE.replace("pub model:", "pub background:"),
+            TEMPLATE.replace("std.FieldPatch<bool> = .Unchanged", "bool"),
+            TEMPLATE.replace(" // codec: shape Object", "", 1),
+            TEMPLATE.replace("codec: shape Object", "codec: shape Unknown", 1),
+            TEMPLATE.replace("codec: shape Object", "codec: custom read emit 123", 1),
+            TEMPLATE.replace("codec: shape Object", "codec: arbitrary", 1),
+            TEMPLATE.replace("Extensions.empty()", "Extensions.other()"),
+        ]
+        for text in variants:
+            with self.subTest(template=text[:150]), self.assertRaises(ValueError):
+                generate.generate(text)
+
+    def test_check_mode_detects_drift_without_writing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "out.blood"
+            cmd = [sys.executable, str(ROOT / "generate.py"), str(ROOT / "create_request.blood.in"), str(path)]
+            subprocess.run(cmd, check=True)
+            subprocess.run(cmd + ["--check"], check=True)
+            path.write_text("stale")
+            check = subprocess.run(cmd + ["--check"], capture_output=True)
+            self.assertNotEqual(check.returncode, 0)
+            self.assertEqual(path.read_text(), "stale")
+
+
+if __name__ == "__main__":
+    unittest.main()

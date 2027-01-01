@@ -1,0 +1,14 @@
+namespace wood.examples.codec_gen_probe
+
+test "generated public literal defaults and canonical methods are independent" {
+    let a=wood.api.openai.responses.CreateRequest{model:.Set("m"),stream:.Set(false)}
+    let b=wood.api.openai.responses.CreateRequest{}
+    assert a.encode()?=="{\"model\":\"m\",\"stream\":false}" && b.encode()?=="{}"
+    a.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"unknown\":1}")?,[])?
+    assert b.extensions.wire().encode()=="{}"
+    let decoded=wood.api.openai.responses.CreateRequest.decode(a.encode()?)?
+    assert decoded.to_value()?.encode()==a.wire()?.encode()
+    let projected=wood.api.openai.responses.CreateRequest.from_value(decoded.to_value()?)?
+    assert projected.encode()?==a.encode()?
+    assert wood.api.openai.responses.decode_create_request(a.encode()?)?.encode()?==a.encode()?
+}

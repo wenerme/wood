@@ -1,0 +1,154 @@
+namespace wood.api.openai.operations
+
+priv fn dto_bytes(value:str)->Vec<u8> {
+    let out=Vec.new<u8>()
+    for i in 0u64..value.len(){out.push(value.byte(i))}
+    move out
+}
+priv fn dto_chat()->wood.api.openai.chat.Request fails {std.json.Bad,wood.api.wire.WireError} {
+    wood.api.openai.chat.Request{model:"fixture",messages:[wood.api.openai.chat.Message{role:.User,content:.Set{value:.Text{text:"hi"}},extensions:wood.api.wire.Extensions.empty()}],stream:.Clear,n:.Set{value:0u64},extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"vendor\":9007199254740993}")?,[])?}
+}
+priv fn dto_responses()->wood.api.openai.responses.CreateRequest fails {std.json.Bad,wood.api.wire.WireError} {
+    let value=wood.api.openai.responses.CreateRequest.new()
+    value.model=.Set{value:"fixture"}
+    value.input=.Set{value:.Text{text:"hi"}}
+    value.stream=.Set{value:false}
+    value.store=.Set{value:false}
+    value.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"vendor\":1.00e50}")?,[])?
+    value
+}
+priv fn dto_chat_body()->str {"{\"model\":\"fixture\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":null,\"n\":0,\"vendor\":9007199254740993}"}
+priv fn dto_responses_body()->str {"{\"input\":\"hi\",\"model\":\"fixture\",\"store\":false,\"stream\":false,\"vendor\":1.00e50}"}
+priv fn dto_chat_reply()->str {"{\"id\":\"chat_fixture\",\"object\":\"chat.completion\",\"created\":9007199254740993,\"model\":\"fixture\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ok\",\"refusal\":null,\"vendor\":false},\"finish_reason\":\"stop\"}],\"vendor\":1.00e50}"}
+priv fn dto_responses_reply()->str {"{\"id\":\"response_fixture\",\"object\":\"response\",\"output\":[],\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"offline\"},\"vendor\":null}"}
+
+priv layer wood.req.Transport.TypedOperationFixture:wood.req.Transport {
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError} {
+        assert request.method=="POST" && request.replay==.NonIdempotent && request.response_format==.Json
+        assert request.timeout_ms==.Some(0u64)
+        assert request.metadata==[wood.req.Field{name:"trace",value:"fixture"}]
+        let auth=false
+        let mime=false
+        for h in request.headers {
+            if h.name=="authorization"{assert h.value=="Bearer fake-token";auth=true}
+            if h.name=="content-type"{assert h.value=="application/json";mime=true}
+        }
+        assert auth && mime
+        let .Some(body)=request.body else {fail .Unavailable}
+        let text:Option<str> = try body.clone().into_str()
+        if request.operation_id=="chat/completions" {
+            assert request.url=="https://api.example.test/custom/chat/completions?feature=a%20b"
+            assert text==.Some(dto_chat_body())
+            return wood.req.Response{status:201u16,headers:[wood.req.Field{name:"x-request-id",value:"chat-id"}],body:dto_bytes(dto_chat_reply())}
+        }
+        if request.operation_id=="responses" {
+            assert request.url=="https://api.example.test/custom/responses?feature=a%20b"
+            assert text==.Some(dto_responses_body())
+            return wood.req.Response{status:200u16,headers:[wood.req.Field{name:"x-request-id",value:"response-id"}],body:dto_bytes(dto_responses_reply())}
+        }
+        fail .Unavailable
+    }
+}
+
+test "public DTO operations construct direct native JSON and decode typed outcomes on mock transport" {
+    let c=wood.req.Client.new("https://api.example.test/v1")
+    c.defaults.headers=[.Set{name:"authorization",value:"Bearer inherited"}]
+    let options=wood.req.Options.new()
+    options.base_url=.Set{value:"https://api.example.test/custom"}
+    options.method=.Set{value:"DELETE"}
+    options.body=.Clear
+    options.timeout_ms=.Set{value:0u64}
+    options.headers=[.Set{name:"Authorization",value:"Bearer fake-token"}]
+    options.query=[.Set{name:"feature",value:"a b"}]
+    options.metadata=[.Set{name:"trace",value:"fixture"}]
+    let chat=prepare_typed_chat(c,options,dto_chat()?)?
+    let response=prepare_typed_responses(c,options,dto_responses()?)?
+    provide {wood.req.Transport.TypedOperationFixture} {
+        let .Success{raw,value}=decode_typed_chat(wood.req.execute(chat)?) else {assert false;return}
+        assert raw.status==201u16 && raw.headers[0].value=="chat-id"
+        assert raw.body.clone().into_str()?==dto_chat_reply()
+        assert value.created==9007199254740993u64 && value.choices[0].message.content==.Set{value:"ok"}
+        assert value.choices[0].message.refusal is .Clear
+        assert value.choices[0].message.extensions.wire().encode()=="{\"vendor\":false}"
+        assert value.extensions.wire().encode()=="{\"vendor\":1.00e50}"
+        let .Set{value:reason}=value.choices[0].finish_reason else {assert false;return}
+        assert reason is .Stop
+        let .Success{raw:second,value:result}=decode_typed_responses(wood.req.execute(response)?) else {assert false;return}
+        assert second.status==200u16 && second.headers[0].value=="response-id"
+        assert second.body.clone().into_str()?==dto_responses_reply()
+        assert result.status==.Set{value:"failed"} && result.output.len()==0u64
+        assert result.extensions.wire().encode()=="{\"vendor\":null}"
+        let .Set{value:error}=result.error else {assert false;return}
+        assert error.encode()=="{\"code\":\"server_error\",\"message\":\"offline\"}"
+    }
+}
+
+test "typed Responses direct binder does not impose legacy input wrapper restrictions" {
+    let request=wood.api.openai.responses.CreateRequest.new()
+    request.input=.Set{value:.Items{items:[.Opaque{value:wood.api.wire.parse_object("{\"type\":\"function_call_output\",\"output\":\"ok\"}")?}]}}
+    let operation=prepare_typed_responses(default_client(),wood.req.Options.new(),request)?
+    let .Some(body)=operation.body else {assert false;return}
+    let actual=body.clone().into_str()?
+    assert actual=="{\"input\":[{\"type\":\"function_call_output\",\"output\":\"ok\"}]}"
+    // This pinned legacy compatibility decoder requires call_id. The current
+    // typed InputItem opaque preservation is intentional; don't force a
+    // serializing/reparsing legacy bridge on every typed operation.
+    let legacy:Option<wood.api.openai.ResponsesRequest> = try wood.api.openai.decode_responses_request(actual)
+    assert legacy.is_none()
+}
+
+test "typed operation preserves non-success raw bytes and native error classification" {
+    let err=wood.req.Response{status:429u16,headers:[wood.req.Field{name:"retry-after-ms",value:"120"}],body:dto_bytes("{\"error\":{\"message\":\"offline\",\"code\":null}}")}
+    let .HttpError{raw,native}=decode_typed_chat(err) else {assert false;return}
+    assert raw.status==429u16 && raw.headers[0].value=="120"
+    let .Some(provider)=native else {assert false;return}
+    assert provider.message()?=="offline" && provider.encode()==raw.body.clone().into_str()?
+    let gateway=wood.req.Response{status:502u16,headers:[],body:dto_bytes("<html>offline</html>")}
+    let .HttpError{raw:proxy,native:none}=decode_typed_responses(gateway) else {assert false;return}
+    assert none.is_none() && proxy.body.clone().into_str()?=="<html>offline</html>"
+    let binary=wood.req.Response{status:200u16,headers:[],body:[255u8]}
+    let .InvalidBody{raw:invalid,reason}=decode_typed_chat(binary) else {assert false;return}
+    assert reason==.InvalidUtf8 && invalid.body[0]==255u8
+    let json=wood.req.Response{status:200u16,headers:[],body:dto_bytes("{\"object\":\"response\",\"output\":[]}") }
+    let .InvalidBody{raw:bad,reason:missing}=decode_typed_responses(json) else {assert false;return}
+    assert missing==.InvalidNativeBody && bad.body.clone().into_str()?=="{\"object\":\"response\",\"output\":[]}"
+}
+
+priv layer wood.req.StreamSink.TypedEventFixture:wood.req.StreamSink {
+    fn head(head:wood.req.ResponseHead)->bool {assert head.status==200u16;true}
+    fn chunk(data:Vec<u8>)->bool {let text:Option<str> = try data.clone().into_str();assert text==.Some("data: {}\n\n");true}
+}
+priv layer wood.req.StreamTransport.TypedStreamFixture:wood.req.StreamTransport needs {wood.req.StreamSink} {
+    fn stream(request:wood.req.Request) fails {wood.req.TransportError} {
+        assert request.response_format==.Stream && request.method=="POST" && request.replay==.NonIdempotent
+        let .Some(payload)=request.body else {fail .Unavailable}
+        let text:Option<str> = try payload.clone().into_str()
+        let .Some(body)=text else {fail .Unavailable}
+        assert body.contains("\"stream\":true")
+        if !wood.req.StreamSink.head(wood.req.ResponseHead{status:200u16,headers:[wood.req.Field{name:"content-type",value:"text/event-stream"}]}){fail .Cancelled}
+        if !wood.req.StreamSink.chunk(dto_bytes("data: {}\n\n")){fail .Cancelled}
+    }
+}
+
+test "typed stream flag chooses stream transport and invalid constructed DTO fails preparation" {
+    let chat=dto_chat()?;chat.stream=.Set{value:true}
+    let response=dto_responses()?;response.stream=.Set{value:true}
+    let a=prepare_typed_chat(default_client(),wood.req.Options.new(),chat)?
+    let b=prepare_typed_responses(default_client(),wood.req.Options.new(),response)?
+    assert a.response_format==.Stream && b.response_format==.Stream
+    provide {wood.req.Transport.TypedOperationFixture} {
+        // Fixture cannot accept the default URL and is ordinary-only.
+        assert (try wood.req.execute(a)).is_err()
+        assert (try wood.req.execute(b)).is_err()
+    }
+    provide {wood.req.StreamSink.TypedEventFixture,wood.req.StreamTransport.TypedStreamFixture} {
+        wood.req.stream(a)?
+        wood.req.stream(b)?
+    }
+    chat.messages=[]
+    let invalid:Option<wood.req.Request> = try prepare_typed_chat(default_client(),wood.req.Options.new(),chat)
+    assert invalid.is_none()
+    response.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"stream\":true}")?,[])?
+    let collision:Option<wood.req.Request> = try prepare_typed_responses(default_client(),wood.req.Options.new(),response)
+    assert collision.is_none()
+}

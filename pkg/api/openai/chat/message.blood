@@ -19,9 +19,11 @@ pub struct Message {
     pub refusal: std.FieldPatch<str> = .Unchanged
     pub tool_call_id: std.FieldPatch<str> = .Unchanged
     pub tool_calls: std.FieldPatch<Vec<ToolCall>> = .Unchanged
-    pub extensions: wood.api.wire.Extensions
+    pub function_call: std.FieldPatch<FunctionCall> = .Unchanged
+    pub audio: std.FieldPatch<PriorAudio> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
 }
-priv fn message_fields() -> Vec<str> { ["role","content","name","refusal","tool_call_id","tool_calls"] }
+priv fn message_fields() -> Vec<str> { ["role","content","name","refusal","tool_call_id","tool_calls","function_call","audio"] }
 priv fn role_from_wire(role:str) -> Role {
     if role=="developer" {return .Developer}
     if role=="system" {return .System}
@@ -75,7 +77,7 @@ priv fn message_from_wire(value:std.json.Value) -> Message fails {wood.api.wire.
     }
     Message {role:role_from_wire(wood.api.wire.required_string(value,"role")?),content:move content,
         name:wood.api.wire.field_string(value,"name")?,refusal:wood.api.wire.field_string(value,"refusal")?,
-        tool_call_id:wood.api.wire.field_string(value,"tool_call_id")?,tool_calls:read_tool_calls(value)?,extensions:wood.api.wire.Extensions.from_object(value,message_fields())?}
+        tool_call_id:wood.api.wire.field_string(value,"tool_call_id")?,tool_calls:read_tool_calls(value)?,function_call:read_function_call(value)?,audio:read_prior_audio(value)?,extensions:wood.api.wire.Extensions.from_object(value,message_fields())?}
 }
 priv fn push_string(mut obj:std.json.ObjectBuilder,key:str,value:std.FieldPatch<str>) {
     match value {
@@ -137,5 +139,7 @@ priv fn message_wire(message:Message) -> std.json.Value fails {wood.api.wire.Wir
     push_string(mut obj,"refusal",message.refusal)
     push_string(mut obj,"tool_call_id",message.tool_call_id)
     emit_tool_calls(mut obj,message.tool_calls)?
+    emit_function_call(mut obj,message.function_call)?
+    emit_prior_audio(mut obj,message.audio)?
     message.extensions.merge(obj.finish(),message_fields())?
 }

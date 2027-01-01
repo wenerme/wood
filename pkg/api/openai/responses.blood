@@ -162,8 +162,9 @@ priv fn validate_response(v: std.json.Value) fails { wood.api.wire.WireError } {
     }
 }
 
-pub fn decode_responses_request(text: str) -> ResponsesRequest fails { std.json.Bad, wood.api.wire.WireError } {
-    let value = wood.api.wire.parse_object(text)?
+pub fn ResponsesRequest.from_value(move value: std.json.Value) -> ResponsesRequest fails { wood.api.wire.WireError } {
+    wood.api.wire.require_object(value)?
+    wood.json.validate_dom(value) catch { _ => fail .WrongType { field: "$", expected: "valid JSON object" } }
     // Model/input can be omitted for certain server-side prompt/context modes.
     let _ = wood.api.wire.field_string(value, "model")?
     wood.api.wire.optional_content(value, "input")?
@@ -187,6 +188,11 @@ pub fn decode_responses_request(text: str) -> ResponsesRequest fails { std.json.
     wood.api.wire.optional_kind(value, "store", .Bool)?
     wood.api.wire.optional_kind(value, "stream", .Bool)?
     ResponsesRequest { value: move value }
+}
+
+pub fn decode_responses_request(text: str) -> ResponsesRequest fails { std.json.Bad, wood.api.wire.WireError } {
+    let value = wood.api.wire.parse_object(text)?
+    ResponsesRequest.from_value(move value)?
 }
 
 pub fn ResponsesRequest.wire(v: ResponsesRequest) -> std.json.Value { v.value.clone() }

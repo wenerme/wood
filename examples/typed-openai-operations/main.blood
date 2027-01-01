@@ -1,0 +1,80 @@
+namespace wood.examples.typed_openai_operations
+priv fn bytes(text:str)->Vec<u8> {let out=Vec.new<u8>();for i in 0u64..text.len(){out.push(text.byte(i))};move out}
+priv layer wood.req.Transport.TypedExternalProbe:wood.req.Transport {
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError} {
+        assert request.method=="POST" && request.replay==.NonIdempotent && request.response_format==.Json
+        let .Some(body)=request.body else {fail .Unavailable}
+        let text:Option<str> = try body.clone().into_str()
+        if request.url=="https://offline.example.test/v1/chat/completions" {
+            assert text==.Some("{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}],\"store\":false}")
+            return wood.req.Response{status:200u16,headers:[],body:bytes("{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"world\"},\"finish_reason\":\"stop\"}]}")}
+        }
+        if request.url=="https://offline.example.test/v1/responses" {
+            assert text==.Some("{\"input\":\"hello\",\"model\":\"m\"}")
+            return wood.req.Response{status:200u16,headers:[],body:bytes("{\"id\":\"r\",\"object\":\"response\",\"output\":[],\"status\":\"completed\",\"extra\":9007199254740993}")}
+        }
+        fail .Unavailable
+    }
+}
+pub fn run()->bool fails {wood.api.wire.WireError,wood.req.RequestError,wood.req.TransportError} {
+    let chat = wood.api.openai.chat.Request.new("m", [wood.api.openai.chat.Message.user(.Text {text: "hello"})?])
+    chat.store = .Set {value: false}
+    let response=wood.api.openai.responses.CreateRequest.new();response.model=.Set{value:"m"};response.input=.Set{value:.Text{text:"hello"}}
+    let client=wood.req.Client.new("https://offline.example.test/v1")
+    let a=wood.api.openai.operations.prepare_typed_chat(client,wood.req.Options.new(),chat)?
+    let b=wood.api.openai.operations.prepare_typed_responses(client,wood.req.Options.new(),response)?
+    provide {wood.req.Transport.TypedExternalProbe} {
+        let .Success{value:c,..}=wood.api.openai.operations.decode_typed_chat(wood.req.execute(a)?) else {return false}
+        let .Success{value:r,..}=wood.api.openai.operations.decode_typed_responses(wood.req.execute(b)?) else {return false}
+        return c.choices[0].message.content==.Set{value:"world"} && r.status==.Set{value:"completed"} && r.extensions.wire().encode()=="{\"extra\":9007199254740993}"
+    }
+}
+priv layer wood.req.StreamSink.TypedExternalSink:wood.req.StreamSink {
+    fn head(head:wood.req.ResponseHead)->bool {
+        assert head.status==200u16 && head.headers[0].value=="text/event-stream"
+        true
+    }
+    fn chunk(data:Vec<u8>)->bool {
+        let text:Option<str> = try data.clone().into_str()
+        assert text==.Some("data: {}\n\n")
+        true
+    }
+}
+priv layer wood.req.StreamTransport.TypedExternalStream:wood.req.StreamTransport needs {wood.req.StreamSink} {
+    fn stream(request:wood.req.Request) fails {wood.req.TransportError} {
+        assert request.response_format==.Stream && request.replay==.NonIdempotent && request.method=="POST"
+        let .Some(body)=request.body else {fail .Unavailable}
+        let text:Option<str> = try body.clone().into_str()
+        if request.operation_id=="chat/completions" {
+            assert request.url=="https://offline.example.test/v1/chat/completions"
+            assert text==.Some("{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}],\"stream\":true}")
+        }else{
+            assert request.operation_id=="responses" && request.url=="https://offline.example.test/v1/responses"
+            assert text==.Some("{\"input\":\"hello\",\"model\":\"m\",\"stream\":true}")
+        }
+        if !wood.req.StreamSink.head(wood.req.ResponseHead{status:200u16,headers:[wood.req.Field{name:"content-type",value:"text/event-stream"}]}){fail .Cancelled}
+        if !wood.req.StreamSink.chunk(bytes("data: {}\n\n")){fail .Cancelled}
+    }
+}
+pub fn run_stream()->bool fails {wood.api.wire.WireError,wood.req.RequestError,wood.req.TransportError} {
+    let chat = wood.api.openai.chat.Request.new("m", [wood.api.openai.chat.Message.user(.Text {text: "hello"})?])
+    chat.stream = .Set {value: true}
+    let response=wood.api.openai.responses.CreateRequest.new();response.model=.Set{value:"m"};response.input=.Set{value:.Text{text:"hello"}};response.stream=.Set{value:true}
+    let client=wood.req.Client.new("https://offline.example.test/v1")
+    let a=wood.api.openai.operations.prepare_typed_chat(client,wood.req.Options.new(),chat)?
+    let b=wood.api.openai.operations.prepare_typed_responses(client,wood.req.Options.new(),response)?
+    provide {wood.req.Transport.TypedExternalProbe} {
+        if !(try wood.req.execute(a)).is_err() || !(try wood.req.execute(b)).is_err(){return false}
+    }
+    provide {wood.req.StreamSink.TypedExternalSink,wood.req.StreamTransport.TypedExternalStream} {
+        wood.req.stream(a)?
+        wood.req.stream(b)?
+    }
+    true
+}
+@export("wood_typed_ops_smoke")
+pub fn wood_typed_ops_smoke()->u32 {
+    let ok:Option<bool> = try run()
+    let stream:Option<bool> = try run_stream()
+    if ok==.Some(true)&&stream==.Some(true){1u32}else{0u32}
+}
