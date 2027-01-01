@@ -1,0 +1,28 @@
+namespace wood.examples.google_tool_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let decl=wood.api.google.generate_content.FunctionDeclaration.new("lookup")
+    decl.parameters_json_schema=.Set{value:wood.api.wire.parse_object("{\"type\":\"object\",\"future\":1.00e99}")?}
+    decl.description=.Clear
+    decl.validate_schema_choices()?
+    let tool=wood.api.google.generate_content.Tool.functions([move decl])
+    let config=wood.api.google.generate_content.ToolConfig{function_calling_config:.Set{value:wood.api.google.generate_content.FunctionCallingConfig{mode:.Set{value:.Any},allowed_function_names:.Set{value:["lookup"]}}},include_server_side_tool_invocations:.Set{value:false}}
+    let call=wood.api.google.generate_content.FunctionCall{name:"lookup",id:.Set{value:"c"},args:.Set{value:wood.api.wire.parse_object("{\"n\":9007199254740993}")?},extensions:wood.api.wire.Extensions.empty()}
+    let model=wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part{function_call:.Set{value:move call},thought_signature:.Set{value:"opaque"},extensions:wood.api.wire.Extensions.empty()}]);model.role=.Set{value:.Model}
+    let reply=wood.api.google.generate_content.FunctionResponse{name:"lookup",id:.Set{value:"c"},response:wood.api.wire.parse_object("{\"ok\":false}")?,extensions:wood.api.wire.Extensions.empty()}
+    let user=wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part{function_response:.Set{value:move reply},extensions:wood.api.wire.Extensions.empty()}]);user.role=.Set{value:.User}
+    let request=wood.api.google.generate_content.Request{contents:[move model,move user],tools:.Set{value:[move tool]},tool_config:.Set{value:move config},extensions:wood.api.wire.Extensions.empty()}
+    request.validate_mode(.Mldev)?
+    let raw="{\"contents\":[{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"lookup\",\"id\":\"c\",\"args\":{\"n\":9007199254740993}},\"thoughtSignature\":\"opaque\"}]},{\"role\":\"user\",\"parts\":[{\"functionResponse\":{\"name\":\"lookup\",\"response\":{\"ok\":false},\"id\":\"c\"}}]}],\"tools\":[{\"functionDeclarations\":[{\"name\":\"lookup\",\"description\":null,\"parametersJsonSchema\":{\"type\":\"object\",\"future\":1.00e99}}]}],\"toolConfig\":{\"functionCallingConfig\":{\"allowedFunctionNames\":[\"lookup\"],\"mode\":\"ANY\"},\"includeServerSideToolInvocations\":false}}"
+    if request.encode()?!=raw{return false}
+    let round=wood.api.google.generate_content.Request.decode(raw)?
+    let .Set{value:tools}=round.tools else {return false}
+    let .Set{value:decls}=tools[0].function_declarations else {return false}
+    let .Set{value:schema}=decls[0].parameters_json_schema else {return false}
+    let .Set{value:tool_config}=round.tool_config else {return false}
+    let .Set{value:calling}=tool_config.function_calling_config else {return false}
+    decls[0].description is .Clear&&schema.encode()=="{\"type\":\"object\",\"future\":1.00e99}"&&calling.mode is .Set{value:.Any}&&tool_config.include_server_side_tool_invocations==.Set{value:false}&&round.encode()?==raw
+}
+@export("wood_google_tool_probe")
+pub fn wood_google_tool_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external typed Gemini declaration and function replay probe" {assert probe()?}

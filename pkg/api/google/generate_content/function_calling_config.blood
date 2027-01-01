@@ -1,0 +1,34 @@
+namespace wood.api.google.generate_content
+
+/// Pinned FunctionCallingConfigMode, open to future provider identifiers.
+pub enum FunctionCallingMode { Unspecified, Auto, Any, None, Validated, Unknown{wire:str} }
+pub fn FunctionCallingMode.from_wire(s:str)->FunctionCallingMode {
+    match s{"MODE_UNSPECIFIED"=>.Unspecified,"AUTO"=>.Auto,"ANY"=>.Any,"NONE"=>.None,"VALIDATED"=>.Validated,_=>.Unknown{wire:s.clone()}}
+}
+pub fn FunctionCallingMode.wire(v:FunctionCallingMode)->str{
+    match v{.Unspecified=>"MODE_UNSPECIFIED",.Auto=>"AUTO",.Any=>"ANY",.None=>"NONE",.Validated=>"VALIDATED",.Unknown{wire}=>wire.clone()}
+}
+/// _FunctionCallingConfig_to_mldev maps mode/allowedFunctionNames and
+/// explicitly rejects stream_function_call_arguments; Vertex passes
+/// functionCallingConfig through at _ToolConfig_to_vertex.
+pub struct FunctionCallingConfig {
+    pub allowed_function_names:std.FieldPatch<Vec<str>> = .Unchanged
+    pub mode:std.FieldPatch<FunctionCallingMode> = .Unchanged
+    pub stream_function_call_arguments:std.FieldPatch<bool> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn FunctionCallingConfig.new()->FunctionCallingConfig{FunctionCallingConfig {}}
+pub fn FunctionCallingConfig.from_value(v:std.json.Value)->FunctionCallingConfig fails {wood.api.wire.WireError}{
+    FunctionCallingConfig{allowed_function_names:read_generation_strings(v,"allowedFunctionNames")?,mode:match wood.api.wire.field_string(v,"mode")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:FunctionCallingMode.from_wire(value)}},stream_function_call_arguments:wood.api.wire.field_bool(v,"streamFunctionCallArguments")?,extensions:wood.api.wire.Extensions.from_object(v,["allowedFunctionNames","mode","streamFunctionCallArguments"])?}
+}
+pub fn FunctionCallingConfig.to_value(v:FunctionCallingConfig)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();emit_generation_strings(mut b,"allowedFunctionNames",v.allowed_function_names)
+    match v.mode{.Unchanged=>{},.Clear=>{b.push("mode",.Null)},.Set{value}=>{b.push("mode",.Str{value:value.wire()})}}
+    emit_bool(mut b,"streamFunctionCallArguments",v.stream_function_call_arguments)
+    v.extensions.merge(b.finish(),["allowedFunctionNames","mode","streamFunctionCallArguments"])?
+}
+pub fn FunctionCallingConfig.decode(text:str)->FunctionCallingConfig fails {std.json.Bad,wood.api.wire.WireError}{FunctionCallingConfig.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn FunctionCallingConfig.encode(v:FunctionCallingConfig)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+pub fn FunctionCallingConfig.validate_mode(v:FunctionCallingConfig,mode:GenerationMode) fails {wood.api.wire.WireError}{
+    if mode==.Mldev&&v.stream_function_call_arguments is .Set{..}{fail .WrongProtocol{expected:"Mldev functionCallingConfig without streamFunctionCallArguments"}}
+}

@@ -36,7 +36,16 @@ SCOPES = {
     "_GenerateContentResponse_from_mldev": ("GenerateContentResponse", "response"),
     "_GenerateContentResponse_from_vertex": ("GenerateContentResponse", "response"),
     "_Candidate_from_mldev": ("Candidate", "candidate"),
+    "_Tool_to_mldev": ("Tool", "tool"),
+    "_Tool_to_vertex": ("Tool", "tool"),
+    "_ToolConfig_to_mldev": ("ToolConfig", "toolConfig"),
+    "_ToolConfig_to_vertex": ("ToolConfig", "toolConfig"),
+    "_FunctionCallingConfig_to_mldev": ("FunctionCallingConfig", "functionCallingConfig"),
 }
+# Explicitly selected declarations passed through in both native tool
+# converters. Their own members are not converter-mapped by inference.
+PASSTHROUGH_MODELS = {"FunctionDeclaration"}
+
 # Explicitly reviewed SDK-only fields. Don't silently classify newly observed
 # unconverted fields as SDK-only; classify non-matches as unassessed.
 SDK_ONLY = {
@@ -90,7 +99,7 @@ def branch_path(test):
 
 def declarations(tree):
     models = {}
-    wanted = {model for model, _ in SCOPES.values()}
+    wanted = {model for model, _ in SCOPES.values()} | PASSTHROUGH_MODELS
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name in wanted:
             fields = {}
@@ -231,11 +240,24 @@ def build_inventory(repo, revision=REVISION):
     version_tree = ast.parse(blobs["google/genai/version.py"])
     version = next(ast.literal_eval(n.value) for n in version_tree.body if isinstance(n, ast.Assign)
                    and any(isinstance(t, ast.Name) and t.id == "__version__" for t in n.targets))
+    passthrough = {}
+    for mode in ("mldev", "vertex"):
+        name = "_Tool_to_" + mode
+        row = mappings[name]["fields"]["function_declarations"]
+        require(row["status"] == "mapped" and row["wire_path"] == ["functionDeclarations"] and not row["delegates"],
+                f"{name}: function declaration pass-through changed")
+        passthrough[mode] = {"converter": name, "field": "function_declarations",
+                             "status": "nested_items_passed_through"}
+    require(not mappings["_ToolConfig_to_vertex"]["fields"]["function_calling_config"]["delegates"],
+            "Vertex functionCallingConfig is no longer passed through")
     return {
         "schema_version": 1, "scope": "Gemini GenerateContent SDK conversion evidence only",
         "source": {"repository": REPOSITORY, "revision": revision, "sdk_version": version,
                    "files_sha256": {path: hashlib.sha256(data).hexdigest() for path, data in blobs.items()}},
         "sdk_declarations": model_fields, "converters": mappings, "operations": operations(models_tree),
+        "passthrough_declarations": {
+            "FunctionDeclaration": {"sites": passthrough, "nested_wire_members": "not_extracted"},
+        },
         "common_evidence_lines": {key: common_names[key] for key in ("get_value_by_path", "set_value_by_path",
                                    "convert_to_dict", "BaseModel", "encode_unserializable_types")},
         "orchestration_evidence_lines": {key: extra_names[key] for key in (

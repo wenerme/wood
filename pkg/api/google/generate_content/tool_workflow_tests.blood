@@ -1,0 +1,102 @@
+namespace wood.api.google.generate_content
+
+test "native Gemini typed function declaration and tool config complete offline call response replay" {
+    let decl=FunctionDeclaration.new("lookup")
+    decl.description=.Set{value:"Find fixture"}
+    decl.parameters_json_schema=.Set{value:wood.api.wire.parse_object("{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"}},\"required\":[\"n\"],\"future\":1.00e99}")?}
+    decl.response_json_schema=.Set{value:wood.api.wire.parse_object("{\"type\":\"object\"}")?}
+    decl.validate_schema_choices()?
+    let tool=Tool.functions([move decl])
+    let config=ToolConfig{function_calling_config:.Set{value:FunctionCallingConfig{allowed_function_names:.Set{value:["lookup"]},mode:.Set{value:.Any}}},include_server_side_tool_invocations:.Set{value:false}}
+    let user=Content.new([Part.new_text("find fixture")]);user.role=.Set{value:.User}
+    let request=Request{contents:[user.clone()],tools:.Set{value:[tool.clone()]},tool_config:.Set{value:config.clone()},extensions:wood.api.wire.Extensions.empty()}
+    request.validate_mode(.Mldev)?
+    let first="{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"find fixture\"}]}],\"tools\":[{\"functionDeclarations\":[{\"name\":\"lookup\",\"description\":\"Find fixture\",\"parametersJsonSchema\":{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"}},\"required\":[\"n\"],\"future\":1.00e99},\"responseJsonSchema\":{\"type\":\"object\"}}]}],\"toolConfig\":{\"functionCallingConfig\":{\"allowedFunctionNames\":[\"lookup\"],\"mode\":\"ANY\"},\"includeServerSideToolInvocations\":false}}"
+    assert request.encode()?==first&&Request.decode(first)?.encode()?==first
+    let raw_response="{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"lookup\",\"id\":\"call-fixture\",\"args\":{\"n\":9007199254740993}},\"thoughtSignature\":\"opaque-signature\"}]},\"finishReason\":\"STOP\",\"index\":0}],\"responseId\":\"response-fixture\"}"
+    let response=Response.decode(raw_response)?
+    let .Set{value:candidates}=response.candidates else {assert false;return}
+    let .Set{value:model}=candidates[0].content else {assert false;return}
+    let .Set{value:parts}=model.parts else {assert false;return}
+    let .Set{value:call}=parts[0].function_call else {assert false;return}
+    assert call.name=="lookup"&&call.id==.Set{value:"call-fixture"}
+    assert parts[0].thought_signature==.Set{value:"opaque-signature"}
+    let result=FunctionResponse{name:call.name.clone(),id:call.id.clone(),response:wood.api.wire.parse_object("{\"ok\":false,\"value\":1.00e100}")?,extensions:wood.api.wire.Extensions.empty()}
+    let reply=Content.new([Part{function_response:.Set{value:move result},extensions:wood.api.wire.Extensions.empty()}]);reply.role=.Set{value:.User}
+    let follow=Request{contents:[move user,model.clone(),move reply],tools:.Set{value:[move tool]},tool_config:.Set{value:move config},extensions:wood.api.wire.Extensions.empty()}
+    let next="{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"find fixture\"}]},{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"lookup\",\"id\":\"call-fixture\",\"args\":{\"n\":9007199254740993}},\"thoughtSignature\":\"opaque-signature\"}]},{\"role\":\"user\",\"parts\":[{\"functionResponse\":{\"name\":\"lookup\",\"response\":{\"ok\":false,\"value\":1.00e100},\"id\":\"call-fixture\"}}]}],\"tools\":[{\"functionDeclarations\":[{\"name\":\"lookup\",\"description\":\"Find fixture\",\"parametersJsonSchema\":{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"}},\"required\":[\"n\"],\"future\":1.00e99},\"responseJsonSchema\":{\"type\":\"object\"}}]}],\"toolConfig\":{\"functionCallingConfig\":{\"allowedFunctionNames\":[\"lookup\"],\"mode\":\"ANY\"},\"includeServerSideToolInvocations\":false}}"
+    assert follow.encode()?==next&&Request.decode(next)?.encode()?==next
+    // Old raw wrapper still accepts this valid native body; no SDK client
+    // automatic call/response handling or real model request is performed.
+    assert follow.to_wire_request()?.encode()==next
+}
+test "tool members preserve distinct native objects mixed declarations and unknown data" {
+    let raw="{\"retrieval\":{},\"computerUse\":null,\"fileSearch\":{},\"googleSearch\":{\"future\":1.00e99,\"dup\":0,\"dup\":false},\"googleMaps\":{},\"codeExecution\":{},\"enterpriseWebSearch\":{},\"functionDeclarations\":[{\"name\":\"lookup\",\"description\":null,\"parameters\":{\"type\":\"OBJECT\",\"future\":true},\"response\":{\"type\":\"STRING\"},\"responseJsonSchema\":false,\"behavior\":\"FUTURE_BEHAVIOR\",\"vendor\":9007199254740993}],\"googleSearchRetrieval\":{},\"parallelAiSearch\":{},\"urlContext\":{},\"mcpServers\":[{\"future\":null}],\"exaAiSearch\":{},\"vendor\":false}"
+    let t=Tool.decode(raw)?
+    assert t.encode()?==raw
+    let .Set{value:decls}=t.function_declarations else {assert false;return}
+    let d=decls[0]
+    let .Set{value:.Unknown{wire}}=d.behavior else {assert false;return}
+    assert wire=="FUTURE_BEHAVIOR"&&d.description is .Clear
+    assert (try d.validate_schema_choices()).is_err()
+    assert (try t.validate_mode(.Mldev)).is_err()
+    assert (try t.validate_mode(.Vertex)).is_err()
+    // No SDK convenience merging across native Tool array entries.
+    let request=Request.decode("{\"contents\":[],\"tools\":[{\"functionDeclarations\":[{\"name\":\"a\"}]},{\"functionDeclarations\":[{\"name\":\"b\"}],\"googleSearch\":{}}]}")?
+    let .Set{value:tools}=request.tools else {assert false;return}
+    assert tools.len()==2u64
+    assert request.encode()?=="{\"contents\":[],\"tools\":[{\"functionDeclarations\":[{\"name\":\"a\"}]},{\"googleSearch\":{},\"functionDeclarations\":[{\"name\":\"b\"}]}]}"
+}
+test "function declaration and tool config preserve absent null and all stable open enum values" {
+    let modes:Vec<FunctionCallingMode>=[.Unspecified,.Auto,.Any,.None,.Validated]
+    let mode_wires=["MODE_UNSPECIFIED","AUTO","ANY","NONE","VALIDATED"]
+    for i in 0u64..modes.len(){
+        let cfg=FunctionCallingConfig{mode:.Set{value:modes[i].clone()}}
+        assert modes[i].wire()==mode_wires[i]
+        let round=FunctionCallingConfig.decode(cfg.encode()?)?
+        let .Set{value:mode}=round.mode else {assert false;return}
+        assert mode.wire()==mode_wires[i]
+    }
+    let b:Vec<FunctionBehavior>=[.Unspecified,.Blocking,.NonBlocking]
+    let b_wires=["UNSPECIFIED","BLOCKING","NON_BLOCKING"]
+    for i in 0u64..b.len(){
+        let d=FunctionDeclaration{name:"x",behavior:.Set{value:b[i].clone()}}
+        let .Set{value:behavior}=FunctionDeclaration.decode(d.encode()?)?.behavior else {assert false;return}
+        assert behavior.wire()==b_wires[i]
+    }
+    let unknown=ToolConfig.decode("{\"retrievalConfig\":{\"future\":null},\"functionCallingConfig\":{\"allowedFunctionNames\":[],\"mode\":\"FUTURE_MODE\",\"streamFunctionCallArguments\":false,\"future\":9007199254740993},\"includeServerSideToolInvocations\":false,\"vendor\":1.00e50}")?
+    let .Set{value:calling}=unknown.function_calling_config else {assert false;return}
+    let .Set{value:.Unknown{wire}}=calling.mode else {assert false;return};assert wire=="FUTURE_MODE"
+    assert calling.stream_function_call_arguments==.Set{value:false}
+    assert (try unknown.validate_mode(.Mldev)).is_err()
+    unknown.validate_mode(.Vertex)?
+    assert unknown.encode()?=="{\"retrievalConfig\":{\"future\":null},\"functionCallingConfig\":{\"allowedFunctionNames\":[],\"mode\":\"FUTURE_MODE\",\"streamFunctionCallArguments\":false,\"future\":9007199254740993},\"includeServerSideToolInvocations\":false,\"vendor\":1.00e50}"
+    let missing=Request.decode("{\"contents\":[]}")?;assert missing.tools is .Unchanged&&missing.tool_config is .Unchanged
+    let clear=Request.decode("{\"contents\":[],\"tools\":null,\"toolConfig\":null}")?;assert clear.tools is .Clear&&clear.tool_config is .Clear
+    let empty=Request.decode("{\"contents\":[],\"tools\":[],\"toolConfig\":{}}")?;assert empty.encode()?=="{\"contents\":[],\"tools\":[],\"toolConfig\":{}}"
+}
+test "mode exclusions are explicit and malformed known tool shapes reject" {
+    for raw in ["{\"retrieval\":{}}","{\"enterpriseWebSearch\":{}}","{\"parallelAiSearch\":{}}","{\"exaAiSearch\":{}}"]{
+        let tool=Tool.decode(raw)?
+        tool.validate_mode(.Vertex)?
+        assert (try tool.validate_mode(.Mldev)).is_err()
+    }
+    let file=Tool.decode("{\"fileSearch\":{}}")?;file.validate_mode(.Mldev)?;assert (try file.validate_mode(.Vertex)).is_err()
+    let nullable=Tool.decode("{\"fileSearch\":null,\"retrieval\":null}")?;nullable.validate_mode(.Mldev)?;nullable.validate_mode(.Vertex)?
+    let incompatible=Request.decode("{\"contents\":[],\"toolConfig\":{\"functionCallingConfig\":{\"streamFunctionCallArguments\":false}}}")?
+    assert (try incompatible.validate_mode(.Mldev)).is_err();incompatible.validate_mode(.Vertex)?
+    for raw in [
+        "{\"contents\":[],\"tools\":[null]}",
+        "{\"contents\":[],\"tools\":[{\"functionDeclarations\":{}}]}",
+        "{\"contents\":[],\"tools\":[{\"functionDeclarations\":[{\"description\":\"missing name\"}]}]}",
+        "{\"contents\":[],\"tools\":[{\"functionDeclarations\":[{\"name\":\"a\",\"parameters\":false}]}]}",
+        "{\"contents\":[],\"tools\":[{\"functionDeclarations\":[{\"name\":\"a\",\"behavior\":0}]}]}",
+        "{\"contents\":[],\"tools\":[{\"googleSearch\":[],\"googleSearch\":null}]}",
+        "{\"contents\":[],\"toolConfig\":{\"functionCallingConfig\":{\"allowedFunctionNames\":[0]}}}",
+        "{\"contents\":[],\"toolConfig\":{\"includeServerSideToolInvocations\":0}}"
+    ]{let bad:Option<Request> = try Request.decode(raw);assert bad is .None}
+    let shadow=Tool{extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"functionDeclarations\":null}")?,[])?}
+    assert (try shadow.encode()).is_err()
+    let d=FunctionDeclaration.decode("{\"name\":\"x\",\"parameters\":{},\"parametersJsonSchema\":{\"type\":\"object\"}}")?
+    assert (try d.validate_schema_choices()).is_err()
+}

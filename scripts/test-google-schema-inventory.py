@@ -117,6 +117,32 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(vertex["create_time"]["wire_path"], ["createTime"])
         self.assertEqual(vertex["model_status"]["status"], "not_mapped_by_selected_converter")
 
+    def test_tool_mapping_modes_and_passthrough_declarations(self):
+        mldev = self.fields("_Tool_to_mldev")
+        vertex = self.fields("_Tool_to_vertex")
+        self.assertEqual(len(mldev), 13)
+        self.assertEqual(len(vertex), 13)
+        for field in ("retrieval", "enterprise_web_search", "parallel_ai_search", "exa_ai_search"):
+            self.assertEqual(mldev[field]["status"], "rejected_in_sdk_mode")
+            self.assertEqual(vertex[field]["status"], "mapped")
+        self.assertEqual(vertex["file_search"]["status"], "rejected_in_sdk_mode")
+        self.assertEqual(mldev["file_search"]["wire_path"], ["fileSearch"])
+        for mode in ("mldev", "vertex"):
+            converter = self.fields("_Tool_to_" + mode)
+            self.assertEqual(converter["function_declarations"]["wire_path"], ["functionDeclarations"])
+            self.assertEqual(converter["function_declarations"]["delegates"], [])
+            self.assertEqual(self.data["passthrough_declarations"]["FunctionDeclaration"]["sites"][mode]["status"],
+                             "nested_items_passed_through")
+        self.assertEqual(len(self.data["sdk_declarations"]["FunctionDeclaration"]["fields"]), 7)
+        self.assertEqual(self.data["passthrough_declarations"]["FunctionDeclaration"]["nested_wire_members"], "not_extracted")
+        self.assertEqual(self.fields("_ToolConfig_to_mldev")["function_calling_config"]["delegates"],
+                         ["_FunctionCallingConfig_to_mldev"])
+        self.assertEqual(self.fields("_ToolConfig_to_vertex")["function_calling_config"]["delegates"], [])
+        self.assertEqual(self.fields("_FunctionCallingConfig_to_mldev")["stream_function_call_arguments"]["status"],
+                         "rejected_in_sdk_mode")
+        self.assertEqual(self.fields("_FunctionCallingConfig_to_mldev")["allowed_function_names"]["wire_path"],
+                         ["allowedFunctionNames"])
+
     def test_part_mapping_delegates_and_rejections(self):
         mldev = self.fields("_Part_to_mldev")
         vertex = self.fields("_Part_to_vertex")

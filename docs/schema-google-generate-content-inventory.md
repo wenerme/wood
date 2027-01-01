@@ -32,7 +32,7 @@ functions are not the same evidence model as the other SDK profiles.
 
 ## Evidence / scope
 
-9 selected SDK declarations, 14 converter functions and 4 SDK operation
+13 selected SDK declarations, 19 converter functions and 4 SDK operation
 sites (sync/async unary and SSE). Operation templates in the SDK are
 `POST {model}:generateContent` and
 `POST {model}:streamGenerateContent?alt=sse`; the SDK resolves the
@@ -51,6 +51,10 @@ wire property. No host or API-version assumption is made here.
 | FunctionCall | 5 | 3 mapped, 2 rejected | Nested pass-through; not independently mapped by this slice |
 | ToolCall | 4 | Nested pass-through; not independently mapped by this slice | 3 mapped, 1 rejected |
 | ToolResponse | 3 | Nested pass-through; not independently mapped by this slice | 3 mapped |
+| Tool | 13 | 9 mapped, 4 explicitly rejected | 12 mapped, 1 explicitly rejected |
+| ToolConfig | 3 | 3 mapped | 3 mapped |
+| FunctionCallingConfig | 3 | 2 mapped, 1 explicitly rejected | Nested pass-through; no per-member Vertex converter |
+| FunctionDeclaration | 7 | Selected SDK declaration; functionDeclarations items pass through | Same |
 
 Counts concern separate SDK declaration/branch sites, not distinct native
 field names across all surfaces. A converter mapping is not a guarantee
@@ -86,6 +90,41 @@ The SDK's explicit non-None guards are not a statement about the native
 protocol's omitted versus null semantics. Preserve native presence and
 unknown fields at Wood's wire boundary rather than reproducing the SDK's
 convenience-model coercions.
+
+### Native tool declaration and config boundaries
+
+The explicit tool converters map functionDeclarations and other tool names
+and delegate selected nested payloads; they do not independently map each
+FunctionDeclaration member. The generated evidence now includes the
+FunctionDeclaration declaration and both proven passthrough sites, without
+inventing native field mappings. The typed DTO uses native camelCase names
+from the SDK common alias convention and the actual documented function
+declaration semantics. The SDK convenience model's name can be omitted but
+the field is documented required, so the native typed DTO requires it.
+`parameters`/`parametersJsonSchema` and `response`/`responseJsonSchema`
+are separate DOM-backed schema formats; an optional shape check rejects
+both supplied forms, without converting dialects or validating instances.
+Function behavior is retained as an open string enum; the SDK documents it
+for BidiGenerateContent only.
+
+The Mldev Tool converter rejects retrieval, enterpriseWebSearch,
+parallelAiSearch and exaAiSearch. Vertex rejects fileSearch; both map
+mcpServers even though the SDK describes it as unsupported on Gemini
+platform. Mldev FunctionCallingConfig rejects streamFunctionCallArguments;
+Vertex passes that nested config through. These are exact SDK branch
+facts, not model capability guarantees. SDK t_tools can combine function
+declarations across tools; the native typed codecs do not merge or reorder
+tool objects. SDK callable/session inputs and automatic function calling
+are not native request fields and are not implemented or executed.
+
+The typed Tool and ToolConfig now cover all observed field names with
+typed function declarations, function calling modes/allowed names, and
+server-side tool invocation flag. Other tool and retrieval payloads are
+named DOM with outer shape checks, not recursively typed. The independent
+offline fixtures construct a function declaration request, decode a
+model FunctionCall, retain its ID and opaque thought signature, and build
+a subsequent request with the matching FunctionResponse and original
+turns. No network calls or tool invocation occur.
 
 ### Part / response boundaries
 

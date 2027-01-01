@@ -1,0 +1,58 @@
+namespace wood.api.google.generate_content
+
+/// Pinned SDK Behavior values; documented for BidiGenerateContent, not a
+/// guarantee that a non-Live GenerateContent server accepts the field.
+pub enum FunctionBehavior { Unspecified, Blocking, NonBlocking, Unknown{wire:str} }
+pub fn FunctionBehavior.from_wire(s:str)->FunctionBehavior {
+    match s{"UNSPECIFIED"=>.Unspecified,"BLOCKING"=>.Blocking,"NON_BLOCKING"=>.NonBlocking,_=>.Unknown{wire:s.clone()}}
+}
+pub fn FunctionBehavior.wire(v:FunctionBehavior)->str {
+    match v{.Unspecified=>"UNSPECIFIED",.Blocking=>"BLOCKING",.NonBlocking=>"NON_BLOCKING",.Unknown{wire}=>wire.clone()}
+}
+/// Native function declaration. Source: python-genai
+/// bbd1aae3a03a89c1aa1e3aaf3db0f2d30a68cf1e types.py::FunctionDeclaration,
+/// passed through by both _Tool converters with common camelCase aliases.
+/// The SDK convenience model permits a missing name, but its declaration
+/// documents name as required; the native typed representation requires it.
+/// OpenAPI Schema and JSON Schema payloads remain separate DOM-backed fields,
+/// preserving provider-specific keywords and numeric lexemes without
+/// converting dialects to each other or interpreting executable tools.
+pub struct FunctionDeclaration {
+    pub name:str
+    pub description:std.FieldPatch<str> = .Unchanged
+    pub parameters:std.FieldPatch<std.json.Value> = .Unchanged
+    pub parameters_json_schema:std.FieldPatch<std.json.Value> = .Unchanged
+    pub response:std.FieldPatch<std.json.Value> = .Unchanged
+    pub response_json_schema:std.FieldPatch<std.json.Value> = .Unchanged
+    pub behavior:std.FieldPatch<FunctionBehavior> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn FunctionDeclaration.new(name:str)->FunctionDeclaration{FunctionDeclaration{name:name.clone()}}
+priv fn function_declaration_fields()->Vec<str>{["name","description","parameters","parametersJsonSchema","response","responseJsonSchema","behavior"]}
+pub fn FunctionDeclaration.from_value(v:std.json.Value)->FunctionDeclaration fails {wood.api.wire.WireError}{
+    FunctionDeclaration{
+        name:wood.api.wire.required_string(v,"name")?,description:wood.api.wire.field_string(v,"description")?,
+        parameters:read_shape(v,"parameters",.Object)?,parameters_json_schema:wood.api.wire.wire_field(v,"parametersJsonSchema")?,
+        response:read_shape(v,"response",.Object)?,response_json_schema:wood.api.wire.wire_field(v,"responseJsonSchema")?,
+        behavior:match wood.api.wire.field_string(v,"behavior")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:FunctionBehavior.from_wire(value)}},
+        extensions:wood.api.wire.Extensions.from_object(v,function_declaration_fields())?
+    }
+}
+pub fn FunctionDeclaration.to_value(v:FunctionDeclaration)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("name",.Str{value:v.name.clone()})
+    emit_string(mut b,"description",v.description)
+    emit_shape(mut b,"parameters",v.parameters,.Object)?
+    emit_tool_dom(mut b,"parametersJsonSchema",v.parameters_json_schema)
+    emit_shape(mut b,"response",v.response,.Object)?
+    emit_tool_dom(mut b,"responseJsonSchema",v.response_json_schema)
+    match v.behavior{.Unchanged=>{},.Clear=>{b.push("behavior",.Null)},.Set{value}=>{b.push("behavior",.Str{value:value.wire()})}}
+    v.extensions.merge(b.finish(),function_declaration_fields())?
+}
+pub fn FunctionDeclaration.decode(text:str)->FunctionDeclaration fails {std.json.Bad,wood.api.wire.WireError}{FunctionDeclaration.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn FunctionDeclaration.encode(v:FunctionDeclaration)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+/// Opt-in documented schema pair exclusivity only; codecs tolerate both
+/// fields for wire inspection. No schema dialect or model validation.
+pub fn FunctionDeclaration.validate_schema_choices(v:FunctionDeclaration) fails {wood.api.wire.WireError}{
+    if v.parameters is .Set{..}&&v.parameters_json_schema is .Set{..}{fail .WrongProtocol{expected:"parameters or parametersJsonSchema, not both"}}
+    if v.response is .Set{..}&&v.response_json_schema is .Set{..}{fail .WrongProtocol{expected:"response or responseJsonSchema, not both"}}
+}

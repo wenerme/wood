@@ -3,14 +3,14 @@ namespace wood.api.google.generate_content
 /// Native REST body; model is bound in the path, not a convenience SDK
 /// parameter. This union of observed mldev and Vertex body fields preserves
 /// mode-specific fields; it does not assert both modes accept all fields.
-/// GenerationConfig is typed; other tool/safety/config schemas remain DOM-backed.
+/// GenerationConfig, Tool and ToolConfig are typed; non-function tool payloads and other safety/config remain DOM-backed.
 pub struct Request {
     pub contents:Vec<Content>
     pub system_instruction:std.FieldPatch<Content> = .Unchanged
     pub generation_config:std.FieldPatch<GenerationConfig> = .Unchanged
-    pub tools:std.FieldPatch<std.json.Value> = .Unchanged
+    pub tools:std.FieldPatch<Vec<Tool>> = .Unchanged
     pub safety_settings:std.FieldPatch<std.json.Value> = .Unchanged
-    pub tool_config:std.FieldPatch<std.json.Value> = .Unchanged
+    pub tool_config:std.FieldPatch<ToolConfig> = .Unchanged
     pub cached_content:std.FieldPatch<str> = .Unchanged
     pub labels:std.FieldPatch<std.json.Value> = .Unchanged
     pub service_tier:std.FieldPatch<str> = .Unchanged
@@ -38,8 +38,8 @@ pub fn Request.from_value(v:std.json.Value)->Request fails {wood.api.wire.WireEr
         .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:GenerationConfig.from_value(value)?},
     }
     Request {contents:move contents,system_instruction:move system_instruction,
-        generation_config:move generation_config,tools:read_shape(v,"tools",.Array)?,safety_settings:read_shape(v,"safetySettings",.Array)?,
-        tool_config:read_shape(v,"toolConfig",.Object)?,cached_content:wood.api.wire.field_string(v,"cachedContent")?,
+        generation_config:move generation_config,tools:read_tools(v)?,safety_settings:read_shape(v,"safetySettings",.Array)?,
+        tool_config:match wood.api.wire.wire_field(v,"toolConfig")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ToolConfig.from_value(value)?}},cached_content:wood.api.wire.field_string(v,"cachedContent")?,
         labels:read_shape(v,"labels",.Object)?,service_tier:wood.api.wire.field_string(v,"serviceTier")?,continuation_token:wood.api.wire.field_string(v,"continuationToken")?,
         store:wood.api.wire.field_bool(v,"store")?,cache_control:read_shape(v,"cacheControl",.Object)?,
         model_armor_config:read_shape(v,"modelArmorConfig",.Object)?,output_config:read_shape(v,"outputConfig",.Object)?,
@@ -52,9 +52,9 @@ pub fn Request.to_value(v:Request)->std.json.Value fails {wood.api.wire.WireErro
     b.push("contents",.List{items:move contents})
     match v.system_instruction {.Unchanged=>{},.Clear=>{b.push("systemInstruction",.Null)},.Set{value}=>{request_content(value)?;b.push("systemInstruction",value.wire()?)}}
     match v.generation_config {.Unchanged=>{},.Clear=>{b.push("generationConfig",.Null)},.Set{value}=>{b.push("generationConfig",value.to_value()?)}}
-    emit_shape(mut b,"tools",v.tools,.Array)?
+    emit_tools(mut b,v.tools)?
     emit_shape(mut b,"safetySettings",v.safety_settings,.Array)?
-    emit_shape(mut b,"toolConfig",v.tool_config,.Object)?
+    match v.tool_config{.Unchanged=>{},.Clear=>{b.push("toolConfig",.Null)},.Set{value}=>{b.push("toolConfig",value.to_value()?)}}
     emit_string(mut b,"cachedContent",v.cached_content)
     emit_shape(mut b,"labels",v.labels,.Object)?
     emit_string(mut b,"serviceTier",v.service_tier);emit_string(mut b,"continuationToken",v.continuation_token);emit_bool(mut b,"store",v.store)
@@ -78,6 +78,8 @@ pub fn Request.to_wire_request(v:Request)->wood.api.google.GenerateContentReques
 /// has been implemented.
 pub fn Request.validate_mode(v:Request,mode:GenerationMode) fails {wood.api.wire.WireError} {
     if v.generation_config is .Set{value}{value.validate_mode(mode)?}
+    if v.tools is .Set{value}{for tool in value{tool.validate_mode(mode)?}}
+    if v.tool_config is .Set{value}{value.validate_mode(mode)?}
     if mode==.Mldev{
         if v.model_armor_config is .Set{..}{fail .WrongProtocol{expected:"Mldev request without modelArmorConfig"}}
         if v.output_config is .Set{..}{fail .WrongProtocol{expected:"Mldev request without outputConfig"}}
