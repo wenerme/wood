@@ -32,22 +32,25 @@ not emulate JS fallback. Do not claim per-node source spans (the
 Wode AST has none and the current capture API does not retain them).
 See tools/peg-wode-search-wrapper for the pinned wrapper differential.
 
-Formatter/optimizer are later independent requirements. Wode
-formatter validates standalone/operand keyword and bare-string
-readbacks, grouping and operator-word adjacency, finite number text
-including -0, exact date syntax, comments and malformed contexts.
-A naive renderer cannot claim round-trip compatibility. Establish
-the actual formatSearch oracle and explicit failures before exposing
-a formatter. A separate lowering adapter to wood.query.expr may
+The strict typed formatter now admits a verified Wode spelling subset
+via format(Query, FormatLimits) and quote_search_string(Text, FormatLimits).
+The output is UTF-16 Text, exact typed readback is required, and syntax
+changes (including inserted groups or exact-keyword flags) fail closed.
+Finite binary64 number spelling uses the pinned Blood shortest-decimal
+digits and ECMAScript notation with Wode signed-zero behavior. The
+independent 4566-bit-vector probe checks exact spelling. See tools/peg-wode-search-format for the exact
+upstream reference and bounded formatter contract. Optimizer and
+semantic-equivalence formatter mode remain separate requirements.
+A separate lowering adapter to wood.query.expr may
 support carefully documented comparisons under supplied application
 field and match policies; do not lower all Search syntax implicitly.
 
 ## Verification
 
 Pinned Blood 0.0.30 verified: PEG generator 69/69 native tests;
-typed Search package 11/11 native tests; external public API consumer
-3/3 native tests including all 75 independently recorded Wode Main
-goldens and 309 wrapper cases. Expected typed values are constructed from the pinned Wode
+typed Search package 16/16 native tests; external public API consumer
+4/4 native tests including all 75 independently recorded Wode Main
+goldens, 309 wrapper cases, and 168 formatter plus 10 quote cases. Expected typed values are constructed from the pinned Wode
 expectation files using their recorded hashes, not from Capture or
 the production parser. Exact numeric bits, range form, open endpoint
 presence, field/mention values and ordered syntax are structurally
@@ -61,6 +64,6 @@ optimized native and freestanding wasm32-unknown-unknown. Wasmtime
 returns 1 and the module has zero imports. A negative independent
 consumer attempting to name wood.lang.search.Capture is refused by
 the compiler (unbound_name). All generated value types and parser
-entrypoints are private. No JS RangeError fallback, formatter or optimizer claim.
+entrypoints are private. No JS RangeError fallback, full numeric formatter, semantic-equivalence formatter or optimizer claim.
 
     tools/peg-wode-search-production/verify.sh /path/to/scratch

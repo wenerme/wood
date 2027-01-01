@@ -60,3 +60,14 @@ plain-word fast path, tested against 309 independent wrapper input/route
 cases. Raw `parse_units` remains direct Main grammar. Blood resource
 limits remain explicit; Wode's JavaScript RangeError fallback is not
 claimed. Formatting and optimizer behavior remain separate.
+
+The first strict typed Search formatter returns UTF-16 Text and requires
+exact typed readback. Its independent pinned Wode formatter corpus includes
+168 input ASTs (154 exact admitted spellings, 11 upstream refusals,
+3 syntax-changing outputs rejected) and 10 independent quote cases.
+Number.spelling uses the pinned Blood shortest-roundtrip digits and
+ECMAScript notation, with Wode signed-zero behavior. 4566 independently
+expected finite binary64 bit vectors exercise the public API; this is not
+an exhaustive proof of every possible bit pattern.
+This is not a semantic-equivalence optimizer or a complete MiniQuery formatter.
+See tools/peg-wode-search-format for reproducible evidence.

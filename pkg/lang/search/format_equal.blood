@@ -1,0 +1,56 @@
+namespace wood.lang.search
+
+// Private exact syntax equality used by the strict format readback.
+// It is not the evaluator's associative/boolean equivalence relation.
+priv fn format_equal_text(a:Text,b:Text,mut budget:FormatBudget)->bool fails {FormatError}{
+    format_charge(mut budget,if a.units.len()<b.units.len(){a.units.len()}else{b.units.len()})?
+    a.units==b.units
+}
+priv fn format_equal_str(a:str,b:str,mut budget:FormatBudget)->bool fails {FormatError}{
+    format_charge(mut budget,if a.len()<b.len(){a.len()}else{b.len()})?
+    a==b
+}
+priv fn format_equal_literal(a:Literal,b:Literal,mut budget:FormatBudget)->bool fails {FormatError}{
+    match a{
+        .Text{value}=>{if b is .Text{value:other}{format_equal_text(value,other,mut budget)?}else{false}},
+        .Number{value}=>{if b is .Number{value:other}{value.bits()==other.bits()}else{false}},
+        .Date{raw,format}=>{if b is .Date{raw:other,format:kind}{format==kind&&format_equal_str(raw,other,mut budget)?}else{false}},
+    }
+}
+priv fn format_equal_bound(a:Option<Literal>,b:Option<Literal>,mut budget:FormatBudget)->bool fails {FormatError}{
+    match a{.None=>b.is_none(),.Some(value)=>{if b is .Some(other){format_equal_literal(value,other,mut budget)?}else{false}}}
+}
+priv fn format_equal_range(a:Range,b:Range,mut budget:FormatBudget)->bool fails {FormatError}{
+    if !format_equal_bound(a.minimum,b.minimum,mut budget)?||!format_equal_bound(a.maximum,b.maximum,mut budget)?{return false}
+    match a.form{
+        .InclusiveDots=>b.form is .InclusiveDots,
+        .Interval{minimum_exclusive,maximum_exclusive}=>{
+            if b.form is .Interval{minimum_exclusive:lo,maximum_exclusive:hi}{minimum_exclusive==lo&&maximum_exclusive==hi}else{false}
+        },
+    }
+}
+priv fn format_equal_condition(a:Condition,b:Condition,mut budget:FormatBudget)->bool fails {FormatError}{
+    match a{
+        .Match{value}=>{if b is .Match{value:other}{format_equal_literal(value,other,mut budget)?}else{false}},
+        .Compare{operator,value}=>{if b is .Compare{operator:op,value:other}{operator==op&&format_equal_literal(value,other,mut budget)?}else{false}},
+        .MentionQualifier{value}=>{if b is .MentionQualifier{value:other}{format_equal_text(value,other,mut budget)?}else{false}},
+        .Mention{operator,value}=>{if b is .Mention{operator:op,value:other}{operator==op&&format_equal_str(value.name,other.name,mut budget)?}else{false}},
+        .Range{value}=>{if b is .Range{value:other}{format_equal_range(value,other,mut budget)?}else{false}},
+    }
+}
+priv fn format_equal_exprs(a:Vec<Expr>,b:Vec<Expr>,mut budget:FormatBudget)->bool fails {FormatError}{
+    if a.len()!=b.len(){return false}
+    for i in 0u64..a.len(){if !format_equal_expr(a[i],b[i],mut budget)?{return false}}
+    true
+}
+priv fn format_equal_expr(a:Expr,b:Expr,mut budget:FormatBudget)->bool fails {FormatError}{
+    format_charge(mut budget,1u64)?
+    match a{
+        .Comment{value}=>{if b is .Comment{value:other}{format_equal_text(value,other,mut budget)?}else{false}},
+        .Group{items}=>{if b is .Group{items:other}{format_equal_exprs(items,other,mut budget)?}else{false}},
+        .Keyword{value,negative,exact}=>{if b is .Keyword{value:other,negative:n,exact:e}{negative==n&&exact==e&&format_equal_text(value,other,mut budget)?}else{false}},
+        .Logical{operator,items}=>{if b is .Logical{operator:op,items:other}{operator==op&&format_equal_exprs(items,other,mut budget)?}else{false}},
+        .Not{operand}=>{if b is .Not{operand:other}{format_equal_expr(operand.view(),other.view(),mut budget)?}else{false}},
+        .Compare{value}=>{if b is .Compare{value:other}{value.negative==other.negative&&format_equal_str(value.field.name,other.field.name,mut budget)?&&format_equal_condition(value.condition,other.condition,mut budget)?}else{false}},
+    }
+}

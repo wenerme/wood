@@ -1,0 +1,316 @@
+namespace wood.lang.search
+
+/// Strict typed formatting. Work includes a conservative allocation for
+/// each bounded parse-back probe; output and AST traversal are bounded.
+@derive(Copy,Eq,Show)
+pub struct FormatLimits {
+    pub max_output_units:u64
+    pub max_depth:u64
+    pub max_nodes:u64
+    pub max_work:u64
+}
+pub fn FormatLimits.defaults()->FormatLimits{
+    FormatLimits{max_output_units:65536,max_depth:64,max_nodes:4096,max_work:4000000}
+}
+@derive(Copy,Eq,Show)
+pub enum FormatError {
+    InvalidLimits
+    OutputLimit
+    WorkLimit
+    DepthLimit
+    NodeLimit
+    ProbeLimit
+    /// Retained for compatibility with the initial safe-integer subset.
+    UnsupportedNumber
+    Unformattable
+    RoundTripChanged
+    Invariant
+}
+@derive(Copy)
+priv struct FormatBudget{
+    max_units:u64
+    max_depth:u64
+    remaining_nodes:u64
+    remaining_work:u64
+}
+priv fn format_budget(limits:FormatLimits)->FormatBudget fails {FormatError}{
+    if limits.max_output_units>1048576u64||limits.max_depth>128u64||limits.max_nodes>4096u64||limits.max_work>16000000u64{fail .InvalidLimits}
+    FormatBudget{max_units:limits.max_output_units,max_depth:limits.max_depth,remaining_nodes:limits.max_nodes,remaining_work:limits.max_work}
+}
+priv fn format_charge(mut budget:FormatBudget,cost:u64) fails {FormatError}{
+    if cost>budget.remaining_work{fail .WorkLimit}
+    budget.remaining_work=budget.remaining_work-cost
+}
+priv fn format_depth(budget:FormatBudget,depth:u64) fails {FormatError}{
+    if depth>budget.max_depth{fail .DepthLimit}
+}
+priv fn format_node(mut budget:FormatBudget,depth:u64) fails {FormatError}{
+    format_depth(budget,depth)?
+    if budget.remaining_nodes==0u64{fail .NodeLimit}
+    budget.remaining_nodes=budget.remaining_nodes-1u64
+    format_charge(mut budget,1u64)?
+}
+priv fn emit_units(mut out:Vec<u16>,units:Vec<u16>,mut budget:FormatBudget) fails {FormatError}{
+    if units.len()>budget.max_units-out.len(){fail .OutputLimit}
+    format_charge(mut budget,units.len())?
+    for unit in units{out.push(unit)}
+}
+priv fn emit_unit(mut out:Vec<u16>,unit:u16,mut budget:FormatBudget) fails {FormatError}{
+    if out.len()>=budget.max_units{fail .OutputLimit}
+    format_charge(mut budget,1u64)?
+    out.push(unit)
+}
+priv fn emit_str(mut out:Vec<u16>,value:str,mut budget:FormatBudget) fails {FormatError}{
+    if std.text.utf16_count(value,.Some(budget.max_units+1u64))>budget.max_units-out.len(){fail .OutputLimit}
+    emit_units(mut out,std.utf16.utf8_to_utf16(value),mut budget)?
+}
+priv fn emit_text(mut out:Vec<u16>,value:Text,mut budget:FormatBudget) fails {FormatError}{
+    emit_units(mut out,value.units,mut budget)?
+}
+priv fn hex_unit(n:u16)->u16{if n<10u16{48u16+n}else{87u16+n}}
+priv fn quote_into(mut out:Vec<u16>,value:Text,mut budget:FormatBudget) fails {FormatError}{
+    emit_unit(mut out,34u16,mut budget)?
+    for unit in value.units{
+        if unit==34u16||unit==92u16{emit_units(mut out,[92u16,unit],mut budget)?}
+        else if unit==10u16{emit_units(mut out,[92u16,110u16],mut budget)?}
+        else if unit==13u16{emit_units(mut out,[92u16,114u16],mut budget)?}
+        else if unit==9u16{emit_units(mut out,[92u16,116u16],mut budget)?}
+        else if unit<=31u16||unit==127u16{
+            emit_units(mut out,[92u16,117u16,hex_unit((unit>>12u16)&15u16),hex_unit((unit>>8u16)&15u16),hex_unit((unit>>4u16)&15u16),hex_unit(unit&15u16)],mut budget)?
+        }else{emit_unit(mut out,unit,mut budget)?}
+    }
+    emit_unit(mut out,34u16,mut budget)?
+}
+/// Quote exactly as Wode quoteSearchString, preserving raw UTF-16
+/// surrogate units. Call Text.to_utf8() explicitly for strict UTF-8.
+pub fn quote_search_string(value:Text,limits:FormatLimits)->Text fails {FormatError}{
+    let budget=format_budget(limits)?
+    let out=Vec.new<u16>()
+    quote_into(mut out,value,mut budget)?
+    Text.new(move out)
+}
+/// Allocate a deterministic upper allowance per parser probe, charging
+/// it against the global format work budget. Never swallow a resource
+/// failure and quietly choose a different spelling.
+priv fn formatter_probe(units:Vec<u16>,wrapped:bool,mut budget:FormatBudget)->Option<Query> fails {FormatError}{
+    let allowance=1024u64+128u64*units.len()
+    let steps=if allowance>1000000u64{1000000u64}else{allowance}
+    format_charge(mut budget,steps)?
+    let limits=Limits{max_steps:steps,max_depth:256,max_input_units:budget.max_units}
+    let value=try {if wrapped{parse_search_units(units,limits)?}else{parse_units(units,limits)?}} catch {
+        ParseError.NoMatch=>return .None,
+        ParseError.StepLimit|ParseError.DepthLimit|ParseError.InputLimit|ParseError.InvalidLimits=>fail .ProbeLimit,
+        ParseError.CaptureInvariant=>fail .Invariant,
+    }
+    .Some(move value)
+}
+priv fn bare_text(value:Text,mut budget:FormatBudget)->bool fails {FormatError}{
+    let units=value.units
+    if units.len()==0u64||units[0]==64u16||units[0]==42u16{return false}
+    for i in 0u64..units.len(){
+        format_charge(mut budget,1u64)?
+        let unit=units[i]
+        // Wode's /^[^\s()"[]+$/ excludes '[', not ']'.
+        if trim_unit(unit)||unit==40u16||unit==41u16||unit==34u16||unit==91u16{return false}
+        if i+1u64<units.len()&&((unit==46u16&&units[i+1u64]==46u16)||(unit==47u16&&units[i+1u64]==42u16)){return false}
+    }
+    let candidate=Vec.new<u16>();emit_str(mut candidate,"f:",mut budget)?;emit_text(mut candidate,value,mut budget)?
+    let .Some(q)=formatter_probe(candidate,false,mut budget)? else{return false}
+    if q.items.len()==0u64{return false}
+    let .Compare{value:comparison}=q.items[0] else{return false}
+    let .Match{value:.Text{value:parsed}}=comparison.condition else{return false}
+    parsed.units==units
+}
+priv fn date_spelling(raw:str,format:DateFormat,mut budget:FormatBudget)->bool fails {FormatError}{
+    let candidate=Vec.new<u16>();emit_str(mut candidate,"f:",mut budget)?;emit_str(mut candidate,raw,mut budget)?
+    let .Some(q)=formatter_probe(candidate,false,mut budget)? else{return false}
+    if q.items.len()!=1u64{return false}
+    let .Compare{value}=q.items[0] else{return false}
+    let .Match{value:.Date{raw:actual,format:kind}}=value.condition else{return false}
+    actual==raw&&kind==format
+}
+priv fn emit_literal(mut out:Vec<u16>,literal:Literal,mut budget:FormatBudget) fails {FormatError}{
+    match literal{
+        .Text{value}=>{if bare_text(value,mut budget)?{emit_text(mut out,value,mut budget)?}else{quote_into(mut out,value,mut budget)?}},
+        .Number{value}=>emit_str(mut out,value.spelling()?,mut budget)?,
+        .Date{raw,format}=>{if !date_spelling(raw,format,mut budget)?{fail .Unformattable};emit_str(mut out,raw,mut budget)?},
+    }
+}
+priv fn quote_bound(value:Text,mut budget:FormatBudget)->bool fails {FormatError}{
+    let units=value.units
+    if units.len()==0u64{return false}
+    let first=units[0]
+    if first==42u16||first==33u16||first==91u16||first==62u16||first==60u16||first==61u16||units[units.len()-1u64]==46u16{return true}
+    for i in 0u64..units.len(){
+        format_charge(mut budget,1u64)?
+        let unit=units[i]
+        if unit==44u16||unit==91u16||unit==93u16{return true}
+        if unit==46u16&&i+1u64<units.len()&&units[i+1u64]==46u16{return true}
+    }
+    false
+}
+priv fn emit_bound(mut out:Vec<u16>,literal:Literal,mut budget:FormatBudget) fails {FormatError}{
+    if literal is .Text{value}{
+        if quote_bound(value,mut budget)?{quote_into(mut out,value,mut budget)?;return}
+    }
+    emit_literal(mut out,literal,mut budget)?
+}
+priv fn emit_range_bound(mut out:Vec<u16>,bound:Option<Literal>,dots:bool,mut budget:FormatBudget) fails {FormatError}{
+    if bound is .Some(value){emit_bound(mut out,value,mut budget)?}
+    else if dots{emit_unit(mut out,42u16,mut budget)?}
+}
+priv fn emit_range(mut out:Vec<u16>,range:Range,mut budget:FormatBudget) fails {FormatError}{
+    match range.form{
+        .InclusiveDots=>{
+            emit_range_bound(mut out,range.minimum,true,mut budget)?
+            emit_str(mut out,"..",mut budget)?
+            emit_range_bound(mut out,range.maximum,true,mut budget)?
+        },
+        .Interval{minimum_exclusive,maximum_exclusive}=>{
+            emit_unit(mut out,if minimum_exclusive{40u16}else{91u16},mut budget)?
+            emit_range_bound(mut out,range.minimum,false,mut budget)?
+            emit_unit(mut out,44u16,mut budget)?
+            emit_range_bound(mut out,range.maximum,false,mut budget)?
+            emit_unit(mut out,if maximum_exclusive{41u16}else{93u16},mut budget)?
+        },
+    }
+}
+priv fn op_text(op:CompareOp)->str{
+    match op{.Eq=>":=",.Ne=>":!=",.Gt=>":>",.Gte=>":>=",.Lt=>":<",.Lte=>":<="}
+}
+priv fn emit_comparison(mut out:Vec<u16>,comparison:Comparison,mut budget:FormatBudget) fails {FormatError}{
+    if comparison.negative{emit_unit(mut out,45u16,mut budget)?}
+    if comparison.condition is .MentionQualifier{..}{emit_unit(mut out,64u16,mut budget)?}
+    emit_str(mut out,comparison.field.as_str(),mut budget)?
+    match comparison.condition{
+        .Match{value}=>{emit_unit(mut out,58u16,mut budget)?;emit_literal(mut out,value,mut budget)?},
+        .Compare{operator,value}=>{emit_str(mut out,op_text(operator),mut budget)?;emit_literal(mut out,value,mut budget)?},
+        .MentionQualifier{value}=>{emit_unit(mut out,58u16,mut budget)?;quote_into(mut out,value,mut budget)?},
+        .Mention{operator,value}=>{emit_str(mut out,if operator==.Eq{":@"}else{":!=@"},mut budget)?;emit_str(mut out,value.as_str(),mut budget)?},
+        .Range{value}=>{emit_unit(mut out,58u16,mut budget)?;emit_range(mut out,value,mut budget)?},
+    }
+}
+priv fn operator_word(value:Text)->bool{
+    value.units==[65u16,78u16,68u16]||value.units==[79u16,82u16]||value.units==[78u16,79u16,84u16]
+}
+priv fn keyword_operator(e:Expr)->bool{
+    if e is .Keyword{value,..}{operator_word(value)}else{false}
+}
+priv fn keyword_matches(e:Expr,value:Text,negative:bool)->bool{
+    if e is .Keyword{value:parsed,negative:n,..}{parsed.units==value.units&&n==negative}else{false}
+}
+priv fn keyword_probe(value:Text,negative:bool,operand:bool,mut budget:FormatBudget)->bool fails {FormatError}{
+    let candidate=Vec.new<u16>()
+    if operand{emit_str(mut candidate,"x AND ",mut budget)?}
+    if negative{emit_unit(mut candidate,45u16,mut budget)?}
+    emit_text(mut candidate,value,mut budget)?
+    let .Some(q)=formatter_probe(candidate,false,mut budget)? else{return false}
+    if q.items.len()==0u64{return false}
+    if operand{
+        let .Logical{items,..}=q.items[0] else{return false}
+        if items.len()<2u64{return false}
+        keyword_matches(items[1],value,negative)
+    }else{keyword_matches(q.items[0],value,negative)}
+}
+priv fn emit_keyword(mut out:Vec<u16>,value:Text,negative:bool,exact:bool,mut budget:FormatBudget) fails {FormatError}{
+    if !exact&&!keyword_probe(value,negative,false,mut budget)?{fail .Unformattable}
+    if negative{emit_unit(mut out,45u16,mut budget)?}
+    if exact{quote_into(mut out,value,mut budget)?}else{emit_text(mut out,value,mut budget)?}
+}
+priv fn precedence(e:Expr)->u64{
+    match e{.Logical{operator,..}=>if operator==.Or{1u64}else{2u64},.Not{..}=>3u64,_=>4u64}
+}
+priv fn closed_expr(e:Expr,depth:u64,mut budget:FormatBudget)->bool fails {FormatError}{
+    format_depth(budget,depth)?;format_charge(mut budget,1u64)?
+    match e{
+        .Group{..}=>true,
+        .Not{operand}=>closed_expr(operand.view(),depth+1u64,mut budget)?,
+        .Logical{items,..}=>if items.len()>0u64{closed_expr(items[items.len()-1u64],depth+1u64,mut budget)?}else{false},
+        _=>false,
+    }
+}
+priv fn open_keyword(e:Expr,mut budget:FormatBudget)->bool fails {FormatError}{
+    let .Keyword{value,exact,..}=e else{return false}
+    if exact{return false}
+    for unit in value.units{format_charge(mut budget,1u64)?;if unit==40u16{return true}}
+    false
+}
+priv fn emit_operand(mut out:Vec<u16>,e:Expr,parent:u64,depth:u64,mut budget:FormatBudget) fails {FormatError}{
+    let wrap=precedence(e)<parent
+    if !wrap{
+        if e is .Keyword{value,negative,exact}{if !exact{wrap=!keyword_probe(value,negative,true,mut budget)?}}
+    }
+    if wrap{emit_unit(mut out,40u16,mut budget)?}
+    emit_expr(mut out,e,depth,mut budget)?
+    if wrap{
+        if open_keyword(e,mut budget)?{emit_unit(mut out,32u16,mut budget)?}
+        emit_unit(mut out,41u16,mut budget)?
+    }
+}
+priv fn emit_exprs(mut out:Vec<u16>,items:Vec<Expr>,depth:u64,mut budget:FormatBudget) fails {FormatError}{
+    for i in 0u64..items.len(){
+        let e=items[i]
+        if i>0u64{
+            let no_space=keyword_operator(e)&&closed_expr(items[i-1u64],depth,mut budget)?
+            if !no_space{emit_unit(mut out,32u16,mut budget)?}
+        }
+        let quote_word=keyword_operator(e)&&i+1u64<items.len()&&items[i+1u64] is .Group{..}&&(i==0u64||!(items[i-1u64] is .Comment{..}))
+        if quote_word{
+            format_node(mut budget,depth)?
+            let .Keyword{value,negative,..}=e else{fail .Invariant}
+            if negative{emit_unit(mut out,45u16,mut budget)?}
+            quote_into(mut out,value,mut budget)?
+        }else{emit_expr(mut out,e,depth,mut budget)?}
+    }
+}
+priv fn emit_comment(mut out:Vec<u16>,value:Text,mut budget:FormatBudget) fails {FormatError}{
+    let units=value.units
+    if units.len()==0u64{emit_str(mut out,"/**/",mut budget)?;return}
+    if trim_unit(units[0])||trim_unit(units[units.len()-1u64]){fail .Unformattable}
+    for i in 0u64..units.len(){
+        format_charge(mut budget,1u64)?
+        if units[i]==42u16&&i+1u64<units.len()&&units[i+1u64]==47u16{fail .Unformattable}
+    }
+    emit_str(mut out,"/* ",mut budget)?;emit_text(mut out,value,mut budget)?;emit_str(mut out," */",mut budget)?
+}
+priv fn emit_expr(mut out:Vec<u16>,expr:Expr,depth:u64,mut budget:FormatBudget) fails {FormatError}{
+    format_node(mut budget,depth)?
+    match expr{
+        .Keyword{value,negative,exact}=>emit_keyword(mut out,value,negative,exact,mut budget)?,
+        .Comment{value}=>emit_comment(mut out,value,mut budget)?,
+        .Compare{value}=>emit_comparison(mut out,value,mut budget)?,
+        .Group{items}=>{
+            if items.len()==0u64{fail .Unformattable}
+            emit_unit(mut out,40u16,mut budget)?
+            emit_exprs(mut out,items,depth+1u64,mut budget)?
+            if open_keyword(items[items.len()-1u64],mut budget)?{emit_unit(mut out,32u16,mut budget)?}
+            emit_unit(mut out,41u16,mut budget)?
+        },
+        .Logical{operator,items}=>{
+            if items.len()<2u64{fail .Unformattable}
+            let parent=if operator==.Or{1u64}else{2u64}
+            for i in 0u64..items.len(){
+                if items[i] is .Comment{..}{fail .Unformattable}
+                if i>0u64{emit_str(mut out,if operator==.Or{" OR "}else{" AND "},mut budget)?}
+                emit_operand(mut out,items[i],parent,depth+1u64,mut budget)?
+            }
+        },
+        .Not{operand}=>{
+            if operand.view() is .Comment{..}{fail .Unformattable}
+            emit_str(mut out,"NOT ",mut budget)?
+            emit_operand(mut out,operand.view(),3u64,depth+1u64,mut budget)?
+        },
+    }
+}
+/// Wode canonical spelling for admitted syntax, followed by an
+/// unconditional strict typed parse-back. Reject any changed syntax
+/// (including new grouping or exact-keyword flags) instead of silently
+/// claiming full formatter or semantic-equivalence compatibility.
+pub fn format(query:Query,limits:FormatLimits)->Text fails {FormatError}{
+    let budget=format_budget(limits)?
+    let out=Vec.new<u16>()
+    emit_exprs(mut out,query.items,0u64,mut budget)?
+    let .Some(parsed)=formatter_probe(out,true,mut budget)? else{fail .RoundTripChanged}
+    if !format_equal_exprs(query.items,parsed.items,mut budget)?{fail .RoundTripChanged}
+    Text.new(move out)
+}

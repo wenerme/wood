@@ -1,0 +1,66 @@
+namespace wood.lang.search
+
+test "Search quote preserves every UTF16 unit including lone surrogate and exact escapes" {
+    let value=Text.new([34u16,92u16,0u16,8u16,9u16,10u16,13u16,31u16,127u16,160u16,55296u16,56320u16,55296u16])
+    let quoted=quote_search_string(value,FormatLimits.defaults())?
+    assert quoted.utf16()==[
+        34u16,92u16,34u16,92u16,92u16,
+        92u16,117u16,48u16,48u16,48u16,48u16,
+        92u16,117u16,48u16,48u16,48u16,56u16,
+        92u16,116u16,92u16,110u16,92u16,114u16,
+        92u16,117u16,48u16,48u16,49u16,102u16,
+        92u16,117u16,48u16,48u16,55u16,102u16,
+        160u16,55296u16,56320u16,55296u16,34u16
+    ]
+    assert (try quoted.to_utf8()).is_err()
+}
+test "strict format parses back supported typed syntax and preserves signed zero" {
+    let input="NOT (a OR b) owner:@me a:(,3] n:-0 d:2024-01-01 /* hi */"
+    let query=parse_text(input,Limits.defaults())?
+    let value=format(query,FormatLimits.defaults())?
+    assert value.to_utf8()?==input
+}
+test "formatter admits exact finite binary64 spelling with ECMAScript notation" {
+    for pair in [
+        ("n:1.5","n:1.5"),
+        ("n:1e21","n:1e+21"),
+        ("n:9007199254740992","n:9007199254740992"),
+        ("n:0.000001","n:0.000001"),
+        ("n:1e-7","n:1e-7"),
+        ("n:5e-324","n:5e-324"),
+        ("n:1.7976931348623157e308","n:1.7976931348623157e+308"),
+    ]{
+        let (input,expected)=pair
+        let query=parse_text(input,Limits.defaults())?
+        assert format(query,FormatLimits.defaults())?.to_utf8()?==expected
+    }
+}
+test "strict format detects any syntax-changing extra grouping or exact flag" {
+    let a:Expr=.Keyword{value:Text.from_utf8("a"),negative:false,exact:false}
+    let b:Expr=.Keyword{value:Text.from_utf8("b"),negative:false,exact:false}
+    let logical:Expr=.Logical{operator:.Or,items:[a,b]}
+    let q=Query{items:[.Not{operand:Box.new(move logical)}]}
+    let result:Result<Text,FormatError> = try format(q,FormatLimits.defaults())
+    assert result is .Err{error:.RoundTripChanged}
+    let operator:Expr=.Keyword{value:Text.from_utf8("NOT"),negative:false,exact:false}
+    let group:Expr=.Group{items:[.Keyword{value:Text.from_utf8("a"),negative:false,exact:false}]}
+    let changed:Result<Text,FormatError> = try format(Query{items:[operator,group]},FormatLimits.defaults())
+    assert changed is .Err{error:.RoundTripChanged}
+}
+test "formatter refuses invalid comment/empty group and output/work/depth limits" {
+    let bad:Result<Text,FormatError> = try format(Query{items:[.Comment{value:Text.from_utf8("x*/y")}]},FormatLimits.defaults())
+    assert bad is .Err{error:.Unformattable}
+    let empty:Result<Text,FormatError> = try format(Query{items:[.Group{items:[]}]},FormatLimits.defaults())
+    assert empty is .Err{error:.Unformattable}
+    let tiny=FormatLimits{max_output_units:1,max_depth:64,max_nodes:4096,max_work:4000000}
+    let quote:Result<Text,FormatError> = try quote_search_string(Text.from_utf8("x"),tiny)
+    assert quote is .Err{error:.OutputLimit}
+    let work=FormatLimits{max_output_units:65536,max_depth:64,max_nodes:4096,max_work:1}
+    let q=parse_text("a",Limits.defaults())?
+    let exhausted:Result<Text,FormatError> = try format(q,work)
+    assert exhausted is .Err{error:.WorkLimit}
+    let depth=FormatLimits{max_output_units:65536,max_depth:0,max_nodes:4096,max_work:4000000}
+    let nested=parse_text("(a)",Limits.defaults())?
+    let deep:Result<Text,FormatError> = try format(nested,depth)
+    assert deep is .Err{error:.DepthLimit}
+}

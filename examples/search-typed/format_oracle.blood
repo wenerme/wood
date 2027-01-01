@@ -1,0 +1,36 @@
+namespace wood.examples.search_typed
+
+@derive(Copy,Eq)
+priv enum ExpectedRefusal{ None, Refused, RoundTripChanged }
+priv struct FormatExpected{query:wood.lang.search.Query,output:Option<Vec<u16>>,refusal:ExpectedRefusal}
+priv struct QuoteExpected{input:Vec<u16>,output:Vec<u16>}
+priv fn format_golden_cases()->bool{
+    let count=0u64
+    for group in 0u64..format_expected_groups(){
+        let expected:Result<Vec<FormatExpected>,wood.lang.search.ValueError> = try format_expected_cases(group)
+        let .Ok{value:cases}=expected else{return false}
+        for c in cases{
+            let actual:Result<wood.lang.search.Text,wood.lang.search.FormatError> = try wood.lang.search.format(c.query,wood.lang.search.FormatLimits.defaults())
+            match c.refusal{
+                .None=>{
+                    let .Some(units)=c.output else{return false}
+                    let .Ok{value}=actual else{return false}
+                    if value.utf16()!=units{return false}
+                },
+                .Refused=>{if !(actual is .Err{error:.Unformattable|.RoundTripChanged}){return false}},
+                .RoundTripChanged=>{if !(actual is .Err{error:.RoundTripChanged}){return false}},
+            }
+            count=count+1u64
+        }
+    }
+    if count!=format_expected_count(){return false}
+    let quote_count=0u64
+    for c in quote_expected_cases(){
+        let actual:Result<wood.lang.search.Text,wood.lang.search.FormatError> = try wood.lang.search.quote_search_string(wood.lang.search.Text.new(c.input.clone()),wood.lang.search.FormatLimits.defaults())
+        let .Ok{value}=actual else{return false}
+        if value.utf16()!=c.output{return false}
+        quote_count=quote_count+1u64
+    }
+    quote_count==10u64
+}
+test "pinned Wode formatter exact admitted spellings, explicit refusals and UTF16 quote parity" {assert format_golden_cases()}

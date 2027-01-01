@@ -1,0 +1,94 @@
+namespace wood.lang.search
+
+// Use pinned Blood's nearest shortest binary64 digits,
+// then change only decimal layout to ECMAScript notation. No decimal
+// rounding, approximate arithmetic, or new shortest-digit algorithm.
+@derive(Copy,Eq,Show)
+priv enum NumberFormatError{NonFinite,Invariant}
+priv fn decimal_digit(c:u8)->bool{c>=48u8&&c<=57u8}
+priv fn append_digits(mut out:std.bytes.Bytes,digits:Vec<u8>,start:u64,end:u64){
+    for i in start..end{out.push_byte(digits[i])}
+}
+priv fn wode_number_spelling(x:f64)->str fails {NumberFormatError}{
+    if !x.is_finite(){fail .NonFinite}
+    if x==0.0{return if x.to_bits()==9223372036854775808u64{"-0"}else{"0"}}
+    let raw=""
+    std.text.push_f64_shortest_compact(mut raw,x)
+    if raw.len()==0u64{fail .Invariant}
+    let negative=raw.byte(0u64)==45u8
+    let i=if negative{1u64}else{0u64}
+    let digits=Vec.new<u8>()
+    let point:Option<u64>=.None
+    while i<raw.len(){
+        let c=raw.byte(i)
+        if c==101u8||c==69u8{break}
+        if decimal_digit(c){digits.push(c)}
+        else if c==46u8&&point.is_none(){point=.Some(digits.len())}
+        else{fail .Invariant}
+        i=i+1u64
+    }
+    if digits.len()==0u64{fail .Invariant}
+    let mantissa_point=point.unwrap_or(digits.len()).to_i64()
+    let exponent=0i64
+    if i<raw.len(){
+        i=i+1u64
+        let exp_negative=false
+        if i<raw.len()&&(raw.byte(i)==43u8||raw.byte(i)==45u8){
+            exp_negative=raw.byte(i)==45u8;i=i+1u64
+        }
+        if i==raw.len(){fail .Invariant}
+        while i<raw.len(){
+            let c=raw.byte(i)
+            if !decimal_digit(c)||exponent>400i64{fail .Invariant}
+            exponent=exponent*10i64+(c-48u8).to_i64()
+            i=i+1u64
+        }
+        if exponent>400i64{fail .Invariant}
+        if exp_negative{exponent= -exponent}
+    }
+    let first=0u64
+    while first<digits.len()&&digits[first]==48u8{first=first+1u64}
+    if first==digits.len(){fail .Invariant}
+    let end=digits.len()
+    while end>first+1u64&&digits[end-1u64]==48u8{end=end-1u64}
+    let count=(end-first).to_i64()
+    let n=mantissa_point+exponent-first.to_i64()
+    let out=std.bytes.Bytes.with_capacity(32u64)
+    if negative{out.push_byte(45u8)}
+    if n>0i64&&n<=21i64{
+        if n>=count{
+            append_digits(mut out,digits,first,end)
+            for _ in count.to_u64()..n.to_u64(){out.push_byte(48u8)}
+        }else{
+            let split=first+n.to_u64()
+            append_digits(mut out,digits,first,split)
+            out.push_byte(46u8)
+            append_digits(mut out,digits,split,end)
+        }
+    }else if n<=0i64&&n> -6i64{
+        out.push_byte(48u8);out.push_byte(46u8)
+        for _ in 0u64..(-n).to_u64(){out.push_byte(48u8)}
+        append_digits(mut out,digits,first,end)
+    }else{
+        out.push_byte(digits[first])
+        if count>1i64{out.push_byte(46u8);append_digits(mut out,digits,first+1u64,end)}
+        out.push_byte(101u8)
+        let exp=n-1i64
+        if exp>=0i64{out.push_byte(43u8)}
+        out.push_str(std.text.show(exp))
+    }
+    let spelling=out.into_str() catch {std.Malformed{..}=>fail .Invariant}
+    let roundtrip=std.num.parse_f64(spelling) catch {std.Malformed{..}=>fail .Invariant}
+    if x.to_bits()!=roundtrip.to_bits(){fail .Invariant}
+    spelling
+}
+
+/// Exact Wode formatSearch finite-number spelling. Blood supplies the
+/// shortest nearest binary64 digits; only ECMAScript layout changes.
+/// Wode keeps negative zero explicit. A failed internal roundtrip
+/// is an invariant error, never an approximate fallback.
+pub fn Number.spelling(number:Number)->str fails {FormatError}{
+    wode_number_spelling(number.as_f64()) catch {
+        NumberFormatError.NonFinite|NumberFormatError.Invariant=>fail .Invariant
+    }
+}
