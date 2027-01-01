@@ -1,0 +1,22 @@
+namespace wood.examples.anthropic_web_fetch_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let tool=wood.api.anthropic.messages.WebFetchTool.new(.V20260318)
+    tool.url_sources=.Set{value:wood.api.anthropic.messages.WebFetchURLSources{user_input:.Set{value:wood.api.anthropic.messages.WebFetchURLSource.none()}}}
+    tool.use_cache=.Set{value:true};tool.response_inclusion=.Set{value:.Full};tool.validate_param_shape()?
+    let result=wood.api.anthropic.messages.WebFetchToolResult{tool_use_id:"fixture",content:.Result{value:wood.api.anthropic.messages.WebFetchResult{content:wood.api.anthropic.messages.FetchedDocument{source:.Text{data:"雪",media_type:"text/plain",extensions:wood.api.wire.Extensions.empty()},citations:.Set{value:wood.api.anthropic.messages.FetchedCitationsConfig{enabled:false}}},url:"https://example.invalid/fixture"}}}
+    let expected="{\"type\":\"web_fetch_tool_result\",\"tool_use_id\":\"fixture\",\"content\":{\"type\":\"web_fetch_result\",\"content\":{\"type\":\"document\",\"source\":{\"type\":\"text\",\"data\":\"雪\",\"media_type\":\"text/plain\"},\"citations\":{\"enabled\":false}},\"url\":\"https://example.invalid/fixture\"}}"
+    if result.encode()?!=expected{return false}
+    let replay=wood.api.anthropic.messages.WebFetchToolResult.decode(expected)?.to_param()?
+    let request=wood.api.anthropic.messages.Request.new("m",16,[wood.api.anthropic.messages.MessageParam.new(.Assistant,.Blocks{items:[.WebFetchToolResult{value:replay}]})])
+    request.tools=.Set{value:[.WebFetch{tool:tool.clone()}]}
+    let round=wood.api.anthropic.messages.Request.decode(request.encode()?)?
+    let .Blocks{items}=round.messages[0].content else{return false}
+    let .WebFetchToolResult{value:p}=items[0] else{return false}
+    let .Set{value:tools}=round.tools else{return false}
+    let .WebFetch{tool:decoded}=tools[0] else{return false}
+    p.encode()?==expected&&decoded.encode()?=="{\"type\":\"web_fetch_20260318\",\"name\":\"web_fetch\",\"response_inclusion\":\"full\",\"url_sources\":{\"user_input\":{\"type\":\"none\"}},\"use_cache\":true}"
+}
+@export("wood_anthropic_web_fetch_probe")
+pub fn wood_anthropic_web_fetch_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external native Anthropic web fetch replay probe"{assert probe()?}

@@ -1,0 +1,70 @@
+namespace wood.api.anthropic.messages
+
+/// Stable hosted fetch declarations share fields; 20260309 adds use_cache and 20260318 adds response_inclusion.
+/// Wire data only: no URL access, cache access or permission grant.
+@derive(Copy,std.Eq)
+pub enum WebFetchVersion { V20250910, V20260209, V20260309, V20260318 }
+pub fn WebFetchVersion.wire(v:WebFetchVersion)->str{
+    match v{.V20250910=>"web_fetch_20250910",.V20260209=>"web_fetch_20260209",.V20260309=>"web_fetch_20260309",.V20260318=>"web_fetch_20260318"}
+}
+priv fn is_web_fetch_version(s:str)->bool {s=="web_fetch_20250910"||s=="web_fetch_20260209"||s=="web_fetch_20260309"||s=="web_fetch_20260318"}
+/// 20260318-only wire response inclusion policy, open for future values.
+/// No execution or removal of server tool results occurs here.
+pub enum WebFetchResponseInclusion { Full, Excluded, Unknown{wire:str} }
+pub fn WebFetchResponseInclusion.from_wire(s:str)->WebFetchResponseInclusion {
+    match s{"full"=>.Full,"excluded"=>.Excluded,_=>.Unknown{wire:s.clone()}}
+}
+pub fn WebFetchResponseInclusion.wire(v:WebFetchResponseInclusion)->str {
+    match v{.Full=>"full",.Excluded=>"excluded",.Unknown{wire}=>wire.clone()}
+}
+pub struct WebFetchTool {
+    pub version:WebFetchVersion
+    pub allowed_callers:std.FieldPatch<Vec<ToolCaller>> = .Unchanged
+    pub allowed_domains:std.FieldPatch<Vec<str>> = .Unchanged
+    pub blocked_domains:std.FieldPatch<Vec<str>> = .Unchanged
+    pub cache_control:std.FieldPatch<CacheControl> = .Unchanged
+    pub citations:std.FieldPatch<CitationsConfig> = .Unchanged
+    pub max_content_tokens:std.FieldPatch<u64> = .Unchanged
+    pub defer_loading:std.FieldPatch<bool> = .Unchanged
+    pub max_uses:std.FieldPatch<u64> = .Unchanged
+    pub response_inclusion:std.FieldPatch<WebFetchResponseInclusion> = .Unchanged
+    pub strict:std.FieldPatch<bool> = .Unchanged
+    pub url_sources:std.FieldPatch<WebFetchURLSources> = .Unchanged
+    pub use_cache:std.FieldPatch<bool> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn WebFetchTool.new(version:WebFetchVersion)->WebFetchTool{WebFetchTool{version}}
+priv fn web_fetch_tool_keys()->Vec<str>{["type","name","allowed_callers","allowed_domains","blocked_domains","cache_control","citations","max_content_tokens","defer_loading","max_uses","response_inclusion","strict","url_sources","use_cache"]}
+pub fn WebFetchTool.from_value(v:std.json.Value)->WebFetchTool fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    let version:WebFetchVersion=if kind=="web_fetch_20250910"{.V20250910}else if kind=="web_fetch_20260209"{.V20260209}else if kind=="web_fetch_20260309"{.V20260309}else if kind=="web_fetch_20260318"{.V20260318}else{fail .WrongProtocol{expected:"stable web fetch tool version"}}
+    if wood.api.wire.required_string(v,"name")?!="web_fetch"{fail .WrongProtocol{expected:"web_fetch"}}
+    WebFetchTool{version,allowed_callers:tool_callers(v)?,allowed_domains:string_list_patch(v,"allowed_domains")?,blocked_domains:string_list_patch(v,"blocked_domains")?,cache_control:server_cache_patch(v)?,citations:match value_patch(v,"citations",.Object)?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CitationsConfig.from_value(value)?}},max_content_tokens:wood.api.wire.field_u64(v,"max_content_tokens")?,defer_loading:wood.api.wire.field_bool(v,"defer_loading")?,max_uses:wood.api.wire.field_u64(v,"max_uses")?,response_inclusion:match wood.api.wire.field_string(v,"response_inclusion")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:WebFetchResponseInclusion.from_wire(value)}},strict:wood.api.wire.field_bool(v,"strict")?,url_sources:match value_patch(v,"url_sources",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:WebFetchURLSources.from_value(value)?}},use_cache:wood.api.wire.field_bool(v,"use_cache")?,extensions:wood.api.wire.Extensions.from_object(v,web_fetch_tool_keys())?}
+}
+pub fn WebFetchTool.to_value(v:WebFetchTool)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:v.version.wire()});b.push("name",.Str{value:"web_fetch"})
+    put_tool_callers(mut b,v.allowed_callers);put_strings(mut b,"allowed_domains",v.allowed_domains);put_strings(mut b,"blocked_domains",v.blocked_domains);put_server_cache(mut b,v.cache_control)?
+    match v.citations{.Unchanged=>{},.Clear=>{b.push("citations",.Null)},.Set{value}=>{b.push("citations",value.to_value()?)}}
+    put_count(mut b,"max_content_tokens",v.max_content_tokens)
+    put_bool(mut b,"defer_loading",v.defer_loading);put_count(mut b,"max_uses",v.max_uses)
+    match v.response_inclusion{.Unchanged=>{},.Clear=>{b.push("response_inclusion",.Null)},.Set{value}=>{b.push("response_inclusion",.Str{value:value.wire()})}}
+    put_bool(mut b,"strict",v.strict)
+    match v.url_sources{.Unchanged=>{},.Clear=>{b.push("url_sources",.Null)},.Set{value}=>{b.push("url_sources",value.to_value()?)}}
+    put_bool(mut b,"use_cache",v.use_cache)
+    v.extensions.merge(b.finish(),web_fetch_tool_keys())?
+}
+pub fn WebFetchTool.decode(text:str)->WebFetchTool fails {std.json.Bad,wood.api.wire.WireError}{WebFetchTool.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn WebFetchTool.encode(v:WebFetchTool)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+/// Strict SDK declaration shape is opt-in; wire decode deliberately preserves
+/// tolerant explicit null and domain lists without evaluating their policy.
+pub fn WebFetchTool.validate_param_shape(v:WebFetchTool) fails {wood.api.wire.WireError}{
+    if v.allowed_callers is .Clear{fail .WrongType{field:"allowed_callers",expected:"array or omitted"}}
+    if v.defer_loading is .Clear{fail .WrongType{field:"defer_loading",expected:"bool or omitted"}}
+    if v.strict is .Clear{fail .WrongType{field:"strict",expected:"bool or omitted"}}
+    if v.version!=.V20260318 && !(v.response_inclusion is .Unchanged){fail .WrongProtocol{expected:"response_inclusion requires web_fetch_20260318"}}
+    if (v.version==.V20250910||v.version==.V20260209)&&!(v.use_cache is .Unchanged){fail .WrongProtocol{expected:"use_cache requires newer web fetch version"}}
+    if v.use_cache is .Clear{fail .WrongType{field:"use_cache",expected:"bool or omitted"}}
+    if v.url_sources is .Set{value}{value.validate_param_shape()?}
+    if v.citations is .Set{value}&&value.enabled is .Clear{fail .WrongType{field:"enabled",expected:"bool or omitted"}}
+    if v.response_inclusion is .Clear{fail .WrongType{field:"response_inclusion",expected:"string or omitted"}}
+}

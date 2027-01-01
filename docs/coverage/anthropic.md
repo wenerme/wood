@@ -109,3 +109,22 @@ message/usage delta extensions prevent definitive reconstruction.
 This is not SSE framing, normalized GenMsg collection, partial JSON UI
 preview, transport cancellation, cryptographic signature verification,
 or full provider admission.
+
+Hosted Web Fetch now has four stable `WebFetchTool` versions
+(20250910, 20260209, 20260309, 20260318); the latter two own
+`use_cache`, and the latest owns `response_inclusion` as an open enum.
+URL source policies preserve all/none/only/except and named tool
+references, with optional strict Param checks (user input supports
+all/none; nonnullable policy fields cannot be explicit null).
+The result distinguishes a returned document and the ten documented
+error codes, preserving future tags and nested extensions. Returned
+`FetchedDocument` has the narrower PDF/text source union and
+required enabled value in present citation config. The replay
+`WebFetchToolResultParam` uses the wider existing input
+`DocumentBlockParam`; field-wise `to_param` rejects reserved extension
+collisions across directions rather than deleting fields.
+The typed native stream collector can retain the returned result as a
+static content block. SDK source pin
+`d95e7cfb36b3e0096bb969283ec6e069e849c8b1`. These are wire
+contracts: no URL fetch, permission enforcement, MIME/body decoding,
+cache access, or model/tool execution is performed.

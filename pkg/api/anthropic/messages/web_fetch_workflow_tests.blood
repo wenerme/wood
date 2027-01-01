@@ -1,0 +1,94 @@
+namespace wood.api.anthropic.messages
+
+test "native web fetch declaration returned document and field-wise replay" {
+    let fetch=WebFetchTool.new(.V20260318)
+    fetch.allowed_callers=.Set{value:[.Direct,.CodeExecution20260521]}
+    fetch.allowed_domains=.Set{value:["example.invalid"]}
+    fetch.blocked_domains=.Clear
+    fetch.citations=.Set{value:CitationsConfig{enabled:.Set{value:true}}}
+    fetch.max_content_tokens=.Set{value:0};fetch.defer_loading=.Set{value:false};fetch.max_uses=.Set{value:2}
+    fetch.response_inclusion=.Set{value:.Full};fetch.strict=.Set{value:false};fetch.use_cache=.Set{value:true}
+    fetch.url_sources=.Set{value:WebFetchURLSources{client_tool_results:.Set{value:.Only{tools:[WebFetchToolReference{name:"fixture"}],extensions:wood.api.wire.Extensions.empty()}},server_tool_results:.Set{value:.Except{tools:[WebFetchToolReference{name:"web_search"}],extensions:wood.api.wire.Extensions.empty()}},user_input:.Set{value:WebFetchURLSource.all()}}}
+    fetch.validate_param_shape()?
+    let golden="{\"type\":\"web_fetch_20260318\",\"name\":\"web_fetch\",\"allowed_callers\":[\"direct\",\"code_execution_20260521\"],\"allowed_domains\":[\"example.invalid\"],\"blocked_domains\":null,\"citations\":{\"enabled\":true},\"max_content_tokens\":0,\"defer_loading\":false,\"max_uses\":2,\"response_inclusion\":\"full\",\"strict\":false,\"url_sources\":{\"client_tool_results\":{\"type\":\"only\",\"tools\":[{\"type\":\"tool_reference\",\"name\":\"fixture\"}]},\"server_tool_results\":{\"type\":\"except\",\"tools\":[{\"type\":\"tool_reference\",\"name\":\"web_search\"}]},\"user_input\":{\"type\":\"all\"}},\"use_cache\":true}"
+    assert fetch.encode()?==golden
+    let user=MessageParam.new(.User,.Text{value:"fixture"})
+    let req=Request.new("m",32,[user.clone()]);req.tools=.Set{value:[.WebFetch{tool:fetch.clone()}]}
+    let .Set{value:tools}=Request.decode(req.encode()?)?.tools else{assert false;return}
+    let .WebFetch{tool}=tools[0] else{assert false;return}
+    assert tool.encode()?==golden
+    let returned=WebFetchToolResult{tool_use_id:"srv",content:.Result{value:WebFetchResult{content:FetchedDocument{source:.Text{data:"fixture content",media_type:"text/plain",extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"n\":9007199254740993}")?,[])?},citations:.Set{value:FetchedCitationsConfig{enabled:true}},title:.Clear},url:"https://example.invalid/doc",retrieved_at:.Clear}},caller:.Set{value:InvocationCaller.direct()}}
+    let call=ServerToolUseBlock{id:"srv",name:.WebFetch,input:wood.api.wire.parse_object("{\"url\":\"https://example.invalid/doc\"}")?,caller:.Set{value:InvocationCaller.direct()}}
+    let result_golden="{\"type\":\"web_fetch_tool_result\",\"tool_use_id\":\"srv\",\"content\":{\"type\":\"web_fetch_result\",\"content\":{\"type\":\"document\",\"source\":{\"type\":\"text\",\"data\":\"fixture content\",\"media_type\":\"text/plain\",\"n\":9007199254740993},\"citations\":{\"enabled\":true},\"title\":null},\"url\":\"https://example.invalid/doc\",\"retrieved_at\":null},\"caller\":{\"type\":\"direct\"}}"
+    assert returned.encode()?==result_golden
+    let response=Response.new("r","m",[.ServerToolUse{value:call.clone()},.WebFetchToolResult{value:returned.clone()}],Usage.new(2,3))
+    let round=Response.decode(response.encode()?)?
+    let .WebFetchToolResult{value:output}=round.content[1] else {assert false;return}
+    let .Result{value:hit}=output.content else {assert false;return}
+    let .Text{data,media_type,extensions}=hit.content.source else {assert false;return}
+    assert data=="fixture content"&&media_type=="text/plain"&&extensions.wire().encode()=="{\"n\":9007199254740993}"
+    let .Set{value:citations}=hit.content.citations else {assert false;return}
+    assert citations.enabled&&hit.content.title is .Clear&&hit.retrieved_at is .Clear&&call.id==output.tool_use_id
+    let replay=output.to_param()?;replay.validate_param_shape()?
+    assert replay.encode()?==result_golden
+    let follow=Request.new("m",32,[user,MessageParam.new(.Assistant,.Blocks{items:[.ServerToolUse{value:call},.WebFetchToolResult{value:replay}]}),MessageParam.new(.User,.Text{value:"follow up"})])
+    let again=Request.decode(follow.encode()?)?
+    let .Blocks{items}=again.messages[1].content else {assert false;return}
+    let .WebFetchToolResult{value:p}=items[1] else {assert false;return}
+    assert p.encode()?==result_golden
+}
+test "web fetch four declaration versions and open URL source policies" {
+    for kind in ["web_fetch_20250910","web_fetch_20260209","web_fetch_20260309","web_fetch_20260318"]{
+        let raw="{\"type\":\"${kind}\",\"name\":\"web_fetch\",\"allowed_callers\":[\"direct\",\"code_execution_20250825\",\"code_execution_20260120\",\"code_execution_20260521\"],\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"5m\"},\"citations\":null,\"url_sources\":{\"client_tool_results\":{\"type\":\"all\"},\"server_tool_results\":{\"type\":\"none\"},\"user_input\":{\"type\":\"none\"}}}"
+        let tool=WebFetchTool.decode(raw)?
+        assert tool.version.wire()==kind&&tool.encode()?==raw
+        tool.validate_param_shape()?
+    }
+    let newer=WebFetchTool.decode("{\"type\":\"web_fetch_20260309\",\"name\":\"web_fetch\",\"use_cache\":false}")?
+    assert newer.use_cache==.Set{value:false};newer.validate_param_shape()?
+    let latest=WebFetchTool.decode("{\"type\":\"web_fetch_20260318\",\"name\":\"web_fetch\",\"response_inclusion\":\"excluded\",\"url_sources\":{\"client_tool_results\":{\"type\":\"future_source\",\"vendor\":1.00e50,\"vendor\":null}}}")?
+    let .Set{value:inclusion}=latest.response_inclusion else {assert false;return}
+    assert inclusion is .Excluded
+    let .Set{value:src}=latest.url_sources else {assert false;return}
+    let .Set{value:.Unknown{kind,extensions}}=src.client_tool_results else {assert false;return}
+    assert kind=="future_source"&&extensions.wire().encode()=="{\"vendor\":1.00e50,\"vendor\":null}"
+    let bad=WebFetchTool.decode("{\"type\":\"web_fetch_20250910\",\"name\":\"web_fetch\",\"use_cache\":false}")?
+    assert (try bad.validate_param_shape()).is_err()
+    let wrong_user=WebFetchTool.decode("{\"type\":\"web_fetch_20260318\",\"name\":\"web_fetch\",\"url_sources\":{\"user_input\":{\"type\":\"only\",\"tools\":[]}}}")?
+    assert (try wrong_user.validate_param_shape()).is_err()
+}
+test "web fetch native PDF and typed errors distinguish output and replay source contracts" {
+    let pdf="{\"type\":\"web_fetch_tool_result\",\"tool_use_id\":\"p\",\"content\":{\"type\":\"web_fetch_result\",\"content\":{\"type\":\"document\",\"source\":{\"type\":\"base64\",\"data\":\"AA\",\"media_type\":\"application/pdf\"}},\"url\":\"https://example.invalid/file\",\"retrieved_at\":\"fixture\"}}"
+    let out=WebFetchToolResult.decode(pdf)?
+    let .Result{value:hit}=out.content else {assert false;return}
+    assert hit.content.source is .Base64{..}&&hit.retrieved_at==.Set{value:"fixture"}&&out.caller is .Unchanged
+    assert out.encode()?==pdf&&out.to_param()?.encode()?==pdf
+    for code in ["invalid_tool_input","url_too_long","url_not_allowed","url_not_in_prior_context","url_not_accessible","unsupported_content_type","too_many_requests","max_uses_exceeded","unavailable","content_too_large","future"]{
+        let raw="{\"type\":\"web_fetch_tool_result\",\"tool_use_id\":\"p\",\"content\":{\"type\":\"web_fetch_tool_result_error\",\"error_code\":\"${code}\",\"n\":1.00e50},\"caller\":null}"
+        let result=WebFetchToolResult.decode(raw)?
+        let .Error{value:error}=result.content else {assert false;return}
+        assert error.error_code.wire()==code&&result.caller is .Clear&&result.encode()?==raw
+        let replay=result.to_param()?;assert replay.encode()?==raw
+        assert (try replay.validate_param_shape()).is_err()
+    }
+    let input="{\"type\":\"web_fetch_tool_result\",\"tool_use_id\":\"p\",\"content\":{\"type\":\"web_fetch_result\",\"content\":{\"type\":\"document\",\"source\":{\"type\":\"url\",\"url\":\"https://example.invalid/input\"},\"context\":\"fixture\"},\"url\":\"https://example.invalid/result\"},\"cache_control\":{\"type\":\"ephemeral\"}}"
+    assert WebFetchToolResultParam.decode(input)?.encode()?==input
+    let rejected:Option<WebFetchToolResult> = try WebFetchToolResult.decode(input);assert rejected.is_none()
+}
+test "web fetch typed known malformed shapes collision and collector replay" {
+    for raw in [
+        "{\"type\":\"web_fetch_tool_result\",\"tool_use_id\":\"t\",\"content\":[]}",
+        "{\"type\":\"web_fetch_tool_result\",\"tool_use_id\":\"t\",\"content\":{\"type\":\"web_fetch_tool_result_error\"}}",
+        "{\"type\":\"web_fetch_tool_result\",\"tool_use_id\":\"t\",\"content\":{\"type\":\"web_fetch_result\",\"url\":\"x\",\"content\":{\"type\":\"document\",\"source\":{\"type\":\"text\",\"media_type\":\"text/plain\"}}}}",
+        "{\"type\":\"web_fetch_tool_result\",\"tool_use_id\":\"t\",\"content\":{\"type\":\"web_fetch_result\",\"url\":\"x\",\"content\":{\"type\":\"document\",\"source\":{\"type\":\"text\",\"data\":\"d\",\"media_type\":\"text/plain\"},\"citations\":{}}}}"
+    ]{let invalid:Option<WebFetchToolResult> = try WebFetchToolResult.decode(raw);assert invalid.is_none()}
+    let collision=WebFetchToolResult.decode("{\"type\":\"web_fetch_tool_result\",\"tool_use_id\":\"t\",\"content\":{\"type\":\"future_result\",\"n\":1.00e50},\"cache_control\":null}")?
+    assert (try collision.to_param()).is_err()
+    let c=MessageCollector.new(MessageCollectorLimits{})
+    c.push(.Start{value:MessageStartEvent{message:Response.new("r","m",[],Usage.new(0,0))}})?
+    c.push_json("{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"web_fetch_tool_result\",\"tool_use_id\":\"t\",\"content\":{\"type\":\"web_fetch_tool_result_error\",\"error_code\":\"unavailable\"}}}")?
+    c.push(.BlockStop{value:ContentBlockStopEvent{index:0}})?;c.push(.Stop{value:MessageStopEvent{}})?
+    let .Completed{message}=c.finish()?.outcome else {assert false;return}
+    let .WebFetchToolResult{value:result}=message.content[0] else {assert false;return}
+    assert result.tool_use_id=="t"&&result.content is .Error{..}
+}

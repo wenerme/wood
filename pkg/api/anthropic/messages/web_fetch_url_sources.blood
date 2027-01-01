@@ -1,0 +1,77 @@
+namespace wood.api.anthropic.messages
+
+/// Declarative wire policy only. No URL or tool resolution is performed.
+pub struct WebFetchToolReference {
+    pub name:str
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn WebFetchToolReference.from_value(v:std.json.Value)->WebFetchToolReference fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="tool_reference"{fail .WrongProtocol{expected:"tool_reference"}}
+    WebFetchToolReference{name:wood.api.wire.required_string(v,"name")?,extensions:wood.api.wire.Extensions.from_object(v,["type","name"])?}
+}
+pub fn WebFetchToolReference.to_value(v:WebFetchToolReference)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"tool_reference"});b.push("name",.Str{value:v.name.clone()});v.extensions.merge(b.finish(),["type","name"])?
+}
+pub enum WebFetchURLSource {
+    All{extensions:wood.api.wire.Extensions}
+    NoneSource{extensions:wood.api.wire.Extensions}
+    Only{tools:Vec<WebFetchToolReference>,extensions:wood.api.wire.Extensions}
+    Except{tools:Vec<WebFetchToolReference>,extensions:wood.api.wire.Extensions}
+    Unknown{kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn WebFetchURLSource.all()->WebFetchURLSource{.All{extensions:wood.api.wire.Extensions.empty()}}
+pub fn WebFetchURLSource.none()->WebFetchURLSource{.NoneSource{extensions:wood.api.wire.Extensions.empty()}}
+priv fn known_url_source(kind:str)->bool{kind=="all"||kind=="none"||kind=="only"||kind=="except"}
+pub fn WebFetchURLSource.from_value(v:std.json.Value)->WebFetchURLSource fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="all"{return .All{extensions:wood.api.wire.Extensions.from_object(v,["type"])?}}
+    if kind=="none"{return .NoneSource{extensions:wood.api.wire.Extensions.from_object(v,["type"])?}}
+    if kind=="only"||kind=="except"{
+        let raw=wood.api.wire.required_kind(v,"tools",.Array)?
+        let tools=Vec.new<WebFetchToolReference>()
+        for i in 0u64..raw.len(){let .Some(item)=raw.at_view(i) else{fail .OutOfRange{field:"tools"}};tools.push(WebFetchToolReference.from_value(item.to_owned())?)}
+        let extensions=wood.api.wire.Extensions.from_object(v,["type","tools"])?
+        return if kind=="only"{.Only{tools:move tools,extensions:move extensions}}else{.Except{tools:move tools,extensions:move extensions}}
+    }
+    .Unknown{kind:kind.clone(),extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+priv fn url_source_tag(kind:str,extensions:wood.api.wire.Extensions)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?
+}
+priv fn url_source_tools(kind:str,tools:Vec<WebFetchToolReference>,extensions:wood.api.wire.Extensions)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:kind.clone()})
+    let list=std.buf.new<std.json.Value>();for item in tools{list.push(item.to_value()?)};b.push("tools",.List{items:move list})
+    extensions.merge(b.finish(),["type","tools"])?
+}
+pub fn WebFetchURLSource.to_value(v:WebFetchURLSource)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .All{extensions}=>url_source_tag("all",extensions)?,.NoneSource{extensions}=>url_source_tag("none",extensions)?,
+        .Only{tools,extensions}=>url_source_tools("only",tools,extensions)?,.Except{tools,extensions}=>url_source_tools("except",tools,extensions)?,
+        .Unknown{kind,extensions}=>{if known_url_source(kind){fail .WrongProtocol{expected:"typed URL source"}};url_source_tag(kind,extensions)?},
+    }
+}
+priv fn read_url_source(v:std.json.Value,key:str)->std.FieldPatch<WebFetchURLSource> fails {wood.api.wire.WireError}{
+    match value_patch(v,key,.Object)?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:WebFetchURLSource.from_value(value)?}}
+}
+priv fn emit_url_source(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<WebFetchURLSource>) fails {wood.api.wire.WireError}{
+    match p{.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{b.push(key,value.to_value()?)}}
+}
+pub struct WebFetchURLSources {
+    pub client_tool_results:std.FieldPatch<WebFetchURLSource> = .Unchanged
+    pub server_tool_results:std.FieldPatch<WebFetchURLSource> = .Unchanged
+    pub user_input:std.FieldPatch<WebFetchURLSource> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn WebFetchURLSources.from_value(v:std.json.Value)->WebFetchURLSources fails {wood.api.wire.WireError}{
+    WebFetchURLSources{client_tool_results:read_url_source(v,"client_tool_results")?,server_tool_results:read_url_source(v,"server_tool_results")?,user_input:read_url_source(v,"user_input")?,extensions:wood.api.wire.Extensions.from_object(v,["client_tool_results","server_tool_results","user_input"])?}
+}
+pub fn WebFetchURLSources.to_value(v:WebFetchURLSources)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();emit_url_source(mut b,"client_tool_results",v.client_tool_results)?;emit_url_source(mut b,"server_tool_results",v.server_tool_results)?;emit_url_source(mut b,"user_input",v.user_input)?
+    v.extensions.merge(b.finish(),["client_tool_results","server_tool_results","user_input"])?
+}
+pub fn WebFetchURLSources.validate_param_shape(v:WebFetchURLSources) fails {wood.api.wire.WireError}{
+    if v.client_tool_results is .Clear{fail .WrongType{field:"client_tool_results",expected:"source or omitted"}}
+    if v.server_tool_results is .Clear{fail .WrongType{field:"server_tool_results",expected:"source or omitted"}}
+    if v.user_input is .Clear{fail .WrongType{field:"user_input",expected:"source or omitted"}}
+    if v.user_input is .Set{value}&&(value is .Only{..}||value is .Except{..}){fail .WrongProtocol{expected:"user_input all or none"}}
+}

@@ -1,0 +1,64 @@
+namespace wood.api.anthropic.messages
+
+/// Returned fetched-document sources are narrower than input DocumentSource.
+/// Data and media labels are opaque wire strings; no base64/PDF parsing.
+pub enum FetchedDocumentSource {
+    Base64{data:str,media_type:str,extensions:wood.api.wire.Extensions}
+    Text{data:str,media_type:str,extensions:wood.api.wire.Extensions}
+    Unknown{kind:str,extensions:wood.api.wire.Extensions}
+}
+priv fn known_fetch_source(kind:str)->bool{kind=="base64"||kind=="text"||kind=="url"||kind=="file"||kind=="content"}
+pub fn FetchedDocumentSource.from_value(v:std.json.Value)->FetchedDocumentSource fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="base64"{return .Base64{data:wood.api.wire.required_string(v,"data")?,media_type:wood.api.wire.required_string(v,"media_type")?,extensions:wood.api.wire.Extensions.from_object(v,["type","data","media_type"])?}}
+    if kind=="text"{return .Text{data:wood.api.wire.required_string(v,"data")?,media_type:wood.api.wire.required_string(v,"media_type")?,extensions:wood.api.wire.Extensions.from_object(v,["type","data","media_type"])?}}
+    if known_fetch_source(kind){fail .WrongProtocol{expected:"returned PDF or text source"}}
+    .Unknown{kind:kind.clone(),extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn FetchedDocumentSource.to_value(v:FetchedDocumentSource)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Base64{data,media_type,extensions}=>document_data_source("base64",data,media_type,extensions)?,
+        .Text{data,media_type,extensions}=>document_data_source("text",data,media_type,extensions)?,
+        .Unknown{kind,extensions}=>{if known_fetch_source(kind){fail .WrongProtocol{expected:"unknown returned source"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+pub fn FetchedDocumentSource.to_param(v:FetchedDocumentSource)->DocumentSource{
+    match v{
+        .Base64{data,media_type,extensions}=>.Base64{data:data.clone(),media_type:media_type.clone(),extensions:extensions.clone()},
+        .Text{data,media_type,extensions}=>.Text{data:data.clone(),media_type:media_type.clone(),extensions:extensions.clone()},
+        .Unknown{kind,extensions}=>.Opaque{kind:kind.clone(),extensions:extensions.clone()},
+    }
+}
+/// Output citation configuration has a required boolean enabled when supplied.
+pub struct FetchedCitationsConfig {
+    pub enabled:bool
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn FetchedCitationsConfig.from_value(v:std.json.Value)->FetchedCitationsConfig fails {wood.api.wire.WireError}{
+    let .Some(enabled)=wood.api.wire.required(v,"enabled")?.as_bool() else{fail .WrongType{field:"enabled",expected:"boolean"}}
+    FetchedCitationsConfig{enabled,extensions:wood.api.wire.Extensions.from_object(v,["enabled"])?}
+}
+pub fn FetchedCitationsConfig.to_value(v:FetchedCitationsConfig)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("enabled",.Bool{value:v.enabled});v.extensions.merge(b.finish(),["enabled"])?
+}
+pub struct FetchedDocument {
+    pub source:FetchedDocumentSource
+    pub citations:std.FieldPatch<FetchedCitationsConfig> = .Unchanged
+    pub title:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn FetchedDocument.from_value(v:std.json.Value)->FetchedDocument fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="document"{fail .WrongProtocol{expected:"document"}}
+    FetchedDocument{source:FetchedDocumentSource.from_value(wood.api.wire.required_kind(v,"source",.Object)?)?,citations:match value_patch(v,"citations",.Object)?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:FetchedCitationsConfig.from_value(value)?}},title:wood.api.wire.field_string(v,"title")?,extensions:wood.api.wire.Extensions.from_object(v,["type","source","citations","title"])?}
+}
+pub fn FetchedDocument.to_value(v:FetchedDocument)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"document"});b.push("source",v.source.to_value()?)
+    match v.citations{.Unchanged=>{},.Clear=>{b.push("citations",.Null)},.Set{value}=>{b.push("citations",value.to_value()?)}}
+    put_string(mut b,"title",v.title);v.extensions.merge(b.finish(),["type","source","citations","title"])?
+}
+pub fn FetchedDocument.to_param(v:FetchedDocument)->DocumentBlockParam fails {wood.api.wire.WireError}{
+    // Reserved collisions across directions fail explicitly instead of
+    // silently dropping output extensions whose names become input fields.
+    let result=DocumentBlockParam{source:v.source.to_param(),citations:match v.citations{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CitationsConfig{enabled:.Set{value:value.enabled},extensions:value.extensions.clone()}}},title:v.title.clone(),extensions:v.extensions.clone()}
+    let _=result.to_value()?;result
+}

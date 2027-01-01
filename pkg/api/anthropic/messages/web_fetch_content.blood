@@ -1,0 +1,64 @@
+namespace wood.api.anthropic.messages
+
+/// Returned success is a document; replay Param admits the wider input
+/// document source contract. URLs/retrieved_at are data, never fetched.
+pub struct WebFetchResult {
+    pub content:FetchedDocument
+    pub url:str
+    pub retrieved_at:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn WebFetchResult.from_value(v:std.json.Value)->WebFetchResult fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="web_fetch_result"{fail .WrongProtocol{expected:"web_fetch_result"}}
+    WebFetchResult{content:FetchedDocument.from_value(wood.api.wire.required_kind(v,"content",.Object)?)?,url:wood.api.wire.required_string(v,"url")?,retrieved_at:wood.api.wire.field_string(v,"retrieved_at")?,extensions:wood.api.wire.Extensions.from_object(v,["type","content","url","retrieved_at"])?}
+}
+pub fn WebFetchResult.to_value(v:WebFetchResult)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"web_fetch_result"});b.push("content",v.content.to_value()?);b.push("url",.Str{value:v.url.clone()});put_string(mut b,"retrieved_at",v.retrieved_at)
+    v.extensions.merge(b.finish(),["type","content","url","retrieved_at"])?
+}
+pub enum WebFetchContent { Result{value:WebFetchResult}, Error{value:WebFetchError}, Unknown{kind:str,extensions:wood.api.wire.Extensions} }
+pub fn WebFetchContent.from_value(v:std.json.Value)->WebFetchContent fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="web_fetch_result"{return .Result{value:WebFetchResult.from_value(v)?}}
+    if kind=="web_fetch_tool_result_error"{return .Error{value:WebFetchError.from_value(v)?}}
+    .Unknown{kind:kind.clone(),extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn WebFetchContent.to_value(v:WebFetchContent)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Result{value}=>value.to_value()?,.Error{value}=>value.to_value()?,
+        .Unknown{kind,extensions}=>{if kind=="web_fetch_result"||kind=="web_fetch_tool_result_error"{fail .WrongProtocol{expected:"typed web fetch content"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+pub struct WebFetchResultParam {
+    pub content:DocumentBlockParam
+    pub url:str
+    pub retrieved_at:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn WebFetchResultParam.from_value(v:std.json.Value)->WebFetchResultParam fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="web_fetch_result"{fail .WrongProtocol{expected:"web_fetch_result"}}
+    WebFetchResultParam{content:DocumentBlockParam.from_value(wood.api.wire.required_kind(v,"content",.Object)?)?,url:wood.api.wire.required_string(v,"url")?,retrieved_at:wood.api.wire.field_string(v,"retrieved_at")?,extensions:wood.api.wire.Extensions.from_object(v,["type","content","url","retrieved_at"])?}
+}
+pub fn WebFetchResultParam.to_value(v:WebFetchResultParam)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"web_fetch_result"});b.push("content",v.content.to_value()?);b.push("url",.Str{value:v.url.clone()});put_string(mut b,"retrieved_at",v.retrieved_at)
+    v.extensions.merge(b.finish(),["type","content","url","retrieved_at"])?
+}
+pub enum WebFetchContentParam { Result{value:WebFetchResultParam}, Error{value:WebFetchError}, Unknown{kind:str,extensions:wood.api.wire.Extensions} }
+pub fn WebFetchContentParam.from_value(v:std.json.Value)->WebFetchContentParam fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="web_fetch_result"{return .Result{value:WebFetchResultParam.from_value(v)?}}
+    if kind=="web_fetch_tool_result_error"{return .Error{value:WebFetchError.from_value(v)?}}
+    .Unknown{kind:kind.clone(),extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn WebFetchContentParam.to_value(v:WebFetchContentParam)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Result{value}=>value.to_value()?,.Error{value}=>value.to_value()?,
+        .Unknown{kind,extensions}=>{if kind=="web_fetch_result"||kind=="web_fetch_tool_result_error"{fail .WrongProtocol{expected:"typed web fetch content"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+pub fn WebFetchResult.to_param(v:WebFetchResult)->WebFetchResultParam fails {wood.api.wire.WireError}{
+    WebFetchResultParam{content:v.content.to_param()?,url:v.url.clone(),retrieved_at:v.retrieved_at.clone(),extensions:v.extensions.clone()}
+}
+pub fn WebFetchContent.to_param(v:WebFetchContent)->WebFetchContentParam fails {wood.api.wire.WireError}{
+    match v{.Result{value}=>.Result{value:value.to_param()?},.Error{value}=>.Error{value:value.clone()},.Unknown{kind,extensions}=>.Unknown{kind:kind.clone(),extensions:extensions.clone()}}
+}

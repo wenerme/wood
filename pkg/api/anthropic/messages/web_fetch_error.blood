@@ -1,0 +1,16 @@
+namespace wood.api.anthropic.messages
+
+pub enum WebFetchErrorCode { InvalidToolInput, UrlTooLong, UrlNotAllowed, UrlNotInPriorContext, UrlNotAccessible, UnsupportedContentType, TooManyRequests, MaxUsesExceeded, Unavailable, ContentTooLarge, Unknown{wire:str} }
+pub fn WebFetchErrorCode.from_wire(v:str)->WebFetchErrorCode{match v{"invalid_tool_input"=>.InvalidToolInput,"url_too_long"=>.UrlTooLong,"url_not_allowed"=>.UrlNotAllowed,"url_not_in_prior_context"=>.UrlNotInPriorContext,"url_not_accessible"=>.UrlNotAccessible,"unsupported_content_type"=>.UnsupportedContentType,"too_many_requests"=>.TooManyRequests,"max_uses_exceeded"=>.MaxUsesExceeded,"unavailable"=>.Unavailable,"content_too_large"=>.ContentTooLarge,_=>.Unknown{wire:v.clone()}}}
+pub fn WebFetchErrorCode.wire(v:WebFetchErrorCode)->str{match v{.InvalidToolInput=>"invalid_tool_input",.UrlTooLong=>"url_too_long",.UrlNotAllowed=>"url_not_allowed",.UrlNotInPriorContext=>"url_not_in_prior_context",.UrlNotAccessible=>"url_not_accessible",.UnsupportedContentType=>"unsupported_content_type",.TooManyRequests=>"too_many_requests",.MaxUsesExceeded=>"max_uses_exceeded",.Unavailable=>"unavailable",.ContentTooLarge=>"content_too_large",.Unknown{wire}=>wire.clone()}}
+pub struct WebFetchError {
+    pub error_code:WebFetchErrorCode
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn WebFetchError.from_value(v:std.json.Value)->WebFetchError fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="web_fetch_tool_result_error"{fail .WrongProtocol{expected:"web_fetch_tool_result_error"}}
+    WebFetchError{error_code:WebFetchErrorCode.from_wire(wood.api.wire.required_string(v,"error_code")?),extensions:wood.api.wire.Extensions.from_object(v,["type","error_code"])?}
+}
+pub fn WebFetchError.to_value(v:WebFetchError)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"web_fetch_tool_result_error"});b.push("error_code",.Str{value:v.error_code.wire()});v.extensions.merge(b.finish(),["type","error_code"])?
+}
