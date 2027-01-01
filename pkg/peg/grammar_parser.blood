@@ -1,0 +1,422 @@
+namespace wood.peg
+
+/// Bootstrap syntax parser failures use half-open UTF-8 byte spans.
+/// Unsupported syntax is explicit; no embedded code is ever evaluated.
+pub enum ParseError {
+    Syntax { message:str, span:Span }
+    Unsupported { feature:str, span:Span }
+    Limit { message:str, span:Span }
+}
+
+priv struct Parser {
+    source:str
+    pos:u64
+    arena:ExprArena
+    depth:u64
+}
+priv fn cursor(p:Parser)->Span {Span{start:p.pos,end:p.pos}}
+priv fn at(p:Parser)->u8 {if p.pos<p.source.len(){p.source.byte(p.pos)}else{0}}
+priv fn byte_at(p:Parser,pos:u64)->u8 {if pos<p.source.len(){p.source.byte(pos)}else{0}}
+priv fn has(p:Parser,byte:u8)->bool {p.pos<p.source.len() && at(p)==byte}
+priv fn pair(p:Parser,a:u8,b:u8)->bool {p.pos+1<p.source.len() && at(p)==a && byte_at(p,p.pos+1)==b}
+priv fn bad(p:Parser,msg:str) fails {ParseError} {fail .Syntax{message:msg.clone(),span:cursor(p)}}
+priv fn unsupported(p:Parser,msg:str) fails {ParseError} {fail .Unsupported{feature:msg.clone(),span:cursor(p)}}
+priv fn require_byte(mut p:Parser,b:u8,msg:str) fails {ParseError} {
+    if !has(p,b){bad(p,msg)?};p.pos=p.pos+1
+}
+priv fn ascii_start(b:u8)->bool {(b>=65&&b<=90)||(b>=97&&b<=122)||b==95}
+priv fn ascii_part(b:u8)->bool {ascii_start(b)||(b>=48&&b<=57)||b==36}
+priv fn hex_value(b:u8)->Option<u32> {
+    if b>=48&&b<=57{.Some((b-48).to_u32())}
+    else if b>=65&&b<=70{.Some((b-65).to_u32()+10u32)}
+    else if b>=97&&b<=102{.Some((b-97).to_u32()+10u32)}
+    else{.None}
+}
+/// Read UTF-8 source (str is guaranteed valid), preserving Peggy's UTF-16 payloads.
+priv fn cp_at(p:Parser)->(u32,u64) {
+    let b=at(p).to_u32()
+    if b<128u32 {return (b,1u64)}
+    let len=if b<224u32{2u64}else if b<240u32{3u64}else{4u64}
+    let c=if len==2u64{b&31u32}else if len==3u64{b&15u32}else{b&7u32}
+    for i in 1u64..len{c=(c<<6)|(byte_at(p,p.pos+i).to_u32()&63u32)}
+    (c,len)
+}
+priv fn push_cp(mut out:Vec<u16>,c:u32) {
+    if c<=65535u32{out.push(c.to_u16())}
+    else{let n=c-65536u32;out.push((55296u32+(n>>10)).to_u16());out.push((56320u32+(n&1023u32)).to_u16())}
+}
+priv fn newline(c:u32)->bool {c==10u32||c==13u32||c==8232u32||c==8233u32}
+priv fn whitespace(c:u32)->bool {c==9u32||c==11u32||c==12u32||c==32u32||c==160u32||c==65279u32||c==5760u32||(c>=8192u32&&c<=8202u32)||c==8239u32||c==8287u32||c==12288u32}
+/// __ trivia; return whether an EOS line terminator could be consumed by
+/// _ SingleLineComment? LineTerminatorSequence (not inside a block comment).
+priv fn trivia(mut p:Parser)->bool fails {ParseError} {
+    let eos=false
+    let eligible=true
+    while p.pos<p.source.len(){
+        let (c,n)=cp_at(p)
+        if whitespace(c){p.pos=p.pos+n}
+        else if newline(c){if eligible{eos=true};p.pos=p.pos+n}
+        else if pair(p,47,47) {
+            p.pos=p.pos+2
+            while p.pos<p.source.len(){let (cc,nn)=cp_at(p);if newline(cc){break};p.pos=p.pos+nn}
+        }
+        else if pair(p,47,42){
+            p.pos=p.pos+2
+            while p.pos<p.source.len()&&!pair(p,42,47){let (cc,nn)=cp_at(p);if newline(cc){eligible=false};p.pos=p.pos+nn}
+            if !pair(p,42,47){bad(p,"unterminated block comment")?}
+            p.pos=p.pos+2
+        }
+        else{break}
+    }
+    eos
+}
+priv fn take(mut p:Parser,b:u8)->bool fails {ParseError} {
+    let save=p.pos;let _=trivia(mut p)?
+    if has(p,b){p.pos=p.pos+1;true}else{p.pos=save;false}
+}
+priv fn eos(mut p:Parser) fails {ParseError} {
+    if take(mut p,59)?{
+        while take(mut p,59)?{}
+        return
+    }
+    let save=p.pos
+    while p.pos<p.source.len(){
+        let (c,n)=cp_at(p)
+        if whitespace(c){p.pos=p.pos+n}
+        else if pair(p,47,42){
+            let start=p.pos;p.pos=p.pos+2;let line=false
+            while p.pos<p.source.len()&&!pair(p,42,47){let (cc,nn)=cp_at(p);if newline(cc){line=true};p.pos=p.pos+nn}
+            if line{p.pos=start;break}
+            if !pair(p,42,47){bad(p,"unterminated block comment")?}
+            p.pos=p.pos+2
+        }else{break}
+    }
+    if pair(p,47,47){
+        p.pos=p.pos+2
+        while p.pos<p.source.len(){let (c,n)=cp_at(p);if newline(c){break};p.pos=p.pos+n}
+    }
+    if p.pos<p.source.len(){
+        let (c,n)=cp_at(p)
+        if newline(c){p.pos=p.pos+n;if c==13u32&&has(p,10){p.pos=p.pos+1};return}
+    }
+    p.pos=save;let _=trivia(mut p)?
+    if p.pos==p.source.len(){return}
+    bad(p,"expected semicolon, line break, or end of grammar")?
+}
+priv fn node(mut p:Parser,start:u64,kind:ExprKind)->ExprId fails {ParseError} {
+    p.arena.add(Span{start,end:p.pos},kind) catch {_=>fail .Limit{message:"expression arena rejected node",span:cursor(p)}}
+}
+priv fn read_hex(mut p:Parser,count:u64)->u32 fails {ParseError} {
+    let value=0u32
+    for _ in 0u64..count{
+        let .Some(n)=hex_value(at(p)) else {fail .Syntax{message:"expected hex digit",span:cursor(p)}}
+        value=value*16u32+n;p.pos=p.pos+1
+    }
+    value
+}
+priv fn unicode_escape(mut p:Parser)->u32 fails {ParseError} {
+    if !has(p,123){return read_hex(mut p,4u64)?}
+    p.pos=p.pos+1
+    let value=0u32;let count=0u64
+    while !has(p,125){
+        let .Some(n)=hex_value(at(p)) else {fail .Syntax{message:"expected Unicode code point",span:cursor(p)}}
+        if value>69631u32{bad(p,"Unicode code point out of range")?}
+        value=value*16u32+n;p.pos=p.pos+1;count=count+1
+    }
+    if count==0u64||value>1114111u32{bad(p,"Unicode code point out of range")?}
+    p.pos=p.pos+1;value
+}
+priv fn escaped(mut p:Parser,mut units:Vec<u16>) fails {ParseError} {
+    let _=require_byte(mut p,92,"expected escape")?
+    if p.pos==p.source.len(){bad(p,"unfinished escape")?}
+    let (c,n)=cp_at(p);p.pos=p.pos+n
+    if newline(c){if c==13u32&&has(p,10){p.pos=p.pos+1};return}
+    if c==120u32{push_cp(mut units,read_hex(mut p,2u64)?);return}
+    if c==117u32{push_cp(mut units,unicode_escape(mut p)?);return}
+    if c==48u32{if at(p)>=48&&at(p)<=57{bad(p,"decimal escapes are not supported by Peggy")?};units.push(0u16);return}
+    if c>=49u32&&c<=57u32{bad(p,"decimal escapes are not supported by Peggy")?}
+    if c==112u32{bad(p,"property escape only valid in character class")?}
+    let value=match c{98u32=>8u32,102u32=>12u32,110u32=>10u32,114u32=>13u32,116u32=>9u32,118u32=>11u32,_=>c}
+    push_cp(mut units,value)
+}
+priv fn string_units(mut p:Parser)->Vec<u16> fails {ParseError} {
+    let quote=at(p)
+    if quote!=34&&quote!=39{bad(p,"expected string literal")?}
+    p.pos=p.pos+1
+    let units=Vec.new<u16>()
+    while p.pos<p.source.len()&&!has(p,quote){
+        let (c,n)=cp_at(p);if newline(c){bad(p,"unescaped line terminator in literal")?}
+        if c==92u32{escaped(mut p,mut units)?}
+        else{push_cp(mut units,c);p.pos=p.pos+n}
+    }
+    require_byte(mut p,quote,"unterminated string literal")?
+    move units
+}
+priv fn name(mut p:Parser)->LocatedName fails {ParseError} {
+    let start=p.pos;let out=Vec.new<u16>()
+    if has(p,92){p.pos=p.pos+1;require_byte(mut p,117,"expected Unicode identifier escape")?;push_cp(mut out,unicode_escape(mut p)?)}
+    else{
+        if at(p)>=128{unsupported(p,"non-ASCII identifiers")?}
+        if !ascii_start(at(p)){bad(p,"expected identifier")?}
+        out.push(at(p).to_u16());p.pos=p.pos+1
+    }
+    while ascii_part(at(p)){out.push(at(p).to_u16());p.pos=p.pos+1}
+    if at(p)>=128 && !whitespace(cp_at(p).0) && !newline(cp_at(p).0){unsupported(p,"non-ASCII identifiers")?}
+    LocatedName{units:move out,span:Span{start,end:p.pos}}
+}
+priv fn rule_head(mut p:Parser)->bool fails {ParseError} {
+    let save=p.pos
+    let _=trivia(mut p)?
+    if !ascii_start(at(p))&&!has(p,92){p.pos=save;return false}
+    let _=name(mut p)?
+    let _=trivia(mut p)?
+    if has(p,34)||has(p,39){let _=string_units(mut p)?;let _=trivia(mut p)?}
+    let result=has(p,61);p.pos=save;result
+}
+priv fn code_block(mut p:Parser)->CodeBlock fails {ParseError} {
+    let start=p.pos;require_byte(mut p,123,"expected code block")?
+    let body_start=p.pos;let nesting=1u64
+    while p.pos<p.source.len(){
+        if has(p,123){nesting=nesting+1}
+        else if has(p,125){nesting=nesting-1;if nesting==0u64{let body=Span{start:body_start,end:p.pos};p.pos=p.pos+1;return CodeBlock{span:Span{start,end:p.pos},body}}}
+        p.pos=p.pos+1
+    }
+    fail .Syntax{message:"unterminated raw brace-balanced code block",span:Span{start,end:p.pos}}
+}
+priv fn class_unit(mut p:Parser)->Vec<u16> fails {ParseError} {
+    let out=Vec.new<u16>()
+    let (c,n)=cp_at(p)
+    if p.pos==p.source.len()||c==93u32||newline(c){bad(p,"expected class character")?}
+    if c==92u32{
+        if pair(p,92,112)||pair(p,92,80){unsupported(p,"Unicode property escape validation")?}
+        escaped(mut p,mut out)?
+    }else{push_cp(mut out,c);p.pos=p.pos+n}
+    move out
+}
+priv fn cp_units(units:Vec<u16>)->u32 {
+    if units.len()==0u64{return 0u32}
+    let a=units[0].to_u32()
+    if units.len()==2u64&&a>=55296u32&&a<=56319u32{return 65536u32+((a-55296u32)<<10)+(units[1].to_u32()-56320u32)}
+    a
+}
+priv fn character_class(mut p:Parser)->ExprId fails {ParseError} {
+    let start=p.pos;p.pos=p.pos+1
+    let inverted=has(p,94);if inverted{p.pos=p.pos+1}
+    let parts=Vec.new<ClassPart>();let unicode=false
+    while p.pos<p.source.len()&&!has(p,93){
+        let a=class_unit(mut p)?
+        if has(p,45)&&byte_at(p,p.pos+1)!=93&&p.pos+1<p.source.len(){
+            p.pos=p.pos+1;let b=class_unit(mut p)?
+            if a.len()==0u64||b.len()==0u64{unsupported(p,"line-continuation range endpoint")?}
+            if cp_units(a)>cp_units(b){bad(p,"invalid descending character range")?}
+            if cp_units(a)>65535u32||cp_units(b)>65535u32{unicode=true}
+            parts.push(.Range{first:move a,last:move b})
+        }else if a.len()!=0u64{
+            if cp_units(a)>65535u32{unicode=true}
+            parts.push(.Single{units:move a})
+        }
+    }
+    require_byte(mut p,93,"unterminated character class")?
+    let ignore_case=false;let explicit_unicode=false
+    while has(p,105)||has(p,117){
+        if has(p,105){if ignore_case{bad(p,"duplicate class flag")?};ignore_case=true}
+        else{if explicit_unicode{bad(p,"duplicate class flag")?};explicit_unicode=true}
+        p.pos=p.pos+1
+    }
+    unicode=unicode||explicit_unicode
+    if inverted&&parts.len()==0u64{
+        if !unicode{return node(mut p,start,.Any)?}
+        parts.push(.Range{first:[55296u16],last:[57343u16]})
+    }
+    node(mut p,start,.Class{parts:move parts,inverted,ignore_case,unicode})?
+}
+priv fn expression_start(mut p:Parser)->bool fails {ParseError} {
+    if rule_head(mut p)?{return false}
+    let b=at(p)
+    ascii_start(b)||b>=128||b==92||b==34||b==39||b==91||b==46||b==40||b==38||b==33||b==36||b==64
+}
+priv fn primary(mut p:Parser)->ExprId fails {ParseError} {
+    let start=p.pos
+    if has(p,34)||has(p,39){
+        let units=string_units(mut p)?
+        let ignore_case=has(p,105);if ignore_case{p.pos=p.pos+1}
+        return node(mut p,start,.Literal{units:move units,ignore_case})?
+    }
+    if has(p,91){return character_class(mut p)?}
+    if has(p,46){p.pos=p.pos+1;return node(mut p,start,.Any)?}
+    if has(p,40){
+        p.pos=p.pos+1;let _=trivia(mut p)?
+        let id=choice(mut p)?
+        let _=trivia(mut p)?;require_byte(mut p,41,"expected closing group")?
+        let .Some(expr)=p.arena.get(id) else {fail .Limit{message:"expression not found",span:cursor(p)}}
+        if expr.kind is .Labeled{..}||expr.kind is .Sequence{..}{return node(mut p,start,.Group{expression:id})?}
+        return id
+    }
+    if has(p,38)||has(p,33){
+        let op=at(p);p.pos=p.pos+1;let _=trivia(mut p)?
+        let code=code_block(mut p)?
+        return node(mut p,start,if op==38{.SemanticAnd{code}}else{.SemanticNot{code}})?
+    }
+    if rule_head(mut p)?{bad(p,"expected expression before rule declaration")?}
+    if ascii_start(at(p))||has(p,92)||at(p)>=128{
+        let first=name(mut p)?
+        if has(p,46){
+            p.pos=p.pos+1
+            let second=name(mut p)?
+            return node(mut p,start,.LibraryRef{library:move first,name:move second})?
+        }
+        return node(mut p,start,.RuleRef{name:move first})?
+    }
+    fail .Syntax{message:"expected primary expression",span:cursor(p)}
+}
+priv fn boundary(mut p:Parser)->RepeatBound fails {ParseError} {
+    let start=p.pos
+    if has(p,123){return .Function{code:code_block(mut p)?}}
+    if at(p)>=48&&at(p)<=57{
+        let count=0u64
+        while at(p)>=48&&at(p)<=57{
+            let digit=(at(p)-48).to_u64()
+            if count>900719925474099u64||(count==900719925474099u64&&digit>1u64){unsupported(p,"repetition count exceeds exact JavaScript integer")?}
+            count=count*10u64+digit;p.pos=p.pos+1
+        }
+        return .Constant{value:count,span:Span{start,end:p.pos}}
+    }
+    .Variable{name:name(mut p)?}
+}
+priv fn repeated(mut p:Parser,start:u64,id:ExprId)->ExprId fails {ParseError} {
+    let _=trivia(mut p)?
+    let min:RepeatBound=if pair(p,46,46){.ImplicitZero}else{boundary(mut p)?}
+    let _=trivia(mut p)?
+    let bounds:RepeatBounds=if pair(p,46,46){
+        p.pos=p.pos+2;let _=trivia(mut p)?
+        let max:RepeatBound=if has(p,44)||has(p,124){.Unbounded}else{boundary(mut p)?}
+        if max is .Constant{value:0,..}{bad(p,"maximum repetition count must be > 0")?}
+        .Range{min:move min,max:move max}
+    }else{
+        if min is .ImplicitZero||min is .Constant{value:0,..}{bad(p,"maximum repetition count must be > 0")?}
+        .Exact{bound:move min}
+    }
+    let delimiter:Option<ExprId>=if take(mut p,44)?{let _=trivia(mut p)?;.Some(choice(mut p)?)}else{.None}
+    if !take(mut p,124)?{bad(p,"expected closing repetition bar")?}
+    node(mut p,start,.Repeated{expression:id,bounds:move bounds,delimiter})?
+}
+priv fn suffixed(mut p:Parser)->ExprId fails {ParseError} {
+    let start=p.pos
+    let id=primary(mut p)?
+    if take(mut p,63)?{return node(mut p,start,.Optional{expression:id})?}
+    if take(mut p,42)?{return node(mut p,start,.ZeroOrMore{expression:id})?}
+    if take(mut p,43)?{return node(mut p,start,.OneOrMore{expression:id})?}
+    // A delimiter expression ends at the outer closing bar. Peggy first
+    // attempts an inner repeated expression, and backtracks when no bound
+    // begins there. Probe only its boundary prefix before committing.
+    let save=p.pos
+    if take(mut p,124)? {
+        let _=trivia(mut p)?
+        let candidate=if pair(p,46,46){true}else if (at(p)>=48&&at(p)<=57)||ascii_start(at(p))||has(p,123)||has(p,92){
+            let _=boundary(mut p)?;let _=trivia(mut p)?
+            pair(p,46,46)||has(p,44)||has(p,124)
+        }else{false}
+        p.pos=save
+        if candidate{let _=take(mut p,124)?;return repeated(mut p,start,id)?}
+    }
+    id
+}
+priv fn prefixed(mut p:Parser)->ExprId fails {ParseError} {
+    let start=p.pos;let op=at(p)
+    if op==36||op==38||op==33{
+        p.pos=p.pos+1;let _=trivia(mut p)?
+        if (op==38||op==33)&&has(p,123){p.pos=start;return suffixed(mut p)?}
+        let id=suffixed(mut p)?
+        return node(mut p,start,if op==36{.Text{expression:id}}else if op==38{.And{expression:id}}else{.Not{expression:id}})?
+    }
+    suffixed(mut p)?
+}
+priv fn label_of(mut p:Parser)->Option<LocatedName> fails {ParseError} {
+    let save=p.pos
+    if ascii_start(at(p))||has(p,92)||at(p)>=128{
+        let label=name(mut p)?
+        if take(mut p,58)?{let _=trivia(mut p)?;return .Some(move label)}
+    }
+    p.pos=save;.None
+}
+priv fn labeled(mut p:Parser)->ExprId fails {ParseError} {
+    let start=p.pos
+    let pick=has(p,64);if pick{p.pos=p.pos+1}
+    let label=label_of(mut p)?
+    let label_span=match label{.Some(v)=>v.span,.None=>Span{start,end:start+1}}
+    let id=prefixed(mut p)?
+    if pick||label is .Some{
+        if pick {
+            let .Some(expr)=p.arena.get(id) else {fail .Limit{message:"expression not found",span:cursor(p)}}
+            if expr.kind is .SemanticAnd{..}||expr.kind is .SemanticNot{..}{bad(p,"pluck cannot select semantic predicate")?}
+        }
+        return node(mut p,start,.Labeled{label:move label,pick,label_span,expression:id})?
+    }
+    id
+}
+priv fn sequence(mut p:Parser)->ExprId fails {ParseError} {
+    let start=p.pos
+    let head=labeled(mut p)?
+    let ids=Vec.new<ExprId>();ids.push(head)
+    while true {
+        let save=p.pos;let _=trivia(mut p)?
+        if !expression_start(mut p)?{p.pos=save;break}
+        ids.push(labeled(mut p)?)
+    }
+    let .Some(first)=p.arena.get(head) else {fail .Limit{message:"expression not found",span:cursor(p)}}
+    let picked=match first.kind{.Labeled{pick,..}=>pick,_=>false}
+    if ids.len()>1u64||picked{return node(mut p,start,.Sequence{elements:move ids})?}
+    head
+}
+priv fn action(mut p:Parser)->ExprId fails {ParseError} {
+    let start=p.pos;let id=sequence(mut p)?
+    let save=p.pos;let _=trivia(mut p)?
+    if has(p,123){let code=code_block(mut p)?;return node(mut p,start,.Action{expression:id,code})?}
+    p.pos=save;id
+}
+priv fn choice(mut p:Parser)->ExprId fails {ParseError} {
+    if p.depth>=128u64{fail .Limit{message:"grammar nesting exceeds 128",span:cursor(p)}}
+    p.depth=p.depth+1
+    let start=p.pos;let head=action(mut p)?
+    let ids=Vec.new<ExprId>();ids.push(head)
+    while take(mut p,47)?{let _=trivia(mut p)?;ids.push(action(mut p)?)}
+    p.depth=p.depth-1
+    if ids.len()>1u64{node(mut p,start,.Choice{alternatives:move ids})?}else{head}
+}
+priv fn parse_rule(mut p:Parser)->Rule fails {ParseError} {
+    let start=p.pos;let rule_name=name(mut p)?
+    let _=trivia(mut p)?
+    let display:Option<Vec<u16>>=if has(p,34)||has(p,39){let units=string_units(mut p)?;let _=trivia(mut p)?;.Some(move units)}else{.None}
+    require_byte(mut p,61,"expected rule definition '='")?
+    let _=trivia(mut p)?
+    let id=choice(mut p)?
+    eos(mut p)?
+    let expr=match display{.Some(units)=>node(mut p,start,.Named{name:move units,expression:id})?,.None=>id}
+    Rule{name:move rule_name,expression:expr,span:Span{start,end:p.pos}}
+}
+/// Parse the pinned Peggy 5.1.1 syntax subset. Imports and Unicode-property
+/// escapes are rejected explicitly. Semantic validation is a separate stage:
+/// reference existence, reserved labels, left recursion, action language, and execution are
+/// not checked here. Byte coordinates remain distinct from Peggy UTF-16.
+pub fn parse(source:str)->Grammar fails {ParseError} {parse_named(source,.None)?}
+pub fn parse_named(source:str,source_name:Option<str>)->Grammar fails {ParseError} {
+    if source.len()>1048576u64{fail .Limit{message:"grammar source exceeds 1 MiB",span:Span{start:0,end:source.len()}}}
+    let p=Parser{source:source.clone(),pos:0,arena:ExprArena.new(),depth:0}
+    let _=trivia(mut p)?
+    let top_level_initializer:Option<CodeBlock>=if pair(p,123,123){
+        let start=p.pos;p.pos=p.pos+1;let code=code_block(mut p)?;require_byte(mut p,125,"expected top-level initializer closing brace")?
+        let block=CodeBlock{span:Span{start,end:p.pos},body:code.body};eos(mut p)?;let _=trivia(mut p)?
+        .Some(block)
+    }else{.None}
+    let initializer:Option<CodeBlock>=if has(p,123){let code=code_block(mut p)?;eos(mut p)?;let _=trivia(mut p)?;.Some(code)}else{.None}
+    let rules=Vec.new<Rule>()
+    while p.pos<p.source.len(){
+        if !rule_head(mut p)?{
+            let save=p.pos
+            if ascii_start(at(p)){let n=name(mut p)?;p.pos=save;if n.units==utf16_units("import"){unsupported(p,"grammar imports")?}}
+        }
+        rules.push(parse_rule(mut p)?);let _=trivia(mut p)?
+    }
+    if rules.len()==0u64{bad(p,"expected at least one rule")?}
+    Grammar{source:source.clone(),source_name:source_name.clone(),span:Span{start:0,end:source.len()},imports:[],top_level_initializer,initializer,rules:move rules,arena:move p.arena}
+}

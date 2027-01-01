@@ -34,3 +34,16 @@ schema inventories and generation, PEG grammar inspection/generation, dialect
 language tooling and query evaluation.
 
 See [Grammar First](grammar-first.md) for the language workstream.
+
+## Grammar inspection
+
+    woody peg ast grammar.peggy
+    woody peg ast - < grammar.peggy
+    woody peg check grammar.peggy
+
+The portable bootstrap parser supplies a versioned Wood-native arena AST
+(wood.peg.ast/1), UTF-8 byte spans, UTF-16 literal/code-unit data, raw embedded
+code text and source identity. Input is limited to 1 MiB, strict UTF-8. JSON
+stdout is clean, failures are typed structured JSON stderr. Check currently
+means syntax-only; no semantic validation, execution, or parser generation.
+File I/O is declared only in the Woody native app, not the portable peg package.

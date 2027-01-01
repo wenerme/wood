@@ -18,7 +18,7 @@ test "Woody typed command selection and native positional parsing" {
 }
 
 test "Woody retry exact output and distinct historical numeric diagnostics" {
-    provide {std.sys.Stdio.Capture} {
+    provide {std.sys.MemFs, std.sys.Stdio.Capture} {
         assert run(["retry-delay", "0"])? == 0u8
         assert run(["retry-delay", "100"])? == 0u8
         assert run(["retry-delay", "-1"])? == 2u8
@@ -29,19 +29,19 @@ test "Woody retry exact output and distinct historical numeric diagnostics" {
 }
 
 test "Woody API metadata and raw roundtrip preserve machine output" {
-    provide {std.sys.Stdio.Capture} {
+    provide {std.sys.MemFs, std.sys.Stdio.Capture} {
         assert run(["api-info", "openai-chat-completions"])? == 0u8
         assert run(["api-info", "--unknown-api"])? == 2u8
         assert std.sys.Stdio.Capture.stdout_text()? == "openai-chat-completions: OpenAI Chat Completions\nFamily: openai\nCapability: message-generation\nchat/completions /{version}/chat/completions\n"
         assert std.sys.Stdio.Capture.stderr_text()? == "unknown API type: --unknown-api\n"
     }
-    provide {std.sys.Stdio.Capture} {
+    provide {std.sys.MemFs, std.sys.Stdio.Capture} {
         std.sys.Stdio.Capture.feed_text("{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"vendor\":0}")
         assert run(["protocol-roundtrip", "chat-request"])? == 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"vendor\":0}\n"
         assert std.sys.Stdio.Capture.stderr_text()? == ""
     }
-    provide {std.sys.Stdio.Capture} {
+    provide {std.sys.MemFs, std.sys.Stdio.Capture} {
         std.sys.Stdio.Capture.feed_text("x")
         assert run(["protocol-roundtrip", "other"])? == 2u8
         assert std.sys.Stdio.Capture.stdin_left() == 1u64
@@ -51,12 +51,12 @@ test "Woody API metadata and raw roundtrip preserve machine output" {
 }
 
 test "Woody smoke native help version and errors" {
-    provide {std.sys.Stdio.Capture} {
+    provide {std.sys.MemFs, std.sys.Stdio.Capture} {
         assert run(["protocol-smoke"])? == 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == "Wood protocol CLI passed\n"
         assert std.sys.Stdio.Capture.stderr_text()? == ""
     }
-    provide {std.sys.Stdio.Capture} {
+    provide {std.sys.MemFs, std.sys.Stdio.Capture} {
         assert run(["--help"])? == 0u8
         let help = std.sys.Stdio.Capture.stdout_text()?
         assert help.contains("woody") && help.contains("retry-delay") && help.contains("protocol-roundtrip")
@@ -64,9 +64,44 @@ test "Woody smoke native help version and errors" {
         assert std.sys.Stdio.Capture.stdout_text()?.contains("0.1.0")
         assert std.sys.Stdio.Capture.stderr_text()? == ""
     }
-    provide {std.sys.Stdio.Capture} {
+    provide {std.sys.MemFs, std.sys.Stdio.Capture} {
         assert run([])? == 2u8
         assert std.sys.Stdio.Capture.stdout_text()? == ""
         assert std.sys.Stdio.Capture.stderr_text()?.len() > 0u64
+    }
+}
+
+test "Woody PEG nested CLI is explicit and stdin machine results distinguish syntax-only" {
+    let parsed=parse_options(["peg","ast","-"])?
+    assert parsed.command is .Peg{command:.Ast{source:"-"}}
+    assert (try parse_options(["peg","check"])).is_err()
+    provide {std.sys.MemFs, std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("start = 'a' { throw Error('never execute'); }")
+        assert run(["peg","check","-"])?==0u8
+        assert std.sys.Stdio.Capture.stdout_text()?=="{\"ok\":true,\"validation\":\"syntax-only\",\"rule_count\":1}\n"
+        assert std.sys.Stdio.Capture.stderr_text()?==""
+    }
+    provide {std.sys.MemFs, std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("start='a' { throw Error('never execute'); }")
+        assert run(["peg","ast","-"])?==0u8
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("\"text\":\" throw Error('never execute'); \"")
+        assert std.sys.Stdio.Capture.stderr_text()?==""
+    }
+    provide {std.sys.MemFs, std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("start='a'??")
+        assert run(["peg","check","-"])?==2u8
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("\"format\":\"wood.peg.diagnostic/1\"")
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("\"kind\":\"syntax\"")
+    }
+}
+test "Woody PEG file input uses injected filesystem and never follows final symlink" {
+    provide {std.sys.MemFs, std.sys.Stdio.Capture} {
+        std.sys.Fs.write("fixture.peggy",[115u8,116u8,97u8,114u8,116u8,61u8,39u8,97u8,39u8])?
+        assert run(["peg","check","fixture.peggy"])?==0u8
+        assert std.sys.Stdio.Capture.stdout_text()?=="{\"ok\":true,\"validation\":\"syntax-only\",\"rule_count\":1}\n"
+        std.sys.Fs.symlink("fixture.peggy","linked.peggy")?
+        assert run(["peg","check","linked.peggy"])?==2u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("\"kind\":\"input\"")
     }
 }

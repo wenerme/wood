@@ -1,0 +1,17 @@
+namespace wood.examples.peg_parse_probe
+
+pub fn probe()->bool fails {wood.peg.ParseError,wood.peg.PositionError} {
+    let source="start = @label:('雪' '😀') !'x'? / 'z' { /* raw {} */ }\nnext = [a-z]i"
+    let g=wood.peg.parse(source)?
+    if g.rules.len()!=2u64{return false}
+    let .Some(root)=g.arena.get(g.rules[0].expression) else {return false}
+    let .Choice{alternatives}=root.kind else {return false}
+    let .Some(action)=g.arena.get(alternatives[1]) else {return false}
+    let .Action{code,..}=action.kind else {return false}
+    let idx=wood.peg.SourceIndex.new(source)
+    let code_range=idx.range(code.body)?
+    code_range.start.byte_offset>code_range.start.utf16_offset && code_range.end.utf16_offset>code_range.start.utf16_offset
+}
+@export("wood_peg_parse_probe")
+pub fn wood_peg_parse_probe()->u32 {let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external Peggy parse and coordinate probe" {assert probe()?}

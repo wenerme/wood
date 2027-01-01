@@ -1,0 +1,107 @@
+namespace wood.peg
+
+priv fn jnum(n:u64)->std.json.Value {.Number{value:std.json.Number{text:std.text.show(n)}}}
+priv fn jstr(s:str)->std.json.Value {.Str{value:s.clone()}}
+priv fn jbool(b:bool)->std.json.Value {.Bool{value:b}}
+priv fn jspan(s:Span)->std.json.Value {let b=std.json.object();b.push("start",jnum(s.start));b.push("end",jnum(s.end));b.finish()}
+priv fn junits(v:Vec<u16>)->std.json.Value {
+    let a=std.buf.new<std.json.Value>();for unit in v{a.push(jnum(unit.to_u64()))};.List{items:move a}
+}
+priv fn jname(n:LocatedName)->std.json.Value {let b=std.json.object();b.push("units",junits(n.units));b.push("span",jspan(n.span));b.finish()}
+priv fn jid(id:ExprId)->std.json.Value{jnum(id.index())}
+priv fn jids(ids:Vec<ExprId>)->std.json.Value{
+    let a=std.buf.new<std.json.Value>();for id in ids{a.push(jid(id))};.List{items:move a}
+}
+priv fn jcode(c:CodeBlock,source:str)->std.json.Value fails {PositionError} {
+    if c.span.end<c.span.start||c.body.end<c.body.start{fail .ReversedSpan}
+    if c.span.end>source.len()||c.body.start<c.span.start||c.body.end>c.span.end{fail .OutOfBounds}
+    let bytes=std.bytes.Bytes.new()
+    for i in c.body.start..c.body.end{bytes.push_byte(source.byte(i))}
+    let text=bytes.to_str() catch {_=>fail .NotByteBoundary}
+    let b=std.json.object();b.push("span",jspan(c.span));b.push("body_span",jspan(c.body));b.push("text",jstr(text));b.finish()
+}
+priv fn jbound(bound:RepeatBound,source:str)->std.json.Value fails {PositionError}{
+    let b=std.json.object()
+    match bound {
+        .Constant{value,span}=>{b.push("kind",jstr("constant"));b.push("value",jnum(value));b.push("span",jspan(span))},
+        .Variable{name}=>{b.push("kind",jstr("variable"));b.push("name",jname(name))},
+        .Function{code}=>{b.push("kind",jstr("function"));b.push("code",jcode(code,source)?)},
+        .ImplicitZero=>{b.push("kind",jstr("implicit_zero"))},
+        .Unbounded=>{b.push("kind",jstr("unbounded"))},
+    }
+    b.finish()
+}
+priv fn jbounds(bounds:RepeatBounds,source:str)->std.json.Value fails {PositionError}{
+    let b=std.json.object()
+    match bounds{
+        .Exact{bound}=>{b.push("kind",jstr("exact"));b.push("bound",jbound(bound,source)?)},
+        .Range{min,max}=>{b.push("kind",jstr("range"));b.push("min",jbound(min,source)?);b.push("max",jbound(max,source)?)},
+    };b.finish()
+}
+priv fn jclass(part:ClassPart)->std.json.Value{
+    let b=std.json.object()
+    match part{
+        .Single{units}=>{b.push("kind",jstr("single"));b.push("units",junits(units))},
+        .Range{first,last}=>{b.push("kind",jstr("range"));b.push("first",junits(first));b.push("last",junits(last))},
+        .UnicodeProperty{value,span}=>{b.push("kind",jstr("unicode_property"));b.push("value",jstr(value));b.push("span",jspan(span))},
+    };b.finish()
+}
+priv fn unary(mut b:std.json.ObjectBuilder,kind:str,expression:ExprId){b.push("kind",jstr(kind));b.push("expression",jid(expression))}
+priv fn jexpr(id:ExprId,expr:Expr,source:str)->std.json.Value fails {PositionError}{
+    let b=std.json.object();b.push("id",jid(id));b.push("span",jspan(expr.span))
+    match expr.kind{
+        .Named{name,expression}=>{unary(mut b,"named",expression);b.push("name",junits(name))},
+        .Choice{alternatives}=>{b.push("kind",jstr("choice"));b.push("alternatives",jids(alternatives))},
+        .Sequence{elements}=>{b.push("kind",jstr("sequence"));b.push("elements",jids(elements))},
+        .Action{expression,code}=>{unary(mut b,"action",expression);b.push("code",jcode(code,source)?)},
+        .Labeled{label,pick,label_span,expression}=>{unary(mut b,"labeled",expression);b.push("label",match label{.Some(v)=>jname(v),.None=>.Null});b.push("pick",jbool(pick));b.push("label_span",jspan(label_span))},
+        .Text{expression}=>unary(mut b,"text",expression),
+        .And{expression}=>unary(mut b,"and",expression),
+        .Not{expression}=>unary(mut b,"not",expression),
+        .Optional{expression}=>unary(mut b,"optional",expression),
+        .ZeroOrMore{expression}=>unary(mut b,"zero_or_more",expression),
+        .OneOrMore{expression}=>unary(mut b,"one_or_more",expression),
+        .Group{expression}=>unary(mut b,"group",expression),
+        .Repeated{expression,bounds,delimiter}=>{unary(mut b,"repeated",expression);b.push("bounds",jbounds(bounds,source)?);b.push("delimiter",match delimiter{.Some(child)=>jid(child),.None=>.Null})},
+        .SemanticAnd{code}=>{b.push("kind",jstr("semantic_and"));b.push("code",jcode(code,source)?)},
+        .SemanticNot{code}=>{b.push("kind",jstr("semantic_not"));b.push("code",jcode(code,source)?)},
+        .RuleRef{name}=>{b.push("kind",jstr("rule_ref"));b.push("name",jname(name))},
+        .LibraryRef{library,name}=>{b.push("kind",jstr("library_ref"));b.push("library",jname(library));b.push("name",jname(name))},
+        .Literal{units,ignore_case}=>{b.push("kind",jstr("literal"));b.push("units",junits(units));b.push("ignore_case",jbool(ignore_case))},
+        .Class{parts,inverted,ignore_case,unicode}=>{b.push("kind",jstr("class"));let a=std.buf.new<std.json.Value>();for part in parts{a.push(jclass(part))};b.push("parts",.List{items:move a});b.push("inverted",jbool(inverted));b.push("ignore_case",jbool(ignore_case));b.push("unicode",jbool(unicode))},
+        .Any=>{b.push("kind",jstr("any"))},
+    };b.finish()
+}
+priv fn jbinding(binding:ImportBinding)->std.json.Value{
+    let b=std.json.object()
+    match binding{
+        .Default{binding:v}=>{b.push("kind",jstr("default"));b.push("binding",jname(v))},
+        .All{binding:v}=>{b.push("kind",jstr("all"));b.push("binding",jname(v))},
+        .Named{binding:v}=>{b.push("kind",jstr("named"));b.push("binding",jname(v))},
+        .Rename{imported,binding:v}=>{b.push("kind",jstr("rename"));b.push("imported",jname(imported));b.push("binding",jname(v))},
+    };b.finish()
+}
+/// Wood's versioned inspection format (not Peggy's JSON AST). All spans are
+/// half-open UTF8 bytes, text terminals and identifiers are UTF16 units.
+/// Stable arena-local IDs are child-before-parent. Raw code is data only.
+pub fn Grammar.to_value(g:Grammar)->std.json.Value fails {PositionError}{
+    let b=std.json.object()
+    b.push("format",jstr("wood.peg.ast/1"));b.push("span_unit",jstr("utf8_byte"));b.push("terminal_unit",jstr("utf16"))
+    b.push("source",jstr(g.source));b.push("source_name",match g.source_name{.Some(s)=>jstr(s),.None=>.Null})
+    b.push("span",jspan(g.span))
+    let imports=std.buf.new<std.json.Value>()
+    for entry in g.imports{
+        let obj=std.json.object();obj.push("span",jspan(entry.span));obj.push("module_span",jspan(entry.module_span));obj.push("module",junits(entry.module))
+        let bindings=std.buf.new<std.json.Value>();for binding in entry.bindings{bindings.push(jbinding(binding))};obj.push("bindings",.List{items:move bindings});imports.push(obj.finish())
+    }
+    b.push("imports",.List{items:move imports})
+    b.push("top_level_initializer",match g.top_level_initializer{.Some(code)=>jcode(code,g.source)?,.None=>.Null})
+    b.push("initializer",match g.initializer{.Some(code)=>jcode(code,g.source)?,.None=>.Null})
+    let rules=std.buf.new<std.json.Value>()
+    for rule in g.rules{let obj=std.json.object();obj.push("name",jname(rule.name));obj.push("expression",jid(rule.expression));obj.push("span",jspan(rule.span));rules.push(obj.finish())}
+    b.push("rules",.List{items:move rules})
+    let nodes=std.buf.new<std.json.Value>()
+    for i in 0u64..g.arena.len(){let id=ExprId{index:i};let .Some(expr)=g.arena.get(id) else {fail .OutOfBounds};nodes.push(jexpr(id,expr,g.source)?)}
+    b.push("expressions",.List{items:move nodes});b.finish()
+}
+pub fn Grammar.encode(g:Grammar)->str fails {PositionError} {g.to_value()?.encode()}

@@ -1,0 +1,52 @@
+namespace wood.peg
+@derive(Copy,std.Eq)
+pub struct Span {
+ pub start:u64
+ pub end:u64
+}
+@derive(Copy,std.Eq)
+pub enum PositionError { ReversedSpan, OutOfBounds, NotByteBoundary, SplitSurrogate, InvalidUtf8 }
+pub fn Span.new(start:u64,end:u64)->Span fails {PositionError}{if end<start{fail .ReversedSpan};Span{start,end}}
+@derive(Copy,std.Eq)
+pub struct Position {
+ pub byte_offset:u64
+ pub utf16_offset:u64
+ pub line:u64
+ pub column:u64
+}
+@derive(Copy,std.Eq)
+pub struct SourceRange {
+ pub start:Position
+ pub end:Position
+}
+/// Boundary index: one entry per UTF8 scalar boundary incl EOF. Peggy counts LF only as newline.
+pub struct SourceIndex { priv positions:Vec<Position> }
+pub fn SourceIndex.new(source:str)->SourceIndex{
+    let out=Vec.new<Position>();let byte_offset=0u64;let utf16_offset=0u64;let line=1u64;let column=1u64
+    out.push(Position{byte_offset,utf16_offset,line,column})
+    for cp:u32 in source.chars(){
+        let width:u64=if cp<128{1}else if cp<2048{2}else if cp<65536{3}else{4}
+        let units:u64=if cp<65536{1}else{2}
+        byte_offset=byte_offset+width;utf16_offset=utf16_offset+units
+        if cp==10u32{line=line+1u64;column=1u64}else{column=column+units}
+        out.push(Position{byte_offset,utf16_offset,line,column})
+    }
+    SourceIndex{positions:move out}
+}
+pub fn SourceIndex.from_bytes(bytes:[u8])->SourceIndex fails {PositionError}{let s=std.text.from_utf8_slice(bytes) catch {_=>fail .InvalidUtf8};SourceIndex.new(s)}
+priv fn coordinate(p:Position,utf16:bool)->u64{if utf16{p.utf16_offset}else{p.byte_offset}}
+priv fn find_position(s:SourceIndex,offset:u64,utf16:bool)->Position fails {PositionError}{
+    let last=s.positions[s.positions.len()-1u64]
+    if offset>coordinate(last,utf16){fail .OutOfBounds}
+    let lo=0u64;let hi=s.positions.len()
+    while lo<hi{let mid=lo+(hi-lo)/2u64;if coordinate(s.positions[mid],utf16)<offset{lo=mid+1u64}else{hi=mid}}
+    let found=s.positions[lo];if coordinate(found,utf16)!=offset{if utf16{fail .SplitSurrogate};fail .NotByteBoundary}
+    found
+}
+pub fn SourceIndex.at_byte(s:SourceIndex,offset:u64)->Position fails {PositionError}{find_position(s,offset,false)?}
+pub fn SourceIndex.at_utf16(s:SourceIndex,offset:u64)->Position fails {PositionError}{find_position(s,offset,true)?}
+pub fn SourceIndex.range(s:SourceIndex,span:Span)->SourceRange fails {PositionError}{if span.end<span.start{fail .ReversedSpan};SourceRange{start:s.at_byte(span.start)?,end:s.at_byte(span.end)?}}
+/// Valid UTF8 to UTF16 units; escaped lone surrogates are emitted directly by parser escape decoder.
+pub fn utf16_units(source:str)->Vec<u16>{
+    let out=Vec.new<u16>();for cp:u32 in source.chars(){if cp<65536{out.push(cp.to_u16())}else{let n=cp-65536u32;out.push((55296u32+n/1024u32).to_u16());out.push((56320u32+n%1024u32).to_u16())}};out
+}

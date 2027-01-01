@@ -29,6 +29,10 @@ Wood's extended standard-library and application infrastructure use a semantic `
 | wood.api.genmsg.adapter.openai | pkg/api/genmsg/adapter/openai | native-to-IR adapters, Chat incremental reader, collector and outbound text emission; req, schema, wire, SSE, native OpenAI, IR; collector, Anthropic and Gemini projection for tests |
 | wood.api.genmsg.adapter.anthropic, wood.api.genmsg.adapter.google | pkg/api/genmsg/adapter/<family> | native-to-IR projections; native family, wire, genmsg |
 | common | internal/common | internal shared protocol smoke, no public contract; schema, catalog, native OpenAI, wire, genmsg, SSE, adapter and collector |
+| wood.peg | pkg/peg | typed grammar AST, bootstrap syntax parser and inspection; none |
+| wood.query.expr | pkg/query/expr | portable typed expression and truth contracts; none |
+| wood.query.eval | pkg/query/eval | compiled typed expression evaluation; query.expr, json |
+| wood.query.doc | pkg/query/doc | direct structured document query lowering; query.expr, query.eval, json |
 | wood.cli.parse | pkg/cli/parse | explicit invocation environment over standard CLI parser; none |
 | wood.cli.io | pkg/cli/io | bounded binary stream contract and scoped capture; none |
 | wood.config | pkg/config | profile precedence and replaceable Store; none |

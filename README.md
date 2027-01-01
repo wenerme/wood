@@ -38,6 +38,8 @@ Bootstrap downloads the pinned released compiler and optional Wasmtime host, val
 | pkg/api/openrouter | Provider bindings to compatible existing wire protocols and explicit Responses state policy. |
 | pkg/api/catalog | Composition of protocol definitions and a separate provider catalog. |
 | pkg/json | Strict JSON, field presence, ordered edits and exact integers. |
+| pkg/peg | Portable Peggy-compatible bootstrap syntax parser, AST and inspection. |
+| pkg/query | Portable expression, document-query lowering, and evaluator; no parser dependency. |
 | pkg/req | Declarative operations/requests, deterministic merges, injected transport and streaming sink. |
 | pkg/jsonschema | Portable JSON Schema authoring and representation. |
 | pkg/api/wire | Shared protocol shape helpers and wire diagnostics on top of JSON. |

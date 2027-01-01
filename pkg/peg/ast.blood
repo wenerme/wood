@@ -1,0 +1,117 @@
+namespace wood.peg
+pub struct LocatedName {
+    pub units:Vec<u16>
+    pub span:Span
+}
+pub fn LocatedName.new(text:str,span:Span)->LocatedName{LocatedName{units:utf16_units(text),span}}
+pub fn LocatedName.from_units(units:Vec<u16>,span:Span)->LocatedName{LocatedName{units:units.clone(),span}}
+/// Source ranges only; host code is opaque, not evaluated.
+@derive(Copy)
+pub struct CodeBlock {
+ pub span:Span
+ pub body:Span
+}
+@derive(Copy,std.Eq)
+pub struct ExprId { priv index:u64 }
+pub fn ExprId.index(id:ExprId)->u64{id.index}
+pub enum RepeatBound {
+    Constant{value:u64,span:Span}
+    Variable{name:LocatedName}
+    Function{code:CodeBlock}
+    ImplicitZero
+    Unbounded
+}
+pub enum RepeatBounds { Exact{bound:RepeatBound}, Range{min:RepeatBound,max:RepeatBound} }
+pub enum ClassPart {
+    Single{units:Vec<u16>}
+    Range{first:Vec<u16>,last:Vec<u16>}
+    UnicodeProperty{value:str,span:Span}
+}
+pub enum ExprKind {
+    Named{name:Vec<u16>,expression:ExprId}
+    Choice{alternatives:Vec<ExprId>}
+    Action{expression:ExprId,code:CodeBlock}
+    Sequence{elements:Vec<ExprId>}
+    Labeled{label:Option<LocatedName>,pick:bool,label_span:Span,expression:ExprId}
+    Text{expression:ExprId}
+    And{expression:ExprId}
+    Not{expression:ExprId}
+    Optional{expression:ExprId}
+    ZeroOrMore{expression:ExprId}
+    OneOrMore{expression:ExprId}
+    Repeated{expression:ExprId,bounds:RepeatBounds,delimiter:Option<ExprId>}
+    Group{expression:ExprId}
+    SemanticAnd{code:CodeBlock}
+    SemanticNot{code:CodeBlock}
+    RuleRef{name:LocatedName}
+    LibraryRef{library:LocatedName,name:LocatedName}
+    Literal{units:Vec<u16>,ignore_case:bool}
+    Class{parts:Vec<ClassPart>,inverted:bool,ignore_case:bool,unicode:bool}
+    Any
+}
+pub struct Expr {
+ pub span:Span
+ pub kind:ExprKind
+}
+@derive(Copy,std.Eq)
+pub enum AstError { ReversedSpan, InvalidChild, EmptyChildren }
+/// Append-only child-before-parent arena. IDs are meaningful within one grammar arena only.
+pub struct ExprArena { priv nodes:Vec<Expr> }
+pub fn ExprArena.new()->ExprArena{ExprArena{nodes:[]}}
+pub fn ExprArena.len(a:ExprArena)->u64{a.nodes.len()}
+pub fn ExprArena.get(a:ExprArena,id:ExprId)->Option<Expr>{if id.index>=a.nodes.len(){return .None};.Some(a.nodes[id.index].clone())}
+priv fn check_child(a:ExprArena,id:ExprId) fails {AstError}{if id.index>=a.nodes.len(){fail .InvalidChild}}
+priv fn check_children(a:ExprArena,kind:ExprKind) fails {AstError}{
+    match kind{
+        .Choice{alternatives}=>{if alternatives.len()==0u64{fail .EmptyChildren};for id in alternatives{check_child(a,id)?}},
+        .Sequence{elements}=>{if elements.len()==0u64{fail .EmptyChildren};for id in elements{check_child(a,id)?}},
+        .Named{expression,..}=>check_child(a,expression)?,
+        .Action{expression,..}=>check_child(a,expression)?,
+        .Labeled{expression,..}=>check_child(a,expression)?,
+        .Text{expression}=>check_child(a,expression)?,
+        .And{expression}=>check_child(a,expression)?,
+        .Not{expression}=>check_child(a,expression)?,
+        .Optional{expression}=>check_child(a,expression)?,
+        .ZeroOrMore{expression}=>check_child(a,expression)?,
+        .OneOrMore{expression}=>check_child(a,expression)?,
+        .Group{expression}=>check_child(a,expression)?,
+        .Repeated{expression,delimiter,..}=>{check_child(a,expression)?;if delimiter is .Some(id){check_child(a,id)?}},
+        _=>{},
+    }
+}
+pub fn ExprArena.add(mut a:ExprArena,span:Span,kind:ExprKind)->ExprId fails {AstError}{
+    if span.end<span.start{fail .ReversedSpan};check_children(a,kind)?
+    let id=ExprId{index:a.nodes.len()};a.nodes.push(Expr{span,kind:kind.clone()});id
+}
+pub struct Rule {
+ pub name:LocatedName
+ pub expression:ExprId
+ pub span:Span
+}
+pub enum ImportBinding {
+    Default{binding:LocatedName}
+    All{binding:LocatedName}
+    Named{binding:LocatedName}
+    Rename{imported:LocatedName,binding:LocatedName}
+}
+pub struct GrammarImport {
+    pub bindings:Vec<ImportBinding>
+    pub module:Vec<u16>
+    pub module_span:Span
+    pub span:Span
+}
+pub struct Grammar {
+    pub source:str
+    pub source_name:Option<str>
+    pub span:Span
+    pub imports:Vec<GrammarImport>
+    pub top_level_initializer:Option<CodeBlock>
+    pub initializer:Option<CodeBlock>
+    pub rules:Vec<Rule>
+    pub arena:ExprArena
+}
+pub struct Diagnostic {
+ pub message:str
+ pub span:Span
+}
+pub fn Diagnostic.range(v:Diagnostic,index:SourceIndex)->SourceRange fails {PositionError}{index.range(v.span)?}

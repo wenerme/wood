@@ -1,0 +1,20 @@
+namespace wood.peg
+
+test "PEG AST uses child-before-parent arena and retains nontrivial source constructs" {
+    let arena=ExprArena.new()
+    let leaf=arena.add(Span.new(0,3)?,.Literal{units:utf16_units("x"),ignore_case:false})?
+    let ref=arena.add(Span.new(4,7)?,.RuleRef{name:LocatedName.new("foo",Span.new(4,7)?)})?
+    let choice=arena.add(Span.new(0,7)?,.Choice{alternatives:[leaf,ref]})?
+    let repeated=arena.add(Span.new(0,16)?,.Repeated{expression:choice,bounds:.Range{min:.ImplicitZero,max:.Variable{name:LocatedName.new("n",Span.new(11,12)?)}},delimiter:.Some(leaf)})?
+    let action=arena.add(Span.new(0,24)?,.Action{expression:repeated,code:CodeBlock{span:Span.new(17,24)?,body:Span.new(18,23)?}})?
+    assert arena.len()==5u64&&leaf.index()==0u64&&action.index()==4u64
+    let .Some(node)=arena.get(repeated) else {assert false;return}
+    let .Repeated{expression,bounds:.Range{min:.ImplicitZero,max:.Variable{name}},delimiter}=node.kind else {assert false;return}
+    assert expression==choice&&delimiter==.Some(leaf)&&name.units[0]==110u16
+    let .Some(n)=arena.get(action) else {assert false;return}
+    let .Action{code,..}=n.kind else {assert false;return}
+    assert code.body==Span{start:18,end:23}
+    let empty=ExprArena.new();assert empty.get(leaf).is_none()
+    assert (try empty.add(Span.new(0,7)?,.Optional{expression:leaf})).is_err()
+    assert (try arena.add(Span.new(0,0)?,.Choice{alternatives:[]})).is_err()
+}

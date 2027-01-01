@@ -1,0 +1,75 @@
+namespace wood.peg
+
+test "Wode SQLite token rules parse as Peggy choice and repetition" {
+    let grammar=parse("_ = (white / line_comment / block_comment)*\n__ = (white / line_comment / block_comment)+\nwhite = [ \\t\\r\\n\\f\\uFEFF]\nline_comment = '--' [^\\n\\0]*\nblock_comment = '/*' &. (!'*/' [^\\0])* ('*/' / !.)\n")?
+    assert grammar.rules.len()==5u64
+    let .Some(first)=grammar.arena.get(grammar.rules[0].expression) else {assert false;return}
+    let .ZeroOrMore{expression}=first.kind else {assert false;return}
+    let .Some(child)=grammar.arena.get(expression) else {assert false;return}
+    let .Choice{alternatives}=child.kind else {assert false;return}
+    assert alternatives.len()==3u64
+    let .Some(white)=grammar.arena.get(grammar.rules[2].expression) else {assert false;return}
+    let .Class{parts,inverted,ignore_case,unicode}=white.kind else {assert false;return}
+    assert parts.len()==6u64&&!inverted&&!ignore_case&&!unicode
+}
+test "Peggy precedence label pluck and group scope" {
+    let g=parse("start = @label:('a' 'b') !'c'? / @'d' / ('e')")?
+    let .Some(root)=g.arena.get(g.rules[0].expression) else {assert false;return}
+    let .Choice{alternatives}=root.kind else {assert false;return}
+    assert alternatives.len()==3u64
+    let .Some(first)=g.arena.get(alternatives[0]) else {assert false;return}
+    let .Sequence{elements}=first.kind else {assert false;return}
+    assert elements.len()==2u64
+    let .Some(label)=g.arena.get(elements[0]) else {assert false;return}
+    let .Labeled{label:.Some(name),pick,expression,..}=label.kind else {assert false;return}
+    assert pick&&name.units==utf16_units("label")
+    let .Some(group)=g.arena.get(expression) else {assert false;return}
+    assert group.kind is .Group{..}
+    let .Some(neg)=g.arena.get(elements[1]) else {assert false;return}
+    let .Not{expression}=neg.kind else {assert false;return}
+    let .Some(opt)=g.arena.get(expression) else {assert false;return}
+    assert opt.kind is .Optional{..}
+    let .Some(second)=g.arena.get(alternatives[1]) else {assert false;return}
+    assert second.kind is .Sequence{..}
+    let .Some(third)=g.arena.get(alternatives[2]) else {assert false;return}
+    assert third.kind is .Literal{..}
+}
+test "host code preserved as raw brace-balanced source and UTF16 literal" {
+    let source="start = \"😀\" { α }\r\nnext = \"汉\""
+    let g=parse(source)?
+    assert g.rules.len()==2u64&&g.source==source
+    let .Some(root)=g.arena.get(g.rules[0].expression) else {assert false;return}
+    let .Action{expression,code}=root.kind else {assert false;return}
+    let .Some(literal)=g.arena.get(expression) else {assert false;return}
+    let .Literal{units,..}=literal.kind else {assert false;return}
+    assert units==[55357u16,56832u16]
+    let idx=SourceIndex.new(source)
+    assert idx.range(literal.span)?.start.utf16_offset==8u64
+    assert idx.range(literal.span)?.end.utf16_offset==12u64
+    assert idx.range(code.body)?.start.utf16_offset==14u64
+    assert idx.range(code.body)?.end.utf16_offset==17u64
+    assert idx.range(g.rules[1].span)?.start.utf16_offset==20u64
+    assert (try parse("start='a' { const x=\"}\"; }")).is_err()
+    assert (try parse("start='a' { const x=\"{}\"; }")).is_ok()
+}
+test "bounded repetitions include variable and host bounds and delimiters" {
+    let g=parse("start = 'a'|n..{ return 4; }, ','| / 'b'|3| / 'c'|..|")?
+    let .Some(root)=g.arena.get(g.rules[0].expression) else {assert false;return}
+    let .Choice{alternatives}=root.kind else {assert false;return}
+    let .Some(first)=g.arena.get(alternatives[0]) else {assert false;return}
+    let .Repeated{bounds:.Range{min:.Variable{name},max:.Function{code}},delimiter:.Some(_),..}=first.kind else {assert false;return}
+    assert name.units==utf16_units("n")&&code.body.end>code.body.start
+    let .Some(second)=g.arena.get(alternatives[1]) else {assert false;return}
+    assert second.kind is .Repeated{bounds:.Exact{bound:.Constant{value:3,..}},..}
+    let .Some(third)=g.arena.get(alternatives[2]) else {assert false;return}
+    assert third.kind is .Repeated{bounds:.Range{min:.ImplicitZero,max:.Unbounded},..}
+    assert (try parse("start='a'|0|")).is_err()
+}
+test "explicit unsupported and malformed grammar rejected" {
+    for source in ["start='a' next='b'","start='a'??","start=[z-a]","start='a' /* never","start=@&{true}","start='a'|0|","start=[\\p{L}]","import 'dep'\nstart='a'","雪='a'"] {
+        assert (try parse(source)).is_err()
+    }
+    assert parse("start='a';next='b'")?.rules.len()==2u64
+    assert parse("start='a' // comment\nnext='b'")?.rules.len()==2u64
+    assert parse("start='a'\nnext \"display\"='b'")?.rules.len()==2u64
+}

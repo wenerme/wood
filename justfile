@@ -76,6 +76,8 @@ schema-inventory:
     python3 scripts/schema-inventory.py check
     python3 scripts/test-schema-inventory.py
     python3 scripts/test-google-schema-inventory.py
+    python3 scripts/wire-contract-inventory.py
+    python3 scripts/test-wire-contract-inventory.py
 
 # Opt-in producer tooling; no runtime consumer dependency.
 codec-gen-check:
@@ -85,3 +87,7 @@ codec-gen-check:
 # Optional pinned grammar-description oracle (no embedded-code execution).
 peg-reference wode peggy:
     node scripts/check-peg-reference.mjs "{{wode}}" "{{peggy}}"
+
+# Actual Woody syntax AST comparison to pinned Peggy and Wode sources.
+peg-native wode peggy: build-woody
+    node scripts/check-peg-native.mjs target/woody "{{wode}}" "{{peggy}}"

@@ -82,3 +82,38 @@ blob before parsing. It is a development-only oracle, not a runtime dependency.
 It does not invoke Peggy generate or run grammar semantics. Wode root MIT license
 (blob ce7636ddffb77cf07edef64bb6bcae142d6867ff) is Copyright (c) 2020 陈杨文.
 No Wode grammar source is independently copied by this inventory.
+
+W6 has an independently usable [query foundation](query.md): typed expression
+contract, portable compiled evaluation and direct Document Query lowering.
+This can progress without a MiniQuery text parser, avoiding any parser generator
+dependency at runtime. Only the documented tested operator subset is implemented.
+
+## Bootstrap parser milestone
+
+The initial handwritten portable grammar parser now covers ordered choices,
+sequences, labels/pluck, named rules, grouping, text capture, lookahead,
+optional/repetition including bounded and delimited forms, literals/classes,
+opaque initializers/actions/predicates and source spans. It retains exact UTF-16
+units and raw code text. Unsupported imports, Unicode property escape
+validation and non-ASCII identifiers, and repetition values above 2^53−1,
+are explicit limitations. Reserved-label, reference/linking, left recursion
+and nullable repetition checks remain semantic W3 work. The source is bounded
+and recursive depth is checked; no embedded host code is executed.
+
+Native Woody AST inspection and syntax check are working. No full Peggy
+validation, formatter, generator or generated-parser behavior is claimed.
+The independent freestanding smoke uses the same parser and source index.
+
+For the pinned 20-file Wode corpus, the native syntax AST comparison now
+checks rule names, ordered expression tree shape, literal UTF-16 units,
+class/range flags, exact repetition bounds/delimiter, label/pick data,
+initializer and action/predicate code text, and source-span conversion.
+It independently verifies the upstream Git blobs and runs Peggy's exact
+grammar-description parser only. Reproduce with:
+
+    just peg-native /path/to/wode /path/to/peggy
+
+The initial isolated native result was 20/20, 1,269 rules, 16,312
+expression nodes and 22,207 span comparisons. This is evidence for the
+actual corpus, not a general Peggy completeness percentage. Semantic
+checks, matching and generation remain separately unimplemented.

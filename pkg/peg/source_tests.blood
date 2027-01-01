@@ -1,0 +1,25 @@
+namespace wood.peg
+
+test "Peggy UTF16 location uses scalar boundaries and LF-only line increments" {
+    let index=SourceIndex.new("a雪😀\r\nb\r  z")
+    let start=index.at_byte(0)?;assert start==Position{byte_offset:0,utf16_offset:0,line:1,column:1}
+    let after_emoji=index.at_byte(8)?;assert after_emoji==Position{byte_offset:8,utf16_offset:4,line:1,column:5}
+    assert index.at_utf16(4)?==after_emoji
+    assert index.at_byte(9)?==Position{byte_offset:9,utf16_offset:5,line:1,column:6}
+    assert index.at_byte(10)?==Position{byte_offset:10,utf16_offset:6,line:2,column:1}
+    assert index.at_byte(18)?==Position{byte_offset:18,utf16_offset:10,line:2,column:5}
+    assert index.at_byte(19)?==Position{byte_offset:19,utf16_offset:11,line:2,column:6}
+    let range=index.range(Span.new(4,8)?)?;assert range.start.utf16_offset==2u64&&range.end==after_emoji
+    assert (try index.at_byte(5)).is_err()
+    assert (try index.at_utf16(3)).is_err()
+    assert (try index.at_byte(20)).is_err()
+    assert (try Span.new(2,1)).is_err()
+    assert (try SourceIndex.from_bytes([255u8])).is_err()
+}
+test "UTF16 retains astral pairs, parser can own escaped lone code units" {
+    let units=utf16_units("a雪😀")
+    assert units.len()==4u64&&units[0]==97u16&&units[1]==38634u16&&units[2]==55357u16&&units[3]==56832u16
+    let name=LocatedName.from_units([55296u16],Span.new(0,6)?)
+    assert name.units.len()==1u64&&name.units[0]==55296u16
+    let empty=SourceIndex.new("");assert empty.at_byte(0)?==Position{byte_offset:0,utf16_offset:0,line:1,column:1}
+}
