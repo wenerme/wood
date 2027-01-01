@@ -1,0 +1,37 @@
+namespace wood.api.genmsg.adapter.openai
+
+test "Chat native token logprobs collect independent sparse choices and preserve token extensions" {
+    let a=chunk(r#"[{"index":2,"delta":{"role":"assistant","content":"雪"},"logprobs":{"content":[{"token":"雪","bytes":[233,155,170],"logprob":-1.00e-2,"top_logprobs":[{"token":"雪","logprob":-1.00e-2,"bytes":null}],"vendor":0,"vendor":false}],"refusal":null,"futureEnvelope":1}},{"index":0,"delta":{"role":"assistant","refusal":"no"},"logprobs":{"content":[],"refusal":[{"token":"no","logprob":-2,"top_logprobs":[]}]}},{"index":4,"delta":{"role":"assistant"},"logprobs":null},{"index":6,"delta":{"role":"assistant"}}]"#,r#","usage":null"#)?
+    let b=chunk(r#"[{"index":0,"delta":{"refusal":"!"},"finish_reason":"stop","logprobs":{"content":null,"refusal":[{"token":"!","logprob":-3.0,"top_logprobs":[]}]}},{"index":2,"delta":{"content":"!"},"finish_reason":"stop","logprobs":{"content":[{"token":"!","logprob":-0.0,"top_logprobs":[]}],"refusal":[]}},{"index":4,"delta":{},"finish_reason":"stop"},{"index":6,"delta":{},"finish_reason":"stop"}]"#,"")?
+    let usage=chunk("[]",r#","usage":{"prompt_tokens":1,"completion_tokens":4,"total_tokens":5}"#)?
+    let collected=collect_chat([a,b,usage,.Done])?
+    let .Some(.Set{value:s0})=collected.choice_logprobs(0)? else {assert false;return}
+    let .Set{value:r0}=s0.refusal else {assert false;return}
+    let .Set{value:c0}=s0.content else {assert false;return}
+    assert c0.len()==0 && r0.len()==2 && r0[0].token=="no" && r0[1].token=="!"
+    let .Some(.Set{value:s2})=collected.choice_logprobs(2)? else {assert false;return}
+    let .Set{value:c2}=s2.content else {assert false;return}
+    let .Set{value:r2}=s2.refusal else {assert false;return}
+    assert c2.len()==2 && r2.len()==0 && c2[0].token=="雪" && c2[1].token=="!"
+    assert c2[0].logprob.text=="-1.00e-2" && c2[1].logprob.text=="-0.0"
+    assert c2[0].bytes==.Set{value:[233u8,155u8,170u8]} && c2[0].top_logprobs[0].bytes is .Clear
+    assert c2[0].extensions.wire().encode()==r#"{"vendor":0,"vendor":false}"#
+    assert collected.choice_logprobs(4)? is .Some(.Clear)
+    assert collected.choice_logprobs(6)? is .Some(.Unchanged)
+    assert collected.choice_logprobs(1)? is .None
+    let raw=at(collected.output[1].raw,0)?
+    let logs=wood.api.wire.required_kind(raw,"logprobs",.Object)?
+    assert wood.api.wire.required_u64(logs,"futureEnvelope")?==1u64
+    let .Set{value:u}=collected.usage else {assert false;return}
+    assert u.total_tokens==.Set{value:5}
+    assert collected.frames.len()==4
+}
+test "strict typed token projection is opt-in and leaves permissive provider frames intact" {
+    let a=chunk(r#"[{"index":0,"delta":{"role":"assistant","content":"x"},"finish_reason":"stop","logprobs":{"content":[{"token":"x","logprob":-1,"bytes":[256],"top_logprobs":[]}]}}]"#,"")?
+    let collected=collect_chat([a,.Done])?
+    let bad:Option<Option<std.FieldPatch<ChoiceLogprobSequence>>> = try collected.choice_logprobs(0)
+    assert bad is .None
+    assert collected.output.len()==1 && collected.frames.len()==2
+    let observed=wood.api.wire.required_kind(at(collected.output[0].raw,0)?,"logprobs",.Object)?
+    assert observed.encode().contains("[256]")
+}

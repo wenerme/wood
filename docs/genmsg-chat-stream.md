@@ -16,3 +16,11 @@ Design references (independently implemented):
 - type-o `a183c25d0ce76ac4562d199b47b70fe36552dc20`, [ai/completions_stream.blood](https://github.com/oorestisime/type-o/blob/a183c25d0ce76ac4562d199b47b70fe36552dc20/ai/completions_stream.blood): independently indexed tool state and end usage; Wood also preserves multiple choices.
 - bloody-agents `1910b5482e3dd30b8789035c29c4709c5792c1c9`, [agent loop](https://github.com/hlix-ai/bloody-agents/blob/1910b5482e3dd30b8789035c29c4709c5792c1c9/packages/agents/agent.blood): separates tool execution from wire parsing.
 - [Open Responses specification](https://www.openresponses.org/specification), [OpenAI Chat API](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create.md). Responses has a terminal response event; Chat does not. This collector therefore validates per-choice finish and a Chat SSE sentinel rather than treating a Chat stream as Responses.
+
+An opt-in `ChatCollected.choice_logprobs(index)` projection collects typed
+native content/refusal token observations independently by choice index.
+It appends lists in source order, retains exact numeric lexemes, bytes and
+per-token extensions, and distinguishes absent, null and empty lists.
+It does not merge conflicting per-frame envelope extensions or synthesize a
+final native response; those remain in each original choice fragment.
+Malformed known token fields fail only this typed projection.

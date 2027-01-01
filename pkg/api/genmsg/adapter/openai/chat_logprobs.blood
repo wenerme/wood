@@ -1,0 +1,64 @@
+namespace wood.api.genmsg.adapter.openai
+
+/// Ordered native token observations, not a fabricated final ChoiceLogprobs
+/// document. Envelope extensions are not merged; original choice fragments
+/// in ChatCollected.output.raw preserve each envelope and null observation.
+pub struct ChoiceLogprobSequence {
+    pub content:std.FieldPatch<Vec<wood.api.openai.chat.TokenLogprob>>
+    pub refusal:std.FieldPatch<Vec<wood.api.openai.chat.TokenLogprob>>
+}
+
+priv fn logprob_append(mut out:Vec<wood.api.openai.chat.TokenLogprob>,mut presence:std.FieldPatch<bool>,next:std.FieldPatch<Vec<wood.api.openai.chat.TokenLogprob>>) {
+    match next {
+        .Unchanged=>{},
+        .Clear=>{if presence is .Unchanged {presence=.Clear}},
+        .Set{value}=>{
+            presence=.Set{value:true}
+            for item in value {out.push(item.clone())}
+        },
+    }
+}
+
+priv fn logprob_sequence(raw:std.json.Value)->std.FieldPatch<ChoiceLogprobSequence> fails {wood.api.wire.WireError} {
+    if !raw.is_array(){fail .WrongType{field:"choices",expected:"array"}}
+    let outer:std.FieldPatch<bool> = .Unchanged
+    let cp:std.FieldPatch<bool> = .Unchanged
+    let rp:std.FieldPatch<bool> = .Unchanged
+    let content=Vec.new<wood.api.openai.chat.TokenLogprob>()
+    let refusal=Vec.new<wood.api.openai.chat.TokenLogprob>()
+    for i in 0u64..raw.len(){
+        let choice=at(raw,i)?
+        match wood.api.wire.wire_field(choice,"logprobs")? {
+            .Unchanged=>{},
+            .Clear=>{if outer is .Unchanged {outer=.Clear}},
+            .Set{value}=>{
+                let parsed=wood.api.openai.chat.ChoiceLogprobs.from_value(value)?
+                outer=.Set{value:true}
+                logprob_append(mut content,mut cp,parsed.content)
+                logprob_append(mut refusal,mut rp,parsed.refusal)
+            },
+        }
+    }
+    match outer {
+        .Unchanged=>.Unchanged,
+        .Clear=>.Clear,
+        .Set{..}=>.Set{value:ChoiceLogprobSequence{
+            content:match cp {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{..}=>.Set{value:move content}},
+            refusal:match rp {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{..}=>.Set{value:move refusal}},
+        }},
+    }
+}
+
+/// Opt-in typed projection of one collected native choice's logprobs.
+/// None means unknown choice index, Some(Unchanged) means no logprobs key,
+/// Some(Clear) means only null (or omitted) keys. Set lists append in wire
+/// order, including explicit empty arrays; null never erases observed data.
+/// Per-token extensions survive; per-fragment envelope extensions remain
+/// independently available in raw. Malformed documented token shapes fail
+/// this opt-in projection, not the permissive original collector.
+pub fn ChatCollected.choice_logprobs(v:ChatCollected,index:u64)->Option<std.FieldPatch<ChoiceLogprobSequence>> fails {wood.api.wire.WireError} {
+    for group in v.output {
+        if group.choice_index==.Some(index) {return .Some(logprob_sequence(group.raw)?)}
+    }
+    .None
+}
