@@ -1,0 +1,19 @@
+namespace wood.examples.responses_interpreter_tool_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let tool=wood.api.openai.responses.CodeInterpreterTool.new(.Auto{value:wood.api.openai.responses.CodeInterpreterAutoContainer{
+        file_ids:.Set{value:[]},memory_limit:.Set{value:.G16},network_policy:.Set{value:.Disabled{extensions:wood.api.wire.Extensions.empty()}}
+    }})
+    tool.allowed_callers=.Set{value:[.Direct]}
+    tool.validate_param_shape()?
+    let req=wood.api.openai.responses.CreateRequest.new();req.tools=.Set{value:[.CodeInterpreter{value:tool}]}
+    let golden="{\"tools\":[{\"type\":\"code_interpreter\",\"container\":{\"type\":\"auto\",\"file_ids\":[],\"memory_limit\":\"16g\",\"network_policy\":{\"type\":\"disabled\"}},\"allowed_callers\":[\"direct\"]}]}"
+    if req.encode()?!=golden{return false}
+    let round=wood.api.openai.responses.CreateRequest.decode(golden)?
+    let .Set{value:tools}=round.tools else{return false};let .CodeInterpreter{value:t}=tools[0] else{return false}
+    let .Auto{value:cfg}=t.container else{return false}
+    cfg.memory_limit is .Set{value:.G16}&&cfg.network_policy is .Set{value:.Disabled{..}}&&round.encode()?==golden
+}
+@export("wood_responses_interpreter_tool_probe")
+pub fn wood_responses_interpreter_tool_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external native interpreter declaration schema probe"{assert probe()?}

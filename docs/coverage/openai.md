@@ -207,3 +207,16 @@ a collector or runtime; the schema never interprets strings, loads image
 URLs, accesses containers or files, performs provider calls, or executes
 tools. Native and independent freestanding WASM fixtures verify replay and
 fragment metadata; SDK tool declaration container settings remain separate.
+
+Code Interpreter declarations now distinguish existing container IDs and
+auto-container objects with typed file ID references, open memory limits
+and caller identifiers, and disabled/allowlist network-policy metadata.
+The codecs preserve absent/null and unknown values; opt-in Param shape
+validation rejects null non-nullable optional file IDs and network policy.
+The known domain_secrets field is intentionally only an opaque array-shaped
+wire value; no credential details are interpreted or handled, and those
+nested SDK sites are not claimed. The declaration is inert: no container,
+file, network, caller access or execution is provisioned. Independent
+offline Native/WASM verifies a stable request declaration with a disabled
+policy and empty file ID list. Duplicate SDK ToolDefinition aliases remain
+outside this integrated Tool/ToolParam slice.

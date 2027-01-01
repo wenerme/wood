@@ -1,0 +1,34 @@
+namespace wood.api.openai.responses
+
+pub enum CodeInterpreterCaller { Direct, Programmatic, Unknown{wire:str} }
+pub fn CodeInterpreterCaller.from_wire(v:str)->CodeInterpreterCaller{match v{"direct"=>.Direct,"programmatic"=>.Programmatic,_=>.Unknown{wire:v.clone()}}}
+pub fn CodeInterpreterCaller.wire(v:CodeInterpreterCaller)->str{match v{.Direct=>"direct",.Programmatic=>"programmatic",.Unknown{wire}=>wire.clone()}}
+priv fn read_interpreter_callers(v:std.json.Value)->std.FieldPatch<Vec<CodeInterpreterCaller>> fails {wood.api.wire.WireError}{
+    match read_strings(v,"allowed_callers")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{let out=Vec.new<CodeInterpreterCaller>();for s in value{out.push(CodeInterpreterCaller.from_wire(s))};.Set{value:move out}},
+    }
+}
+priv fn emit_interpreter_callers(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<CodeInterpreterCaller>>){
+    match p{.Unchanged=>{},.Clear=>{b.push("allowed_callers",.Null)},.Set{value}=>{
+        let out=std.buf.new<std.json.Value>();for item in value{out.push(.Str{value:item.wire()})};b.push("allowed_callers",.List{items:move out})
+    }}
+}
+/// Pure provider declaration only. No files, containers or caller permissions
+/// are provisioned by these DTOs.
+pub struct CodeInterpreterTool {
+    pub container:CodeInterpreterContainer
+    pub allowed_callers:std.FieldPatch<Vec<CodeInterpreterCaller>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CodeInterpreterTool.new(container:CodeInterpreterContainer)->CodeInterpreterTool{CodeInterpreterTool{container:container.clone()}}
+pub fn CodeInterpreterTool.from_value(v:std.json.Value)->CodeInterpreterTool fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="code_interpreter"{fail .WrongProtocol{expected:"code_interpreter"}}
+    CodeInterpreterTool{container:CodeInterpreterContainer.from_value(wood.api.wire.required(v,"container")?)?,allowed_callers:read_interpreter_callers(v)?,extensions:wood.api.wire.Extensions.from_object(v,["type","container","allowed_callers"])?}
+}
+pub fn CodeInterpreterTool.to_value(v:CodeInterpreterTool)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"code_interpreter"});b.push("container",v.container.to_value()?);emit_interpreter_callers(mut b,v.allowed_callers)
+    v.extensions.merge(b.finish(),["type","container","allowed_callers"])?
+}
+pub fn CodeInterpreterTool.decode(text:str)->CodeInterpreterTool fails {std.json.Bad,wood.api.wire.WireError}{CodeInterpreterTool.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CodeInterpreterTool.encode(v:CodeInterpreterTool)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+pub fn CodeInterpreterTool.validate_param_shape(v:CodeInterpreterTool) fails {wood.api.wire.WireError}{v.container.validate_param_shape()?}

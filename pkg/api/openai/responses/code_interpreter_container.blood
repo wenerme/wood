@@ -1,0 +1,76 @@
+namespace wood.api.openai.responses
+
+pub enum CodeInterpreterMemory { G1, G4, G16, G64, Unknown{wire:str} }
+pub fn CodeInterpreterMemory.from_wire(v:str)->CodeInterpreterMemory{match v{"1g"=>.G1,"4g"=>.G4,"16g"=>.G16,"64g"=>.G64,_=>.Unknown{wire:v.clone()}}}
+pub fn CodeInterpreterMemory.wire(v:CodeInterpreterMemory)->str{match v{.G1=>"1g",.G4=>"4g",.G16=>"16g",.G64=>"64g",.Unknown{wire}=>wire.clone()}}
+
+/// Inert declaration, not a network policy engine. domain_secrets is only
+/// preserved as opaque array-shaped wire data, never inspected or resolved.
+pub enum CodeInterpreterNetworkPolicy {
+    Disabled{extensions:wood.api.wire.Extensions}
+    Allowlist{allowed_domains:Vec<str>,domain_secrets:std.FieldPatch<std.json.Value>,extensions:wood.api.wire.Extensions}
+    Opaque{kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn CodeInterpreterNetworkPolicy.from_value(v:std.json.Value)->CodeInterpreterNetworkPolicy fails {wood.api.wire.WireError}{
+    let tag=wood.api.wire.required_string(v,"type")?
+    if tag=="disabled"{return .Disabled{extensions:wood.api.wire.Extensions.from_object(v,["type"])?}}
+    if tag=="allowlist"{return .Allowlist{allowed_domains:required_file_strings(v,"allowed_domains")?,domain_secrets:read_shape(v,"domain_secrets",.Array)?,extensions:wood.api.wire.Extensions.from_object(v,["type","allowed_domains","domain_secrets"])?}}
+    .Opaque{kind:move tag,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn CodeInterpreterNetworkPolicy.to_value(v:CodeInterpreterNetworkPolicy)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v{
+        .Disabled{extensions}=>{b.push("type",.Str{value:"disabled"});extensions.merge(b.finish(),["type"])?},
+        .Allowlist{allowed_domains,domain_secrets,extensions}=>{
+            b.push("type",.Str{value:"allowlist"});emit_strings(mut b,"allowed_domains",.Set{value:allowed_domains.clone()});emit_shape(mut b,"domain_secrets",domain_secrets,.Array)?
+            extensions.merge(b.finish(),["type","allowed_domains","domain_secrets"])?
+        },
+        .Opaque{kind,extensions}=>{if kind=="disabled"||kind=="allowlist"{fail .WrongProtocol{expected:"typed network policy"}};b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+pub fn CodeInterpreterNetworkPolicy.validate_param_shape(v:CodeInterpreterNetworkPolicy) fails {wood.api.wire.WireError}{
+    if v is .Allowlist{domain_secrets,..}{if domain_secrets is .Clear{fail .WrongType{field:"domain_secrets",expected:"array"}}}
+}
+pub struct CodeInterpreterAutoContainer {
+    pub file_ids:std.FieldPatch<Vec<str>> = .Unchanged
+    pub memory_limit:std.FieldPatch<CodeInterpreterMemory> = .Unchanged
+    pub network_policy:std.FieldPatch<CodeInterpreterNetworkPolicy> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub enum CodeInterpreterContainer {
+    Id{value:str}
+    Auto{value:CodeInterpreterAutoContainer}
+    Opaque{kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn CodeInterpreterContainer.from_value(v:std.json.Value)->CodeInterpreterContainer fails {wood.api.wire.WireError}{
+    if v.as_str() is .Some(s){return .Id{value:s.clone()}}
+    let tag=wood.api.wire.required_string(v,"type")?
+    if tag=="auto"{
+        return .Auto{value:CodeInterpreterAutoContainer{
+            file_ids:read_strings(v,"file_ids")?,
+            memory_limit:match wood.api.wire.field_string(v,"memory_limit")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CodeInterpreterMemory.from_wire(value)}},
+            network_policy:match read_shape(v,"network_policy",.Object)?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CodeInterpreterNetworkPolicy.from_value(value)?}},
+            extensions:wood.api.wire.Extensions.from_object(v,["type","file_ids","memory_limit","network_policy"])?,
+        }}
+    }
+    .Opaque{kind:move tag,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn CodeInterpreterContainer.to_value(v:CodeInterpreterContainer)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Id{value}=>.Str{value:value.clone()},
+        .Auto{value}=>{
+            let b=std.json.object();b.push("type",.Str{value:"auto"});emit_strings(mut b,"file_ids",value.file_ids)
+            match value.memory_limit{.Unchanged=>{},.Clear=>{b.push("memory_limit",.Null)},.Set{value:x}=>{b.push("memory_limit",.Str{value:x.wire()})}}
+            match value.network_policy{.Unchanged=>{},.Clear=>{b.push("network_policy",.Null)},.Set{value:x}=>{b.push("network_policy",x.to_value()?)}}
+            value.extensions.merge(b.finish(),["type","file_ids","memory_limit","network_policy"])?
+        },
+        .Opaque{kind,extensions}=>{if kind=="auto"{fail .WrongProtocol{expected:"typed auto container"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+pub fn CodeInterpreterContainer.validate_param_shape(v:CodeInterpreterContainer) fails {wood.api.wire.WireError}{
+    if v is .Auto{value}{
+        if value.file_ids is .Clear{fail .WrongType{field:"file_ids",expected:"array"}}
+        if value.network_policy is .Clear{fail .WrongType{field:"network_policy",expected:"object"}}
+        if value.network_policy is .Set{value:p}{p.validate_param_shape()?}
+    }
+}

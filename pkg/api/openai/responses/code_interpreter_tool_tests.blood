@@ -1,0 +1,58 @@
+namespace wood.api.openai.responses
+
+test "interpreter declaration container ID and auto configuration are separate inert wire types" {
+    let existing=CodeInterpreterTool.new(.Id{value:"container_fixture"})
+    existing.allowed_callers=.Set{value:[.Direct,.Programmatic]}
+    let a="{\"type\":\"code_interpreter\",\"container\":\"container_fixture\",\"allowed_callers\":[\"direct\",\"programmatic\"]}"
+    assert existing.encode()?==a
+    let decoded=CodeInterpreterTool.decode(a)?;let .Id{value:id}=decoded.container else {assert false;return};assert id=="container_fixture"
+    let .Set{value:callers}=decoded.allowed_callers else {assert false;return};assert callers[0] is .Direct&&callers[1] is .Programmatic
+    let tool=CodeInterpreterTool.new(.Auto{value:CodeInterpreterAutoContainer{
+        file_ids:.Set{value:["file_fixture"]},memory_limit:.Set{value:.G4},network_policy:.Set{value:.Disabled{extensions:wood.api.wire.Extensions.empty()}}
+    }})
+    let golden="{\"type\":\"code_interpreter\",\"container\":{\"type\":\"auto\",\"file_ids\":[\"file_fixture\"],\"memory_limit\":\"4g\",\"network_policy\":{\"type\":\"disabled\"}}}"
+    tool.validate_param_shape()?;assert tool.encode()?==golden
+    let req=CreateRequest.new();req.tools=.Set{value:[.CodeInterpreter{value:tool}]}
+    let replay=CreateRequest.decode(req.encode()?)?
+    let .Set{value:tools}=replay.tools else {assert false;return}
+    let .CodeInterpreter{value:returned}=tools[0] else {assert false;return}
+    let .Auto{value:cfg}=returned.container else {assert false;return}
+    assert cfg.memory_limit is .Set{value:.G4}&&cfg.network_policy is .Set{value:.Disabled{..}}
+    let .Set{value:ids}=cfg.file_ids else {assert false;return};assert ids[0]=="file_fixture"
+    assert returned.encode()?==golden
+}
+test "interpreter declaration presence and open future fields roundtrip" {
+    for raw in ["{\"type\":\"code_interpreter\",\"container\":{\"type\":\"auto\"}}","{\"type\":\"code_interpreter\",\"container\":{\"type\":\"auto\",\"file_ids\":null,\"memory_limit\":null,\"network_policy\":null},\"allowed_callers\":null}","{\"type\":\"code_interpreter\",\"container\":{\"type\":\"auto\",\"file_ids\":[],\"memory_limit\":\"future_memory\",\"network_policy\":{\"type\":\"future_policy\",\"opaque\":false},\"vendor\":1.00e50},\"allowed_callers\":[\"future_caller\"],\"vendor\":false}","{\"type\":\"code_interpreter\",\"container\":{\"type\":\"future_container\",\"vendor\":{\"n\":9007199254740993,\"n\":0}}}"] {
+        assert CodeInterpreterTool.decode(raw)?.encode()?==raw
+    }
+    let raw="{\"type\":\"code_interpreter\",\"container\":{\"type\":\"auto\",\"file_ids\":null,\"memory_limit\":null,\"network_policy\":null},\"allowed_callers\":null}"
+    let response=Response.decode("{\"id\":\"r\",\"object\":\"response\",\"output\":[],\"tools\":[${raw}]}")?
+    let .Set{value:tools}=response.tools else {assert false;return};let .CodeInterpreter{value:t}=tools[0] else {assert false;return}
+    assert t.allowed_callers is .Clear
+    let .Auto{value:cfg}=t.container else {assert false;return};assert cfg.file_ids is .Clear&&cfg.memory_limit is .Clear&&cfg.network_policy is .Clear
+    assert (try t.validate_param_shape()).is_err()
+    let memory=[CodeInterpreterMemory.G1,CodeInterpreterMemory.G4,CodeInterpreterMemory.G16,CodeInterpreterMemory.G64]
+    let tags=["1g","4g","16g","64g"]
+    for i in 0u64..memory.len(){assert memory[i].wire()==tags[i];assert CodeInterpreterMemory.from_wire(tags[i]).wire()==tags[i]}
+}
+test "interpreter network policy schema only preserves disabled and empty allowlist declarations" {
+    let policy:CodeInterpreterNetworkPolicy=.Allowlist{allowed_domains:[],domain_secrets:.Unchanged,extensions:wood.api.wire.Extensions.empty()}
+    let raw="{\"type\":\"allowlist\",\"allowed_domains\":[]}"
+    assert policy.to_value()?.encode()==raw
+    let replay=CodeInterpreterNetworkPolicy.from_value(wood.api.wire.parse_object(raw)?)?
+    let .Allowlist{allowed_domains,domain_secrets,..}=replay else {assert false;return}
+    assert allowed_domains.len()==0u64&&domain_secrets is .Unchanged
+    assert replay.to_value()?.encode()==raw
+    let cleared=CodeInterpreterNetworkPolicy.from_value(wood.api.wire.parse_object("{\"type\":\"allowlist\",\"allowed_domains\":[],\"domain_secrets\":null}")?)?
+    assert (try cleared.validate_param_shape()).is_err()
+    let disabled=CodeInterpreterNetworkPolicy.from_value(wood.api.wire.parse_object("{\"type\":\"disabled\",\"vendor\":{\"n\":1.00e50,\"n\":0}}")?)?
+    assert disabled.to_value()?.encode()=="{\"type\":\"disabled\",\"vendor\":{\"n\":1.00e50,\"n\":0}}"
+}
+test "interpreter declaration malformed values and opaque lookalikes reject" {
+    for raw in ["{\"type\":\"code_interpreter\"}","{\"type\":\"code_interpreter\",\"container\":null}","{\"type\":\"code_interpreter\",\"container\":{\"type\":\"auto\",\"file_ids\":[0]}}","{\"type\":\"code_interpreter\",\"container\":{\"type\":\"auto\",\"memory_limit\":false}}","{\"type\":\"code_interpreter\",\"container\":{\"type\":\"auto\",\"network_policy\":{\"type\":\"allowlist\"}}}","{\"type\":\"code_interpreter\",\"container\":{\"type\":\"auto\",\"network_policy\":{\"type\":\"allowlist\",\"allowed_domains\":[false]}}}","{\"type\":\"code_interpreter\",\"container\":\"c\",\"allowed_callers\":[0]}","{\"type\":\"code_interpreter\",\"container\":\"c\",\"container\":\"d\"}"]{
+        let invalid:Option<CodeInterpreterTool> = try CodeInterpreterTool.decode(raw);assert invalid.is_none()
+    }
+    let opaque:Tool=.Opaque{value:wood.api.wire.parse_object("{\"type\":\"code_interpreter\"}")?};assert (try opaque.wire()).is_err()
+    let forged:CodeInterpreterContainer=.Opaque{kind:"auto",extensions:wood.api.wire.Extensions.empty()};assert (try forged.to_value()).is_err()
+    let bad:CodeInterpreterNetworkPolicy=.Opaque{kind:"disabled",extensions:wood.api.wire.Extensions.empty()};assert (try bad.to_value()).is_err()
+}
