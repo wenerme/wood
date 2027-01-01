@@ -94,3 +94,18 @@ choices can still carry moderation. Source: OpenAI Python SDK
 `3b72e6a13e23e746405fd3fe0b30746cda2c5532` final and chunk declarations.
 These are wire contracts, not moderation execution, score interpretation
 or complete stream aggregation.
+
+Responses hosted file-search now has a native `FileSearchTool` declaration
+(vector-store IDs, exact-number ranking options and hybrid weights), a
+`FileSearchCall` shared by output and replay input, and a `FileSearchResult`
+with ordered open typed string/number/boolean attributes. Unknown extensions
+and score numeric lexemes remain intact; duplicate attribute keys are
+rejected. Known call status labels have an open fallback. Filters retain a
+named object-shaped DOM pending the reusable recursive filter DTO, and
+ranking/score semantics and provider eligibility are not validated.
+Input Param shape restrictions are opt-in so nullable output data can be
+replayed without silently deleting it. In-progress/searching/completed
+`FileSearchEvent` DTOs describe individual stream frames independently of
+typed output-item added/done events; there is no collector or search engine.
+The SDK source is `3b72e6a13e23e746405fd3fe0b30746cda2c5532`;
+offline fixture replays returned data rather than invoking storage or tools.

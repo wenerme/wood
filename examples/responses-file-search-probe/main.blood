@@ -1,0 +1,23 @@
+namespace wood.examples.responses_file_search_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let call=wood.api.openai.responses.FileSearchCall.new("fs",["fixture"],.Completed)
+    let attr=wood.api.openai.responses.FileSearchAttribute{key:"rank",value:.Number{value:std.json.Number{text:"9007199254740993"}}}
+    let result=wood.api.openai.responses.FileSearchResult{file_id:.Set{value:"file_1"},score:.Set{value:std.json.Number{text:"0.9000"}},text:.Set{value:"offline"},attributes:.Set{value:[move attr]}}
+    call.results=.Set{value:[move result]}
+    let expected="{\"type\":\"file_search_call\",\"id\":\"fs\",\"queries\":[\"fixture\"],\"status\":\"completed\",\"results\":[{\"attributes\":{\"rank\":9007199254740993},\"file_id\":\"file_1\",\"score\":0.9000,\"text\":\"offline\"}]}"
+    if call.encode()?!=expected{return false}
+    let tool=wood.api.openai.responses.FileSearchTool.new(["vs_fixture"])
+    tool.ranking_options=.Set{value:wood.api.openai.responses.FileSearchRanking{ranker:.Set{value:.Auto},score_threshold:.Set{value:std.json.Number{text:"0.000"}}}}
+    let req=wood.api.openai.responses.CreateRequest.new()
+    req.input=.Set{value:.Items{items:[.FileSearchCall{value:move call}]}}
+    req.tools=.Set{value:[.FileSearch{value:move tool}]}
+    let round=wood.api.openai.responses.CreateRequest.decode(req.encode()?)?
+    let .Set{value:.Items{items}}=round.input else {return false}
+    let .FileSearchCall{value:replayed}=items[0] else {return false}
+    let event=wood.api.openai.responses.FileSearchEvent{kind:.Completed,item_id:"fs",output_index:0,sequence_number:1}
+    replayed.encode()?==expected&&event.encode()?=="{\"type\":\"response.file_search_call.completed\",\"item_id\":\"fs\",\"output_index\":0,\"sequence_number\":1}"
+}
+@export("wood_responses_file_search_probe")
+pub fn wood_responses_file_search_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external typed Responses file search replay probe"{assert probe()?}

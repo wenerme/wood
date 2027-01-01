@@ -1,0 +1,64 @@
+namespace wood.api.openai.responses
+
+pub enum FileSearchAttributeValue { Text{value:str}, Number{value:std.json.Number}, Bool{value:bool} }
+pub struct FileSearchAttribute {
+    pub key:str
+    pub value:FileSearchAttributeValue
+}
+priv fn read_file_attributes(v:std.json.Value)->std.FieldPatch<Vec<FileSearchAttribute>> fails {wood.api.wire.WireError}{
+    match read_shape(v,"attributes",.Object)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            let .Object{keys,values}=value else {fail .ExpectedObject}
+            let seen=std.Map.new<str,bool>();let out=Vec.new<FileSearchAttribute>()
+            for i in 0u64..keys.len(){
+                let key=keys.get(i)
+                if seen.contains_str(key){fail .Duplicate{field:key.clone()}}
+                seen.insert(key.clone(),true)
+                let item:FileSearchAttributeValue=match values.get(i){
+                    .Str{value:x}=>.Text{value:x.clone()},.Number{value:x}=>.Number{value:x.clone()},.Bool{value:x}=>.Bool{value:x},
+                    _=>fail .WrongType{field:key.clone(),expected:"string, number or boolean"},
+                }
+                out.push(FileSearchAttribute{key:key.clone(),value:move item})
+            }
+            .Set{value:move out}
+        },
+    }
+}
+priv fn emit_file_attributes(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<FileSearchAttribute>>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("attributes",.Null)},.Set{value}=>{
+            let seen=std.Map.new<str,bool>();let map=std.json.object()
+            for item in value{
+                if seen.contains_str(item.key){fail .Duplicate{field:item.key.clone()}}
+                seen.insert(item.key.clone(),true)
+                let raw:std.json.Value=match item.value{.Text{value:x}=>.Str{value:x.clone()},.Number{value:x}=>.Number{value:x.clone()},.Bool{value:x}=>.Bool{value:x}}
+                map.push(item.key,raw)
+            }
+            b.push("attributes",map.finish())
+        },
+    }
+}
+/// Native result fields optional on both directions; the SDK request Param
+/// does not permit explicit null for file ID/name/score/text. This DTO retains
+/// wire presence for tolerant replay; validate_param_shape is opt-in.
+pub struct FileSearchResult {
+    pub attributes:std.FieldPatch<Vec<FileSearchAttribute>> = .Unchanged
+    pub file_id:std.FieldPatch<str> = .Unchanged
+    pub filename:std.FieldPatch<str> = .Unchanged
+    pub score:std.FieldPatch<std.json.Number> = .Unchanged
+    pub text:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn FileSearchResult.from_value(v:std.json.Value)->FileSearchResult fails {wood.api.wire.WireError}{
+    FileSearchResult{attributes:read_file_attributes(v)?,file_id:wood.api.wire.field_string(v,"file_id")?,filename:wood.api.wire.field_string(v,"filename")?,score:read_number(v,"score")?,text:wood.api.wire.field_string(v,"text")?,extensions:wood.api.wire.Extensions.from_object(v,["attributes","file_id","filename","score","text"])?}
+}
+pub fn FileSearchResult.to_value(v:FileSearchResult)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();emit_file_attributes(mut b,v.attributes)?;emit_str(mut b,"file_id",v.file_id);emit_str(mut b,"filename",v.filename);emit_number(mut b,"score",v.score);emit_str(mut b,"text",v.text)
+    v.extensions.merge(b.finish(),["attributes","file_id","filename","score","text"])?
+}
+pub fn FileSearchResult.validate_param_shape(v:FileSearchResult) fails {wood.api.wire.WireError}{
+    if v.file_id is .Clear {fail .WrongType{field:"file_id",expected:"string"}}
+    if v.filename is .Clear {fail .WrongType{field:"filename",expected:"string"}}
+    if v.score is .Clear {fail .WrongType{field:"score",expected:"number"}}
+    if v.text is .Clear {fail .WrongType{field:"text",expected:"string"}}
+}

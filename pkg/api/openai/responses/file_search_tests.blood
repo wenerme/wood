@@ -1,0 +1,84 @@
+namespace wood.api.openai.responses
+
+priv fn file_call_fixture()->str{"{\"type\":\"file_search_call\",\"id\":\"fs_1\",\"queries\":[\"fixture\"],\"status\":\"completed\",\"results\":[{\"attributes\":{\"source\":\"offline\",\"rank\":9007199254740993,\"draft\":false},\"file_id\":\"file_1\",\"filename\":\"notes.txt\",\"score\":0.9000,\"text\":\"fixture text\",\"vendor\":1.00e50,\"vendor\":null}],\"trace\":false}"}
+test "file search tool declaration typed call and follow-up replay" {
+    let tool=FileSearchTool.new(["vs_fixture"])
+    tool.filters=.Set{value:wood.api.wire.parse_object("{\"type\":\"eq\",\"key\":\"draft\",\"value\":false}")?}
+    tool.max_num_results=.Set{value:5u64}
+    tool.ranking_options=.Set{value:FileSearchRanking{hybrid_search:.Set{value:FileSearchHybridRanking{embedding_weight:std.json.Number{text:"0.70"},text_weight:std.json.Number{text:"0.30"}}},ranker:.Set{value:.Default20241115},score_threshold:.Set{value:std.json.Number{text:"0.100"}}}}
+    let tool_golden="{\"type\":\"file_search\",\"vector_store_ids\":[\"vs_fixture\"],\"filters\":{\"type\":\"eq\",\"key\":\"draft\",\"value\":false},\"max_num_results\":5,\"ranking_options\":{\"hybrid_search\":{\"embedding_weight\":0.70,\"text_weight\":0.30},\"ranker\":\"default-2024-11-15\",\"score_threshold\":0.100}}"
+    assert tool.encode()?==tool_golden
+    tool.validate_param_shape()?
+    let request=CreateRequest.new()
+    request.model=.Set{value:"m"}
+    request.input=.Set{value:.Text{text:"Find fixture"}}
+    request.tools=.Set{value:[.FileSearch{value:tool.clone()}]}
+    let round=CreateRequest.decode(request.encode()?)?
+    let .Set{value:decls}=round.tools else {assert false;return}
+    let .FileSearch{value:decl}=decls[0] else {assert false;return}
+    assert decl.encode()?==tool_golden
+    let .Set{value:ranking}=decl.ranking_options else {assert false;return}
+    let .Set{value:hybrid}=ranking.hybrid_search else {assert false;return}
+    assert hybrid.embedding_weight.text=="0.70"&&hybrid.text_weight.text=="0.30"
+    let raw=file_call_fixture()
+    let response=Response.decode("{\"id\":\"r\",\"object\":\"response\",\"output\":[${raw}]}")?
+    let .FileSearchCall{value:call}=response.output[0] else {assert false;return}
+    assert call.id=="fs_1"&&call.status is .Completed&&call.queries[0]=="fixture"
+    let .Set{value:results}=call.results else {assert false;return}
+    assert results[0].file_id==.Set{value:"file_1"}&&results[0].text==.Set{value:"fixture text"}
+    let .Set{value:score}=results[0].score else {assert false;return}
+    assert score.text=="0.9000"
+    let .Set{value:attrs}=results[0].attributes else {assert false;return}
+    let .Number{value:number}=attrs[1].value else {assert false;return}
+    assert number.text=="9007199254740993"&&attrs[2].value is .Bool{value:false}
+    assert results[0].extensions.wire().encode()=="{\"vendor\":1.00e50,\"vendor\":null}"
+    call.validate_param_shape()?
+    let follow=CreateRequest.new()
+    follow.input=.Set{value:.Items{items:[.FileSearchCall{value:call.clone()},.Message{value:InputMessage.new("user",.Text{text:"Explain result"})}]}}
+    let replay=CreateRequest.decode(follow.encode()?)?
+    let .Set{value:.Items{items}}=replay.input else {assert false;return}
+    let .FileSearchCall{value:prior}=items[0] else {assert false;return}
+    assert prior.encode()?==raw
+    assert replay.encode()?=="{\"input\":[${raw},{\"role\":\"user\",\"content\":\"Explain result\"}]}"
+}
+test "file search lifecycle events and output item transition are typed independently" {
+    let events=["response.file_search_call.in_progress","response.file_search_call.searching","response.file_search_call.completed"]
+    for i in 0u64..events.len(){
+        let tag=events[i]
+        let raw="{\"type\":\"${tag}\",\"item_id\":\"fs_1\",\"output_index\":0,\"sequence_number\":9007199254740993,\"vendor\":false}"
+        let event=FileSearchEvent.decode(raw)?
+        assert event.item_id=="fs_1"&&event.output_index==0u64&&event.sequence_number==9007199254740993u64&&event.encode()?==raw
+        assert event.kind.wire()==tag
+    }
+    let added=OutputItemEvent.decode("{\"type\":\"response.output_item.added\",\"sequence_number\":0,\"output_index\":0,\"item\":{\"type\":\"file_search_call\",\"id\":\"fs_1\",\"queries\":[],\"status\":\"in_progress\"}}")?
+    let .FileSearchCall{value:call}=added.item else {assert false;return}
+    assert call.status is .InProgress&&call.results is .Unchanged
+    let raw=file_call_fixture()
+    let done=OutputItemEvent.decode("{\"type\":\"response.output_item.done\",\"sequence_number\":4,\"output_index\":0,\"item\":${raw}}")?
+    let .FileSearchCall{value:completed}=done.item else {assert false;return}
+    assert completed.status is .Completed&&completed.encode()?==raw
+}
+test "file search known wrong types duplicates and direction-specific nulls are explicit" {
+    let future=FileSearchCall.decode("{\"type\":\"file_search_call\",\"id\":\"fs\",\"queries\":[],\"status\":\"future\",\"results\":[{\"score\":null,\"filename\":\"\",\"attributes\":null}]}")?
+    let .Unknown{wire}=future.status else {assert false;return}
+    assert wire=="future"
+    let .Set{value:results}=future.results else {assert false;return}
+    assert results[0].score is .Clear&&results[0].file_id is .Unchanged&&results[0].attributes is .Clear
+    assert (try future.validate_param_shape()).is_err()
+    for raw in [
+        "{\"type\":\"file_search_call\",\"id\":\"x\",\"queries\":null,\"status\":\"searching\"}",
+        "{\"type\":\"file_search_call\",\"id\":\"x\",\"queries\":[],\"status\":\"completed\",\"results\":[{\"score\":\"0\"}]}",
+        "{\"type\":\"file_search_call\",\"id\":\"x\",\"queries\":[],\"status\":\"completed\",\"results\":[{\"attributes\":{\"x\":false,\"x\":true}}]}",
+        "{\"type\":\"file_search_call\",\"id\":\"x\",\"queries\":[],\"status\":\"completed\",\"results\":[{\"attributes\":{\"x\":null}}]}",
+    ]{let invalid:Option<FileSearchCall> = try FileSearchCall.decode(raw);assert invalid.is_none()}
+    let opaque:OutputItem=.Opaque{value:wood.api.wire.parse_object("{\"type\":\"file_search_call\"}")?}
+    assert (try opaque.wire()).is_err()
+    let tool=FileSearchTool.new([])
+    tool.max_num_results=.Set{value:51}
+    assert (try tool.validate_param_shape()).is_err()
+    let invalid:Option<FileSearchEvent> = try FileSearchEvent.decode("{\"type\":\"response.file_search_call.completed\",\"item_id\":\"fs\",\"output_index\":-1,\"sequence_number\":0}")
+    assert invalid.is_none()
+    let raw=FileSearchCall.new("fs",[],.Failed)
+    raw.results=.Clear
+    assert raw.encode()?=="{\"type\":\"file_search_call\",\"id\":\"fs\",\"queries\":[],\"status\":\"failed\",\"results\":null}"
+}

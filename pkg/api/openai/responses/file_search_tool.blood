@@ -1,0 +1,72 @@
+namespace wood.api.openai.responses
+
+pub enum FileSearchRanker { Auto, Default20241115, Unknown{wire:str} }
+priv fn FileSearchRanker.from_wire(v:str)->FileSearchRanker{match v{"auto"=>.Auto,"default-2024-11-15"=>.Default20241115,_=>.Unknown{wire:v.clone()}}}
+priv fn FileSearchRanker.wire(v:FileSearchRanker)->str{match v{.Auto=>"auto",.Default20241115=>"default-2024-11-15",.Unknown{wire}=>wire.clone()}}
+priv fn required_file_number(v:std.json.Value,key:str)->std.json.Number fails {wood.api.wire.WireError}{
+    match read_number(v,key)?{.Set{value}=>value.clone(),.Unchanged=>fail .Missing{field:key.clone()},.Clear=>fail .WrongType{field:key.clone(),expected:"number"}}
+}
+pub struct FileSearchHybridRanking {
+    pub embedding_weight:std.json.Number
+    pub text_weight:std.json.Number
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn FileSearchHybridRanking.from_value(v:std.json.Value)->FileSearchHybridRanking fails {wood.api.wire.WireError}{
+    FileSearchHybridRanking{embedding_weight:required_file_number(v,"embedding_weight")?,text_weight:required_file_number(v,"text_weight")?,extensions:wood.api.wire.Extensions.from_object(v,["embedding_weight","text_weight"])?}
+}
+pub fn FileSearchHybridRanking.to_value(v:FileSearchHybridRanking)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("embedding_weight",.Number{value:v.embedding_weight.clone()});b.push("text_weight",.Number{value:v.text_weight.clone()})
+    v.extensions.merge(b.finish(),["embedding_weight","text_weight"])?
+}
+pub struct FileSearchRanking {
+    pub hybrid_search:std.FieldPatch<FileSearchHybridRanking> = .Unchanged
+    pub ranker:std.FieldPatch<FileSearchRanker> = .Unchanged
+    pub score_threshold:std.FieldPatch<std.json.Number> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn FileSearchRanking.from_value(v:std.json.Value)->FileSearchRanking fails {wood.api.wire.WireError}{
+    let hybrid:std.FieldPatch<FileSearchHybridRanking> = match wood.api.wire.wire_field(v,"hybrid_search")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:FileSearchHybridRanking.from_value(value)?}}
+    let ranker:std.FieldPatch<FileSearchRanker> = match wood.api.wire.field_string(v,"ranker")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:FileSearchRanker.from_wire(value)}}
+    FileSearchRanking{hybrid_search:move hybrid,ranker:move ranker,score_threshold:read_number(v,"score_threshold")?,extensions:wood.api.wire.Extensions.from_object(v,["hybrid_search","ranker","score_threshold"])?}
+}
+pub fn FileSearchRanking.to_value(v:FileSearchRanking)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.hybrid_search{.Unchanged=>{},.Clear=>{b.push("hybrid_search",.Null)},.Set{value}=>{b.push("hybrid_search",value.to_value()?)}}
+    match v.ranker{.Unchanged=>{},.Clear=>{b.push("ranker",.Null)},.Set{value}=>{b.push("ranker",.Str{value:value.wire()})}}
+    emit_number(mut b,"score_threshold",v.score_threshold)
+    v.extensions.merge(b.finish(),["hybrid_search","ranker","score_threshold"])?
+}
+/// Shared wire tool shape. Filters retain named opaque JSON object until the
+/// recursive shared filter DTO is implemented. No query execution.
+pub struct FileSearchTool {
+    pub vector_store_ids:Vec<str>
+    pub filters:std.FieldPatch<std.json.Value> = .Unchanged
+    pub max_num_results:std.FieldPatch<u64> = .Unchanged
+    pub ranking_options:std.FieldPatch<FileSearchRanking> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn FileSearchTool.new(vector_store_ids:Vec<str>)->FileSearchTool{FileSearchTool{vector_store_ids:vector_store_ids.clone()}}
+pub fn FileSearchTool.from_value(v:std.json.Value)->FileSearchTool fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="file_search"{fail .WrongProtocol{expected:"file_search"}}
+    let ranking:std.FieldPatch<FileSearchRanking> = match wood.api.wire.wire_field(v,"ranking_options")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:FileSearchRanking.from_value(value)?}}
+    FileSearchTool{vector_store_ids:required_file_strings(v,"vector_store_ids")?,filters:read_shape(v,"filters",.Object)?,max_num_results:wood.api.wire.field_u64(v,"max_num_results")?,ranking_options:move ranking,extensions:wood.api.wire.Extensions.from_object(v,["type","vector_store_ids","filters","max_num_results","ranking_options"])?}
+}
+pub fn FileSearchTool.to_value(v:FileSearchTool)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"file_search"});emit_strings(mut b,"vector_store_ids",.Set{value:v.vector_store_ids.clone()});emit_shape(mut b,"filters",v.filters,.Object)?;emit_count(mut b,"max_num_results",v.max_num_results)
+    match v.ranking_options{.Unchanged=>{},.Clear=>{b.push("ranking_options",.Null)},.Set{value}=>{b.push("ranking_options",value.to_value()?)}}
+    v.extensions.merge(b.finish(),["type","vector_store_ids","filters","max_num_results","ranking_options"])?
+}
+pub fn FileSearchTool.decode(text:str)->FileSearchTool fails {std.json.Bad,wood.api.wire.WireError}{FileSearchTool.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn FileSearchTool.encode(v:FileSearchTool)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+/// Opt-in SDK input shape and documented result-count range; no score-range
+/// policy or provider-specific model/authorization/availability validation.
+pub fn FileSearchTool.validate_param_shape(v:FileSearchTool) fails {wood.api.wire.WireError}{
+    if v.max_num_results is .Clear{fail .WrongType{field:"max_num_results",expected:"integer"}}
+    if v.max_num_results is .Set{value} && (value<1u64||value>50u64){fail .OutOfRange{field:"max_num_results"}}
+    if v.ranking_options is .Clear{fail .WrongType{field:"ranking_options",expected:"object"}}
+    if v.ranking_options is .Set{value}{
+        if value.hybrid_search is .Clear{fail .WrongType{field:"hybrid_search",expected:"object"}}
+        if value.ranker is .Clear{fail .WrongType{field:"ranker",expected:"string"}}
+        if value.score_threshold is .Clear{fail .WrongType{field:"score_threshold",expected:"number"}}
+    }
+}

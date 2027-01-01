@@ -1,0 +1,41 @@
+namespace wood.api.openai.responses
+
+pub enum FileSearchStatus { InProgress, Searching, Completed, Incomplete, Failed, Unknown{wire:str} }
+pub fn FileSearchStatus.from_wire(v:str)->FileSearchStatus{
+    match v{"in_progress"=>.InProgress,"searching"=>.Searching,"completed"=>.Completed,"incomplete"=>.Incomplete,"failed"=>.Failed,_=>.Unknown{wire:v.clone()}}
+}
+pub fn FileSearchStatus.wire(v:FileSearchStatus)->str{
+    match v{.InProgress=>"in_progress",.Searching=>"searching",.Completed=>"completed",.Incomplete=>"incomplete",.Failed=>"failed",.Unknown{wire}=>wire.clone()}
+}
+pub struct FileSearchCall {
+    pub id:str
+    pub queries:Vec<str>
+    pub status:FileSearchStatus
+    pub results:std.FieldPatch<Vec<FileSearchResult>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn FileSearchCall.new(id:str,queries:Vec<str>,status:FileSearchStatus)->FileSearchCall{FileSearchCall{id:id.clone(),queries:queries.clone(),status:status.clone()}}
+priv fn required_file_strings(v:std.json.Value,key:str)->Vec<str> fails {wood.api.wire.WireError}{
+    match read_strings(v,key)?{.Set{value}=>move value,.Unchanged=>fail .Missing{field:key.clone()},.Clear=>fail .WrongType{field:key.clone(),expected:"string array"}}
+}
+pub fn FileSearchCall.from_value(v:std.json.Value)->FileSearchCall fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="file_search_call"{fail .WrongProtocol{expected:"file_search_call"}}
+    let results:std.FieldPatch<Vec<FileSearchResult>> = match read_shape(v,"results",.Array)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            let out=Vec.new<FileSearchResult>()
+            for i in 0u64..value.len(){let .Some(item)=value.at_view(i) else {fail .OutOfRange{field:"results"}};out.push(FileSearchResult.from_value(item.to_owned())?)}
+            .Set{value:move out}
+        },
+    }
+    FileSearchCall{id:wood.api.wire.required_string(v,"id")?,queries:required_file_strings(v,"queries")?,status:FileSearchStatus.from_wire(wood.api.wire.required_string(v,"status")?),results:move results,extensions:wood.api.wire.Extensions.from_object(v,["type","id","queries","status","results"])?}
+}
+pub fn FileSearchCall.to_value(v:FileSearchCall)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"file_search_call"});b.push("id",.Str{value:v.id.clone()});emit_strings(mut b,"queries",.Set{value:v.queries.clone()});b.push("status",.Str{value:v.status.wire()})
+    match v.results{.Unchanged=>{},.Clear=>{b.push("results",.Null)},.Set{value}=>{let out=std.buf.new<std.json.Value>();for item in value{out.push(item.to_value()?)};b.push("results",.List{items:move out})}}
+    v.extensions.merge(b.finish(),["type","id","queries","status","results"])?
+}
+pub fn FileSearchCall.decode(text:str)->FileSearchCall fails {std.json.Bad,wood.api.wire.WireError}{FileSearchCall.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn FileSearchCall.encode(v:FileSearchCall)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+pub fn FileSearchCall.validate_param_shape(v:FileSearchCall) fails {wood.api.wire.WireError}{
+    if v.results is .Set{value}{for item in value{item.validate_param_shape()?}}
+}
