@@ -1,0 +1,14 @@
+namespace wood.examples.peg_wode_comparison_probe
+pub fn main()->u8 needs {std.sys.Stdio} fails {std.sys.IoError} {
+    let bytes=std.sys.Stdio.read_all_bytes(65536u64)?
+    let text=bytes.to_str() catch {_=>{std.sys.Stdio.eprintln("Wode search subset fixture input is not UTF-8");return 2u8}}
+    let split=for i in 0u64..text.len(){if text.byte(i)==0u8{break i}}else{text.len()}
+    if split==text.len(){std.sys.Stdio.eprintln("Wode search subset fixture requires grammar NUL manifest");return 2u8}
+    let g=wood.peg.parse(text[0u64..split].clone()) catch {_=>{std.sys.Stdio.eprintln("Wode search subset grammar parse failed");return 2u8}}
+    let bindings=wood.peg.decode_scoped_hook_manifest(text[split+1u64..text.len()].clone()) catch {_=>{std.sys.Stdio.eprintln("Wode search subset manifest rejected");return 3u8}}
+    let starts=Vec.new<Vec<u16>>()
+    for name in ["Main","Items","Item","GroupItems","GroupItem","EmptyGroup","Comment","Expr","OrExpr","AndExpr","NotExpr","ParenthesesExpr","ComparisonExpr","KeywordExpr","keyword","bare_part","delimiter","string","string_to_end","escape_char","hex_digit","Borrowed","BorrowedFault","FaultChoice","FaultText"]{starts.push(wood.peg.utf16_units(name))}
+    let parser=wood.peg.generate_scoped_bound_parser(g,"wood.examples.peg_wode_comparison_generated",starts,bindings) catch {_=>{std.sys.Stdio.eprintln("Wode search subset generation failed");return 3u8}}
+    std.sys.Stdio.write_out(parser)?
+    0u8
+}

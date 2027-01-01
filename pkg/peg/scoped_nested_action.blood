@@ -1,0 +1,87 @@
+namespace wood.peg
+
+priv struct ScopedPlan {
+    predicates:Vec<bool>
+    nested:Vec<bool>
+    prefixes:Vec<Vec<Vec<u16>>>
+}
+priv fn scoped_plan_new(n:u64)->ScopedPlan{
+    ScopedPlan{predicates:Vec.filled<bool>(n,false),nested:Vec.filled<bool>(n,false),prefixes:Vec.filled<Vec<Vec<u16>>>(n,[])}
+}
+
+/// An inherited nested action path is deliberately narrower than a
+/// generic lexical closure: only direct named capture -> Choice/Group
+/// -> nested Action. Any hidden action in another combinator is refused.
+priv fn scoped_nested_candidates(g:Grammar)->Vec<bool> fails {GenerateError}{
+    let flags=Vec.filled<bool>(g.arena.len(),false)
+    for i in 0u64..g.arena.len(){
+        let e=generator_expr(g,i)?
+        flags[i]=match e.kind{
+            .Action{..}=>true,
+            .Choice{alternatives}=>for child in alternatives{if flags[child.index()]{break true}}else{false},
+            .Group{expression}=>flags[expression.index()],
+            _=>false,
+        }
+    }
+    move flags
+}
+priv fn scoped_nested_path(g:Grammar,label:ExprId,root:ExprId,parents:Vec<u64>,candidates:Vec<bool>,prefix:Vec<Vec<u16>>,mut plan:ScopedPlan) fails {GenerateError}{
+    let root_node=generator_expr(g,root.index())?
+    if !(root_node.kind is .Choice{..})&&!(root_node.kind is .Group{..}){generator_unsupported("nested action inherits a nonempty lexical prefix",root_node.span)?}
+    if parents[label.index()]!=1u64||plan.nested[label.index()]{generator_unsupported("shared inherited nested action scope",root_node.span)?}
+    plan.nested[label.index()]=true
+    let pending:Vec<ExprId>=[root]
+    while pending.len()>0u64{
+        let id=pending.pop() catch {_=>fail .Invalid{message:"invalid inherited nested action traversal",span:root_node.span}}
+        if !candidates[id.index()]{continue}
+        let node=generator_expr(g,id.index())?
+        if parents[id.index()]!=1u64||plan.nested[id.index()]{generator_unsupported("shared inherited nested action scope",node.span)?}
+        plan.nested[id.index()]=true
+        if node.kind is .Action{..}{plan.prefixes[id.index()]=prefix.clone()}
+        else{for child in semantic_children(node.kind){if candidates[child.index()]{pending.push(child)}}}
+    }
+}
+priv fn scoped_nested_call(mut b:std.text.Builder,id:ExprId,position:str,plan:ScopedPlan){
+    let n=generator_id(id)
+    if plan.nested[id.index()]{b.push_str("peg_n${n}(input,${position},depth+1u64,mut budget,inherited)?")}
+    else{b.push_str("peg_c${n}(input,${position},depth+1u64,mut budget)?")}
+}
+priv fn scoped_emit_nested_action(mut b:std.text.Builder,g:Grammar,body:ExprId,code:CodeBlock,bindings:Vec<ScopedHookBinding>,prefix:Vec<Vec<u16>>) fails {GenerateError}{
+    b.push_str("    let p=pos;let local=Vec.new<NamedCapture>()\n")
+    let visible=prefix.clone()
+    for child in scoped_elements(g,body)?{
+        let n=generator_id(child)
+        let node=generator_expr(g,child.index())?
+        if scoped_label(g,child)? is .Some(name){
+            b.push_str("    let .Some(found${n})=peg_c${n}(input,p,depth+1u64,mut budget)? else {return .None};p=found${n}.end\n")
+            let cost=std.text.show(name.units.len())
+            b.push_str("    peg_charge(depth,mut budget,${cost}u64)?\n    local.push(NamedCapture{name:")
+            scoped_emit_name(mut b,name.units)
+            b.push_str(",value:move found${n}.value})\n")
+            visible.push(name.units.clone())
+        }else{
+            if bound_site(node).is_some(){generator_unsupported("semantic child inside inherited nested action",node.span)?}
+            b.push_str("    let .Some(next${n})=peg_e${n}(input,p,depth+1u64,mut budget)? else {return .None};p=next${n}\n")
+        }
+    }
+    let hook=scoped_lookup(bindings,HookSite{kind:.Action,code},visible)?
+    b.push_str("    let .Some(value)=${hook}(input,pos,p,inherited,move local) else {fail .SemanticHookFailed}\n    .Some(CaptureMatch{end:p,value:move value})\n")
+}
+priv fn scoped_emit_nested(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64,bindings:Vec<ScopedHookBinding>,plan:ScopedPlan) fails {GenerateError}{
+    let n=std.text.show(index)
+    b.push_str("priv fn peg_n${n}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget,inherited:Vec<NamedCapture>)->Option<CaptureMatch> fails {RecognitionError}{\n    peg_charge(depth,mut budget,1u64)?\n")
+    match e.kind{
+        .Action{expression,code}=>scoped_emit_nested_action(mut b,g,expression,code,bindings,plan.prefixes[index])?,
+        .Choice{alternatives}=>{
+            for child in alternatives{
+                b.push_str("    if ")
+                scoped_nested_call(mut b,child,"pos",plan)
+                b.push_str(" is .Some(next){return .Some(move next)}\n")
+            }
+            b.push_str("    .None\n")
+        },
+        .Group{expression}|.Labeled{expression,..}=>{b.push_str("    ");scoped_nested_call(mut b,expression,"pos",plan);b.push_str("\n")},
+        _=>generator_unsupported("inherited nested capture combinator",e.span)?,
+    }
+    b.push_str("}\n")
+}

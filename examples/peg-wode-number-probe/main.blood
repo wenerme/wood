@@ -1,0 +1,33 @@
+namespace wood.examples.peg_wode_number_probe
+
+priv struct Expected { raw:str, bits:u64, finite:bool }
+priv enum WodeNumberValue { Finite { bits:u64 }, Text { value:str } }
+priv fn wode_number(raw:str,x:f64)->WodeNumberValue{
+    if x.is_finite(){.Finite{bits:x.to_bits()}}else{.Text{value:raw.clone()}}
+}
+priv fn matches(c:Expected)->bool{
+    let x=std.num.parse_f64(c.raw) catch {std.Malformed { .. }=>return false}
+    if x.to_bits()!=c.bits{return false}
+    match wode_number(c.raw,x){
+        .Finite{bits}=>c.finite&&bits==c.bits,
+        .Text{value}=>!c.finite&&value==c.raw,
+    }
+}
+pub fn mismatches()->u32{
+    let n=0u32
+    for i in 0u64..expected_groups(){for c in expected_cases(i){if !matches(c){n=n+1u32}}}
+    n
+}
+@export("wood_peg_wode_number_mismatches")
+pub fn wood_peg_wode_number_mismatches()->u32{mismatches()}
+@export("wood_peg_wode_number_first_mismatch")
+pub fn wood_peg_wode_number_first_mismatch()->u32{
+    let n=1u32
+    for i in 0u64..expected_groups(){for c in expected_cases(i){if !matches(c){return n};n=n+1u32}}
+    0u32
+}
+pub fn main()->u8{
+    let n=wood_peg_wode_number_first_mismatch()
+    if n>255u32{255u8}else{n.to_u8()}
+}
+test "pinned Blood decimal conversion matches ECMAScript Number bits" {assert mismatches()==0u32}

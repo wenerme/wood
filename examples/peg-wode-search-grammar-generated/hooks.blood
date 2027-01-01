@@ -1,0 +1,272 @@
+namespace wood.examples.peg_wode_search_grammar_generated
+
+// Explicit fixture/domain representation of actual known Wode nodes:
+// keyword [type,text,flags], comment/not/parentheses [type,value],
+// logical [type,operator,children]. Flags contain only present-true names.
+priv fn keyword_type()->Vec<u16>{[107u16,101u16,121u16,119u16,111u16,114u16,100u16]}
+priv fn comment_type()->Vec<u16>{[99u16,111u16,109u16,109u16,101u16,110u16,116u16]}
+priv fn parentheses_type()->Vec<u16>{[112u16,97u16,114u16,101u16,110u16,116u16,104u16,101u16,115u16,101u16,115u16]}
+priv fn not_type()->Vec<u16>{[110u16,111u16,116u16]}
+priv fn logical_type()->Vec<u16>{[108u16,111u16,103u16,105u16,99u16,97u16,108u16]}
+priv fn node_value(type_name:Vec<u16>,move value:Capture)->Capture{.List{items:[.Text{units:type_name.clone()},move value]}}
+priv fn named_value(move labels:Vec<NamedCapture>,name:Vec<u16>)->Option<Capture>{
+    if labels.len()!=1u64||labels[0].name!=name{return .None}
+    let popped:Option<NamedCapture> = try labels.pop()
+    let .Some(item)=popped else {return .None}
+    .Some(move item.value)
+}
+priv fn keyword_value(move value:Capture,negative:bool,exact:bool)->Option<Capture>{
+    if !(value is .Text{..}){return .None}
+    let flags=Vec.new<Capture>()
+    if negative{flags.push(.Text{units:[110u16,101u16,103u16,97u16,116u16,105u16,118u16,101u16]})}
+    if exact{flags.push(.Text{units:[101u16,120u16,97u16,99u16,116u16]})}
+    .Some(.List{items:[.Text{units:keyword_type()},move value,.List{items:move flags}]})
+}
+priv fn keyword_labels(move labels:Vec<NamedCapture>,negative:bool,exact:bool)->Option<Capture>{
+    let .Some(value)=named_value(move labels,[118u16,97u16,108u16,117u16,101u16]) else {return .None}
+    keyword_value(move value,negative,exact)
+}
+priv fn hook_keyword(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{keyword_labels(move labels,false,false)}
+priv fn hook_keyword_negative(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{keyword_labels(move labels,true,false)}
+priv fn hook_keyword_exact(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{keyword_labels(move labels,false,true)}
+priv fn hook_keyword_negative_exact(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{keyword_labels(move labels,true,true)}
+priv fn hook_keyword_open(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=2u64||labels[0].name!=[110u16,101u16,103u16,97u16,116u16,105u16,118u16,101u16]||labels[1].name!=[118u16,97u16,108u16,117u16,101u16]{return .None}
+    let value_option:Option<NamedCapture> = try labels.pop()
+    let negative_option:Option<NamedCapture> = try labels.pop()
+    let .Some(value)=value_option else {return .None}
+    let .Some(negative)=negative_option else {return .None}
+    let flagged=match negative.value{.Null=>false,.Text{units}=>{if units!=[45u16]{return .None};true},_=>return .None}
+    keyword_value(move value.value,flagged,true)
+}
+priv fn known_node(value:Capture)->bool{
+    let .List{items}=value else {return false}
+    if items.len()<2u64{return false}
+    let .Text{units}=items[0] else {return false}
+    if units==compare_type(){return items.len()==5u64}
+    if units==keyword_type()||units==logical_type(){return items.len()==3u64}
+    if units==comment_type()||units==parentheses_type()||units==not_type(){return items.len()==2u64}
+    false
+}
+priv fn closed_node(value:Capture,depth:u64)->bool{
+    // Generated parsing bounds depth to 256. The reduced trusted node
+    // representation cannot represent a deeper parsed not/logical path.
+    if depth>256u64{return false}
+    let .List{items}=value else {return false}
+    if items.len()<2u64{return false}
+    let .Text{units}=items[0] else {return false}
+    if units==parentheses_type(){return items.len()==2u64}
+    if units==not_type()&&items.len()==2u64{return closed_node(items[1],depth+1u64)}
+    if units==logical_type()&&items.len()==3u64{
+        let .List{items:children}=items[2] else {return false}
+        if children.len()==0u64{return false}
+        return closed_node(children[children.len()-1u64],depth+1u64)
+    }
+    false
+}
+priv fn hook_closed(input:Vec<u16>,position:u64,labels:Vec<NamedCapture>)->bool{
+    if labels.len()!=1u64||labels[0].name!=[101u16]{return false}
+    closed_node(labels[0].value,0u64)
+}
+priv fn hook_e(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{named_value(move labels,[101u16])}
+priv fn hook_not(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(value)=named_value(move labels,[118u16,97u16,108u16,117u16,101u16]) else {return .None}
+    if !known_node(value){return .None}
+    .Some(node_value(not_type(),move value))
+}
+priv fn hook_nonempty(input:Vec<u16>,position:u64,labels:Vec<NamedCapture>)->bool{
+    if labels.len()!=1u64||labels[0].name!=[118u16,97u16,108u16,117u16,101u16]{return false}
+    let .List{items}=labels[0].value else {return false}
+    items.len()>0u64
+}
+priv fn hook_parentheses(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(value)=named_value(move labels,[118u16,97u16,108u16,117u16,101u16]) else {return .None}
+    let .List{items}=value else {return .None}
+    if items.len()==0u64{return .None}
+    for child in items{if !known_node(child){return .None}}
+    .Some(node_value(parentheses_type(),move value))
+}
+priv fn hook_logical(move labels:Vec<NamedCapture>,operator:Vec<u16>)->Option<Capture>{
+    if labels.len()!=2u64||labels[0].name!=[104u16,101u16,97u16,100u16]||labels[1].name!=[116u16,97u16,105u16,108u16]{return .None}
+    let tail_option:Option<NamedCapture> = try labels.pop()
+    let head_option:Option<NamedCapture> = try labels.pop()
+    let .Some(tail)=tail_option else {return .None}
+    let .Some(head)=head_option else {return .None}
+    if !known_node(head.value){return .None}
+    let .List{items}=tail.value else {return .None}
+    if items.len()==0u64{return .Some(move head.value)}
+    let children=Vec.new<Capture>()
+    children.push(move head.value)
+    for item in items{if !known_node(item){return .None};children.push(item.clone())}
+    .Some(.List{items:[.Text{units:logical_type()},.Text{units:operator.clone()},.List{items:move children}]})
+}
+priv fn hook_or(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{hook_logical(move labels,[111u16,114u16])}
+priv fn hook_and(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{hook_logical(move labels,[97u16,110u16,100u16])}
+priv fn hook_null(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{if labels.len()!=0u64{return .None};.Some(.Null)}
+priv fn hook_empty(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{if labels.len()!=0u64{return .None};.Some(.Text{units:[]})}
+priv fn hook_space(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{if labels.len()!=0u64{return .None};.Some(.Text{units:[32u16]})}
+priv fn trim_unit(unit:u16)->bool{
+    (unit>=9u16&&unit<=13u16)||unit==32u16||unit==160u16||unit==5760u16||(unit>=8192u16&&unit<=8202u16)||unit==8232u16||unit==8233u16||unit==8239u16||unit==8287u16||unit==12288u16||unit==65279u16
+}
+priv fn hook_comment(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(value)=named_value(move labels,[118u16,97u16,108u16,117u16,101u16]) else {return .None}
+    let .Text{units}=value else {return .None}
+    let lo=0u64;let hi=units.len()
+    while lo<hi&&trim_unit(units[lo]){lo=lo+1u64}
+    while hi>lo&&trim_unit(units[hi-1u64]){hi=hi-1u64}
+    let trimmed=Vec.new<u16>()
+    for i in lo..hi{trimmed.push(units[i])}
+    .Some(node_value(comment_type(),.Text{units:move trimmed}))
+}
+priv fn hook_filter(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(value)=named_value(move labels,[105u16,116u16,101u16,109u16,115u16]) else {return .None}
+    let .List{items}=value else {return .None}
+    let kept=Vec.new<Capture>()
+    for item in items{
+        if item is .Null{continue}
+        if !known_node(item){return .None}
+        kept.push(item.clone())
+    }
+    .Some(.List{items:move kept})
+}
+
+priv fn hook_join(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=1u64||labels[0].name!=[118u16]{return .None}
+    let .List{items}=labels[0].value else {return .None}
+    let units=Vec.new<u16>()
+    for item in items{
+        let .Text{units:part}=item else {return .None}
+        for unit in part{units.push(unit)}
+    }
+    .Some(.Text{units:move units})
+}
+priv fn hook_escape(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=0u64||end>input.len()||start>=end||end-start!=2u64||input[start]!=92u16{return .None}
+    let value:u16=match input[start+1u64]{
+        39u16=>39u16,
+        34u16=>34u16,
+        92u16=>92u16,
+        47u16=>47u16,
+        98u16=>8u16,
+        102u16=>12u16,
+        110u16=>10u16,
+        114u16=>13u16,
+        116u16=>9u16,
+        _=>return .None,
+    }
+    .Some(.Text{units:[value]})
+}
+priv fn hook_hex(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=1u64||labels[0].name!=[104u16]{return .None}
+    let .Text{units}=labels[0].value else {return .None}
+    if units.len()!=4u64{return .None}
+    let value=0u32
+    for unit in units{
+        let digit:u32=if unit>=48u16&&unit<=57u16{(unit-48u16).to_u32()}else if unit>=65u16&&unit<=70u16{(unit-65u16+10u16).to_u32()}else if unit>=97u16&&unit<=102u16{(unit-97u16+10u16).to_u32()}else{return .None}
+        value=value*16u32+digit
+    }
+    .Some(.Text{units:[value.to_u16()]})
+}
+
+priv fn compare_type()->Vec<u16>{[99u16,111u16,109u16,112u16,97u16,114u16,101u16]}
+priv fn text_value(units:Vec<u16>)->Capture{.Text{units:units.clone()}}
+priv fn literal_value(move value:Capture,mention:bool)->Option<Capture>{
+    if !(value is .Text{..}){return .None}
+    let flags=Vec.new<Capture>()
+    if mention{flags.push(text_value([109u16,101u16,110u16,116u16,105u16,111u16,110u16]))}
+    .Some(.List{items:[text_value([108u16,105u16,116u16,101u16,114u16,97u16,108u16]),move value,.List{items:move flags}]})
+}
+priv fn hook_literal(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(value)=named_value(move labels,[118u16,97u16,108u16,117u16,101u16]) else {return .None}
+    literal_value(move value,false)
+}
+priv fn hook_mention(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(value)=named_value(move labels,[118u16,97u16,108u16,117u16,101u16]) else {return .None}
+    literal_value(move value,true)
+}
+priv fn modifier_valid(labels:Vec<NamedCapture>)->bool{
+    if labels.len()!=1u64||labels[0].name!=[109u16,111u16,100u16,105u16,102u16,105u16,101u16,114u16]{return false}
+    match labels[0].value{.Null=>true,.Text{units}=>units==[45u16]||units==[43u16],_=>false}
+}
+priv fn compare_node(field:Capture,operator:Vec<u16>,move value:Capture,mention:bool)->Option<Capture>{
+    if !(field is .Text{..}){return .None}
+    let flags=Vec.new<Capture>()
+    if mention{flags.push(text_value([109u16,101u16,110u16,116u16,105u16,111u16,110u16]))}
+    .Some(.List{items:[text_value(compare_type()),field.clone(),text_value(operator),move value,.List{items:move flags}]})
+}
+priv fn hook_compare_at(input:Vec<u16>,start:u64,end:u64,inherited:Vec<NamedCapture>,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if !modifier_valid(inherited)||labels.len()!=2u64||labels[0].name!=[102u16,105u16,101u16,108u16,100u16]||labels[1].name!=[118u16,97u16,108u16,117u16,101u16]{return .None}
+    let .Some(value)=literal_value(labels[1].value.clone(),false) else {return .None}
+    compare_node(labels[0].value,[109u16,97u16,116u16,99u16,104u16],move value,true)
+}
+priv fn hook_compare_range(input:Vec<u16>,start:u64,end:u64,inherited:Vec<NamedCapture>,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if !modifier_valid(inherited)||labels.len()!=2u64||labels[0].name!=[102u16,105u16,101u16,108u16,100u16]||labels[1].name!=[118u16,97u16,108u16,117u16,101u16]{return .None}
+    compare_node(labels[0].value,[114u16,97u16,110u16,103u16,101u16],labels[1].value.clone(),false)
+}
+priv fn compare_operator(labels:Vec<NamedCapture>,mention:bool)->Option<Capture>{
+    if labels.len()!=3u64||labels[0].name!=[102u16,105u16,101u16,108u16,100u16]||labels[1].name!=[111u16,112u16,101u16,114u16,97u16,116u16,111u16,114u16]||labels[2].name!=[118u16,97u16,108u16,117u16,101u16]{return .None}
+    let .Text{units}=labels[1].value else {return .None}
+    let op:Vec<u16> = if units==[58u16,33u16,61u16]{[110u16,101u16]}else if units==[58u16,61u16]{[101u16,113u16]}else if units==[58u16]{if mention{[101u16,113u16]}else{[109u16,97u16,116u16,99u16,104u16]}}else if mention{return .None}else if units==[58u16,62u16]{[103u16,116u16]}else if units==[58u16,62u16,61u16]{[103u16,116u16,101u16]}else if units==[58u16,60u16]{[108u16,116u16]}else if units==[58u16,60u16,61u16]{[108u16,116u16,101u16]}else{return .None}
+    compare_node(labels[0].value,op,labels[2].value.clone(),false)
+}
+priv fn hook_compare_mention(input:Vec<u16>,start:u64,end:u64,inherited:Vec<NamedCapture>,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if !modifier_valid(inherited){return .None}
+    compare_operator(labels,true)
+}
+priv fn hook_compare_general(input:Vec<u16>,start:u64,end:u64,inherited:Vec<NamedCapture>,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if !modifier_valid(inherited){return .None}
+    compare_operator(labels,false)
+}
+priv fn hook_compare_outer(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=2u64||labels[0].name!=[109u16,111u16,100u16,105u16,102u16,105u16,101u16,114u16]||labels[1].name!=[101u16,120u16,112u16,114u16]{return .None}
+    let negative=match labels[0].value{.Null=>false,.Text{units}=>{if units==[45u16]{true}else if units==[43u16]{false}else{return .None}},_=>return .None}
+    let .List{items}=labels[1].value else {return .None}
+    if items.len()!=5u64{return .None}
+    let .Text{units}=items[0] else {return .None}
+    if units!=compare_type(){return .None}
+    let .List{items:old_flags}=items[4] else {return .None}
+    let flags=old_flags.clone()
+    if negative{flags.push(text_value([110u16,101u16,103u16,97u16,116u16,105u16,118u16,101u16]))}
+    .Some(.List{items:[items[0].clone(),items[1].clone(),items[2].clone(),items[3].clone(),.List{items:move flags}]})
+}
+
+priv fn hook_full_range(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=2u64||labels[0].name!=[109u16,105u16,110u16,105u16,109u16,117u16,109u16]||labels[1].name!=[109u16,97u16,120u16,105u16,109u16,117u16,109u16]{return .None}
+    .Some(.List{items:[text_value([114u16,97u16,110u16,103u16,101u16]),labels[0].value.clone(),labels[1].value.clone()]})
+}
+priv fn hook_interval(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=4u64||labels[0].name!=[109u16,105u16,110u16,105u16,109u16,117u16,109u16,66u16,111u16,117u16,110u16,100u16,97u16,114u16,121u16]||labels[1].name!=[109u16,105u16,110u16,105u16,109u16,117u16,109u16]||labels[2].name!=[109u16,97u16,120u16,105u16,109u16,117u16,109u16]||labels[3].name!=[109u16,97u16,120u16,105u16,109u16,117u16,109u16,66u16,111u16,117u16,110u16,100u16,97u16,114u16,121u16]{return .None}
+    let .Text{units:minimum_boundary}=labels[0].value else {return .None}
+    let .Text{units:maximum_boundary}=labels[3].value else {return .None}
+    let minimum_exclusive:i64=if minimum_boundary==[40u16]{1i64}else if minimum_boundary==[91u16]{0i64}else{return .None}
+    let maximum_exclusive:i64=if maximum_boundary==[41u16]{1i64}else if maximum_boundary==[93u16]{0i64}else{return .None}
+    let minimum=if labels[1].value is .Null{Capture.Undefined}else{labels[1].value.clone()}
+    let maximum=if labels[2].value is .Null{Capture.Undefined}else{labels[2].value.clone()}
+    .Some(.List{items:[text_value([114u16,97u16,110u16,103u16,101u16]),move minimum,move maximum,.Integer{value:minimum_exclusive},.Integer{value:maximum_exclusive}]})
+}
+priv fn hook_undefined(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{if labels.len()!=0u64{return .None};.Some(.Undefined)}
+priv fn hook_date(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=1u64||labels[0].name!=[116u16,105u16,109u16,101u16]||end>input.len()||start>end{return .None}
+    let format:Vec<u16>=match labels[0].value{.Null=>[100u16,97u16,116u16,101u16],.List{..}=>[100u16,97u16,116u16,101u16,45u16,116u16,105u16,109u16,101u16],_=>return .None}
+    let units=Vec.new<u16>()
+    for i in start..end{units.push(input[i])}
+    .Some(.List{items:[text_value([108u16,105u16,116u16,101u16,114u16,97u16,108u16]),.Text{units:move units},.List{items:[text_value(format)]}]})
+}
+priv fn hook_number(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=0u64||end>input.len()||start>=end{return .None}
+    let bytes=std.bytes.Bytes.with_capacity(end-start)
+    let units=Vec.new<u16>()
+    for i in start..end{let unit=input[i];if unit>127u16{return .None};bytes.push_byte(unit.to_u8());units.push(unit)}
+    let raw=bytes.into_str() catch {std.Malformed{..}=>return .None}
+    let number=std.num.parse_f64(raw) catch {std.Malformed{..}=>return .None}
+    if !number.is_finite(){return literal_value(.Text{units:move units},false)}
+    let bits=number.to_bits()
+    let tagged:Capture=.List{items:[
+        text_value([102u16,54u16,52u16]),
+        .Integer{value:((bits>>48u64)&65535u64).to_i64()},
+        .Integer{value:((bits>>32u64)&65535u64).to_i64()},
+        .Integer{value:((bits>>16u64)&65535u64).to_i64()},
+        .Integer{value:(bits&65535u64).to_i64()},
+    ]}
+    .Some(.List{items:[text_value([108u16,105u16,116u16,101u16,114u16,97u16,108u16]),move tagged,.List{items:[]}]})
+}

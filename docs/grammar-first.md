@@ -276,3 +276,27 @@ rules are preserved; only ComparisonExpr is explicitly reduced to
 KeywordExpr. There are 607 independently compared cases, including 30
 actual upstream Wode expected-value cases. Whole field-comparison, range,
 and remaining full MiniQuery syntax are not yet claimed.
+
+The [Wode Search comparison-closure proof](../tools/peg-wode-comparison/README.md)
+adds only the explicit borrowed inherited-label prefix case for nested
+actions, with separately owned local labels. Exact Wode ComparisonExpr and
+its field/mention/identifier rules are preserved; textual value/range
+dependencies remain explicitly reduced. The fixture checks 878 paired
+Peggy results including 35 independent Wode expectation cases, plus rollback,
+typed hook faults and resource controls. Existing V2 output snapshots remain
+byte-identical.
+
+An independent [Wode number-rule proof](../tools/peg-wode-number/README.md)
+checks standard Blood decimal-to-f64 conversion against exact ECMAScript
+Number bit patterns and Wode string fallback semantics (486 cases, including
+signed zero, midpoint rounding, subnormal and overflow). It does not
+introduce a separate parser or imply arbitrary-precision decimal equivalence.
+
+The [complete pinned Wode Search grammar rule closure](../tools/peg-wode-search-grammar/README.md)
+now preserves the entire original rule section without reduced or synthetic
+rules, with 54 explicitly bound trusted semantic sites. There are 1,256
+independent Peggy paired captures and 75 distinct original Wode expected
+values. Numeric bits, open ranges, dates, whitespace and known objects
+are normalized without changing recognition. This is the exact grammar
+rule closure, not yet the public typed Search parser, wrapper fast paths,
+optimizer, formatter or the entire independent Peggy language surface.

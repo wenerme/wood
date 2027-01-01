@@ -1,0 +1,92 @@
+namespace wood.examples.peg_wode_comparison_generated
+
+priv fn same_value(a:Capture,b:Capture)->bool{
+    match a{
+        .Text{units}=>{if b is .Text{units:other}{units==other}else{false}},
+        .List{items}=>{
+            let .List{items:other}=b else {return false}
+            if items.len()!=other.len(){return false}
+            for i in 0u64..items.len(){if !same_value(items[i],other[i]){return false}}
+            true
+        },
+        .Integer{value}=>{if b is .Integer{value:other}{value==other}else{false}},
+        .Null=>b is .Null,
+        .Undefined=>b is .Undefined,
+    }
+}
+priv fn same_option(a:Option<Capture>,b:Option<Capture>)->bool{
+    match a{.None=>b.is_none(),.Some(v)=>{if b is .Some(w){same_value(v,w)}else{false}}}
+}
+pub fn oracle_cases()->bool{
+    let limits=RecognitionLimits.defaults()
+    for group in 0u64..expected_groups(){
+      for c in expected_cases(group){
+        let name:Option<Vec<u16>>=match c.start{
+            0u8=>.None,
+            1u8=>.Some([73u16,116u16,101u16,109u16,115u16]),
+            2u8=>.Some([73u16,116u16,101u16,109u16]),
+            3u8=>.Some([71u16,114u16,111u16,117u16,112u16,73u16,116u16,101u16,109u16,115u16]),
+            4u8=>.Some([71u16,114u16,111u16,117u16,112u16,73u16,116u16,101u16,109u16]),
+            5u8=>.Some([69u16,109u16,112u16,116u16,121u16,71u16,114u16,111u16,117u16,112u16]),
+            6u8=>.Some([67u16,111u16,109u16,109u16,101u16,110u16,116u16]),
+            7u8=>.Some([69u16,120u16,112u16,114u16]),
+            8u8=>.Some([79u16,114u16,69u16,120u16,112u16,114u16]),
+            9u8=>.Some([65u16,110u16,100u16,69u16,120u16,112u16,114u16]),
+            10u8=>.Some([78u16,111u16,116u16,69u16,120u16,112u16,114u16]),
+            11u8=>.Some([80u16,97u16,114u16,101u16,110u16,116u16,104u16,101u16,115u16,101u16,115u16,69u16,120u16,112u16,114u16]),
+            12u8=>.Some([67u16,111u16,109u16,112u16,97u16,114u16,105u16,115u16,111u16,110u16,69u16,120u16,112u16,114u16]),
+            13u8=>.Some([75u16,101u16,121u16,119u16,111u16,114u16,100u16,69u16,120u16,112u16,114u16]),
+            14u8=>.Some([107u16,101u16,121u16,119u16,111u16,114u16,100u16]),
+            15u8=>.Some([98u16,97u16,114u16,101u16,95u16,112u16,97u16,114u16,116u16]),
+            16u8=>.Some([100u16,101u16,108u16,105u16,109u16,105u16,116u16,101u16,114u16]),
+            17u8=>.Some([115u16,116u16,114u16,105u16,110u16,103u16]),
+            18u8=>.Some([115u16,116u16,114u16,105u16,110u16,103u16,95u16,116u16,111u16,95u16,101u16,110u16,100u16]),
+            19u8=>.Some([101u16,115u16,99u16,97u16,112u16,101u16,95u16,99u16,104u16,97u16,114u16]),
+            20u8=>.Some([104u16,101u16,120u16,95u16,100u16,105u16,103u16,105u16,116u16]),
+            21u8=>.Some([66u16,111u16,114u16,114u16,111u16,119u16,101u16,100u16]),
+            _=>.None,
+        }
+        let captured:Result<Option<Capture>,RecognitionError> = try parse_capture_with(c.input,name,limits)
+        let .Ok{value}=captured else {return false}
+        if !same_option(value,c.value){return false}
+        let recognized:Option<bool> = try recognize_with(c.input,name,limits)
+        if recognized!=.Some(c.value.is_some()){return false}
+    }
+      }
+    true
+}
+pub fn trim_contract()->bool{
+    // Independent expected code-unit set, checked against the complete
+    // native predicate. The JS oracle separately checks all code points.
+    let expected=[9u16,10u16,11u16,12u16,13u16,32u16,160u16,5760u16,8192u16,8193u16,8194u16,8195u16,8196u16,8197u16,8198u16,8199u16,8200u16,8201u16,8202u16,8232u16,8233u16,8239u16,8287u16,12288u16,65279u16]
+    for cp in 0u32..65536u32{
+        let unit=cp.to_u16()
+        let found=for candidate in expected{if candidate==unit{break true}}else{false}
+        if trim_unit(unit)!=found{return false}
+    }
+    true
+}
+pub fn resource_cases()->bool{
+    let input=Vec.new<u16>()
+    for _ in 0u64..64u64{for unit in [97u16,32u16,79u16,82u16,32u16]{input.push(unit)}}
+    input.push(98u16)
+    let small=RecognitionLimits{max_steps:30,max_depth:256,max_input_units:1048576}
+    let found:Result<bool,RecognitionError> = try recognize_with(input,.None,small)
+    match found{.Err{error:.StepLimit}=>{},_=>return false}
+    let captured:Result<Option<Capture>,RecognitionError> = try parse_capture_with(input,.None,small)
+    match captured{.Err{error:.StepLimit}=>{},_=>return false}
+    let tiny=RecognitionLimits{max_steps:1000000,max_depth:256,max_input_units:3}
+    let limited:Result<Option<Capture>,RecognitionError> = try parse_capture_with(input,.None,tiny)
+    match limited{.Err{error:.InputLimit}=>{},_=>return false}
+    let invalid:Result<Option<Capture>,RecognitionError> = try parse_capture_with(input,.Some([120u16]),RecognitionLimits.defaults())
+    match invalid{.Err{error:.InvalidStartRule}=>{},_=>return false}
+    let fault_names:Vec<Vec<u16>>=[[66u16,111u16,114u16,114u16,111u16,119u16,101u16,100u16,70u16,97u16,117u16,108u16,116u16],[70u16,97u16,117u16,108u16,116u16,67u16,104u16,111u16,105u16,99u16,101u16],[70u16,97u16,117u16,108u16,116u16,84u16,101u16,120u16,116u16]]
+    for name in fault_names{
+      let fault:Result<Option<Capture>,RecognitionError> = try parse_capture_with([120u16,97u16],.Some(name.clone()),RecognitionLimits.defaults())
+      match fault{.Err{error:.SemanticHookFailed}=>{},_=>return false}
+    }
+    true
+}
+@export("wood_peg_wode_comparison_smoke")
+pub fn wood_peg_wode_comparison_smoke()->u32{if oracle_cases()&&resource_cases()&&trim_contract(){1u32}else{0u32}}
+pub fn main()->u8{if oracle_cases()&&resource_cases()&&trim_contract(){0u8}else{1u8}}
