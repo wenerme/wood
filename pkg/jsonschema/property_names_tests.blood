@@ -1,0 +1,129 @@
+namespace wood.jsonschema
+
+// Pinned JSON Schema Test Suite 8f7e745 validation/tests/propertyNames.json.
+// The three pattern vectors remain unsupported, not counted as passing.
+// MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE.
+priv fn property_names_case(schema:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let s=Schema.parse(schema)?
+    let raw=wood.json.parse(input)?
+    let actual=try {validate(s,raw,1000000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    assert actual==expected
+}
+test "pinned official supported propertyNames raw vectors" {
+    property_names_case(r#"{"propertyNames":{"maxLength":3}}"#,r#"{"f":{},"foo":{}}"#,true)?
+    property_names_case(r#"{"propertyNames":{"maxLength":3}}"#,r#"{"foo":{},"foobar":{}}"#,false)?
+    property_names_case(r#"{"propertyNames":{"maxLength":3}}"#,r#"{}"#,true)?
+    property_names_case(r#"{"propertyNames":{"maxLength":3}}"#,r#"[1,2,3,4]"#,true)?
+    property_names_case(r#"{"propertyNames":{"maxLength":3}}"#,r#""foobar""#,true)?
+    property_names_case(r#"{"propertyNames":{"maxLength":3}}"#,r#"12"#,true)?
+    property_names_case(r#"{"propertyNames":{"maxLength":3}}"#,r#"null"#,true)?
+    property_names_case(r#"{"propertyNames":{"maxLength":3}}"#,r#"true"#,true)?
+    property_names_case(r#"{"propertyNames":true}"#,r#"{"foo":1}"#,true)?
+    property_names_case(r#"{"propertyNames":true}"#,r#"{}"#,true)?
+    property_names_case(r#"{"propertyNames":false}"#,r#"{"foo":1}"#,false)?
+    property_names_case(r#"{"propertyNames":false}"#,r#"{}"#,true)?
+    property_names_case(r#"{"propertyNames":{"const":"foo"}}"#,r#"{"foo":1}"#,true)?
+    property_names_case(r#"{"propertyNames":{"const":"foo"}}"#,r#"{"bar":1}"#,false)?
+    property_names_case(r#"{"propertyNames":{"const":"foo"}}"#,r#"{}"#,true)?
+    property_names_case(r#"{"propertyNames":{"enum":["foo","bar"]}}"#,r#"{"foo":1}"#,true)?
+    property_names_case(r#"{"propertyNames":{"enum":["foo","bar"]}}"#,r#"{"foo":1,"bar":1}"#,true)?
+    property_names_case(r#"{"propertyNames":{"enum":["foo","bar"]}}"#,r#"{"baz":1}"#,false)?
+    property_names_case(r#"{"propertyNames":{"enum":["foo","bar"]}}"#,r#"{}"#,true)?
+    property_names_case(r#"{"propertyNames":{"minLength":1}}"#,r#"{"":1}"#,false)?
+}
+
+test "property names are exact decoded Unicode strings independent of values" {
+    property_names_case(r#"{"propertyNames":{"type":"string"}}"#,r#"{"0":1,"true":false,"null":null}"#,true)?
+    property_names_case(r#"{"propertyNames":{"type":"string"}}"#,r#"[]"#,true)?
+    property_names_case(r#"{"propertyNames":{"type":"string"}}"#,r#"{"":{}}"#,true)?
+    property_names_case(r#"{"propertyNames":{"type":"number"}}"#,r#"{"1":1}"#,false)?
+    property_names_case(r#"{"propertyNames":{"type":"number"}}"#,r#"{}"#,true)?
+    property_names_case(r#"{"propertyNames":{"type":"number"}}"#,r#"1"#,true)?
+    property_names_case(r#"{"propertyNames":{"maxLength":1}}"#,r#"{"😀":0,"雪":false}"#,true)?
+    property_names_case(r#"{"propertyNames":{"maxLength":1}}"#,r#"{"é":1}"#,false)?
+    property_names_case(r#"{"propertyNames":{"maxLength":1}}"#,r#"{"é":1}"#,true)?
+    property_names_case(r#"{"propertyNames":{"maxLength":1}}"#,r#"{"":0}"#,true)?
+    property_names_case(r#"{"propertyNames":{"maxLength":1}}"#,r#"{"\u0000":1}"#,true)?
+    property_names_case(r#"{"propertyNames":{"maxLength":1}}"#,r#"{"😀a":1}"#,false)?
+    property_names_case(r#"{"propertyNames":{"const":"é"}}"#,r#"{"é":false}"#,true)?
+    property_names_case(r#"{"propertyNames":{"const":"é"}}"#,r#"{"é":false}"#,false)?
+    property_names_case(r#"{"propertyNames":{"const":"é"}}"#,r#"{"\u00e9":1}"#,true)?
+    property_names_case(r#"{"propertyNames":{"enum":["","/","~","__proto__","constructor"]}}"#,r#"{"":0,"/":null,"~":false,"__proto__":1,"constructor":2}"#,true)?
+    property_names_case(r#"{"propertyNames":{"enum":["","/","~","__proto__","constructor"]}}"#,r#"{"other":0}"#,false)?
+    property_names_case(r#"{"propertyNames":{"enum":["x",1,null,false]}}"#,r#"{"x":false}"#,true)?
+    property_names_case(r#"{"propertyNames":{"enum":["x",1,null,false]}}"#,r#"{"1":null}"#,false)?
+    property_names_case(r#"{"propertyNames":{"enum":["x",1,null,false]}}"#,r#"{"null":1}"#,false)?
+    property_names_case(r#"{"propertyNames":{"enum":["x",1,null,false]}}"#,r#"{"false":1}"#,false)?
+    property_names_case(r#"{"propertyNames":{"not":{"const":"forbidden"}}}"#,r#"{"allowed":"forbidden"}"#,true)?
+    property_names_case(r#"{"propertyNames":{"not":{"const":"forbidden"}}}"#,r#"{"forbidden":"allowed"}"#,false)?
+    property_names_case(r#"{"propertyNames":{"not":{"const":"forbidden"}}}"#,r#"{}"#,true)?
+    property_names_case(r#"{"propertyNames":{"const":"x"},"properties":{"x":{"const":1}},"required":["x"],"additionalProperties":false}"#,r#"{"x":1}"#,true)?
+    property_names_case(r#"{"propertyNames":{"const":"x"},"properties":{"x":{"const":1}},"required":["x"],"additionalProperties":false}"#,r#"{"x":2}"#,false)?
+    property_names_case(r#"{"propertyNames":{"const":"x"},"properties":{"x":{"const":1}},"required":["x"],"additionalProperties":false}"#,r#"{"x":1,"y":2}"#,false)?
+    property_names_case(r#"{"propertyNames":{"const":"x"},"properties":{"x":{"const":1}},"required":["x"],"additionalProperties":false}"#,r#"{}"#,false)?
+    property_names_case(r#"{"propertyNames":{"enum":["x","y"]},"properties":{"x":true},"additionalProperties":false}"#,r#"{"x":1}"#,true)?
+    property_names_case(r#"{"propertyNames":{"enum":["x","y"]},"properties":{"x":true},"additionalProperties":false}"#,r#"{"y":false}"#,false)?
+    property_names_case(r#"{"propertyNames":{"allOf":[{"minLength":1},{"maxLength":2}],"anyOf":[{"const":"a"},{"const":"雪"}]}}"#,r#"{"a":false,"雪":null}"#,true)?
+    property_names_case(r#"{"propertyNames":{"allOf":[{"minLength":1},{"maxLength":2}],"anyOf":[{"const":"a"},{"const":"雪"}]}}"#,r#"{"b":0}"#,false)?
+    property_names_case(r#"{"propertyNames":{"allOf":[{"minLength":1},{"maxLength":2}],"anyOf":[{"const":"a"},{"const":"雪"}]}}"#,r#"{"":0}"#,false)?
+    property_names_case(r#"{"propertyNames":{"if":{"const":"a"},"then":true,"else":{"const":"b"}}}"#,r#"{"a":0,"b":0}"#,true)?
+    property_names_case(r#"{"propertyNames":{"if":{"const":"a"},"then":true,"else":{"const":"b"}}}"#,r#"{"c":0}"#,false)?
+    property_names_case(r#"{"$defs":{"Name":{"maxLength":1}},"propertyNames":{"$ref":"\u0023/$defs/Name"}}"#,r#"{"😀":0}"#,true)?
+    property_names_case(r#"{"$defs":{"Name":{"maxLength":1}},"propertyNames":{"$ref":"\u0023/$defs/Name"}}"#,r#"{"aa":0}"#,false)?
+    property_names_case(r#"{"properties":{"fields":{"propertyNames":{"enum":["a","b"]}}}}"#,r#"{"fields":{"a":1}}"#,true)?
+    property_names_case(r#"{"properties":{"fields":{"propertyNames":{"enum":["a","b"]}}}}"#,r#"{"fields":{"c":1}}"#,false)?
+    property_names_case(r#"{"properties":{"fields":{"propertyNames":{"enum":["a","b"]}}}}"#,r#"{"fields":"c"}"#,true)?
+    property_names_case(r#"{"propertyNames":{"exclusiveMinimum":0}}"#,r#"{"-1":-1}"#,true)?
+    property_names_case(r#"{"propertyNames":{"required":["x"]}}"#,r#"{"a":false}"#,true)?
+}
+
+test "propertyNames builder and strict preflight even empty or nonobject instances" {
+    let built=Schema.with_property_names(Schema.typed(.Object),Schema.typed(.String))?
+    assert built.encode()==r#"{"type":"object","propertyNames":{"type":"string"}}"#
+    for raw in ["null","[]","1","\"x\""] {
+        let invalid=try {validate(Schema.parse("{\"propertyNames\":$raw}")?,.Null,10000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path=="/propertyNames",_=>?,
+        }
+        assert invalid
+    }
+    let unsupported=Schema.parse(r#"{"propertyNames":{"pattern":"^a+$"}}"#)?
+    for input in ["{}","null","[]","{\"a\":0}"] {
+        let rejected=try {validate(unsupported,wood.json.parse(input)?,10000u64)?;false} catch {
+            ValidationError.Unsupported{schema_path}=>schema_path=="/propertyNames/pattern",_=>?,
+        }
+        assert rejected
+    }
+    let unresolved=try {validate(Schema.parse(r#"{"propertyNames":{"$ref":"\u0023/$defs/missing"}}"#)?,.Null,10000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/propertyNames/$$ref",_=>?,
+    }
+    assert unresolved
+}
+
+test "propertyNames reports member pointer and actual nested schema diagnostic" {
+    let schema=Schema.parse(r#"{"properties":{"fields":{"propertyNames":{"maxLength":1}}}}"#)?
+    let failed=try {validate(schema,wood.json.parse(r#"{"fields":{"x":1,"雪":2,"~/":3}}"#)?,10000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/fields/~0~1"&&schema_path=="/properties/fields/propertyNames/maxLength"&&keyword=="maxLength",_=>?,
+    }
+    assert failed
+    let empty=try {validate(Schema.parse(r#"{"propertyNames":false}"#)?,wood.json.parse(r#"{"":1}"#)?,10000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/"&&schema_path=="/propertyNames"&&keyword=="false",_=>?,
+    }
+    assert empty
+    let duplicate=std.json.Value.parse(r#"{"a":1,"\u0061":2}"#)?
+    let rejected=try {validate(Schema.parse(r#"{"propertyNames":true}"#)?,duplicate,10000u64)?;false} catch {
+        ValidationError.InvalidInstance{instance_path}=>instance_path=="/a",_=>?,
+    }
+    assert rejected
+}
+
+test "propertyNames recursion and shared name budget errors are never ordinary nonmatch" {
+    let cycle=Schema.parse(r#"{"$defs":{"Cycle":{"$ref":"\u0023/$defs/Cycle"}},"not":{"propertyNames":{"$ref":"\u0023/$defs/Cycle"}}}"#)?
+    let limited=try {validate(cycle,wood.json.parse(r#"{"a":0}"#)?,1000000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limited
+    let raw=wood.json.parse(r#"{"abcdefghijklmnopqrstuvwxyz":0}"#)?
+    let s=Schema.parse(r#"{"propertyNames":true}"#)?
+    // Direct evaluator isolates actual property-name work from DOM admission.
+    let budget=20u64
+    let budget_limited=try {let _=evaluate_at(s.as_value(),s.as_value(),raw,"","",0u64,mut budget)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert budget_limited
+}

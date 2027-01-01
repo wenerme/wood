@@ -1,0 +1,20 @@
+namespace wood.examples.jsonschema_wasm
+
+// Agent tool's parameter dictionary has bounded names independently of data.
+priv fn property_names_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.with_property_names(
+        wood.jsonschema.Schema.typed(.Object),
+        wood.jsonschema.Schema.parse(r#"{"minLength":1,"maxLength":2}"#)?,
+    )?
+    wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"雪":false,"😀":null,"id":9007199254740993}"#)?,100000u64)?
+    let blank_failed=try {wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"":0}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/"&&schema_path=="/propertyNames/minLength"&&keyword=="minLength",
+        _=>?,
+    }
+    if !blank_failed{return false}
+    try {wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"~/雪":0}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/~0~1雪"&&schema_path=="/propertyNames/maxLength"&&keyword=="maxLength",
+        _=>?,
+    }
+}
+test "portable dictionary constraints validate member names through public builder" {assert property_names_fixture()?}

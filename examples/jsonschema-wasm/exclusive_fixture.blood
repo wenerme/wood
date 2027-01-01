@@ -1,0 +1,18 @@
+namespace wood.examples.jsonschema_wasm
+
+// Agent tool configuration accepts an open interval and exact integer ceiling.
+priv fn exclusive_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"type":"object","required":["temperature","budget"],"properties":{"temperature":{"type":"number","exclusiveMinimum":0,"exclusiveMaximum":2},"budget":{"type":"integer","exclusiveMaximum":18446744073709551615}}}"#)?
+    wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"temperature":0.000000000000000000001,"budget":18446744073709551614}"#)?,100000u64)?
+    let temperature_failed=try {wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"temperature":-0.0,"budget":0}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/temperature"&&schema_path=="/properties/temperature/exclusiveMinimum"&&keyword=="exclusiveMinimum",
+        _=>?,
+    }
+    if !temperature_failed{return false}
+    let budget_failed=try {wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"temperature":1,"budget":18446744073709551615.0}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/budget"&&schema_path=="/properties/budget/exclusiveMaximum"&&keyword=="exclusiveMaximum",
+        _=>?,
+    }
+    budget_failed
+}
+test "portable tool open interval and exact decimal ceiling" {assert exclusive_fixture()?}

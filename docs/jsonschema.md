@@ -100,9 +100,10 @@ match or a structured `ValidationError`. The supported constraints are:
 
 - Boolean schemas and `type` (all seven kinds, or a nonempty union).
 - `properties`, `required`, `additionalProperties` (boolean or schema),
-  `dependentRequired`, `dependentSchemas`,
+  `propertyNames`, `dependentRequired`, `dependentSchemas`,
   and `prefixItems` plus `items` for positional and tail schemas.
-- Inclusive `minimum` and `maximum`, exact `multipleOf`, `enum` and `const`.
+- Inclusive `minimum` and `maximum`, numeric `exclusiveMinimum` and
+  `exclusiveMaximum`, exact `multipleOf`, `enum` and `const`.
 - `minItems`/`maxItems`, `minProperties`/`maxProperties`,
   `minLength`/`maxLength`, and exact `uniqueItems`.
 - Match-count applicator `contains`, with `minContains` and `maxContains`.
@@ -341,17 +342,68 @@ appears as the assertion diagnostic; the selected branch's actual
 schema/instance paths are retained. The current implementation outputs
 no annotations and has no unevaluated vocabulary support.
 
-18 selected supported raw vectors from the pinned [if-then-else.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/if-then-else.json)
-are covered without alteration. The 12 official cases requiring
-unsupported exclusiveMaximum remain outside the supported subset; 12
-analogous Wood controls use an equivalent supported predicate instead,
-and explicit preflight rejection is tested. An additional 31 Wood
+All 30 raw vectors from the pinned [if-then-else.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/if-then-else.json)
+are now represented: 18 in the conditional test and 12 using the exact
+exclusiveMaximum keyword in the exclusive bounds test. The earlier 12
+equivalent predicate controls remain as regression evidence. An additional 31 Wood
 controls cover presence checks, exact numeric equality, nested/object
 conditions, reference/sibling isolation and resource limits. The optional
 `python3 scripts/check-jsonschema-conditional.py` compares all 61 literal
 cases with the pinned exact-number reference implementation. The portable
 tool example chooses window arguments or search arguments without
 coupling representation to invocation or permission.
+
+### Object member names
+
+`propertyNames` follows [Draft 2020-12 Core §10.3.2.4](https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.2.4).
+Its subschema is applied to every decoded member name as a string,
+independently of the member's data. Empty objects and nonobject instances
+satisfy this keyword. It does not mark properties as evaluated, interfere
+with `properties` or change `additionalProperties`. The public
+`Schema.with_property_names` authoring helper retains its nested schema.
+
+All names are the admitted Unicode strings, without normalization,
+case folding or string-to-number coercion. The existing scalar-count
+semantics for minLength/maxLength apply to keys too. A name failure's
+instance path locates its member using an escaped JSON Pointer
+(e.g. /~0~1 for the name ~/); the actual nested schema path and violated
+keyword distinguish name validation from ordinary member-value validation.
+Duplicate names remain invalid at DOM admission. The shared budget
+charges each name copy and every nested evaluation; recursive/reference
+and work-limit failures propagate rather than becoming nonmatches.
+
+The optional `python3 scripts/check-jsonschema-property-names.py` compares
+62 exact reference cases (20 unmodified supported cases from the pinned
+[propertyNames.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/propertyNames.json),
+42 additional Wood controls). The three official pattern examples remain
+unsupported and are explicitly rejected even for nonobjects/empty
+objects. No regex, format, unevaluated behavior or normalization is
+introduced. The portable fixture validates a dictionary's key length
+through the public builder including Unicode and escaped diagnostic paths.
+
+### Exact exclusive decimal boundaries
+
+Numeric `exclusiveMinimum` and `exclusiveMaximum` follow [Draft 2020-12
+Validation §6.2.3 and §6.2.5](https://json-schema.org/draft/2020-12/json-schema-validation#section-6.2).
+They measure strict greater-than and less-than, respectively, and use the
+same exact decimal comparisons and shared work budget as inclusive bounds.
+Nonnumeric instances are unaffected unless other constraints apply. All
+bound values must be numbers even in inactive branches; the obsolete
+Draft 3/4 boolean exclusivity syntax is rejected. Adjacent inclusive and
+exclusive assertions are independently enforced: neither overrides the
+other. Signed zero and equivalent decimal/exponent spellings compare by
+mathematical value, not their lexical representation.
+
+The new optional `python3 scripts/check-jsonschema-exclusive.py` checks 88
+literal goldens with pinned exact-number jsonschema 4.26.0, including
+all 10 modern exclusive vectors from
+[minimum.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/minimum.json)
+and [maximum.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/maximum.json),
+12 exact conditional vectors, 19 inclusive regression vectors and 47
+Wood-specific exact-number, combined assertion and nonnumeric controls.
+No rounded floating-point oracle or legacy boolean semantics are used.
+The portable tool fixture uses an open temperature interval and an
+exclusive u64-sized budget ceiling and checks both diagnostic paths.
 
 ### Exact decimal multiples
 

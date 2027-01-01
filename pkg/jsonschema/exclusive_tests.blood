@@ -1,0 +1,133 @@
+namespace wood.jsonschema
+
+// Official modern vectors from pinned JSON Schema Test Suite 8f7e745
+// validation/tests/{minimum,maximum,if-then-else}.json; exclude legacy
+// boolean exclusivity forms. MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE.
+priv fn exclusive_case(schema:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let s=Schema.parse(schema)?
+    let raw=wood.json.parse(input)?
+    let actual=try {validate(s,raw,1000000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    assert actual==expected
+}
+test "pinned official numeric exclusive and exact conditional cases" {
+    exclusive_case(r#"{"exclusiveMinimum":1.1}"#,r#"1.2"#,true)?
+    exclusive_case(r#"{"exclusiveMinimum":1.1}"#,r#"1.1"#,false)?
+    exclusive_case(r#"{"exclusiveMinimum":1.1}"#,r#"0.6"#,false)?
+    exclusive_case(r#"{"exclusiveMinimum":1.1}"#,r#""x""#,true)?
+    exclusive_case(r#"{"exclusiveMaximum":3.0}"#,r#"2.2"#,true)?
+    exclusive_case(r#"{"exclusiveMaximum":3.0}"#,r#"3.0"#,false)?
+    exclusive_case(r#"{"exclusiveMaximum":3.0}"#,r#"3.5"#,false)?
+    exclusive_case(r#"{"exclusiveMaximum":3.0}"#,r#""x""#,true)?
+    exclusive_case(r#"{"maximum":10,"exclusiveMaximum":5}"#,r#"4"#,true)?
+    exclusive_case(r#"{"maximum":10,"exclusiveMaximum":5}"#,r#"7"#,false)?
+    exclusive_case(r#"{"if":{"exclusiveMaximum":0},"then":{"minimum":-10}}"#,r#"-1"#,true)?
+    exclusive_case(r#"{"if":{"exclusiveMaximum":0},"then":{"minimum":-10}}"#,r#"-100"#,false)?
+    exclusive_case(r#"{"if":{"exclusiveMaximum":0},"then":{"minimum":-10}}"#,r#"3"#,true)?
+    exclusive_case(r#"{"if":{"exclusiveMaximum":0},"else":{"multipleOf":2}}"#,r#"-1"#,true)?
+    exclusive_case(r#"{"if":{"exclusiveMaximum":0},"else":{"multipleOf":2}}"#,r#"4"#,true)?
+    exclusive_case(r#"{"if":{"exclusiveMaximum":0},"else":{"multipleOf":2}}"#,r#"3"#,false)?
+    exclusive_case(r#"{"if":{"exclusiveMaximum":0},"then":{"minimum":-10},"else":{"multipleOf":2}}"#,r#"-1"#,true)?
+    exclusive_case(r#"{"if":{"exclusiveMaximum":0},"then":{"minimum":-10},"else":{"multipleOf":2}}"#,r#"-100"#,false)?
+    exclusive_case(r#"{"if":{"exclusiveMaximum":0},"then":{"minimum":-10},"else":{"multipleOf":2}}"#,r#"4"#,true)?
+    exclusive_case(r#"{"if":{"exclusiveMaximum":0},"then":{"minimum":-10},"else":{"multipleOf":2}}"#,r#"3"#,false)?
+    exclusive_case(r#"{"allOf":[{"if":{"exclusiveMaximum":0}},{"then":{"minimum":-10}},{"else":{"multipleOf":2}}]}"#,r#"-100"#,true)?
+    exclusive_case(r#"{"allOf":[{"if":{"exclusiveMaximum":0}},{"then":{"minimum":-10}},{"else":{"multipleOf":2}}]}"#,r#"3"#,true)?
+}
+
+test "pinned official inclusive bounds regression" {
+    exclusive_case(r#"{"minimum":1.1}"#,r#"2.6"#,true)?
+    exclusive_case(r#"{"minimum":1.1}"#,r#"1.1"#,true)?
+    exclusive_case(r#"{"minimum":1.1}"#,r#"0.6"#,false)?
+    exclusive_case(r#"{"minimum":1.1}"#,r#""x""#,true)?
+    exclusive_case(r#"{"minimum":-2}"#,r#"-1"#,true)?
+    exclusive_case(r#"{"minimum":-2}"#,r#"0"#,true)?
+    exclusive_case(r#"{"minimum":-2}"#,r#"-2"#,true)?
+    exclusive_case(r#"{"minimum":-2}"#,r#"-2.0"#,true)?
+    exclusive_case(r#"{"minimum":-2}"#,r#"-2.0001"#,false)?
+    exclusive_case(r#"{"minimum":-2}"#,r#"-3"#,false)?
+    exclusive_case(r#"{"minimum":-2}"#,r#""x""#,true)?
+    exclusive_case(r#"{"maximum":3.0}"#,r#"2.6"#,true)?
+    exclusive_case(r#"{"maximum":3.0}"#,r#"3.0"#,true)?
+    exclusive_case(r#"{"maximum":3.0}"#,r#"3.5"#,false)?
+    exclusive_case(r#"{"maximum":3.0}"#,r#""x""#,true)?
+    exclusive_case(r#"{"maximum":300}"#,r#"299.97"#,true)?
+    exclusive_case(r#"{"maximum":300}"#,r#"300"#,true)?
+    exclusive_case(r#"{"maximum":300}"#,r#"300.00"#,true)?
+    exclusive_case(r#"{"maximum":300}"#,r#"300.5"#,false)?
+}
+
+test "exact exclusive bounds and combined assertions" {
+    exclusive_case(r#"{"exclusiveMinimum":0,"exclusiveMaximum":1}"#,r#"-0.0"#,false)?
+    exclusive_case(r#"{"exclusiveMinimum":0,"exclusiveMaximum":1}"#,r#"0.00000000000000000000001"#,true)?
+    exclusive_case(r#"{"exclusiveMinimum":0,"exclusiveMaximum":1}"#,r#"1e-1000000"#,true)?
+    exclusive_case(r#"{"exclusiveMinimum":0,"exclusiveMaximum":1}"#,r#"0.99999999999999999999999"#,true)?
+    exclusive_case(r#"{"exclusiveMinimum":0,"exclusiveMaximum":1}"#,r#"1.00e0"#,false)?
+    exclusive_case(r#"{"exclusiveMinimum":0,"exclusiveMaximum":1}"#,r#"1.00000000000000000000001"#,false)?
+    exclusive_case(r#"{"exclusiveMinimum":0,"exclusiveMaximum":1}"#,r#"false"#,true)?
+    exclusive_case(r#"{"exclusiveMinimum":0,"exclusiveMaximum":1}"#,r#"null"#,true)?
+    exclusive_case(r#"{"exclusiveMinimum":0,"exclusiveMaximum":1}"#,r#"[]"#,true)?
+    exclusive_case(r#"{"exclusiveMinimum":0,"exclusiveMaximum":1}"#,r#"{}"#,true)?
+    exclusive_case(r#"{"exclusiveMinimum":-0.0}"#,r#"0"#,false)?
+    exclusive_case(r#"{"exclusiveMinimum":-0.0}"#,r#"-0e1000000"#,false)?
+    exclusive_case(r#"{"exclusiveMinimum":-0.0}"#,r#"-1e-1000000"#,false)?
+    exclusive_case(r#"{"exclusiveMinimum":-0.0}"#,r#"1e-1000000"#,true)?
+    exclusive_case(r#"{"exclusiveMaximum":-1.00e2}"#,r#"-100.00"#,false)?
+    exclusive_case(r#"{"exclusiveMaximum":-1.00e2}"#,r#"-100.00000000000000000001"#,true)?
+    exclusive_case(r#"{"exclusiveMaximum":-1.00e2}"#,r#"-99.99999999999999999999"#,false)?
+    exclusive_case(r#"{"exclusiveMinimum":18446744073709551615}"#,r#"18446744073709551614"#,false)?
+    exclusive_case(r#"{"exclusiveMinimum":18446744073709551615}"#,r#"18446744073709551615.0"#,false)?
+    exclusive_case(r#"{"exclusiveMinimum":18446744073709551615}"#,r#"18446744073709551616"#,true)?
+    exclusive_case(r#"{"exclusiveMaximum":18446744073709551615}"#,r#"18446744073709551614"#,true)?
+    exclusive_case(r#"{"exclusiveMaximum":18446744073709551615}"#,r#"18446744073709551615.0"#,false)?
+    exclusive_case(r#"{"exclusiveMaximum":18446744073709551615}"#,r#"18446744073709551616"#,false)?
+    exclusive_case(r#"{"exclusiveMinimum":1e1000000}"#,r#"1e1000000"#,false)?
+    exclusive_case(r#"{"exclusiveMinimum":1e1000000}"#,r#"2e1000000"#,true)?
+    exclusive_case(r#"{"minimum":2,"exclusiveMinimum":1,"maximum":3}"#,r#"1.5"#,false)?
+    exclusive_case(r#"{"minimum":2,"exclusiveMinimum":1,"maximum":3}"#,r#"2"#,true)?
+    exclusive_case(r#"{"minimum":2,"exclusiveMinimum":1,"maximum":3}"#,r#"3"#,true)?
+    exclusive_case(r#"{"minimum":1,"exclusiveMinimum":2,"maximum":3}"#,r#"2"#,false)?
+    exclusive_case(r#"{"minimum":1,"exclusiveMinimum":2,"maximum":3}"#,r#"2.0001"#,true)?
+    exclusive_case(r#"{"minimum":1,"exclusiveMinimum":2,"maximum":3}"#,r#"3"#,true)?
+    exclusive_case(r#"{"maximum":2,"exclusiveMaximum":3}"#,r#"2"#,true)?
+    exclusive_case(r#"{"maximum":2,"exclusiveMaximum":3}"#,r#"2.1"#,false)?
+    exclusive_case(r#"{"maximum":2,"exclusiveMaximum":2}"#,r#"2"#,false)?
+    exclusive_case(r#"{"maximum":2,"exclusiveMaximum":2}"#,r#"1.99"#,true)?
+    exclusive_case(r#"{"exclusiveMinimum":1,"exclusiveMaximum":1}"#,r#"1"#,false)?
+    exclusive_case(r#"{"exclusiveMinimum":1,"exclusiveMaximum":1}"#,r#"0"#,false)?
+    exclusive_case(r#"{"exclusiveMinimum":1,"exclusiveMaximum":1}"#,r#"2"#,false)?
+    exclusive_case(r#"{"exclusiveMinimum":1,"exclusiveMaximum":1}"#,r#""x""#,true)?
+    exclusive_case(r#"{"type":"integer","exclusiveMinimum":1}"#,r#"1.1"#,false)?
+    exclusive_case(r#"{"type":"integer","exclusiveMinimum":1}"#,r#"2.0"#,true)?
+    exclusive_case(r#"{"if":{"exclusiveMaximum":0},"then":{"minimum":-10},"else":{"exclusiveMinimum":0}}"#,r#"-0.0"#,false)?
+    exclusive_case(r#"{"if":{"exclusiveMaximum":0},"then":{"minimum":-10},"else":{"exclusiveMinimum":0}}"#,r#"-10"#,true)?
+    exclusive_case(r#"{"if":{"exclusiveMaximum":0},"then":{"minimum":-10},"else":{"exclusiveMinimum":0}}"#,r#"1"#,true)?
+    exclusive_case(r#"{"not":{"exclusiveMaximum":0}}"#,r#"0"#,true)?
+    exclusive_case(r#"{"not":{"exclusiveMaximum":0}}"#,r#"-1"#,false)?
+    exclusive_case(r#"{"not":{"exclusiveMaximum":0}}"#,r#"false"#,false)?
+}
+
+test "exclusive bound preflight rejects nonnumeric and legacy boolean forms even for absent branches" {
+    for key in ["exclusiveMinimum","exclusiveMaximum"] {
+        for raw in ["false","true","null","[]","{}","\"1\""] {
+            let schema=Schema.parse("{\"if\":true,\"then\":true,\"else\":{\"$key\":$raw}}")?
+            let invalid=try {validate(schema,.Null,10000u64)?;false} catch {
+                ValidationError.InvalidSchema{schema_path}=>schema_path=="/else/$key",_=>?,
+            }
+            assert invalid
+        }
+    }
+}
+
+test "exclusive mismatch retains real path, and resource errors cannot become not success" {
+    let schema=Schema.parse(r#"{"properties":{"limit":{"exclusiveMinimum":0}}}"#)?
+    let failed=try {validate(schema,wood.json.parse(r#"{"limit":-0.0}"#)?,10000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/limit"&&schema_path=="/properties/limit/exclusiveMinimum"&&keyword=="exclusiveMinimum",_=>?,
+    }
+    assert failed
+    let high=Schema.parse(r#"{"not":{"exclusiveMinimum":1e1000001}}"#)?
+    let limited=try {validate(high,.Null,10000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limited
+    let normal=Schema.parse(r#"{"not":{"exclusiveMaximum":18446744073709551615}}"#)?
+    let exhausted=try {validate(normal,wood.json.parse("18446744073709551614")?,2u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert exhausted
+}

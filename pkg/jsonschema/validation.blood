@@ -124,8 +124,10 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
             "items" => preflight(root,x,p,mut budget)?,
             "contains" => preflight(root,x,p,mut budget)?,
             "additionalProperties" => preflight(root,x,p,mut budget)?,
-            "minimum" => {if !(x is .Number{..}) {fail .InvalidSchema{schema_path:p}}},
-            "maximum" => {if !(x is .Number{..}) {fail .InvalidSchema{schema_path:p}}},
+            "propertyNames" => preflight(root,x,p,mut budget)?,
+            "minimum" | "maximum" | "exclusiveMinimum" | "exclusiveMaximum" => {
+                if !(x is .Number{..}) {fail .InvalidSchema{schema_path:p}}
+            },
             "minItems" | "maxItems" | "minProperties" | "maxProperties" | "minLength" | "maxLength" | "minContains" | "maxContains" => {
                 let _=cardinality_bound(x,p,mut budget)?
             },
@@ -294,6 +296,21 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                     }
                 }
             },
+            "propertyNames" => {
+                if value is .Object{keys:instance_keys,..} {
+                    for j in 0u64..instance_keys.len() {
+                        let name=instance_keys.get(j)
+                        // The synthetic string comes from the admitted key, never
+                        // from its member value. Charge the copy and pointer before
+                        // evaluating the ordinary subschema with the shared budget.
+                        spend(mut budget,name.len()+1u64)?
+                        let key_value:std.json.Value=.Str{value:name.clone()}
+                        if evaluate_at(root,x,key_value,p,pointer(ip,name),depth+1u64,mut budget)? is .Some(f) {
+                            return .Some(f)
+                        }
+                    }
+                }
+            },
             "dependentRequired" => {
                 if evaluate_dependent_required(x,value,p,ip,mut budget)? is .Some(f) {return .Some(f)}
             },
@@ -334,11 +351,21 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                 }
             },
             "minContains" | "maxContains" => {}, // Applied only with adjacent contains.
-            "minimum" => {
-                if value is .Number{value:n} {if x is .Number{value:b} {spend(mut budget,n.text.len()+b.text.len())?;if compare_decimal(decimal(n.text)?,decimal(b.text)?)<0i64 {return mismatch(ip,p,k)}}}
-            },
-            "maximum" => {
-                if value is .Number{value:n} {if x is .Number{value:b} {spend(mut budget,n.text.len()+b.text.len())?;if compare_decimal(decimal(n.text)?,decimal(b.text)?)>0i64 {return mismatch(ip,p,k)}}}
+            "minimum" | "maximum" | "exclusiveMinimum" | "exclusiveMaximum" => {
+                if value is .Number{value:n} {
+                    if x is .Number{value:b} {
+                        spend(mut budget,n.text.len()+b.text.len())?
+                        let order=compare_decimal(decimal(n.text)?,decimal(b.text)?)
+                        let failed=match k {
+                            "minimum"=>order<0i64,
+                            "maximum"=>order>0i64,
+                            "exclusiveMinimum"=>order<=0i64,
+                            "exclusiveMaximum"=>order>=0i64,
+                            _=>false,
+                        }
+                        if failed {return mismatch(ip,p,k)}
+                    }
+                }
             },
             "minItems" | "maxItems" | "minProperties" | "maxProperties" | "minLength" | "maxLength" => {
                 if !cardinality_matches(x,value,k,p,mut budget)? {return mismatch(ip,p,k)}
