@@ -152,3 +152,12 @@ DTOs have canonical construction and value/string codecs with defaults.
 The historical CreateRequest-only measurements are not updated by these
 additional generated source files. No new runtime dependency or IDL is
 introduced.
+
+An explicit `// schema: open-object` template marker opts into a narrow
+standard `std.JsonSchema` trait emitter for nullable unsigned count fields.
+The same declarations generate wire keys, codecs and schema properties;
+unknown outer members remain open and the internal extension bag is never
+a property. The exact u64 maximum supplements the standard nullable
+integer schema. Unsupported field types or custom codecs fail generation
+rather than approximating a schema. This describes the actual tolerant DTO,
+not a claim of strict provider-requiredness or duplicate-key/lexeme validation.

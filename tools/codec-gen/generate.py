@@ -90,6 +90,9 @@ def parse_template(text: str):
 
 def generate(text: str) -> str:
     name, fields, declaration, trailer = parse_template(text)
+    export_schema = "// schema: open-object" in declaration.splitlines()
+    if export_schema and any(f.type != "u64" or f.codec for f in fields):
+        raise ValueError("schema export prototype supports only optional u64 wire fields")
     snake = re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
     keys_fn = snake + "_keys"
     keys = ",".join(f'"{f.name}"' for f in fields)
@@ -117,6 +120,31 @@ def generate(text: str) -> str:
         "}",
         f"pub fn {name}.encode(x:{name})->str fails {{{error}}}{{x.to_value()?.encode()}}",
     ]
+    if export_schema:
+        body.extend([
+            "/// Wire schema: extension storage is not a declared member.",
+            f"impl std.JsonSchema for {name} {{",
+            "    fn json_schema()->std.json.Value {",
+            "        let properties=std.json.object()",
+        ])
+        for i, field in enumerate(fields):
+            body.extend([
+                f"        let bound_{i}=std.json.object()",
+                f'        bound_{i}.push("maximum",.Number{{value:std.json.Number{{text:std.text.show(std.u64.MAX)}}}})',
+                f"        let branches_{i}=std.buf.new<std.json.Value>()",
+                f"        branches_{i}.push(std.JsonSchema.json_schema<std.FieldPatch<u64>>())",
+                f"        branches_{i}.push(bound_{i}.finish())",
+                f"        let count_{i}=std.json.object()",
+                f'        count_{i}.push("allOf",.List{{items:move branches_{i}}})',
+                f'        properties.push("{field.name}",count_{i}.finish())',
+            ])
+        body.extend([
+            "        let root=std.json.object()",
+            '        root.push("type",.Str{value:"object"})',
+            '        root.push("properties",properties.finish())',
+            '        root.push("additionalProperties",.Bool{value:true})',
+            "        root.finish()", "    }", "}",
+        ])
     aliases = [
         "// Compatibility aliases use the canonical DTO codec, never a separate schema.",
         f"pub fn {name}.wire(x: {name}) -> std.json.Value fails {{{error}}} {{",

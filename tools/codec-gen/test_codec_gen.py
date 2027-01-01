@@ -15,6 +15,18 @@ PRODUCTION = ROOT.parent.parent / "pkg/api/openai/responses/create_request.blood
 
 
 class GeneratorTests(unittest.TestCase):
+    def test_schema_export_uses_same_field_and_refuses_unsupported_wire_shape(self):
+        template = (ROOT / "output_tokens_details.blood.in").read_text()
+        template = template.replace("    pub extensions:", "    pub extra_count: std.FieldPatch<u64> = .Unchanged\n    pub extensions:", 1)
+        code = generate.generate(template)
+        self.assertIn('properties.push("extra_count"', code)
+        self.assertIn('field_u64(v,"extra_count")', code)
+        self.assertNotIn('properties.push("extensions"', code)
+        self.assertNotIn('root.push("required"', code)
+        with self.assertRaises(ValueError):
+            generate.generate(template.replace("extra_count: std.FieldPatch<u64>", "extra_count: std.FieldPatch<str>"))
+
+
     def test_usage_detail_templates_and_all_target_drift(self):
         for name, keys in [
             ("input_tokens_details", ["cached_tokens","cache_write_tokens","cache_write_tokens_details"]),

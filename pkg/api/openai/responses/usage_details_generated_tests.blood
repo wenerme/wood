@@ -24,3 +24,16 @@ test "generated usage details reject malformed known fields and reserved shadowi
     let shadow:Option<str> = try forged.encode()
     assert shadow is .None
 }
+
+test "generated open wire schema uses optional nullable exact unsigned bound" {
+    let schema=wood.jsonschema.Schema.from_type<OutputTokensDetails>()?
+    let expected=r#"{"type":"object","properties":{"reasoning_tokens":{"allOf":[{"type":["integer","null"],"minimum":0},{"maximum":18446744073709551615}]}},"additionalProperties":true}"#
+    assert schema.encode()==expected
+    for raw in ["{}",r#"{"reasoning_tokens":null}"#,r#"{"reasoning_tokens":0}"#,r#"{"reasoning_tokens":18446744073709551615}"#,r#"{"reasoning_tokens":100.0,"extensions":{"vendor":true}}"#]{
+        wood.jsonschema.validate(schema,wood.api.wire.parse_object(raw)?,4096u64)?
+    }
+    for raw in [r#"{"reasoning_tokens":18446744073709551616}"#,r#"{"reasoning_tokens":-1}"#,r#"{"reasoning_tokens":1.5}"#]{
+        let result:Result<(),wood.jsonschema.ValidationError> = try wood.jsonschema.validate(schema,wood.api.wire.parse_object(raw)?,4096u64)
+        assert result.is_err()
+    }
+}
