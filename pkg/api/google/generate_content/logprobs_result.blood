@@ -1,0 +1,30 @@
+namespace wood.api.google.generate_content
+
+/// Native per-candidate token observations. Chosen and top lists are
+/// independent and may be partial. REST/proto include logProbabilitySum;
+/// SDK pin comments call it unsupported on Gemini; no support inference.
+pub struct LogprobsResult {
+    pub top_candidates:std.FieldPatch<Vec<LogprobsResultTopCandidates>> = .Unchanged
+    pub chosen_candidates:std.FieldPatch<Vec<LogprobsResultCandidate>> = .Unchanged
+    pub log_probability_sum:std.FieldPatch<std.json.Number> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn LogprobsResult.new()->LogprobsResult{LogprobsResult{}}
+pub fn LogprobsResult.from_value(v:std.json.Value)->LogprobsResult fails {wood.api.wire.WireError} {
+    let top:std.FieldPatch<Vec<LogprobsResultTopCandidates>> = match wood.api.wire.wire_field(v,"topCandidates")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+        if !value.is_array(){fail .WrongType{field:"topCandidates",expected:"array"}}
+        let items=Vec.new<LogprobsResultTopCandidates>()
+        for i in 0u64..value.len(){let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"topCandidates"}};items.push(LogprobsResultTopCandidates.from_value(entry.to_owned())?)}
+        .Set{value:move items}
+    }}
+    LogprobsResult{top_candidates:move top,chosen_candidates:read_logprob_candidates(v,"chosenCandidates")?,log_probability_sum:wood.api.wire.field_number(v,"logProbabilitySum")?,extensions:wood.api.wire.Extensions.from_object(v,["topCandidates","chosenCandidates","logProbabilitySum"])?}
+}
+pub fn LogprobsResult.to_value(v:LogprobsResult)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v.top_candidates {.Unchanged=>{},.Clear=>{b.push("topCandidates",.Null)},.Set{value}=>{let items=std.buf.new<std.json.Value>();for entry in value{items.push(entry.to_value()?)};b.push("topCandidates",.List{items:move items})}}
+    emit_logprob_candidates(mut b,"chosenCandidates",v.chosen_candidates)?
+    emit_response_number(mut b,"logProbabilitySum",v.log_probability_sum)
+    v.extensions.merge(b.finish(),["topCandidates","chosenCandidates","logProbabilitySum"])?
+}
+pub fn LogprobsResult.decode(text:str)->LogprobsResult fails {std.json.Bad,wood.api.wire.WireError}{LogprobsResult.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn LogprobsResult.encode(v:LogprobsResult)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

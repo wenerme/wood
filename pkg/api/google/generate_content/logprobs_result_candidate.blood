@@ -1,0 +1,40 @@
+namespace wood.api.google.generate_content
+
+/// Native Mldev token observation. Google proto declares signed int32 token_id.
+/// Preserve exact JSON probability lexemes rather than rounding to floats.
+pub struct LogprobsResultCandidate {
+    pub token:std.FieldPatch<str> = .Unchanged
+    pub token_id:std.FieldPatch<i64> = .Unchanged
+    pub log_probability:std.FieldPatch<std.json.Number> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn LogprobsResultCandidate.new()->LogprobsResultCandidate{LogprobsResultCandidate{}}
+priv fn validate_logprob_token_id(p:std.FieldPatch<i64>) fails {wood.api.wire.WireError} {
+    if p is .Set{value} {
+        if value < -2147483648i64 || value > 2147483647i64 {fail .OutOfRange{field:"tokenId"}}
+    }
+}
+pub fn LogprobsResultCandidate.from_value(v:std.json.Value)->LogprobsResultCandidate fails {wood.api.wire.WireError} {
+    let id=wood.api.wire.field_i64(v,"tokenId")?
+    validate_logprob_token_id(id)?
+    LogprobsResultCandidate{token:wood.api.wire.field_string(v,"token")?,token_id:id,log_probability:wood.api.wire.field_number(v,"logProbability")?,extensions:wood.api.wire.Extensions.from_object(v,["token","tokenId","logProbability"])?}
+}
+pub fn LogprobsResultCandidate.to_value(v:LogprobsResultCandidate)->std.json.Value fails {wood.api.wire.WireError} {
+    validate_logprob_token_id(v.token_id)?
+    let b=std.json.object();emit_string(mut b,"token",v.token);emit_generation_i64(mut b,"tokenId",v.token_id);emit_response_number(mut b,"logProbability",v.log_probability)
+    v.extensions.merge(b.finish(),["token","tokenId","logProbability"])?
+}
+pub fn LogprobsResultCandidate.decode(text:str)->LogprobsResultCandidate fails {std.json.Bad,wood.api.wire.WireError}{LogprobsResultCandidate.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn LogprobsResultCandidate.encode(v:LogprobsResultCandidate)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+priv fn read_logprob_candidates(v:std.json.Value,key:str)->std.FieldPatch<Vec<LogprobsResultCandidate>> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v,key)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+        if !value.is_array(){fail .WrongType{field:key.clone(),expected:"array"}}
+        let items=Vec.new<LogprobsResultCandidate>()
+        for i in 0u64..value.len(){let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:key.clone()}};items.push(LogprobsResultCandidate.from_value(entry.to_owned())?)}
+        .Set{value:move items}
+    }}
+}
+priv fn emit_logprob_candidates(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<Vec<LogprobsResultCandidate>>) fails {wood.api.wire.WireError} {
+    match p {.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{let items=std.buf.new<std.json.Value>();for entry in value{items.push(entry.to_value()?)};b.push(key,.List{items:move items})}}
+}

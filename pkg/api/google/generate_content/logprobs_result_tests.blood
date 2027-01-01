@@ -1,0 +1,50 @@
+namespace wood.api.google.generate_content
+
+test "typed native token alternatives remain independent from chosen candidates" {
+    let option1=LogprobsResultCandidate{token:.Set{value:"x"},token_id:.Set{value:0i64},log_probability:.Set{value:std.json.Number{text:"-1.00e-2"}}}
+    let option2=LogprobsResultCandidate{token:.Set{value:"y"},token_id:.Set{value:2147483647i64},log_probability:.Set{value:std.json.Number{text:"-2"}}}
+    let chosen=LogprobsResultCandidate{token:.Set{value:"雪"},token_id:.Set{value:17i64},log_probability:.Set{value:std.json.Number{text:"-3.0"}}}
+    let step=LogprobsResultTopCandidates{candidates:.Set{value:[move option1,move option2]}}
+    let logs=LogprobsResult{top_candidates:.Set{value:[move step]},chosen_candidates:.Set{value:[move chosen]},log_probability_sum:.Clear}
+    let candidate=Candidate{avg_logprobs:.Set{value:std.json.Number{text:"-0.00e0"}},logprobs_result:.Set{value:move logs},extensions:wood.api.wire.Extensions.empty()}
+    let response=Response{candidates:.Set{value:[move candidate]},extensions:wood.api.wire.Extensions.empty()}
+    let golden=r#"{"candidates":[{"avgLogprobs":-0.00e0,"logprobsResult":{"topCandidates":[{"candidates":[{"token":"x","tokenId":0,"logProbability":-1.00e-2},{"token":"y","tokenId":2147483647,"logProbability":-2}]}],"chosenCandidates":[{"token":"雪","tokenId":17,"logProbability":-3.0}],"logProbabilitySum":null}}]}"#
+    assert response.encode()?==golden
+    let round=Response.decode(golden)?
+    let .Set{value:cs}=round.candidates else {assert false;return}
+    let .Set{value:lr}=cs[0].logprobs_result else {assert false;return}
+    let .Set{value:steps}=lr.top_candidates else {assert false;return}
+    let .Set{value:options}=steps[0].candidates else {assert false;return}
+    let .Set{value:picks}=lr.chosen_candidates else {assert false;return}
+    assert options.len()==2u64 && picks.len()==1u64 && picks[0].token==.Set{value:"雪"}
+    assert options[0].token_id==.Set{value:0i64} && options[1].token_id==.Set{value:2147483647i64}
+    let .Set{value:score}=options[0].log_probability else {assert false;return}
+    assert score.text=="-1.00e-2" && lr.log_probability_sum is .Clear
+}
+test "partial native logprob steps preserve presence and unknown nested values" {
+    let raw=r#"{"topCandidates":[{"candidates":[],"future":false},{"candidates":null},{},{"candidates":[{"token":"","tokenId":-2147483648,"logProbability":-0.0,"vendor":1.00e50,"vendor":null}]}],"chosenCandidates":[{"token":null,"tokenId":null},{"logProbability":-1.20e+3}],"logProbabilitySum":-1.23e2,"future":0}"#
+    let result=LogprobsResult.decode(raw)?
+    assert result.encode()?==raw
+    let .Set{value:top}=result.top_candidates else {assert false;return}
+    assert top.len()==4u64 && top[1].candidates is .Clear && top[2].candidates is .Unchanged
+    let .Set{value:tokens}=top[3].candidates else {assert false;return}
+    assert tokens[0].token_id==.Set{value:-2147483648i64} && tokens[0].extensions.wire().encode()==r#"{"vendor":1.00e50,"vendor":null}"#
+    let .Set{value:chosen}=result.chosen_candidates else {assert false;return}
+    assert chosen.len()==2u64 && chosen[0].token_id is .Clear && chosen[1].token_id is .Unchanged
+    assert LogprobsResult.new().encode()?=="{}"
+    assert LogprobsResult.decode(r#"{"topCandidates":null,"chosenCandidates":[]}"#)?.encode()?==r#"{"topCandidates":null,"chosenCandidates":[]}"#
+    assert Candidate.decode(r#"{"logprobsResult":null}"#)?.logprobs_result is .Clear
+}
+test "native logprobs malformed documented token fields and collisions fail" {
+    for raw in [r#"{"chosenCandidates":[null]}"#,r#"{"topCandidates":[{"candidates":{}}]}"#,r#"{"chosenCandidates":[{"tokenId":2147483648}]}"#,r#"{"chosenCandidates":[{"tokenId":-2147483649}]}"#,r#"{"chosenCandidates":[{"tokenId":1.5}]}"#,r#"{"chosenCandidates":[{"logProbability":"-1"}]}"#,r#"{"chosenCandidates":[{"token":0}]}"#,r#"{"chosenCandidates":[{"tokenId":null,"tokenId":1}]}"#,r#"{"logProbabilitySum":false}"#] {
+        let invalid:Option<LogprobsResult> = try LogprobsResult.decode(raw);assert invalid is .None
+    }
+    assert LogprobsResultCandidate.decode(r#"{"tokenId":1.00e2}"#)?.encode()?==r#"{"tokenId":100}"#
+    let bad_id=LogprobsResultCandidate{token_id:.Set{value:2147483648i64}}
+    let invalid:Option<str> = try bad_id.encode();assert invalid is .None
+    let bad_number=LogprobsResultCandidate{log_probability:.Set{value:std.json.Number{text:"NaN"}}}
+    let bad:Option<str> = try bad_number.encode();assert bad is .None
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"tokenId":0}"#)?,[])?
+    let shadow=LogprobsResultCandidate{extensions:move ext}
+    let collision:Option<str> = try shadow.encode();assert collision is .None
+}

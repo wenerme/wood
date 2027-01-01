@@ -178,7 +178,7 @@ request is required.
 
 The Mldev final response slice adds typed Response, Candidate, UsageMetadata,
 ModalityTokenCount and PromptFeedback. Counts and numeric confidence retain
-exact wire values, absent/null/zero values and unknown extensions. Logprob metadata, tokenCount/modelStatus and other
+exact wire values, absent/null/zero values and unknown extensions. TokenCount/modelStatus and other
 complex paths remain named or unknown DOM, not full typed coverage. The
 external consumer fixture tests independently authored Mldev wire shape.
 No Vertex parity or provider admission/actual model request is implied.
@@ -218,3 +218,13 @@ Search entry point, retrieval metadata, maps and retrieved-context internals
 remain named DOM; future fields stay in extensions. This covers the documented
 shape of these selected response objects, not their complete recursive
 inventory, Vertex compatibility, retrieval execution or stream collection.
+
+Native Mldev log probability observations model the seven fields of the
+pinned SDK's LogprobsResult, TopCandidates and token candidate types. Native
+Google API proto (blob 6c3ff50b92d32f5c3d3eeef73a736761d5fa1990,
+google/ai/generativelanguage/v1beta/generative_service.proto) declares token
+IDs signed int32; the DTO bounds an i64 to this wire range. Exact JSON number
+lexemes, partial independently ordered choice lists, null and absent values
+and future nested members are preserved. REST/proto list logProbabilitySum
+while the SDK pin marks it unsupported for Gemini; decode preserves this
+field without asserting live availability or computing a sum.
