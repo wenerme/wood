@@ -36,6 +36,8 @@ wode-reference:
 wasm:
     ./scripts/wood wasm-test
 
+wasm-test: wasm
+
 clean:
     ./scripts/wood clean
 

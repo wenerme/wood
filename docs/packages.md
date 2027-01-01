@@ -9,7 +9,9 @@ Wood's extended standard-library and application infrastructure use a semantic `
 | wood.retry | pkg/retry | pure retry bounds, saturating delay, Policy service; none |
 | wood.api.schema | pkg/api/schema | protocol Type, Family, Capability, Definition, Endpoint, Registry, Provider, ProviderEndpoint; none |
 | wood.ai | pkg/ai | model/service metadata and typed GenerateText; schema |
-| wood.api.wire | pkg/api/wire | strict JSON field access and shared wire errors; none |
+| wood.json | pkg/json | strict Unicode JSON, field presence/edits and exact integral views; none |
+| wood.jsonschema | pkg/jsonschema | schema representation/builders + std derivation bridge; json |
+| wood.api.wire | pkg/api/wire | protocol shape helpers and wire diagnostics; json |
 | wood.sse | pkg/sse | bounded incremental SSE framing; none |
 | wood.api.openai | pkg/api/openai | OpenAI metadata and native Chat/Responses; schema, wire |
 | wood.api.anthropic, wood.api.google, wood.api.jina, wood.api.openrouter | pkg/api/<family> | concrete metadata/bindings; schema |
@@ -17,8 +19,9 @@ Wood's extended standard-library and application infrastructure use a semantic `
 | wood.api.genmsg | pkg/api/genmsg | normalized capability schema; schema |
 | wood.api.genmsg.collect | pkg/api/genmsg/collect | pure event collection; genmsg |
 | wood.api.genmsg.adapter.openai | pkg/api/genmsg/adapter/openai | native-to-IR adapters; schema, wire, SSE, native OpenAI, IR; collector for tests |
-| wood.cli | apps/wood | native composition root; schema, catalog, OpenAI, wire, retry |
-| wood.examples.retry_wasm, wood.examples.protocol_wasm | examples/wasm, examples/protocol-wasm | explicit host/FFI boundaries around reusable portable packages |
+| common | internal/common | internal shared protocol smoke, no public contract; schema, catalog, native OpenAI, wire, genmsg, SSE, adapter and collector |
+| wood.cli | apps/wood | native composition root; common, schema, catalog, OpenAI, wire, retry |
+| wood.examples.retry_wasm, wood.examples.protocol_wasm, wood.examples.jsonschema_wasm | examples/* | explicit host/FFI boundaries around reusable portable packages; protocol example consumes internal common |
 
 All reusable members here declare caps: []; CLI alone declares Stdio/Env; the freestanding retry example declares its explicit FFI export and the WASI protocol example grants Stdio. Read the current verified graph with `just doctor`. Existing external wire identifiers/fixtures and executable name `wood` are unchanged.
 
@@ -26,10 +29,16 @@ All reusable members here declare caps: []; CLI alone declares Stdio/Env; the fr
 
 Pinned Blood 0.0.30: a local workspace probe successfully checked, tested and built a root package named wood in physical pkg/core with separate source subdirectories explicitly declaring wood.retry and wood.pagination. A parent wood.api and nested wood.api.schema also registered separately under pkg/**. Local namespace != manifest name is allowed; duplicate qualified public definitions across packages are refused; private qualified cross-file access is constrained; direct access to a transitive dependency without explicit declaration is refused. Upstream fetched package ingestion requires namespace equal to its manifest name or a dotted child (compiler/ingest/bind.blood, pinned release). Thus choose independent, fetch-compatible semantic packages when practical, not arbitrary local-only package names. Automatic folder-to-namespace mapping is not a current assumption. Future aggregation may use manifest wood if independently justified and publication tested.
 
+## Repository-internal Common
+
+Wode revision 52f5cf44: packages/common is a repository-shared dependency on @wener/client, @wener/common, @wener/utils; it contains experiments and app-specific integrations. It is not actually marked private in its manifest. Wener-utils is low-level utilities, Wener-client depends on utils and owns API/provider clients, Wener-common builds higher-level foundation/server/ORM/service contracts atop them. Wood preserves the development pattern with actual native privacy.
+
+Use paths internal/common, namespaces common and common.* for shared app work and experiments. Native Blood finds it via internal/** and enforces repository/directory visibility (actual local same-workspace application compiled; sibling outside a nested internal owner was rejected; synthetic external locked Git dependency targeting internal/common was rejected before fetching). Public pkg packages use wood.* and never depend on repository-root internal packages, even indirectly or for tests: the native pkg graph CI check enforces the stronger direction not enforced inside one repository. Internal Common may consume public libraries; changes can be coordinated across apps. Existing internal common.protocol_demo is shared CLI/WASI smoke code. No rule requires extraction of every useful experiment; extract when real reuse requires stable independently testable contracts. Established external protocol contracts may enter public libraries directly.
+
 ## Target domains (not empty packages)
 
 Technical foundations: wood.strings/bytes/encoding/time/retry/resilience/ratelimit/pagination/schema/json/jsonschema/req; protocol family modules under wood.api; execution adapters wood.client, higher-level model services wood.ai, agents wood.agent; further rpc/events/storage/db/web/wasm/ui/desktop when actual contracts require them.
 
 wood.fnd is reserved for business-level identity/account/organization/tenant/permission/audit/payment/billing/subscription/notification/document/approval/workflow/case/channel semantics, not shared JSON or HTTP. No business package is implemented just to match the proposed tree.
 
-Allowed direction: portable domain primitives → no provider/runtime dependencies; native protocol schemas depend on portable primitives/schema only; capability IR independent of native protocols; adapters depend on both; clients depend on req + native schemas, runtime policies above clients, apps own composition roots. Optional catalogs are not required for a specific provider. Isolate platform FFI, IO and host APIs. Do not split solely because a JavaScript bundler would; use reproducible size/compilation evidence.
+Allowed direction: portable domain primitives → no provider/runtime dependencies; native protocol schemas depend on portable primitives/schema only; capability IR independent of native protocols; adapters depend on both; clients depend on req + native schemas, runtime policies above clients, apps own composition roots. Optional catalogs are not required for a specific provider. Direct operation definitions and codecs should work without a dedicated provider client; create client wrappers only for real ergonomic/stateful value. Isolate platform FFI, IO and host APIs. Do not split solely because a JavaScript bundler would; use reproducible size/compilation evidence.

@@ -1,0 +1,255 @@
+namespace wood.jsonschema
+
+// An authoring/representation layer, not an instance or dialect validator.
+// The DOM is authoritative: unknown names and numeric lexemes survive edits.
+pub struct Schema {
+    priv value: std.json.Value
+}
+
+@derive(Copy, std.Eq)
+pub enum Kind {
+    Object
+    Array
+    String
+    Number
+    Integer
+    Boolean
+    Null
+}
+
+pub fn Kind.name(kind: Kind) -> str {
+    match kind {
+        .Object => "object",
+        .Array => "array",
+        .String => "string",
+        .Number => "number",
+        .Integer => "integer",
+        .Boolean => "boolean",
+        .Null => "null",
+    }
+}
+
+@derive(std.Show)
+pub enum Error {
+    ExpectedSchema
+    ExpectedObject
+    InvalidKeyword { key: str, expected: str }
+    DuplicateKey { key: str }
+    InvalidNumber
+    MalformedObject
+    TooDeep
+    EmptyList
+}
+
+priv fn empty_object() -> std.json.Value {
+    .Object { keys: std.buf.new<str>(), values: std.buf.new<std.json.Value>() }
+}
+
+// Check manually created Value trees too: std.json.Number's writer substitutes
+// null for invalid number text, and skewed object buffers truncate silently.
+// Reject both before any encoding. The same explicit duplicate policy applies
+// to all objects (including opaque annotations and literal-valued keywords).
+priv fn check_value(v: std.json.Value, depth: u64, check_numbers: bool) fails { Error } {
+    if depth > std.json.MAX_DEPTH { fail .TooDeep }
+    match v {
+        .Object { keys, values } => {
+            if keys.len() != values.len() { fail .MalformedObject }
+            let seen = std.Map.new<str, bool>()
+            for i in 0u64..keys.len() {
+                let key = keys.get(i)
+                if seen.contains_str(key) { fail .DuplicateKey { key: key.clone() } }
+                seen.insert(key.clone(), true)
+                check_value(values.get(i), depth + 1, check_numbers)?
+            }
+        },
+        .List { items } => {
+            for i in 0u64..items.len() { check_value(items.get(i), depth + 1, check_numbers)? }
+        },
+        .Number { value } => {
+            if check_numbers {
+                if !wood.json.valid_number_lexeme(value.text) { fail .InvalidNumber }
+            }
+        },
+        _ => {},
+    }
+}
+
+priv fn admit(move value: std.json.Value, check_numbers: bool) -> Schema fails { Error } {
+    if !value.is_object() && !value.is_bool() { fail .ExpectedSchema }
+    check_value(value, 0, check_numbers)?
+    Schema { value: move value }
+}
+
+pub fn Schema.from_value(move value: std.json.Value) -> Schema fails { Error } {
+    admit(move value, true)?
+}
+
+// Doc is used only for strict Unicode admission, not conversion of the DOM:
+// Doc-to-Value conversion in 0.0.30 can change numeric representations.
+pub fn Schema.parse(text: str) -> Schema fails { std.json.Bad, Error } {
+    admit(wood.json.parse(text)?, false)?
+}
+
+pub fn Schema.parse_bytes(bytes: [u8]) -> Schema fails { std.json.Bad, Error } {
+    admit(wood.json.parse_bytes(bytes)?, false)?
+}
+
+// Compose std's Draft 2020-12 subset emitter; never reimplement derive.
+pub fn Schema.from_type<T: std.JsonSchema>() -> Schema fails { Error } {
+    Schema.from_value(std.JsonSchema.json_schema<T>())?
+}
+
+pub fn Schema.encode(schema: Schema) -> str { schema.value.encode() }
+
+pub fn Schema.as_value(schema: Schema) -> view std.json.Value from { schema } {
+    schema.value
+}
+
+pub fn Schema.into_value(move schema: Schema) -> std.json.Value {
+    let Schema { value } = move schema
+    value
+}
+
+// Missing, explicit null, false, zero and empty strings/lists remain distinct.
+pub fn Schema.keyword(schema: Schema, key: str) -> Option<std.json.Value> {
+    match schema.value.get_view(key) {
+        .Some(v) => .Some(v.to_owned()),
+        .None => .None,
+    }
+}
+
+pub fn Schema.any() -> Schema { Schema { value: empty_object() } }
+pub fn Schema.boolean(allowed: bool) -> Schema { Schema { value: .Bool { value: allowed } } }
+
+priv fn set_member(move object: std.json.Value, key: str, move value: std.json.Value) -> std.json.Value fails { Error } {
+    match move object {
+        .Object { keys, values } => {
+            for i in 0u64..keys.len() {
+                if keys.get(i) == key {
+                    values.set(i, move value)
+                    return .Object { keys, values }
+                }
+            }
+            keys.push(key.clone())
+            values.push(move value)
+            .Object { keys, values }
+        },
+        _ => fail .ExpectedObject,
+    }
+}
+
+// Raw extension/authored keyword setter: explicit replacement in place.
+// Does not validate keyword semantics; use the typed helpers for common shapes.
+pub fn Schema.with_keyword(move schema: Schema, key: str, move value: std.json.Value) -> Schema fails { Error } {
+    check_value(value, 1, true)?
+    let object = Schema.into_value(move schema)
+    admit(set_member(move object, key, move value)?, false)?
+}
+
+pub fn Schema.typed(kind: Kind) -> Schema {
+    let keys = std.buf.new<str>()
+    let values = std.buf.new<std.json.Value>()
+    keys.push("type")
+    values.push(.Str { value: kind.name() })
+    Schema { value: .Object { keys, values } }
+}
+
+priv fn set_nested(move schema: Schema, key: str, name: str, move nested: Schema) -> Schema fails { Error } {
+    let object = match schema.keyword(key) {
+        .None => empty_object(),
+        .Some(v) => {
+            if !v.is_object() { fail .InvalidKeyword { key: key.clone(), expected: "object" } }
+            v
+        },
+    }
+    let modified = set_member(move object, name, Schema.into_value(move nested))?
+    Schema.with_keyword(move schema, key, move modified)?
+}
+
+pub fn Schema.with_property(move schema: Schema, name: str, move nested: Schema) -> Schema fails { Error } {
+    set_nested(move schema, "properties", name, move nested)?
+}
+
+pub fn Schema.with_definition(move schema: Schema, name: str, move nested: Schema) -> Schema fails { Error } {
+    set_nested(move schema, "$$defs", name, move nested)?
+}
+
+pub fn Schema.with_required(move schema: Schema, names: [str]) -> Schema fails { Error } {
+    let items = std.buf.new<std.json.Value>()
+    let seen = std.Map.new<str, bool>()
+    for name in names {
+        if seen.contains_str(name) { fail .DuplicateKey { key: name.clone() } }
+        seen.insert(name.clone(), true)
+        items.push(.Str { value: name.clone() })
+    }
+    Schema.with_keyword(move schema, "required", .List { items })?
+}
+
+pub fn Schema.with_items(move schema: Schema, move nested: Schema) -> Schema fails { Error } {
+    Schema.with_keyword(move schema, "items", Schema.into_value(move nested))?
+}
+
+pub fn Schema.with_additional_properties(move schema: Schema, move nested: Schema) -> Schema fails { Error } {
+    Schema.with_keyword(move schema, "additionalProperties", Schema.into_value(move nested))?
+}
+
+pub fn Schema.with_description(move schema: Schema, text: str) -> Schema fails { Error } {
+    Schema.with_keyword(move schema, "description", .Str { value: text.clone() })?
+}
+
+pub fn Schema.with_default(move schema: Schema, move value: std.json.Value) -> Schema fails { Error } {
+    Schema.with_keyword(move schema, "default", move value)?
+}
+
+pub fn Schema.with_const(move schema: Schema, move value: std.json.Value) -> Schema fails { Error } {
+    Schema.with_keyword(move schema, "const", move value)?
+}
+
+pub fn Schema.with_enum(move schema: Schema, move values: Vec<std.json.Value>) -> Schema fails { Error } {
+    if values.len() == 0 { fail .EmptyList }
+    Schema.with_keyword(move schema, "enum", .List { items: values.items })?
+}
+
+pub fn Schema.with_examples(move schema: Schema, move values: Vec<std.json.Value>) -> Schema fails { Error } {
+    Schema.with_keyword(move schema, "examples", .List { items: values.items })?
+}
+
+pub fn Schema.with_ref(move schema: Schema, uri: str) -> Schema fails { Error } {
+    Schema.with_keyword(move schema, "$$ref", .Str { value: uri.clone() })?
+}
+
+priv fn with_branches(move schema: Schema, key: str, move branches: Vec<Schema>) -> Schema fails { Error } {
+    if branches.len() == 0 { fail .EmptyList }
+    let items = std.buf.new<std.json.Value>()
+    for x in move branches { items.push(Schema.into_value(move x)) }
+    Schema.with_keyword(move schema, key, .List { items })?
+}
+
+pub fn Schema.with_any_of(move schema: Schema, move branches: Vec<Schema>) -> Schema fails { Error } {
+    with_branches(move schema, "anyOf", move branches)?
+}
+
+pub fn Schema.with_one_of(move schema: Schema, move branches: Vec<Schema>) -> Schema fails { Error } {
+    with_branches(move schema, "oneOf", move branches)?
+}
+
+pub fn Schema.with_all_of(move schema: Schema, move branches: Vec<Schema>) -> Schema fails { Error } {
+    with_branches(move schema, "allOf", move branches)?
+}
+
+pub fn Schema.with_types(move schema: Schema, kinds: [Kind]) -> Schema fails { Error } {
+    if kinds.len == 0 { fail .EmptyList }
+    let items = std.buf.new<std.json.Value>()
+    for i in 0u64..kinds.len {
+        for j in 0u64..i {
+            if kinds[i] == kinds[j] { fail .DuplicateKey { key: kinds[i].name() } }
+        }
+        items.push(.Str { value: kinds[i].name() })
+    }
+    Schema.with_keyword(move schema, "type", .List { items })?
+}
+
+// Annotation only: the caller chooses its dialect URI and owns compatibility.
+pub fn Schema.with_dialect(move schema: Schema, uri: str) -> Schema fails { Error } {
+    Schema.with_keyword(move schema, "$$schema", .Str { value: uri.clone() })?
+}

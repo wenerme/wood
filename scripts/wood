@@ -48,6 +48,7 @@ wasm() {
  mkdir -p target
  blood build wood.examples.retry_wasm.wood_retry_delay_ms -o target/retry.wasm --emit cdylib --target wasm32-unknown-unknown
  blood build wood.examples.protocol_wasm.main -o target/protocol.wasm --target wasm32-wasip1
+ blood build wood.examples.jsonschema_wasm.wood_jsonschema_smoke -o target/jsonschema.wasm --emit cdylib --target wasm32-unknown-unknown
 }
 check_wasm_host() {
  [ -n "$wasm_bin" ] || { echo "A WASM host is required. Run scripts/bootstrap --wasmtime." >&2; exit 1; }
@@ -63,6 +64,7 @@ wasm_test() {
   [ "$got" = "$2" ] || { echo "WASM retry-delay($1): expected $2, got $got" >&2; exit 1; }
  done
  [ "$("$wasm_bin" run target/protocol.wasm)" = "Wood protocol WASM passed" ]
+ [ "$("$wasm_bin" run --invoke wood_jsonschema_smoke target/jsonschema.wasm)" = 1 ]
  echo "WASM host checks passed"
 }
 native_test() {
@@ -70,6 +72,7 @@ native_test() {
  [ "$(target/wood retry-delay 3)" = 2000 ]
  [ "$(target/wood retry-delay 100)" = 30000 ]
  target/wood --help >/dev/null
+ [ "$(target/wood protocol-smoke)" = "Wood protocol CLI passed" ]
  target/wood api-info openai-responses | grep -F '/{version}/responses' >/dev/null
  status=0
  target/wood retry-delay invalid >/dev/null 2>&1 || status=$?
@@ -100,6 +103,9 @@ case "$command" in
   trap 'rm -f "$before"' EXIT HUP INT TERM
   cp package.lock "$before"
   blood pkg fetch
+  python3 scripts/check-package-boundaries.py --self-test
+  blood pkg graph | python3 scripts/check-package-boundaries.py
+  BLOOD_BIN="$blood_bin" "$root/scripts/check-native-internal.sh"
   blood check --all-errors
   blood lint
   blood test

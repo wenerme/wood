@@ -1,0 +1,88 @@
+namespace wood.jsonschema
+
+test "typed nested tool parameters with required and additional properties" {
+    let root = Schema.typed(.Object)
+    let name = Schema.typed(.String)
+    let root = Schema.with_property(move root, "name", move name)?
+    let items = Schema.with_items(Schema.typed(.Array), Schema.typed(.Integer))?
+    let root = Schema.with_property(move root, "items", move items)?
+    let root = Schema.with_required(move root, ["name", "items"])?
+    let root = Schema.with_additional_properties(move root, Schema.boolean(false))?
+    assert root.encode() == "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"items\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}}},\"required\":[\"name\",\"items\"],\"additionalProperties\":false}"
+}
+
+test "unknown keyword and numeric fidelity across explicit replacement" {
+    let orig = Schema.parse("{\"x-vendor\":{\"large\":18446744073709551616000000000,\"decimal\":1.00e+2,\"huge\":1e400},\"description\":\"old\",\"default\":null,\"examples\":[false,0,\"\",[],{}]}")?
+    assert orig.keyword("unknown").is_none()
+    let .Some(v) = orig.keyword("default") else { assert false; return }
+    assert v.is_null()
+    let edited = Schema.with_description(move orig, "new")?
+    assert edited.encode() == "{\"x-vendor\":{\"large\":18446744073709551616000000000,\"decimal\":1.00e+2,\"huge\":1e400},\"description\":\"new\",\"default\":null,\"examples\":[false,0,\"\",[],{}]}"
+}
+
+test "booleans, combinations, references, definitions and null union" {
+    assert Schema.boolean(true).encode() == "true"
+    assert Schema.parse("false")?.encode() == "false"
+    let union = Schema.with_types(Schema.any(), [.String, .Null])?
+    let referenced = Schema.with_ref(Schema.any(), "#/$$defs/Node")?
+    let one = Schema.with_one_of(Schema.any(), [move union, move referenced])?
+    let any = Schema.with_any_of(Schema.any(), [Schema.typed(.Number), Schema.typed(.Boolean)])?
+    let all = Schema.with_all_of(Schema.any(), [move one, move any])?
+    let all = Schema.with_definition(move all, "Node", Schema.boolean(false))?
+    assert all.encode() == "{\"allOf\":[{\"oneOf\":[{\"type\":[\"string\",\"null\"]},{\"$$ref\":\"#/$$defs/Node\"}]},{\"anyOf\":[{\"type\":\"number\"},{\"type\":\"boolean\"}]}],\"$$defs\":{\"Node\":false}}"
+}
+
+test "const enum defaults and examples preserve literal JSON values" {
+    let v = std.json.Value.parse("184467440737095516160000")?
+    let root = Schema.with_enum(Schema.typed(.Integer), [std.json.Value.from_u64(0), v])?
+    let root = Schema.with_const(move root, std.json.Value.from_u64(0))?
+    let root = Schema.with_default(move root, .Null)?
+    let root = Schema.with_examples(move root, [.Bool { value: false }, .Str { value: "" }])?
+    assert root.encode() == "{\"type\":\"integer\",\"enum\":[0,184467440737095516160000],\"const\":0,\"default\":null,\"examples\":[false,\"\"]}"
+}
+
+test "ambiguous, malformed and invalid schemas rejected" {
+    let duplicate: Option<Schema> = try Schema.parse("{\"type\":\"string\",\"type\":\"integer\"}")
+    assert duplicate.is_none()
+    let nested: Option<Schema> = try Schema.parse("{\"x\":{\"name\":1,\"name\":2}}")
+    assert nested.is_none()
+    let surrogate: Option<Schema> = try Schema.parse("{\"description\":\"\\uD800\"}")
+    assert surrogate.is_none()
+    let invalid_bytes: Option<Schema> = try Schema.parse_bytes([123u8, 34u8, 120u8, 34u8, 58u8, 34u8, 255u8, 34u8, 125u8])
+    assert invalid_bytes.is_none()
+    let wrong_root: Option<Schema> = try Schema.parse("[]")
+    assert wrong_root.is_none()
+    let invalid_number = try Schema.with_default(Schema.any(), .Number { value: std.json.Number { text: "1e" } })
+    assert invalid_number.is_err()
+    let boolean_edit = try Schema.with_description(Schema.boolean(false), "not an object")
+    assert boolean_edit.is_err()
+    let invalid = Schema.parse("{\"properties\":false}")?
+    let invalid_edit = try Schema.with_property(move invalid, "thing", Schema.any())
+    assert invalid_edit.is_err()
+    let duplicate_required = try Schema.with_required(Schema.any(), ["x", "x"])
+    assert duplicate_required.is_err()
+    let empty = try Schema.with_any_of(Schema.any(), [])
+    assert empty.is_err()
+}
+
+@derive(std.Json, std.JsonSchema)
+priv struct FunctionArguments {
+    priv text: str
+}
+
+test "uses std JsonSchema derived type emission, not a replacement" {
+    let schema = Schema.from_type<FunctionArguments>()?
+    assert schema.encode() == "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"]}"
+    assert schema.as_value().is_object()
+}
+
+test "reject malformed DOM and explicit dialect preserves unknown schemas" {
+    let keys = std.buf.new<str>()
+    keys.push("orphan")
+    let values = std.buf.new<std.json.Value>()
+    let skewed = try Schema.from_value(.Object { keys, values })
+    assert skewed.is_err()
+    let root = Schema.parse("{\"x-annotation\":false}")?
+    let root = Schema.with_dialect(move root, "https://json-schema.org/draft/2020-12/schema")?
+    assert root.encode() == "{\"x-annotation\":false,\"$$schema\":\"https://json-schema.org/draft/2020-12/schema\"}"
+}

@@ -1,15 +1,44 @@
-namespace wood.api.wire
+namespace wood.json
 
 // Standard Value.as_u64 intentionally accepts only integer lexemes. JSON
 // Schema integer allows exact integral decimal/exponent forms, e.g. 1e2 and
 // 1.0. Decode counts without floating-point rounding; retain the raw DOM.
-// This is scoped to our non-negative, u64-bounded protocol counters.
-priv fn exact_count(v: std.json.Value) -> Option<u64> {
-    if v.as_u64() is .Some(n) { return .Some(n) }
+// This checks the exact non-negative u64 domain without floating rounding.
+pub fn exact_u64(v: std.json.Value) -> Option<u64> {
     match v {
-        .Number { value } => decimal_count(value.text),
+        .Number { value } => {
+            if !valid_number_lexeme(value.text) { return .None }
+            if v.as_u64() is .Some(n) { return .Some(n) }
+            decimal_count(value.text)
+        },
         _ => .None,
     }
+}
+
+priv fn digit(c: u8) -> bool { c >= 48u8 && c <= 57u8 }
+
+// Public Number text can be constructed manually; check the RFC8259 grammar
+// before doing arithmetic or indexing. Validation is linear and allocation-free.
+pub fn valid_number_lexeme(s: str) -> bool {
+    let i = 0u64
+    let n = s.len()
+    if n == 0 { return false }
+    if s.byte(i) == 45u8 { i = i + 1 }
+    if i >= n || !digit(s.byte(i)) { return false }
+    if s.byte(i) == 48u8 { i = i + 1 }
+    else { while i < n && digit(s.byte(i)) { i = i + 1 } }
+    if i < n && s.byte(i) == 46u8 {
+        i = i + 1
+        if i >= n || !digit(s.byte(i)) { return false }
+        while i < n && digit(s.byte(i)) { i = i + 1 }
+    }
+    if i < n && (s.byte(i) == 101u8 || s.byte(i) == 69u8) {
+        i = i + 1
+        if i < n && (s.byte(i) == 45u8 || s.byte(i) == 43u8) { i = i + 1 }
+        if i >= n || !digit(s.byte(i)) { return false }
+        while i < n && digit(s.byte(i)) { i = i + 1 }
+    }
+    i == n
 }
 
 priv fn decimal_count(text: str) -> Option<u64> {

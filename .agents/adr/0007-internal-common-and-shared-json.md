@@ -1,0 +1,11 @@
+# ADR 0007: Repository-internal Common and shared JSON primitives
+
+Status: Accepted, 2027-01-01. Refines public package guidance in ADR 0006.
+
+The Wode packages/common is unscoped repository-shared code depending on wener-client/common/utils; it is not actually marked private in its manifest, so Wood adopts its development lifecycle with stricter Blood-native access. Internal Common uses ordinary internal/common manifest name common, common.* namespaces, and internal/** workspace member discovery. Native Blood 0.0.30 restriction is directory-based (no internal manifest field), including nested owning subtrees. Exact probe permitted same-workspace applications, rejected a sibling outside a nested internal owner, and refused a direct external locked Git dependency path internal/common before fetching. Compiler permits public→internal in the same repository, so an explicit native graph boundary check disallows public pkg/** dependencies reaching repository-root internal/** (including test and transitive edges). Native library-private nested internal subtrees remain compiler-checked.
+
+Internal Common can experiment, consume public libraries and share app-specific components/prototypes with coordinated changes. It need not mature into public APIs; extract when reuse justifies a stable domain. Initial common.protocol_demo shares actual offline protocol smoke between native CLI and WASI example, not part of public Wood contracts. External protocol contracts and established reusable requirements may enter wood.* directly.
+
+Shared JSON mechanics belong in wood.json, not an AI/provider domain. Use native DOM and FieldPatch; preserve unknown pairs and exact numbers, strict Unicode input, distinguish explicit null from removal, reject selected duplicate keys. Keep wire-specific errors and shape validation in wood.api.wire, and schema authoring in wood.jsonschema with stricter document duplicates. No claim of full validation or byte round trips.
+
+Operation-first: direct declarative operations, codecs and replaceable transports are primary; dedicated wood.client.* packages are optional ergonomic/stateful layers, not required per API. OpenAI example will use direct operation declarations; WeCom's token lifecycle and business errors justify a focused client.

@@ -4,7 +4,7 @@ Open Responses is a reference for Wood's portable capability vocabulary, not a r
 
 ## Dependency direction
 
-- `wood.api.wire`: capability-free strict JSON document and field access using std.json.Value/FieldPatch; exact nonnegative integer views; retains original JSON keys, ordering, numeric lexemes and extensions. No knowledge of providers.
+- `wood.api.wire`: capability-free protocol shape helpers using wood.json for strict JSON, FieldPatch and exact integer views; retains original JSON keys, ordering, numeric lexemes and extensions. No knowledge of providers.
 - `wood.sse`: pure bounded incremental byte framing; CR/LF/CRLF, UTF-8 even across byte chunks, comments, multiline data, event, ID and retry metadata. Dispatch only on blank line; no reconnect or HTTP; [WHATWG SSE](https://html.spec.whatwg.org/multipage/server-sent-events.html#parsing-an-event-stream). The caller owns byte and frame budgets and must discard a decoder after failure.
 - `wood.api.genmsg`: normalized Request, Response, ordered Input/Item, Message/Part, ToolDefinition/ToolCall/ToolResult, Usage, semantic Event, and typed GenerateMessage service contract. Source provenance contains the exact native DOM; open/opaque items and reasoning are not dropped. It does not require wood.api.openai or SSE.
 - `wood.api.genmsg.adapter.openai`: native Chat/Responses request and response projections, Responses semantic event projection, SSE to event adapter. Explicit protocol selection and fixture tests. Native→IR only. Chat choices stay separate output groups, whereas Responses has one ordered item trajectory; never invent a response status from Chat finish reasons. Native call ID and Responses item ID stay different.

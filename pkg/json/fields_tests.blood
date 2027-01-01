@@ -1,0 +1,33 @@
+namespace wood.json
+
+test "generic JSON editing retains unknown duplicate keys and exact numbers" {
+    let raw = "{\"a\":0,\"unknown\":1.00e2,\"unknown\":1e1000,\"nil\":null,\"flag\":false,\"empty\":\"\"}"
+    let value = parse(raw)?
+    assert field(value, "missing")? == .Unchanged
+    assert field(value, "nil")? == .Clear
+    assert field(value, "flag")? == .Set { value: .Bool { value: false } }
+    assert field(value, "empty")? == .Set { value: .Str { value: "" } }
+    assert (try field(value, "unknown")).is_err()
+    let edited = patch(value, "a", .Clear)?
+    assert edited.encode() == "{\"a\":null,\"unknown\":1.00e2,\"unknown\":1e1000,\"nil\":null,\"flag\":false,\"empty\":\"\"}"
+    let removed = edit(edited, "nil", .Remove)?
+    assert field(removed, "nil")? == .Unchanged
+    let added = patch(removed, "new", .Set { value: .Bool { value: false } })?
+    assert added.encode() == "{\"a\":null,\"unknown\":1.00e2,\"unknown\":1e1000,\"flag\":false,\"empty\":\"\",\"new\":false}"
+    assert (try patch(value, "unknown", .Unchanged)).is_err()
+    assert value.encode() == raw
+}
+
+test "strict JSON parser refuses invalid UTF16 and raw numeric view refuses forged lexemes" {
+    let invalid: Option<std.json.Value> = try parse("{\"a\":\"\\uD800\"}")
+    assert invalid.is_none()
+    let malformed: Option<std.json.Value> = try parse_bytes([255u8])
+    assert malformed.is_none()
+    for raw in ["", "-", "01", "1e", "0e+", "1.", "1..1", "abc"] {
+        let value = std.json.Value.Number { value: std.json.Number { text: raw.clone() } }
+        assert exact_u64(value).is_none()
+    }
+    let valid = parse("184467440737095516150e-1")?
+    assert exact_u64(valid) == .Some(std.u64.MAX)
+    assert valid.encode() == "184467440737095516150e-1"
+}

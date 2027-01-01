@@ -1,0 +1,83 @@
+namespace wood.json
+
+// Generic JSON field presence and DOM editing, independent of any protocol.
+@derive(std.Show)
+pub enum FieldError {
+    ExpectedObject
+    MalformedObject
+    Duplicate { field: str }
+}
+
+// The native DOM preserves key order, duplicate object pairs and number text.
+// Use Doc only for strict Unicode syntax validation, not its lossy conversion.
+pub fn parse(text: str) -> std.json.Value fails { std.json.Bad } {
+    let _ = std.json.Doc.parse_with(text, std.json.ParseOptions { surrogates: .Reject })?
+    std.json.Value.parse(text)?
+}
+
+pub fn parse_bytes(bytes: [u8]) -> std.json.Value fails { std.json.Bad } {
+    let _ = std.json.Doc.parse_bytes_with(bytes, std.json.ParseOptions { surrogates: .Reject })?
+    std.json.Value.parse_bytes(bytes)?
+}
+
+pub fn field(v: std.json.Value, key: str) -> std.FieldPatch<std.json.Value> fails { FieldError } {
+    match v {
+        .Object { keys, values } => {
+            if keys.len() != values.len() { fail .MalformedObject }
+            let found: std.FieldPatch<std.json.Value> = .Unchanged
+            let seen = false
+            for i in 0u64..keys.len() {
+                if keys.get(i) == key {
+                    if seen { fail .Duplicate { field: key.clone() } }
+                    seen = true
+                    let item = values.get(i)
+                    found = if item.is_null() { .Clear } else { .Set { value: item.clone() } }
+                }
+            }
+            found
+        },
+        _ => fail .ExpectedObject,
+    }
+}
+
+pub enum Edit {
+    Remove
+    Put { value: std.json.Value }
+}
+
+// Replace the one selected member in its original position or append it.
+// Other members, including duplicate extension keys, retain their order.
+// Duplicate selected members are ambiguous and are rejected.
+pub fn edit(v: std.json.Value, key: str, change: Edit) -> std.json.Value fails { FieldError } {
+    match v {
+        .Object { keys, values } => {
+            if keys.len() != values.len() { fail .MalformedObject }
+            let out = std.json.object()
+            let seen = false
+            for i in 0u64..keys.len() {
+                let name = keys.get(i)
+                if name == key {
+                    if seen { fail .Duplicate { field: key.clone() } }
+                    seen = true
+                    if change is .Put { value } { out.push(name, value) }
+                } else { out.push(name, values.get(i)) }
+            }
+            if !seen {
+                if change is .Put { value } { out.push(key, value) }
+            }
+            out.finish()
+        },
+        _ => fail .ExpectedObject,
+    }
+}
+
+// FieldPatch.Clear means explicit null, never removal. Use Edit.Remove
+// to erase an inherited field. An unchanged selected field is still checked
+// for ambiguity so callers cannot accidentally accept duplicate known keys.
+pub fn patch(v: std.json.Value, key: str, change: std.FieldPatch<std.json.Value>) -> std.json.Value fails { FieldError } {
+    match change {
+        .Unchanged => { let _ = field(v, key)?; v.clone() },
+        .Clear => edit(v, key, .Put { value: .Null })?,
+        .Set { value } => edit(v, key, .Put { value: value.clone() })?,
+    }
+}

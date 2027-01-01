@@ -1,0 +1,34 @@
+namespace common.protocol_demo
+
+// Repository-only offline smoke, shared by the CLI and WASI example.
+pub fn verify() fails { std.json.Bad, wood.api.wire.WireError, wood.api.schema.RegistryError, wood.sse.DecodeError, wood.api.genmsg.collect.CollectError } {
+    let registry = wood.api.catalog.builtin_registry()?
+    assert registry.resolve("openai-chat-completions").is_some()
+    let chat = "{\"model\":\"fixture\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}],\"temperature\":0,\"future\":{\"null\":null}}"
+    let req = wood.api.openai.decode_chat_request(chat)?
+    assert req.encode() == chat
+    assert wood.api.wire.field_u64(req.wire(), "temperature")? == .Set { value: 0 }
+    let event = "{\"type\":\"response.future_example.delta\",\"payload\":{\"unknown\":1e1000,\"zero\":0}}"
+    let observed = wood.api.openai.decode_responses_event(event)?
+    assert observed.encode() == event
+    let .Unknown { wire } = observed.kind()? else { assert false; return }
+    assert wire == "response.future_example.delta"
+    // Exercise the same schema adapter and SSE collector in WASI.
+    let projected = wood.api.genmsg.adapter.openai.chat_request(req)?
+    assert projected.model == .Set { value: "fixture" }
+    let d = wood.sse.Decoder.new(2048, 4096)
+    let bytes = std.text.into_bytes("event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":1,\"response\":{\"id\":\"r-wasm\",\"object\":\"response\",\"status\":\"completed\",\"output\":[]}}\n\ndata: [DONE]\n\n")
+    let frames = d.push(bytes.view_of())?
+    let events = Vec.new<wood.api.genmsg.Event>()
+    let done = false
+    for frame in frames {
+        match wood.api.genmsg.adapter.openai.responses_sse(frame)? {
+            .Event { event } => events.push(move event),
+            .Done => { done = true },
+        }
+    }
+    d.finish()
+    assert done
+    let collected = wood.api.genmsg.collect.collect(move events)?
+    assert collected.response.id == "r-wasm"
+}
