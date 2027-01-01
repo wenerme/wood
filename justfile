@@ -107,6 +107,7 @@ reference-test: build-woody
     pnpm reference:typecheck
     pnpm test:reference
     pnpm test:reference:bun
+    node tools/peg-wode-search-production/typed-goldens.cjs
 
 # Native script host smoke; caller supplies external pinned compiler/cache.
 woody-script-test: build-woody
@@ -125,3 +126,13 @@ peg-query-browser-test:
 # Check recorded parser benchmark provenance and raw statistics offline.
 peg-receipts-test:
     python3 -m unittest discover -s tools/peg-receipts -v
+
+# Opt-in typed Search host bridge; actual browser on hosted CI only.
+search-query-host-test:
+    SEARCH_QUERY_WASM=target/search-query.wasm SEARCH_QUERY_CORPUS=tools/peg-wode-bench/search-grammar-corpus.json node --test examples/search-query-browser/host.test.mjs
+
+search-query-bun-test:
+    SEARCH_QUERY_WASM=target/search-query.wasm SEARCH_QUERY_CORPUS=tools/peg-wode-bench/search-grammar-corpus.json bun test examples/search-query-browser/host.test.mjs
+
+search-query-browser-test:
+    SEARCH_QUERY_WASM=target/search-query.wasm SEARCH_QUERY_CORPUS=tools/peg-wode-bench/search-grammar-corpus.json node --test examples/search-query-browser/browser.test.mjs
