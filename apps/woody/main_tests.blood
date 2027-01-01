@@ -1,0 +1,72 @@
+namespace wood.app.woody
+
+test "Woody typed command selection and native positional parsing" {
+    let retry = parse_options(["retry-delay", "-1"])?
+    let .RetryDelay {attempt} = retry.command else {assert false; return}
+    assert attempt == "-1"
+    let info = parse_options(["api-info", "--unknown-api"])?
+    let .ApiInfo {api_type} = info.command else {assert false; return}
+    assert api_type == "--unknown-api"
+    let fixture = parse_options(["protocol-roundtrip", "chat-request"])?
+    let .ProtocolRoundtrip {document_kind} = fixture.command else {assert false; return}
+    assert document_kind == "chat-request"
+    let smoke = parse_options(["protocol-smoke"])?
+    assert smoke.command is .ProtocolSmoke
+    assert (try parse_options(["protocol-smoke", "extra"])).is_err()
+    assert (try parse_options(["api-info"])).is_err()
+    assert (try parse_options(["unknown"])).is_err()
+}
+
+test "Woody retry exact output and distinct historical numeric diagnostics" {
+    provide {std.sys.Stdio.Capture} {
+        assert run(["retry-delay", "0"])? == 0u8
+        assert run(["retry-delay", "100"])? == 0u8
+        assert run(["retry-delay", "-1"])? == 2u8
+        assert run(["retry-delay", "18446744073709551616"])? == 2u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "250\n30000\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == "attempt must be an unsigned integer\nattempt is too large\n"
+    }
+}
+
+test "Woody API metadata and raw roundtrip preserve machine output" {
+    provide {std.sys.Stdio.Capture} {
+        assert run(["api-info", "openai-chat-completions"])? == 0u8
+        assert run(["api-info", "--unknown-api"])? == 2u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "openai-chat-completions: OpenAI Chat Completions\nFamily: openai\nCapability: message-generation\nchat/completions /{version}/chat/completions\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == "unknown API type: --unknown-api\n"
+    }
+    provide {std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"vendor\":0}")
+        assert run(["protocol-roundtrip", "chat-request"])? == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"vendor\":0}\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+    provide {std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("x")
+        assert run(["protocol-roundtrip", "other"])? == 2u8
+        assert std.sys.Stdio.Capture.stdin_left() == 1u64
+        assert std.sys.Stdio.Capture.stderr_text()? == "unknown native document kind: other\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+    }
+}
+
+test "Woody smoke native help version and errors" {
+    provide {std.sys.Stdio.Capture} {
+        assert run(["protocol-smoke"])? == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "Wood protocol CLI passed\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+    provide {std.sys.Stdio.Capture} {
+        assert run(["--help"])? == 0u8
+        let help = std.sys.Stdio.Capture.stdout_text()?
+        assert help.contains("woody") && help.contains("retry-delay") && help.contains("protocol-roundtrip")
+        assert run(["--version"])? == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("0.1.0")
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+    provide {std.sys.Stdio.Capture} {
+        assert run([])? == 2u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?.len() > 0u64
+    }
+}

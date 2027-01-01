@@ -1,0 +1,77 @@
+namespace wood.app.woody
+
+@derive(cli.Command)
+priv enum Command {
+    @cli.Command(help: "Calculate the standard retry delay in milliseconds")
+    RetryDelay {
+        @cli.Command(positional: true)
+        attempt: str
+    }
+    @cli.Command(help: "Show the metadata for an API type")
+    ApiInfo {
+        @cli.Command(positional: true)
+        api_type: str
+    }
+    @cli.Command(help: "Round trip one offline native wire document from stdin")
+    ProtocolRoundtrip {
+        @cli.Command(positional: true)
+        document_kind: str
+    }
+    @cli.Command(help: "Run the offline protocol smoke check")
+    ProtocolSmoke
+}
+
+@derive(cli.Command)
+@cli.Command(name: "woody", about: "Wood developer toolchain", version: "0.1.0")
+priv struct Options { command: Command }
+
+// Preserve a legacy dash-prefixed positional value, except native help/version.
+// The derived parser still owns command selection and positional validation.
+priv fn normalize_argv(args: Vec<str>) -> Vec<str> {
+    if args.len() == 2 && args[1].starts_with("-") && args[1] != "-h" && args[1] != "--help" && args[1] != "--version" {
+        return [args[0].clone(), "--", args[1].clone()]
+    }
+    args.clone()
+}
+priv fn parse_options(args: Vec<str>) -> Options fails {cli.Usage} {
+    wood.cli.parse.parse<Options>(normalize_argv(args), std.sys.EnvMap.empty_in(.Exact))?
+}
+
+priv fn retry_delay(attempt_text: str) -> u8 needs {std.sys.Stdio} fails {std.sys.IoError} {
+    // Parse explicitly to preserve the existing distinct malformed/overflow diagnostics.
+    try {
+        let attempt = std.num.parse_u64(attempt_text)?
+        let delay = provide {wood.retry.Policy.Standard} {
+            wood.retry.scheduled_delay_ms(attempt)?
+        }
+        std.sys.Stdio.write_out("$delay\n")?
+        0u8
+    } catch {
+        std.Malformed {..} => {
+            std.sys.Stdio.eprintln("attempt must be an unsigned integer")
+            2u8
+        }
+        std.Overflow => {
+            std.sys.Stdio.eprintln("attempt is too large")
+            2u8
+        }
+        wood.retry.Error.InvalidBounds => {
+            std.sys.Stdio.eprintln("invalid retry bounds")
+            1u8
+        }
+        _ => ?
+    }
+}
+
+priv fn run(args: Vec<str>) -> u8 needs {std.sys.Stdio} fails {std.sys.IoError} {
+    let options = parse_options(args) catch { usage => {return cli.report(usage)} }
+    match options.command {
+        .RetryDelay {attempt} => retry_delay(attempt)?,
+        .ApiInfo {api_type} => api_info(api_type)?,
+        .ProtocolRoundtrip {document_kind} => protocol_roundtrip(document_kind)?,
+        .ProtocolSmoke => protocol_smoke()?,
+    }
+}
+pub fn main() -> u8 needs {std.sys.Stdio, std.sys.Env} fails {std.sys.IoError} {
+    run(std.os.args())?
+}

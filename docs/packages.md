@@ -37,7 +37,7 @@ Wood's extended standard-library and application infrastructure use a semantic `
 | common.woctl | internal/common/woctl | shared typed command flow and local retry service composition; cli.parse/io, config, service, json, jsonschema, retry |
 | wood.app.woctl | apps/woctl | native Stdio/Env/Fs/network composition root; common.woctl, cli.io, config, service, req.http, remote, official http/tls |
 | wood.examples.config_wasm, wood.examples.woctl_browser | examples/config-wasm, examples/woctl-browser | freestanding buffered/streaming CLI host validation; config, common.woctl/io/service/json |
-| wood.cli | apps/wood | native composition root; common, schema, catalog, OpenAI, wire, retry |
+| wood.app.woody | apps/woody | native composition root; common, schema, catalog, OpenAI, wire, retry |
 | wood.examples.retry_wasm, wood.examples.protocol_wasm, wood.examples.jsonschema_wasm, wood.examples.req_wasm, wood.examples.protocol_families_wasm, wood.examples.wecom_wasm | examples/* | explicit host/FFI boundaries around reusable portable packages; protocol example consumes internal common |
 
 All portable reusable members here declare caps: []; optional host adapter wood.req.http and native woctl have explicit official HTTP capability ceilings. Native wood declares Stdio/Env; woctl additionally declares Fs and the explicit native HTTP capabilities; the freestanding retry example declares its explicit FFI export and the WASI protocol example grants Stdio. Read the current verified graph with `just doctor`. Existing external wire identifiers/fixtures and executable name `wood` are unchanged.

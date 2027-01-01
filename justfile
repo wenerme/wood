@@ -24,6 +24,12 @@ test *args:
 build:
     ./scripts/wood build
 
+build-woody:
+    ./scripts/wood build-woody
+
+woody *args:
+    ./scripts/wood woody "$@"
+
 run *args:
     ./scripts/wood run "$@"
 
@@ -75,3 +81,7 @@ schema-inventory:
 codec-gen-check:
     python3 tools/codec-gen/generate.py --check
     python3 tools/codec-gen/test_codec_gen.py
+
+# Optional pinned grammar-description oracle (no embedded-code execution).
+peg-reference wode peggy:
+    node scripts/check-peg-reference.mjs "{{wode}}" "{{peggy}}"

@@ -21,7 +21,7 @@ The bootstrap script validates cached releases against pinned official hashes ev
     just lint
     just test
     just build
-    just run retry-delay 3
+    just woody retry-delay 3
     just bench
     just wasm-test
     just ci

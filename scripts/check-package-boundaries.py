@@ -62,7 +62,7 @@ def violations(graph):
     return errors
 
 def self_test():
-    assert not violations("common (internal/common): wood.a\nwood.a (pkg/a)\nwood.cli (apps/wood): common, wood.a")
+    assert not violations("common (internal/common): wood.a\nwood.a (pkg/a)\nwood.app.woody (apps/woody): common, wood.a")
     assert violations("common (internal/common)\nwood.a (pkg/a): [test: common]")
     assert violations("common (internal/common)\nwood.a (pkg/a): wood.b\nwood.b (pkg/b): common")
     assert violations("other (pkg/other)")

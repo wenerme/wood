@@ -1,0 +1,84 @@
+# Grammar First
+
+Grammar and language infrastructure is a long-term independent foundation.
+Use Peggy **5.1.1** as the initial compatibility baseline, not a Peggy-like
+alternative. Study the actual [pinned grammar](https://github.com/peggyjs/peggy/blob/v5.1.1/src/parser.pegjs)
+and tests, along with Wode MiniQuery and representative real grammar files.
+Record exact upstream revisions and licensing when incorporating material.
+
+Separate typed grammar AST/source spans, syntax parser, semantic checker,
+deterministic formatter, target-specific compiler/generator, minimal generated
+parser runtime, and concrete language AST/parser/semantics. Initial bootstrap
+parsing may be handwritten; self-hosting is later. Keep portable components
+capability-free. Grammar validation/parsing/formatting never execute embedded
+host code. Preserve original code block text and spans for inspection; predicates,
+dynamic repetitions and unsupported actions must produce explicit diagnostics
+at recognition/generation boundaries, not be silently ignored.
+
+Compatibility evidence is independent for syntax, AST, semantic checks,
+formatting, generation, runtime matching, actions, multiple files and
+Unicode/location behavior. Use the official pinned reference and real corpus,
+with trusted offline paired fixtures. Byte offsets and UTF-16 offsets differ.
+Measure large grammar/compile/parse behavior rather than splitting packages
+speculatively.
+
+## Milestones
+
+- W0: Woody migration and old functionality regression.
+- W1: pinned Peggy corpus, source/diagnostic semantics and typed grammar AST.
+- W2: actual bootstrap grammar parser compatible with real Wode grammars;
+  Woody inspection and check commands once working.
+- W3: checking, deterministic formatting, and multi-file semantics.
+- W4: standalone native and WebAssembly Blood-generated parsers and typed
+  semantic bindings; JavaScript actions are not executed during ordinary checks.
+- W5: MiniQuery native syntax and evaluation checked against Wode fixtures.
+- W6: reusable query expression and Document Query evaluation, independent of PEG.
+- W7/W8: additional dialects/backends, self-hosting and browser tooling.
+
+MiniQuery and Document Query share evaluation only where semantics are the same.
+Structured query documents lower directly to typed expressions; avoid a text
+render/reparse round trip. Preserve missing/null, typed operators, short-circuit
+and explicit functions. SQL translation is future, parameterized and dialect
+aware, not arbitrary host execution. Do not create empty packages or declare
+unimplemented commands merely to match the proposed roadmap.
+
+Schema First, Service First, Library First, Blood First and native/WASM work
+continue independently.
+
+## Pinned research baseline
+
+Peggy 5.1.1 release commit b4014fd62ce8ba46866bb19a648b09fceb91f8cd (MIT,
+Copyright 2010–2025 The Peggy AUTHORS). Its canonical grammar is
+src/parser.pegjs (blob f595e627cb1329da4fe89d7df7c936aa2724caae), and the
+generated grammar-description parser is lib/parser.js (blob
+7170350632c02f6c0755bfd4e9c7836cc8d7f1a6). The source and official tests
+determine precedence and structural syntax; no code copied into this repo.
+
+The pinned [Wode grammar corpus](../fixtures/peg/wode-grammar-corpus.json)
+records 20 actual sources from Wode revision
+52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d. The official grammar parser accepted
+20/20 independently, covering 1,269 rules, 1,133 action nodes, 77 positive and
+5 negative semantic predicates, and 101 repeated nodes. This is upstream
+grammar *syntax* evidence only, not a claim that Wood can parse them yet.
+PostgreSQL/SQLite source sets are multi-file grammar entry points and require
+a later reference/linking pass.
+
+Important pinned behavior: CodeBlock is recursive raw balanced braces, not an
+arbitrary JavaScript lexer. Even braces inside strings/comments are counted.
+Never execute code while parsing it. Peggy position offsets/columns count
+UTF-16 code units; line increases only on LF in the pinned position implementation.
+Raw source spans in Wood use UTF-8 bytes. Preserve escaped lone surrogates as
+explicit UTF-16 units or diagnose if unsupported; never silently substitute U+FFFD.
+Exact and range repetitions differ structurally, omitted bounds have dedicated
+semantics, and max below min may parse syntactically before semantic validation.
+
+Optional differential reference (requires external pinned Peggy source checkout
+and matching Wode source checkout):
+
+    just peg-reference /path/to/wode /path/to/peggy
+
+The reference script verifies both official parser and each corpus source Git
+blob before parsing. It is a development-only oracle, not a runtime dependency.
+It does not invoke Peggy generate or run grammar semantics. Wode root MIT license
+(blob ce7636ddffb77cf07edef64bb6bcae142d6867ff) is Copyright (c) 2020 陈杨文.
+No Wode grammar source is independently copied by this inventory.

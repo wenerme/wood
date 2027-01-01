@@ -22,7 +22,7 @@ def parse(raw):
     )
 
 def main():
-    executable = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target" / "wood").resolve()
+    executable = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target" / "woody").resolve()
     cases = json.loads((FIXTURES / "cases.json").read_text())
     passed = 0
     for row in cases:

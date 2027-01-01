@@ -4,6 +4,8 @@
 
 Wener's Blood monorepo for native applications, WebAssembly, developer tools, reusable libraries and agent infrastructure.
 
+Woody is the developer toolchain (executable `woody`), while woctl is the independent product CLI. See [Woody and Grammar First](docs/woody.md).
+
 Wood follows [Blood](https://github.com/anomalyco/blood) conventions first. [Wode](https://github.com/wenerme/wode) is an organizational reference, not a build-system dependency. This is an intentionally small foundation for long-lived development.
 
 ## Quick start
@@ -14,7 +16,7 @@ Prerequisites: [Just](https://github.com/casey/just) (install with apt or brew),
     just fetch
     just doctor
     just ci
-    just run retry-delay 3
+    just woody retry-delay 3
     # 2000
 
 Bootstrap downloads the pinned released compiler and optional Wasmtime host, validates official archive digests, and installs locally under ignored .wood. Just is the task runner; there is no mandatory Node.js, pnpm or TypeScript dependency. Existing exact-version tools can be selected with BLOOD_BIN, BLOOD_CC, and WASMTIME_BIN. See [development](docs/development.md) for Linux, macOS and upgrades.
@@ -23,7 +25,8 @@ Bootstrap downloads the pinned released compiler and optional Wasmtime host, val
 
 | Directory | Responsibility |
 |---|---|
-| apps/wood | Native CLI. I/O and composition root. |
+| apps/woody | Woody developer toolchain, native composition root. |
+| apps/woctl | Independent user-facing product CLI. |
 | pkg/retry | Portable retry policy, typed errors, service/layer, tests and benchmark. |
 | pkg/api/schema | Transport-independent API type/registry, provider metadata and endpoint bindings. |
 | pkg/ai | Model identity and small replaceable model capability contract. |
@@ -62,8 +65,9 @@ Additional apps and packages are created when they have concrete responsibility;
 | just check | Frozen type and ownership checks |
 | just lint | Native lint |
 | just test | Native tests |
-| just build | Build target/wood |
-| just run retry-delay 4 | Run the CLI |
+| just build | Build target/woody and target/woctl |
+| just build-woody | Build the developer toolchain only |
+| just woody retry-delay 4 | Run the developer toolchain |
 | just bench | Native statistical benchmark |
 | just size | Reproducible release binary/WASM sizes and compile timings, see docs/size.md |
 | just contracts | Verify fixture contracts against the compiled CLI |
@@ -85,8 +89,8 @@ The compiled CLI and WASM use the same reusable package; no host capabilities ar
 The API catalog includes eight protocol metadata definitions, five provider identities and native OpenAI Chat, Responses, Embeddings and Models, Anthropic Messages and Count Tokens, Gemini GenerateContent and Jina Rerank wire documents. Inspect metadata and round-trip a fixture without contacting a provider:
 
     just build
-    target/wood api-info openai-responses
-    target/wood protocol-roundtrip chat-request < pkg/api/openai/fixtures/chat-request.json
+    target/woody api-info openai-responses
+    target/woody protocol-roundtrip chat-request < pkg/api/openai/fixtures/chat-request.json
 
 See [protocol architecture, coverage and compatibility](docs/protocols.md). Wire schemas retain unknown fields and distinguish absent/null/zero; The genmsg adapter projects native documents into a shared capability IR and preserves their source. Responses SSE and Chat chunk collection work offline. Text-only Chat ↔ Responses and Anthropic → OpenAI emission reports explicit losses. Native HTTP execution and broader conversion remain future work. See [genmsg architecture](docs/genmsg.md).
 

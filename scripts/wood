@@ -14,7 +14,7 @@ command=${1:-help}
 case "$command" in
  bootstrap) exec "$root/scripts/bootstrap" "$@" ;;
  clean) rm -rf "$root/target" "$root/.blood"; exit 0 ;;
- help|-h|--help) echo "Usage: scripts/wood bootstrap|fetch|doctor|check|lint|test|build|run|woctl|bench|contracts|wasm|wasm-test|wasm-browser|clean|ci [args]"; exit 0 ;;
+ help|-h|--help) echo "Usage: scripts/wood bootstrap|fetch|doctor|check|lint|test|build|build-woody|run|woody|woctl|bench|contracts|wasm|wasm-test|wasm-browser|clean|ci [args]"; exit 0 ;;
 esac
 local_blood="$root/.wood/toolchains/blood-$version-$blood_host/blood"
 if [ -n "${BLOOD_BIN:-}" ]; then blood_bin=$BLOOD_BIN
@@ -56,9 +56,12 @@ check_cc() {
  command -v "$cc_bin" >/dev/null 2>&1 || { echo "Install Clang 16+ (Linux arm64 18+, Apple Clang 17+), set BLOOD_CC if needed." >&2; exit 1; }
  "$cc_bin" --version | head -n 1
 }
-build() {
+build_woody() {
  mkdir -p target
- blood build wood.cli.main -o target/wood
+ blood build wood.app.woody.main -o target/woody
+}
+build() {
+ build_woody
  blood build wood.app.woctl.main -o target/woctl
 }
 wasm_browser() {
@@ -104,17 +107,17 @@ wasm_test() {
  echo "WASM host checks passed"
 }
 native_test() {
- [ "$(target/wood retry-delay 0)" = 250 ]
- [ "$(target/wood retry-delay 3)" = 2000 ]
- [ "$(target/wood retry-delay 100)" = 30000 ]
- target/wood --help >/dev/null
- [ "$(target/wood protocol-smoke)" = "Wood protocol CLI passed" ]
- target/wood api-info openai-responses | grep -F '/{version}/responses' >/dev/null
+ [ "$(target/woody retry-delay 0)" = 250 ]
+ [ "$(target/woody retry-delay 3)" = 2000 ]
+ [ "$(target/woody retry-delay 100)" = 30000 ]
+ target/woody --help >/dev/null
+ [ "$(target/woody protocol-smoke)" = "Wood protocol CLI passed" ]
+ target/woody api-info openai-responses | grep -F '/{version}/responses' >/dev/null
  status=0
- target/wood retry-delay invalid >/dev/null 2>&1 || status=$?
+ target/woody retry-delay invalid >/dev/null 2>&1 || status=$?
  [ "$status" -eq 2 ]
  status=0
- target/wood >/dev/null 2>&1 || status=$?
+ target/woody >/dev/null 2>&1 || status=$?
  [ "$status" -eq 2 ]
  python3 scripts/check-woctl.py target/woctl
  python3 scripts/check-woctl-remote.py target/woctl
@@ -130,11 +133,12 @@ case "$command" in
  lint) blood lint "$@" ;;
  test) blood test "$@" ;;
  build) build ;;
- run) blood run wood.cli.main -- "$@" ;;
+ build-woody) build_woody ;;
+ run|woody) blood run wood.app.woody.main -- "$@" ;;
  woctl) blood run wood.app.woctl.main -- "$@" ;;
  wasm-browser) wasm_browser ;;
  bench) blood bench "$@" ;;
- contracts) build; python3 scripts/check-protocol-fixtures.py target/wood ;;
+ contracts) build; python3 scripts/check-protocol-fixtures.py target/woody ;;
  wasm) wasm ;;
  wasm-test) wasm; wasm_test ;;
  ci)
@@ -153,7 +157,7 @@ case "$command" in
   blood test
   build
   native_test
-  python3 scripts/check-protocol-fixtures.py target/wood
+  python3 scripts/check-protocol-fixtures.py target/woody
   python3 scripts/schema-inventory.py check
   python3 scripts/test-schema-inventory.py
   python3 scripts/test-google-schema-inventory.py

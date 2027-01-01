@@ -70,9 +70,9 @@ can compose narrow services; `cat` implements only the portable I/O effect,
 not a global Host. Native woctl additionally composes optional host-only HTTP
 using `wood.req.http`, `http.ClientFetch`, literal lookup, and disabled TLS.
 Only the native adapter/app declare the official HTTP capability ceiling; the
-WASM host uses explicit caller buffers and does not depend on HTTP. The existing apps/wood package name
-`wood.cli` is reserved (no namespace collision); new application is
-`wood.app.woctl`.
+WASM host uses explicit caller buffers and does not depend on HTTP. The developer application is Woody (`wood.app.woody`);
+the product application remains `wood.app.woctl`. The `wood.cli` namespace
+is reserved for reusable CLI infrastructure.
 
 ## I/O and cancellation
 
