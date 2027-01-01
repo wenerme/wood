@@ -9,7 +9,8 @@ pub fn wood_protocol_families() -> u32 {
     let models: Option<bool> = try models_smoke()
     let count: Option<bool> = try count_smoke()
     let chat_reader: Option<bool> = try chat_reader_smoke()
-    if a.is_some() && g.is_some() && pass == .Some(true) && models == .Some(true) && count == .Some(true) && chat_reader == .Some(true) { 1 } else { 0 }
+    let audio_terminal: Option<bool> = try chat_audio_terminal_smoke()
+    if a.is_some() && g.is_some() && pass == .Some(true) && models == .Some(true) && count == .Some(true) && chat_reader == .Some(true) && audio_terminal == .Some(true) { 1 } else { 0 }
 }
 
 pub fn projected() -> bool fails { std.json.Bad, wood.api.wire.WireError } {
@@ -54,4 +55,18 @@ priv fn chat_reader_smoke() -> bool fails { std.json.Bad, wood.api.wire.WireErro
     if !(next.frame is .Some(.Done)) {return false}
     reader.finish()?
     first.consumed+next.consumed==text.len()
+}
+
+priv fn audio_frame(delta:str)->wood.api.genmsg.adapter.openai.ChatFrame fails {std.json.Bad,wood.api.wire.WireError} {
+    let json="{\"id\":\"probe\",\"object\":\"chat.completion.chunk\",\"created\":42,\"model\":\"audio-fixture\",\"choices\":[{\"index\":0,\"delta\":"
+    json.push(delta)
+    json.push("}]}")
+    .Chunk{chunk:wood.api.openai.decode_chat_chunk(json)?}
+}
+priv fn chat_audio_terminal_smoke()->bool fails {std.json.Bad,wood.api.wire.WireError,wood.api.genmsg.adapter.openai.ChatCollectError} {
+    let f1=audio_frame("{\"role\":\"assistant\",\"audio\":{\"id\":\"fixture\",\"data\":\"AA==\"}}")?
+    let f2=audio_frame("{\"audio\":{\"transcript\":\"test\"}}")?
+    let f3=audio_frame("{\"audio\":{\"expires_at\":9876543210}}")?
+    let result=wood.api.genmsg.adapter.openai.collect_chat([move f1,move f2,move f3,.Done])?
+    result.output.len()==1u64 && result.output[0].finish_reason is .Unchanged && result.output[0].raw.len()==3u64 && result.notes.len()==2u64
 }

@@ -135,3 +135,21 @@ test('deadline cancels a Fetch that ignores its signal without retries',async()=
   assert.deepEqual(await remote.run(call(),{config:config()}),{abiError:'timeout'});
   assert.equal(calls,1);assert.equal(signal.aborted,true);
 });
+
+test('admission rejects ambiguous or invalid call before fetch and ambiguous result after one POST',async()=>{
+  const calls=[];
+  const remote=await loadWoodCliRemote(module,{endpoint,fetchImpl:async(_url,options)=>{
+    calls.push(options.method);
+    return response('{"nested":{"a":1,"a":2}}');
+  }});
+  for(const args of [
+    ['service','call','fixture','.','--input','{"dryRun":true}'],
+    call('{"dryRun":true,"nested":{"a":1,"a":2}}'),
+    call('{"a":1,"a":2}'),
+  ]){
+    assert.equal((await remote.run(args,{config:config()})).abiError,'unsupported-command');
+    assert.deepEqual(calls,[]);
+  }
+  failed(await remote.run(call(),{config:config()}));
+  assert.deepEqual(calls,['POST']);
+});

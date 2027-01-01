@@ -32,8 +32,12 @@ pub fn Session.new(c: Config, goal: Goal) -> Session fails { wood.service.Error 
         match goal {
             .Describe { name } => session_new(c,goal,.Describe,schema_request(c,name)?),
             .Call { body, context } => {
+                // The common body was validated above. Refuse bad selectors
+                // before even preparing a gated discovery request.
+                validate_selector(body.service)?
+                validate_selector(body.operation)?
                 if needs_preflight(body,context)? { session_new(c,goal,.Preflight,schema_request(c,body.service)?) }
-                else { session_new(c,goal,.Call,call_request(c,body,context,.None)?) }
+                else { session_new(c,goal,.Call,admitted_call_request(c,body,context,.None)?) }
             },
         }
     } catch { _ => fail wood.service.Error.InvocationFailed {message:"Remote request preparation failed"} }
@@ -69,7 +73,7 @@ priv fn consume(mut s:Session,response:wood.req.Response) fails { Error,wood.req
         },
         (.Preflight,.Call{body,context}) => {
             let discovery=Discovery.from_value(value)?
-            let request=call_request(s.config,body,context,.Some(discovery))?
+            let request=admitted_call_request(s.config,body,context,.Some(discovery))?
             s.id=2u64
             s.phase=.Call
             s.state=.Ready

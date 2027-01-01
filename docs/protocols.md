@@ -67,3 +67,14 @@ The original synthetic fixtures contain no production traffic, secrets or privat
 Optional differential comparison: `just wode-reference` uses Node 24+ only in a disposable directory, fetches the immutable Wode revision, installs pinned integrity-checked Zod with scripts disabled, and checks the same manifest. It is not a normal Blood development dependency. Wode's JS JSON.parse loses duplicate pairs and numeric spelling before validation; this test compares JS semantic acceptance, not lexical fidelity.
 
 Intentional current deviations: rejecting duplicate queried fields, rejecting lone UTF-16 surrogates, enforcing nonnegative token counts, and rejecting malformed payloads of recognized Responses delta events instead of accepting a loose fallback. All other corpus acceptance results match; this is not a proof of full schema parity. The optional differential test records these exceptions in the manifest.
+
+Chat audio stream completion has a narrow native exception: a standalone
+expiry-only audio delta can complete a choice with already observed consistent
+audio ID, string data and transcript. This follows the official [streaming
+reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events)
+and [Node SDK fix](https://github.com/openai/openai-node/pull/1991).
+No synthetic finish reason is introduced: absent or null remains original and
+an explicit projection note explains implicit completion. All raw fragments
+remain available, complete audio is not decoded, and subsequent choice
+payloads, duplicate terminal frames, incomplete evidence and missing DONE
+remain rejected. Single-frame native codecs and collectors remain separate.

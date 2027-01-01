@@ -144,16 +144,61 @@ priv fn chat_part(mut projected: Vec<wood.api.genmsg.Part>, kind: str, value: st
     else { projected.push(.Refusal {text: value.clone(), raw: raw.clone()}) }
 }
 
-priv fn chat_group(track: ChatTrack) -> wood.api.genmsg.OutputGroup fails { ChatCollectError, wood.api.wire.WireError } {
+// Native Chat documents one special terminal choice update containing only
+// delta.audio.expires_at and no finish_reason. Do not interpret a mixed
+// payload, unknown fields or logprobs as the terminal marker.
+priv fn audio_expiry_marker(fragment:std.json.Value,delta:std.json.Value) -> bool fails {wood.api.wire.WireError} {
+    if delta.len()!=1u64 {return false}
+    let .Set{value:audio}=wood.api.wire.wire_field(delta,"audio")? else {return false}
+    if !audio.is_object() || audio.len()!=1u64 {return false}
+    if !(wood.api.wire.field_u64(audio,"expires_at")? is .Set{..}) {return false}
+    if wood.api.wire.field_string(fragment,"finish_reason")? is .Set{..} {return false}
+    if wood.api.wire.wire_field(fragment,"logprobs")? is .Set{..} {return false}
+    let extensions=wood.api.wire.Extensions.from_object(fragment,["index","delta","finish_reason","logprobs"])?
+    extensions.wire().len()==0u64
+}
+
+// Validate prior native audio fragments only when considering this special
+// completion path. Retain fragments in the raw source; count field presence
+// rather than concatenate, decode, or duplicate potentially large audio.
+priv fn audio_evidence(deltas:Vec<std.json.Value>) -> bool fails {wood.api.wire.WireError} {
+    let id:Option<str> = .None
+    let data=false
+    let transcript=false
+    for delta in deltas {
+        if wood.api.wire.wire_field(delta,"audio")? is .Set{value:raw} {
+            let audio=wood.api.openai.chat.AudioDelta.from_value(raw)?
+            if audio.id is .Set{value:next} {
+                if next=="" {return false}
+                if id is .Some(previous) {if previous!=next {return false}}
+                else {id=.Some(next.clone())}
+            }
+            if audio.data is .Set{..} {data=true}
+            if audio.transcript is .Set{..} {transcript=true}
+        }
+    }
+    id.is_some() && data && transcript
+}
+
+priv fn chat_group(track: ChatTrack, mut notes:Vec<wood.api.genmsg.ProjectionNote>) -> wood.api.genmsg.OutputGroup fails { ChatCollectError, wood.api.wire.WireError } {
     let role: std.FieldPatch<str> = .Unchanged
     let finish: std.FieldPatch<str> = .Unchanged
     let content_seen: std.FieldPatch<bool> = .Unchanged
     let tools = Vec.new<ChatTrack>()
     let deltas = Vec.new<std.json.Value>()
     let projected = Vec.new<wood.api.genmsg.Part>()
+    let audio_done=false
     for fragment in track.fragments {
-        if finish is .Set { .. } { fail .ChoiceAfterFinish }
+        if audio_done {fail .ChoiceAfterFinish}
         let delta = wood.api.wire.required_kind(fragment, "delta", .Object)?
+        if audio_expiry_marker(fragment,delta)? {
+            if !audio_evidence(deltas)? {fail .UnfinishedChoice}
+            audio_done=true
+            deltas.push(delta.clone())
+            chat_merge(mut finish,wood.api.wire.field_string(fragment,"finish_reason")?,false)?
+            continue
+        }
+        if finish is .Set { .. } { fail .ChoiceAfterFinish }
         deltas.push(delta.clone())
         chat_merge(mut role, wood.api.wire.field_string(delta, "role")?, false)?
         match wood.api.wire.wire_field(delta, "content")? {
@@ -182,7 +227,13 @@ priv fn chat_group(track: ChatTrack) -> wood.api.genmsg.OutputGroup fails { Chat
         chat_merge(mut finish, wood.api.wire.field_string(fragment, "finish_reason")?, false)?
     }
     let .Set { value: message_role } = role else { fail .MissingRole }
-    if !(finish is .Set { .. }) { fail .UnfinishedChoice }
+    if !(finish is .Set { .. }) {
+        if !audio_done {fail .UnfinishedChoice}
+        let reason="Complete audio expiry marker terminated choice "
+        reason.push(std.text.show(track.index))
+        reason.push("; no explicit finish_reason was supplied, original presence is preserved.")
+        notes.push(wood.api.genmsg.ProjectionNote{path:"/choices",reason:move reason})
+    }
     let raw = chat_raw(deltas)
     let content: std.FieldPatch<Vec<wood.api.genmsg.Part>> = match content_seen {
         .Set { .. } => .Set {value: move projected},
@@ -256,12 +307,13 @@ pub fn collect_chat(move frames: Vec<ChatFrame>) -> ChatCollected fails { ChatCo
     for track in tracks { indexes.push(track.index) }
     indexes.sort()
     let output = Vec.new<wood.api.genmsg.OutputGroup>()
+    let notes:Vec<wood.api.genmsg.ProjectionNote> = [wood.api.genmsg.ProjectionNote { path: "/choices", reason: "Adjacent text/refusal fragments are merged; original deltas retain complete provenance, reasoning, array content and extensions. Incomplete or unknown tools stay opaque." }]
     for index in indexes {
         let .Some(i) = chat_locate(tracks, index) else { fail .DuplicateChoice }
-        output.push(chat_group(tracks[i])?)
+        output.push(chat_group(tracks[i],mut notes)?)
     }
     ChatCollected {
         id: move id, model: move model, created: created, output: move output, usage: move totals, frames: move frames,
-        notes: [wood.api.genmsg.ProjectionNote { path: "/choices", reason: "Adjacent text/refusal fragments are merged; original deltas retain complete provenance, reasoning, array content and extensions. Incomplete or unknown tools stay opaque." }]
+        notes:move notes
     }
 }

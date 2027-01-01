@@ -125,3 +125,62 @@ test "offline remote and local Runtime layers share discovery and invocation con
         assert wood.service.invoke(call_body(.Null))?.is_null()
     }
 }
+
+priv layer wood.req.Transport.NoInvalidCall: wood.req.Transport {
+    fn send(_r: wood.req.Request) -> wood.req.Response fails { wood.req.TransportError } {
+        // Invalid calls must not even begin discovery.
+        assert false
+        fail .Unavailable
+    }
+}
+priv layer wood.req.Transport.AmbiguousResult: wood.req.Transport {
+    fn send(r: wood.req.Request) -> wood.req.Response fails { wood.req.TransportError } {
+        assert r.operation_id == "wode.service.call"
+        response(200u16,"{\"results\":[{\"n\":1,\"n\":2}]}")
+    }
+}
+
+test "declarative remote call rejects ambiguous nested input rather than serializing it" {
+    let input = std.json.Value.parse("{\"items\":[{\"value\":1,\"value\":2}]}")?
+    assert (try {
+        let _ = call_request(fixture_config(),call_body(input),Context.new(),.None)?
+        false
+    } catch { wood.service.Error.InvalidInput => true, _ => ? })
+}
+test "direct remote call validates before any discovery for ambiguous and malformed inputs" {
+    let inputs: Vec<std.json.Value> = [
+        std.json.Value.parse("{\"items\":[{\"value\":1,\"value\":2}]}")?,
+        .Number { value: std.json.Number { text:"1e" } },
+        std.json.Value.parse("{\"dryRun\":true,\"extra\":{\"name\":0,\"name\":1}}")?
+    ]
+    provide { wood.req.Transport.NoInvalidCall } {
+        for input in inputs {
+            let ctx = Context {identity:.Some("user"),principal:.None}
+            assert (try {
+                let _ = call(fixture_config(),call_body(input),ctx)?
+                false
+            } catch { wood.service.Error.InvalidInput => true, _ => ? })
+        }
+        assert (try {
+            let _ = call(fixture_config(),call_body(inputs[0].clone()),Context.new())?
+            false
+        } catch { wood.service.Error.InvalidInput => true, _ => ? })
+    }
+}
+test "direct remote result rejects ambiguous nested JSON like dynamic and stepped calls" {
+    provide { wood.req.Transport.AmbiguousResult } {
+        assert (try {
+            let _ = call(fixture_config(),call_body(.Null),Context.new())?
+            false
+        } catch { wood.service.Error.InvalidOutput => true, _ => ? })
+    }
+    provide { Endpoint.Fixture, wood.req.Transport.AmbiguousResult, wood.service.Runtime.Remote } {
+        assert (try {
+            let _ = wood.service.invoke(call_body(.Null))?
+            false
+        } catch { wood.service.Error.InvalidOutput => true, _ => ? })
+    }
+    let s=Session.new(fixture_config(),.Call{body:call_body(.Null),context:Context.new()})?
+    assert s.issue(1u64) && s.resume(1u64,.Some(response(200u16,"{\"results\":[{\"n\":1,\"n\":2}]}")))
+    assert s.pending().is_none() && s.outcome() is .Some(.Failed{describe:false})
+}

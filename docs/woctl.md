@@ -308,3 +308,11 @@ return 1; runtime cancellation returns 130 like cooperative STDIO cancellation.
 No error payload, request, endpoint or credentials are interpolated. Output
 remains on stderr, with no success stdout. The browser asynchronous remote
 session has its own transport failure/cancellation handling.
+
+All native direct, local Runtime-adapted and browser stepped service calls now
+perform the common typed call validation before building a request or issuing
+schema preflight. Ambiguous duplicate JSON input cannot cause a preflight GET;
+duplicate JSON outputs fail the same result validation. The direct declaration
+and execution APIs expose typed InvalidInput/InvalidOutput; the native Runtime
+maps them to its existing error variants. Valid requests and explicit identity,
+principal and dry-run preflight behavior are unchanged.

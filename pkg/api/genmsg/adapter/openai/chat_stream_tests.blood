@@ -86,3 +86,105 @@ test "chat SSE errors cannot be collected as a successful response" {
     let failure: Option<ChatCollected> = try collect_chat([move e,.Done])
     assert failure.is_none()
 }
+
+// Model the actual upstream audio terminal sequence without copying recorded
+// audio. OpenAI Node issue #1206 and merged PR #1991 (bd86817) attest the
+// omission of finish_reason on the final expiry-only fragment.
+priv fn audio_start() -> ChatFrame fails {std.json.Bad,wood.api.wire.WireError} {
+    chunk("[{\"index\":0,\"delta\":{\"audio\":{\"transcript\":\"he\"}},\"finish_reason\":null}]","")?
+}
+priv fn audio_middle() -> ChatFrame fails {std.json.Bad,wood.api.wire.WireError} {
+    chunk("[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"refusal\":null,\"audio\":{\"id\":\"a\",\"data\":\"AA==\"}},\"finish_reason\":null}]","")?
+}
+priv fn audio_last_content() -> ChatFrame fails {std.json.Bad,wood.api.wire.WireError} {
+    chunk("[{\"index\":0,\"delta\":{\"audio\":{\"data\":\"AQ==\",\"transcript\":\"llo\"}},\"finish_reason\":null}]","")?
+}
+priv fn audio_expiry() -> ChatFrame fails {std.json.Bad,wood.api.wire.WireError} {
+    chunk("[{\"index\":0,\"delta\":{\"audio\":{\"expires_at\":9007199254740993}}}]","")?
+}
+test "chat audio expiry-only terminal accepts explicit finish and preserves raw" {
+    let stop=chunk("[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]","")?
+    let result=collect_chat([audio_start()?,audio_middle()?,audio_last_content()?,stop,audio_expiry()?,.Done])?
+    assert result.output[0].finish_reason==.Set{value:"stop"}
+    assert result.frames.len()==6
+    let .Message{message}=result.output[0].items[0] else {assert false;return}
+    assert message.raw.len()==5
+    assert at(message.raw,4)?.encode()=="{\"audio\":{\"expires_at\":9007199254740993}}"
+}
+test "chat audio expiry-only terminal accepts complete native omitted finish without synthesizing reason" {
+    let usage=chunk("[]",",\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":2,\"total_tokens\":2}")?
+    let result=collect_chat([audio_start()?,audio_middle()?,audio_last_content()?,audio_expiry()?,usage,.Done])?
+    assert result.output[0].finish_reason is .Clear
+    assert result.frames.len()==6
+    assert result.notes.len()==2
+    assert result.notes[1].reason.contains("audio")
+    let .Set{value:counts}=result.usage else {assert false;return}
+    assert counts.total_tokens==.Set{value:2u64}
+    let raw=result.output[0].raw
+    assert at(raw,3)?.encode()=="{\"index\":0,\"delta\":{\"audio\":{\"expires_at\":9007199254740993}}}"
+}
+test "chat audio terminal marker does not loosen late choice content or tool guards" {
+    let stop=chunk("[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]","")?
+    let late_choices=[
+        "[{\"index\":0,\"delta\":{\"content\":\"late\"}}]",
+        "[{\"index\":0,\"delta\":{\"refusal\":\"late\"}}]",
+        "[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{}\"}}]}}]",
+        "[{\"index\":0,\"delta\":{\"function_call\":{\"arguments\":\"{}\"}}}]",
+        "[{\"index\":0,\"delta\":{\"audio\":{\"data\":\"AQ==\"}}}]",
+        "[{\"index\":0,\"delta\":{\"audio\":{\"transcript\":\"late\"}}}]",
+        "[{\"index\":0,\"delta\":{\"audio\":{\"expires_at\":2}}}]",
+        "[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]",
+    ]
+    for text in late_choices {
+        let late=chunk(text,"")?
+        let implicit:Option<ChatCollected> = try collect_chat([audio_start()?,audio_middle()?,audio_expiry()?,late.clone(),.Done])
+        assert implicit.is_none()
+        let explicit:Option<ChatCollected> = try collect_chat([audio_start()?,audio_middle()?,stop.clone(),audio_expiry()?,late,.Done])
+        assert explicit.is_none()
+    }
+    let mixed=[
+        "[{\"index\":0,\"delta\":{\"audio\":{\"expires_at\":1,\"data\":\"AQ==\"}}}]",
+        "[{\"index\":0,\"delta\":{\"audio\":{\"expires_at\":1},\"reasoning_content\":\"late\"}}]",
+        "[{\"index\":0,\"delta\":{\"audio\":{\"expires_at\":1}},\"vendor\":true}]",
+        "[{\"index\":0,\"delta\":{\"audio\":{\"expires_at\":1}},\"logprobs\":{\"content\":[]}}]",
+        "[{\"index\":0,\"delta\":{\"audio\":{\"expires_at\":1}},\"finish_reason\":\"length\"}]",
+        "[{\"index\":0,\"delta\":{\"audio\":{\"expires_at\":-1}}}]",
+        "[{\"index\":0,\"delta\":{\"audio\":{\"expires_at\":null}}}]",
+    ]
+    for text in mixed {
+        let rejected:Option<ChatCollected> = try collect_chat([audio_start()?,audio_middle()?,stop.clone(),chunk(text,"")?,.Done])
+        assert rejected.is_none()
+    }
+}
+test "chat implicit audio terminal requires complete matching typed audio and DONE" {
+    let incomplete=[
+        "[{\"index\":0,\"delta\":{\"role\":\"assistant\"}}]",
+        "[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"audio\":{\"id\":\"a\",\"data\":\"AA==\"}}}]",
+        "[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"audio\":{\"id\":\"a\",\"transcript\":\"hi\"}}}]",
+        "[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"audio\":{\"data\":\"AA==\",\"transcript\":\"hi\"}}}]",
+        "[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"audio\":{\"id\":\"\",\"data\":\"AA==\",\"transcript\":\"hi\"}}}]",
+        "[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"audio\":{\"id\":\"a\",\"data\":0,\"transcript\":\"hi\"}}}]",
+    ]
+    for text in incomplete {
+        let rejected:Option<ChatCollected> = try collect_chat([chunk(text,"")?,audio_expiry()?,.Done])
+        assert rejected.is_none()
+    }
+    let conflict=chunk("[{\"index\":0,\"delta\":{\"audio\":{\"id\":\"b\"}}}]","")?
+    let wrong_id:Option<ChatCollected> = try collect_chat([audio_start()?,audio_middle()?,conflict,audio_expiry()?,.Done])
+    assert wrong_id.is_none()
+    let missing_done:Option<ChatCollected> = try collect_chat([audio_start()?,audio_middle()?,audio_expiry()?])
+    assert missing_done.is_none()
+    let after_done:Option<ChatCollected> = try collect_chat([audio_start()?,audio_middle()?,audio_expiry()?,.Done,audio_expiry()?])
+    assert after_done.is_none()
+    let error:ChatFrame=.Error{raw:wood.api.wire.parse_object("{\"error\":{}}")?}
+    let failure:Option<ChatCollected> = try collect_chat([audio_start()?,audio_middle()?,audio_expiry()?,error,.Done])
+    assert failure.is_none()
+}
+test "chat audio expiry-only terminal tracks independently indexed choices and omitted reason" {
+    let first=chunk("[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"audio\":{\"id\":\"a\",\"data\":\"\",\"transcript\":\"\"}}},{\"index\":2,\"delta\":{\"role\":\"assistant\",\"content\":\"hi\"}}]","")?
+    let text_end=chunk("[{\"index\":2,\"delta\":{\"content\":\"!\"},\"finish_reason\":\"stop\"}]","")?
+    let result=collect_chat([first,audio_expiry()?,text_end,.Done])?
+    assert result.output.len()==2 && result.output[0].finish_reason is .Unchanged
+    assert result.output[1].finish_reason==.Set{value:"stop"}
+    assert result.notes.len()==2
+}
