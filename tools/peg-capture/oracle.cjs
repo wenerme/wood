@@ -40,12 +40,20 @@ function literal(v){
   if(Array.isArray(v))return `.List{items:[${v.map(literal).join(",")}]}`;
   throw Error("unexpected Peggy result");
 }
+function project(v){
+  if(v===undefined)return {kind:"undefined"};
+  if(v===null)return {kind:"null"};
+  if(typeof v==="string")return {kind:"text",units:Array.from({length:v.length},(_,i)=>v.charCodeAt(i))};
+  if(Array.isArray(v))return {kind:"list",items:v.map(project)};
+  throw Error("unexpected Peggy result");
+}
+const reference=[];
 let accepted=0, rejected=0;
 const cases=unique.map(([text,start])=>{
   const startRule=start===0?undefined:start===1?"nested":start===2?"empty":"start";
   let expected;
-  try{expected=`.Some(${literal(parser.parse(text,startRule===undefined?{}:{startRule}))})`;accepted++}
-  catch(e){if(!(e instanceof parser.SyntaxError))throw e;expected=".None";rejected++}
+  try{const result=parser.parse(text,startRule===undefined?{}:{startRule});expected=`.Some(${literal(result)})`;accepted++;reference.push({units:Array.from({length:text.length},(_,i)=>text.charCodeAt(i)),start,accepted:true,value:project(result)})}
+  catch(e){if(!(e instanceof parser.SyntaxError))throw e;expected=".None";rejected++;reference.push({units:Array.from({length:text.length},(_,i)=>text.charCodeAt(i)),start,accepted:false})}
   return `        Expected{input:${units(text)},start:${start}u8,value:${expected}},`;
 });
 const content="// Independent Peggy 5.1.1 native value oracle.\nnamespace wood.examples.peg_capture_generated\n"+
@@ -56,4 +64,5 @@ assert.throws(()=>parser.parse("x",{startRule:"unknown"}),/Can't start parsing f
 for(const grammar of ["start=x:'a' x:'b'","start=return:'a'"])assert.throws(()=>p.generate(grammar));
 if(process.argv[2]==="--write")fs.writeFileSync(output,content);
 else assert.equal(fs.readFileSync(output,"utf8"),content,"capture oracle drift");
-console.log(JSON.stringify({peggy:p.VERSION,cases:unique.length,accepted,rejected}));
+if(process.argv[2]==="--corpus")console.log(JSON.stringify({peggy:p.VERSION,allowedStarts:["start","nested","empty"],cases:reference}));
+else console.log(JSON.stringify({peggy:p.VERSION,cases:unique.length,accepted,rejected}));

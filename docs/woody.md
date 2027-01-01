@@ -88,8 +88,9 @@ The staged build directory (including diagnostic paths) is temporary.
 Use a compiler cache outside the temporary checkout and never use this
 command for untrusted scripts: offline resolution is not an OS sandbox.
 
-## MiniQuery evaluation
+## MiniQuery evaluation and formatting
 
+    woody lang miniquery fmt " age==+018.0 "
     echo '{"age":20,"name":"x雪"}' | woody lang miniquery eval --query "age >= 18 AND name LIKE 'x_'" --input -
 
 This executes the supported typed [MiniQuery bootstrap](miniquery.md) through

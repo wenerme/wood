@@ -58,9 +58,9 @@ def measured_process(cmd, cwd, env):
     return out, max(rss) if rss else None
 
 
-def summary(samples):
+def summary(samples, counts=None):
     result = {}
-    for mode, count in COUNTS.items():
+    for mode, count in (COUNTS if counts is None else counts).items():
         selected = [s for s in samples if s["mode"] == mode]
         assert len(selected) == 7
         values = sorted(s["elapsed_ns"]/(s["rounds"]*count) for s in selected)

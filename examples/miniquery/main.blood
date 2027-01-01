@@ -1,11 +1,15 @@
 namespace wood.examples.miniquery
 
 /// Compile once; text and structured document frontends share the evaluator.
-pub fn sample() -> bool fails {wood.lang.miniquery.Error, wood.query.doc.Error, wood.query.eval.Error, std.json.Bad} {
+pub fn sample() -> bool fails {wood.lang.miniquery.Error, wood.lang.miniquery.FormatError, wood.query.doc.Error, wood.query.eval.Error, std.json.Bad} {
     let expr=wood.lang.miniquery.parse("profile.age >= 18 AND title LIKE 'x_'")?
     let .All{items}=expr else {return false}
     if items.len()!=2u64 || !(items[0] is .Compare{..}) || !(items[1] is .Like{..}) {return false}
-    let text=wood.query.eval.compile(expr)?
+    let canonical=wood.lang.miniquery.format(expr)?
+    if canonical!="(profile.age >= 18 AND title LIKE \"x_\")"{return false}
+    let reparsed=wood.lang.miniquery.parse(canonical)?
+    if wood.lang.miniquery.format(reparsed)?!=canonical{return false}
+    let text=wood.query.eval.compile(reparsed)?
     let doc=wood.query.doc.compile(std.json.Value.parse(r#"{"profile.age":{"$gte":18},"title":{"$like":"x_"}}"#)?)?
     let accepted=std.json.Value.parse(r#"{"profile":{"age":33},"title":"x🌱"}"#)?
     let rejected=std.json.Value.parse(r#"{"profile":{"age":17},"title":"x🌱"}"#)?

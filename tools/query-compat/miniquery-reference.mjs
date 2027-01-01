@@ -13,7 +13,7 @@ if(!checkout) throw Error('Usage: node tools/query-compat/miniquery-reference.mj
 assert.equal(execFileSync('git',['-C',checkout,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),revision);
 const root=resolve(checkout,'packages/wener-miniquery');
 // Refuse tracked modifications to the exact reference sources before loading.
-assert.equal(execFileSync('git',['-C',checkout,'status','--porcelain','--untracked-files=no','--','packages/wener-miniquery/src/ast/parser.js','packages/wener-miniquery/src/ast/parser.peggy','packages/wener-miniquery/src/eval'],{encoding:'utf8'}),'');
+assert.equal(execFileSync('git',['-C',checkout,'status','--porcelain','--untracked-files=no','--','packages/wener-miniquery/src/ast/parser.js','packages/wener-miniquery/src/ast/parser.peggy','packages/wener-miniquery/src/ast/formatQuery.ts','packages/wener-miniquery/src/ast/queryText.ts','packages/wener-miniquery/src/eval'],{encoding:'utf8'}),'');
 registerHooks({resolve(specifier,context,nextResolve){
     if(context.parentURL?.startsWith(pathToFileURL(root).href+'/')&&specifier.startsWith('.')){
         const base=resolve(dirname(fileURLToPath(context.parentURL)),specifier);
@@ -24,6 +24,7 @@ registerHooks({resolve(specifier,context,nextResolve){
 const {parse}=await import(pathToFileURL(resolve(root,'src/ast/parser.js')).href);
 const {compileExpression}=await import(pathToFileURL(resolve(root,'src/eval/compileExpression.ts')).href);
 const {truth}=await import(pathToFileURL(resolve(root,'src/eval/values.ts')).href);
+const {formatQuery}=await import(pathToFileURL(resolve(root,'src/ast/formatQuery.ts')).href);
 const queries=[
     'true','FALSE','NOT true','not false','!true','NOT NOT true',
     'a = 1','a == 1','a <> 1','a != 1','a > 0','a >= 1','a < 1','a <= 1','a = b',
@@ -55,15 +56,33 @@ for(const q of invalid)assert.throws(()=>parse(q),q);
 // The independent reference may accept these; Wood intentionally does not yet.
 const unsupported=['a = 1 + 2','a in [b]','length(a) = 2','a @> [1]','a ~ "x"','case when true then true end'];
 for(const q of unsupported)parse(q);
+// Wood normalizes BETWEEN to ordered comparison nodes and <> to !=. Use
+// Wode's actual formatter for leaves and comparison/literal spelling; keep
+// these intentional AST differences explicit rather than equating raw trees.
+function canonical(ast){
+    if(ast.type==='logic')return `(${ast.exprs.map(canonical).join(` ${ast.op} `)})`;
+    if(ast.type==='unary')return `(NOT ${canonical(ast.expr)})`;
+    if(ast.type==='compare' && (ast.op==='BETWEEN'||ast.op==='NOT BETWEEN')){
+        const left=formatQuery(ast.left), [low,high]=ast.right.items.map(formatQuery);
+        const inner=`(${left} >= ${low} AND ${left} <= ${high})`;
+        return ast.op==='NOT BETWEEN'?`(NOT ${inner})`:inner;
+    }
+    if(ast.type==='compare'&&ast.op==='<>')return formatQuery({...ast,op:'!='});
+    return formatQuery(ast);
+}
+function outcome(fn,row){try{const x=truth(fn(row));return x===true?'T':x===false?'F':'U'}catch{return 'E'}}
 const lit=JSON.stringify;
 const tests=queries.map(q=>{
-    const fn=compileExpression(parse(q));
-    let expected='';
-    for(const row of rows){try{const x=truth(fn(row));expected+=x===true?'T':x===false?'F':'U'}catch{expected+='E'}}
-    return `        (${lit(q)}, ${lit(expected)})`;
+    const ast=parse(q);
+    const fn=compileExpression(ast);
+    const text=canonical(ast);
+    const formatted=compileExpression(parse(text));
+    const expected=rows.map(row=>outcome(fn,row)).join('');
+    assert.equal(rows.map(row=>outcome(formatted,row)).join(''),expected,q);
+    return `        (${lit(q)}, ${lit(text)}, ${lit(expected)})`;
 });
-const content=`// Generated from actual pinned Wode parser and evaluator; do not hand edit.\nnamespace wood.lang.miniquery\n\ntest "Wode generated-parser and evaluator compatibility matrix" {\n    let rows=[\n${rows.map(x=>'        '+lit(JSON.stringify(x))).join(',\n')}\n    ]\n    let cases=[\n${tests.join(',\n')}\n    ]\n    for entry in cases {\n        let compiled=wood.query.eval.compile(parse(entry.0)?)?\n        let actual=""\n        for input in rows {\n            let row=std.json.Value.parse(input)?\n            let result=try compiled.evaluate(row)\n            actual.push(match result {.Ok(value)=>match value {.True=>"T",.False=>"F",.Unknown=>"U"},.Err(_)=>"E"})\n        }\n        assert actual==entry.1\n    }\n}\n\ntest "reference invalid syntax and unsupported workflow boundaries" {\n    for query in [${[...invalid,...unsupported].map(lit).join(',')}] {\n        let result: Option<wood.query.expr.Expr> = try parse(query)\n        assert result.is_none()\n    }\n}\n`;
+const content=`// Generated from actual pinned Wode parser and evaluator; do not hand edit.\nnamespace wood.lang.miniquery\n\ntest "Wode generated-parser and evaluator compatibility matrix" {\n    let rows=[\n${rows.map(x=>'        '+lit(JSON.stringify(x))).join(',\n')}\n    ]\n    let cases=[\n${tests.join(',\n')}\n    ]\n    for entry in cases {\n        let expr=parse(entry.0)?\n        let text=format(expr)?\n        assert text==entry.1\n        let reparsed=parse(text)?\n        assert format(reparsed)?==text\n        let compiled=wood.query.eval.compile(expr)?\n        let formatted=wood.query.eval.compile(reparsed)?\n        let actual=""\n        let roundtrip=""\n        for input in rows {\n            let row=std.json.Value.parse(input)?\n            let result=try compiled.evaluate(row)\n            actual.push(match result {.Ok(value)=>match value {.True=>"T",.False=>"F",.Unknown=>"U"},.Err(_)=>"E"})\n            let again=try formatted.evaluate(row)\n            roundtrip.push(match again {.Ok(value)=>match value {.True=>"T",.False=>"F",.Unknown=>"U"},.Err(_)=>"E"})\n        }\n        assert actual==entry.2\n        assert roundtrip==entry.2\n    }\n}\n\ntest "reference invalid syntax and unsupported workflow boundaries" {\n    for query in [${[...invalid,...unsupported].map(lit).join(',')}] {\n        let result: Option<wood.query.expr.Expr> = try parse(query)\n        assert result.is_none()\n    }\n}\n`;
 const file=new URL('../../pkg/lang/miniquery/reference_tests.blood',import.meta.url);
 if(process.argv.includes('--check'))assert.equal(readFileSync(file,'utf8'),content);
 else writeFileSync(file,content);
-console.log(`${queries.length}×${rows.length}=${queries.length*rows.length} reference evaluations; ${invalid.length} rejected syntax; ${unsupported.length} deliberate unsupported queries`);
+console.log(`${queries.length}×${rows.length}=${queries.length*rows.length} reference original/formatted evaluations; ${invalid.length} rejected syntax; ${unsupported.length} deliberate unsupported queries`);

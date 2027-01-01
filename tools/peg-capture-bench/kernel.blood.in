@@ -1,0 +1,72 @@
+namespace wood.examples.peg_capture_bench_kernel
+priv struct InputCase{units:Vec<u16>,accepted:bool,start:u8}
+priv fn cases()->Vec<InputCase>{
+    [
+@@CORPUS@@
+    ]
+}
+priv fn expected()->Vec<Option<wood.examples.peg_capture_generated.Capture>>{
+    [
+@@EXPECTED@@
+    ]
+}
+priv fn start_name(n:u8)->Option<Vec<u16>>{
+    if n==0u8{.None}else if n==1u8{.Some([110u16,101u16,115u16,116u16,101u16,100u16])}else if n==2u8{.Some([101u16,109u16,112u16,116u16,121u16])}else{.Some([115u16,116u16,97u16,114u16,116u16])}
+}
+priv fn same_value(a:wood.examples.peg_capture_generated.Capture,b:wood.examples.peg_capture_generated.Capture)->bool{
+    match a{
+        .Text{units}=>{if b is .Text{units:other}{units==other}else{false}},
+        .List{items}=>{
+            let .List{items:other}=b else {return false}
+            if items.len()!=other.len(){return false}
+            for i in 0u64..items.len(){if !same_value(items[i],other[i]){return false}}
+            true
+        },
+        .Null=>b is .Null,
+        .Undefined=>b is .Undefined,
+    }
+}
+priv fn same_option(a:Option<wood.examples.peg_capture_generated.Capture>,b:Option<wood.examples.peg_capture_generated.Capture>)->bool{
+    match a{.None=>b.is_none(),.Some(v)=>{if b is .Some(w){same_value(v,w)}else{false}}}
+}
+pub fn verify()->bool{
+    let inputs=cases();let values=expected()
+    if inputs.len()!=values.len(){return false}
+    let limits=wood.examples.peg_capture_generated.RecognitionLimits.defaults()
+    for i in 0u64..inputs.len(){
+        let c=inputs[i]
+        let result:Result<Option<wood.examples.peg_capture_generated.Capture>,wood.examples.peg_capture_generated.RecognitionError> = try wood.examples.peg_capture_generated.parse_capture_with(c.units,start_name(c.start),limits)
+        let .Ok{value}=result else {return false}
+        if !same_option(value,values[i]){return false}
+    }
+    true
+}
+priv fn checksum(value:wood.examples.peg_capture_generated.Capture)->u64{
+    match value{
+        .Text{units}=>{let sum=11u64+units.len();for unit in units{sum=sum+unit.to_u64()};sum},
+        .List{items}=>{let sum=17u64+items.len();for item in items{sum=sum+checksum(item)};sum},
+        .Null=>23u64,
+        .Undefined=>29u64,
+    }
+}
+/// Benchmark: construct and traverse result values, without serialization.
+/// All resource failures propagate as a sentinel, not ordinary rejection.
+pub fn run(rounds:u32,accepted_only:u32)->u64{
+    let selected=Vec.new<InputCase>()
+    for c in cases(){if accepted_only==0u32||c.accepted{selected.push(c.clone())}}
+    let sum=0u64
+    let limits=wood.examples.peg_capture_generated.RecognitionLimits.defaults()
+    for _ in 0u32..rounds{
+        for c in selected{
+            let result:Result<Option<wood.examples.peg_capture_generated.Capture>,wood.examples.peg_capture_generated.RecognitionError> = try wood.examples.peg_capture_generated.parse_capture_with(c.units,start_name(c.start),limits)
+            let .Ok{value}=result else {return 18446744073709551615u64}
+            if value.is_some()!=c.accepted{return 18446744073709551615u64}
+            sum=sum+match value{.Some(v)=>checksum(v),.None=>31u64}
+        }
+    }
+    sum
+}
+@export("wood_peg_capture_bench_run")
+pub fn bench_run(rounds:u32,accepted_only:u32)->u64{run(rounds,accepted_only)}
+@export("wood_peg_capture_bench_verify")
+pub fn bench_verify()->u32{if verify(){1u32}else{0u32}}

@@ -1,0 +1,145 @@
+namespace wood.lang.miniquery
+
+/// Formatting a shared expression is deliberately distinct from formatting
+/// concrete syntax. Unrepresentable values fail instead of being escaped or
+/// approximated with syntax MiniQuery does not define.
+@derive(Show)
+pub enum FormatError {
+    InvalidName { name: str }
+    InvalidPath
+    UnrepresentableString
+    UnrepresentableNumber
+    Limit
+}
+priv fn push(mut out:str,text:str) fails {FormatError} {
+    if text.len()>65536u64-out.len(){fail .Limit}
+    out.push(text)
+}
+priv fn valid_name(value:str)->bool {
+    if value.is_empty()||!letter(value.byte(0u64)){return false}
+    for i in 1u64..value.len(){if !ident(value.byte(i)){return false}}
+    let lower=std.text.ascii_lower_str(value)
+    for word in ["false","null","true","and","as","between","case","else","end","ilike","in","is","like","not","or","rlike","then","when"]{
+        if lower==word{return false}
+    }
+    true
+}
+priv fn quote(mut out:str,value:str) fails {FormatError} {
+    let delimiter=if !value.contains("\""){"\""}else if !value.contains("'"){"'"}else{fail .UnrepresentableString}
+    push(mut out,delimiter)?;push(mut out,value)?;push(mut out,delimiter)?
+}
+priv fn decimal(value:f64)->str fails {FormatError} {
+    if !value.is_finite(){fail .UnrepresentableNumber}
+    let raw=std.text.show(value)
+    // Blood may display an exponent; MiniQuery only accepts plain decimals.
+    let exponent_at=raw.len()
+    for i in 0u64..raw.len(){if raw.byte(i)==101u8||raw.byte(i)==69u8{exponent_at=i;break}}
+    let exp=0i64
+    if exponent_at<raw.len(){
+        let start=exponent_at+1u64
+        let negative=start<raw.len()&&raw.byte(start)==45u8
+        if start<raw.len()&&(raw.byte(start)==43u8||raw.byte(start)==45u8){start=start+1u64}
+        if start==raw.len(){fail .UnrepresentableNumber}
+        for i in start..raw.len(){let c=raw.byte(i);if !digit(c)||exp>400i64{fail .UnrepresentableNumber};exp=exp*10i64+(c-48u8).to_i64()}
+        if negative{exp= -exp}
+    }
+    let negative=raw.starts_with("-")
+    let start=if negative{1u64}else{0u64}
+    let digits=""
+    let decimal_at=0i64
+    let had_dot=false
+    for i in start..exponent_at{
+        let c=raw.byte(i)
+        if c==46u8&&!had_dot{had_dot=true;continue}
+        if c>=48u8&&c<=57u8{digits.push_byte(c)}else{fail .UnrepresentableNumber}
+        if !had_dot{decimal_at=decimal_at+1i64}
+    }
+    if digits.is_empty(){fail .UnrepresentableNumber}
+    let split=decimal_at+exp
+    if split < -400i64 || split>400i64 {fail .UnrepresentableNumber}
+    let result=if negative{"-"}else{""}
+    if split<=0i64{
+        result.push("0.")
+        for _ in 0u64..(-split).to_u64(){result.push("0")}
+        result.push(digits)
+    }else if split>=digits.len().to_i64(){
+        result.push(digits)
+        for _ in digits.len()..split.to_u64(){result.push("0")}
+    }else{
+        result.push(digits[0u64..split.to_u64()]);result.push(".");result.push(digits[split.to_u64()..digits.len()])
+    }
+    // Canonicalize trailing fraction zeros, but never alter integer zeros.
+    let end=result.len()
+    if result.contains("."){
+        while end>0u64&&result.byte(end-1u64)==48u8{end=end-1u64}
+        if end>0u64&&result.byte(end-1u64)==46u8{end=end-1u64}
+    }
+    let normalized=result[0u64..end].clone()
+    // Never silently round a malformed/non-roundtripping std display value.
+    let read=std.num.parse_f64(normalized) catch {_=>fail .UnrepresentableNumber}
+    if read!=value{fail .UnrepresentableNumber}
+    move normalized
+}
+priv fn scalar_text(mut out:str,scalar_value:wood.query.expr.Scalar) fails {FormatError} {
+    match scalar_value {
+        .Null=>push(mut out,"NULL")?,
+        .Bool{value}=>push(mut out,if value{"TRUE"}else{"FALSE"})?,
+        .Text{value}=>quote(mut out,value)?,
+        .Number{value}=>push(mut out,decimal(value)?)?,
+    }
+}
+priv fn operand_text(mut out:str,operand_value:wood.query.expr.Operand) fails {FormatError} {
+    match operand_value {
+        .Literal{value}=>scalar_text(mut out,value)?,
+        .Field{path}=>{
+            if path.segments.is_empty()||path.segments.len()>64u64{fail .InvalidPath}
+            for i in 0u64..path.segments.len(){
+                let part=path.segments[i]
+                if !valid_name(part){fail .InvalidName{name:part.clone()}}
+                if i>0u64{push(mut out,".")?}
+                push(mut out,part)?
+            }
+        },
+    }
+}
+priv fn compare_op_text(op:wood.query.expr.CompareOp)->str {
+    match op {.Eq=>" = ",.Ne=>" != ",.Lt=>" < ",.Le=>" <= ",.Gt=>" > ",.Ge=>" >= "}
+}
+priv fn logical_text(mut out:str,items:Vec<wood.query.expr.Expr>,all:bool,depth:u64) fails {FormatError} {
+    if items.is_empty(){push(mut out,if all{"TRUE"}else{"FALSE"})?;return}
+    if items.len()==1u64 {expression_text(mut out,items[0],depth+1u64)?;return}
+    push(mut out,"(")?
+    for i in 0u64..items.len(){
+        if i>0u64{push(mut out,if all{" AND "}else{" OR "})?}
+        expression_text(mut out,items[i],depth+1u64)?
+    }
+    push(mut out,")")?
+}
+priv fn expression_text(mut out:str,expr:wood.query.expr.Expr,depth:u64) fails {FormatError} {
+    if depth>64u64{fail .Limit}
+    match expr {
+        .Constant{value}=>push(mut out,if value{"TRUE"}else{"FALSE"})?,
+        .TruthValue{operand}=>operand_text(mut out,operand)?,
+        .Compare{op,left,right}=>{operand_text(mut out,left)?;push(mut out,compare_op_text(op))?;operand_text(mut out,right)?},
+        .IsNull{operand,negate}=>{operand_text(mut out,operand)?;push(mut out,if negate{" IS NOT NULL"}else{" IS NULL"})?},
+        .IsBoolean{operand,value,negate}=>{operand_text(mut out,operand)?;push(mut out,if negate{" IS NOT "}else{" IS "})?;push(mut out,if value{"TRUE"}else{"FALSE"})?},
+        .Like{operand,pattern,negate}=>{operand_text(mut out,operand)?;push(mut out,if negate{" NOT LIKE "}else{" LIKE "})?;quote(mut out,pattern)?},
+        .In{operand,values,negate}=>{
+            if values.len()>4096u64{fail .Limit}
+            operand_text(mut out,operand)?;push(mut out,if negate{" NOT IN ("}else{" IN ("})?
+            for i in 0u64..values.len(){if i>0u64{push(mut out,", ")?};scalar_text(mut out,values[i])?}
+            push(mut out,")")?
+        },
+        .All{items}=>logical_text(mut out,items,true,depth)?,
+        .Any{items}=>logical_text(mut out,items,false,depth)?,
+        .Not{operand}=>{push(mut out,"(NOT ")?;expression_text(mut out,operand.view(),depth+2u64)?;push(mut out,")")?},
+    }
+}
+/// Canonical normalized expression text, not source-preserving formatting.
+/// Every supported AST variant is explicit; BETWEEN is already lowered into
+/// ordered comparisons. Degenerate groups become TRUE/FALSE or one term.
+pub fn format(expr:wood.query.expr.Expr)->str fails {FormatError} {
+    let out=""
+    expression_text(mut out,expr,0u64)?
+    move out
+}

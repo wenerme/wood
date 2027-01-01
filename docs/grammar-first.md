@@ -153,7 +153,10 @@ No arbitrary grammar actions are executed.
 
 Use `woody peg generate --capture` for result-capturing source. Repeat
 `--start-rule` to admit named roots in default order. See the
-[recognition-only baseline](../tools/peg-bench/README.md) for measured
-JavaScript/native/WASM results, not a claim of full parser speedup.
+[recognition-only baseline](../tools/peg-bench/README.md) and the more
+comparable [typed capture benchmark](../tools/peg-capture-bench/README.md).
+Two actual runtime orders show no stable accepted-only native speedup over
+Node; both preserve exact value shapes. Mixed failures still differ in
+exception construction, and neither is a claim of full parser performance.
 MiniQuery currently uses a [typed bootstrap subset](miniquery.md) and shares
 the existing query expression evaluator. It is not yet generated from PEG.

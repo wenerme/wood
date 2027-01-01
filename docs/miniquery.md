@@ -32,3 +32,11 @@ node tools/query-compat/miniquery-reference.mjs /path/to/wode
 node tools/query-compat/miniquery-reference.mjs /path/to/wode --check
 blood test pkg/lang/miniquery examples/miniquery
 ```
+
+## Canonical formatting
+
+`wood.lang.miniquery.format(expr)` accepts the shared typed expression AST and returns deterministic normalized MiniQuery text. It intentionally does not preserve comments, original spelling, quote choice, whitespace, parentheses, or native BETWEEN syntax (already lowered into two ordered comparisons). Canonical operators use `=`, `!=`, uppercase keywords, double quotes where possible, space-separated binary comparisons and parenthesized logical groups. Membership uses parentheses. Empty/all and empty/any become `TRUE`/`FALSE`, singleton groups collapse, preserving evaluation semantics. No implicit coercion is introduced.
+
+The formatter rejects invalid or reserved field names, strings containing both quote delimiters (the source grammar does not support escapes), non-finite or non-roundtripping numeric representations, and outputs beyond the parser's source/collection/depth bounds. Finite binary64 values use the standard formatter with explicit plain-decimal expansion and a parse-back equality guard; the tested cases include maximum finite and smallest subnormal, small decimals and negative zero. This is a normalized typed AST formatter, not a lossless source formatter or a general SQL formatter. It has no evaluator or PEG dependency.
+
+The same optional pinned reference tool imports Wode `formatQuery.ts` and checks both the actual original and canonical texts through the real Wode parser and evaluator. Only two adjustments to Wode's native AST formatting are intentional: lower BETWEEN to ordered comparisons and normalize `<>` to `!=`; enclosing groups preserve logical precedence. Native tests verify the resulting canonical string, deterministic `format(parse(format(expr)))`, and reference-equivalent original/roundtrip evaluation across the same matrix (89 × 38 × two passes). Do not infer full Wode syntax coverage from this subset.

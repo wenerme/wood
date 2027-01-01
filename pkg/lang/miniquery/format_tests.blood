@@ -1,0 +1,56 @@
+namespace wood.lang.miniquery
+
+test "canonical formatting normalizes aliases, quotes, groups and lowered BETWEEN" {
+    for entry in [
+        (" a==+01.00  ","a = 1"),
+        ("a<>2","a != 2"),
+        ("a in [1,null,'x',]","a IN (1, NULL, \"x\")"),
+        ("b not like 'x_'","b NOT LIKE \"x_\""),
+        ("a is not false","a IS NOT FALSE"),
+        ("a=1 and b=2 or c=3","((a = 1 AND b = 2) OR c = 3)"),
+        ("!enabled","(NOT enabled)"),
+        ("NOT a BETWEEN 1 AND 2","(NOT (a >= 1 AND a <= 2))"),
+        ("a between 1 AND b","(a >= 1 AND a <= b)"),
+        ("a = 'say \"hi\"'","a = 'say \"hi\"'"),
+        ("a = \"it's\"","a = \"it's\""),
+        ("a = '雪😀' -- comment","a = \"雪😀\""),
+    ] {
+        let text=format(parse(entry.0)?)?
+        assert text==entry.1
+        assert format(parse(text)?)?==text
+    }
+}
+
+test "plain decimal formatting roundtrips binary64 and rejects unrepresentable values" {
+    for entry in [("0.0000001","0.0000001"),("-0.00000012","-0.00000012"),("1000000000000000000000","1000000000000000000000"),("-0","-0"),("0.1","0.1")] {
+        assert format(parse(entry.0)?)?==entry.1
+    }
+    for n in [1.2345678901234567f64,1.7976931348623157e308,5e-324,2.2250738585072014e-308] {
+        let expr:wood.query.expr.Expr=.TruthValue{operand:.Literal{value:.Number{value:n}}}
+        let text=format(expr)?
+        let .TruthValue{operand:.Literal{value:.Number{value}}}=parse(text)? else {assert false;return}
+        assert value==n
+        assert !text.contains("e")&&!text.contains("E")
+    }
+}
+
+test "formatter rejects names and strings that MiniQuery cannot represent" {
+    let invalid_names=["", "a-b", "a.b", "AND", "雪", "_a"]
+    for name in invalid_names {
+        let invalid=try format(.TruthValue{operand:.Field{path:wood.query.expr.Path.new([name.clone()])}})
+        assert invalid.is_err()
+    }
+    let bad_path=try format(.TruthValue{operand:.Field{path:wood.query.expr.Path.new([])}})
+    assert bad_path.is_err()
+    let bad_text=try format(.TruthValue{operand:.Literal{value:.Text{value:"a'\"b"}}})
+    assert bad_text is .Err(.UnrepresentableString)
+    let bad_pattern=try format(.Like{operand:.Field{path:wood.query.expr.Path.new(["a"])},pattern:"'\"",negate:false})
+    assert bad_pattern is .Err(.UnrepresentableString)
+    assert format(.All{items:[]})?=="TRUE"
+    assert format(.Any{items:[]})?=="FALSE"
+    assert format(.All{items:[.Constant{value:true}]})?=="TRUE"
+    let large=""
+    for _ in 0u64..65536u64{large.push("x")}
+    let too_long=try format(.TruthValue{operand:.Literal{value:.Text{value:move large}}})
+    assert too_long is .Err(.Limit)
+}

@@ -1,0 +1,29 @@
+namespace wood.examples.peg_capture_bench_native
+priv fn timed(rounds:u32,mode:u32)->u64 needs {std.sys.Clock}{
+    let before=std.sys.Clock.now()
+    let count=wood.examples.peg_capture_bench_kernel.run(rounds,mode)
+    let elapsed=std.sys.Clock.now()-before
+    let expected=if mode==0u32{@@MIXED@@u64}else{@@ACCEPTED@@u64}
+    if count!=rounds.to_u64()*expected{return 0u64}
+    elapsed
+}
+pub fn main()->u8 needs {std.sys.Clock,std.sys.Stdio} fails {std.sys.IoError}{
+    if !wood.examples.peg_capture_bench_kernel.verify(){return 2u8}
+    for mode in [0u32,1u32]{
+        let rounds=1u32
+        while true{
+            let duration=timed(rounds,mode)
+            if duration==0u64{return 1u8}
+            if duration>=150000000u64||rounds>=65536u32{break}
+            rounds=rounds*2u32
+        }
+        for _ in 0u32..2u32{if timed(rounds,mode)==0u64{return 1u8}}
+        for sample in 0u32..7u32{
+            let ns=timed(rounds,mode)
+            if ns==0u64{return 1u8}
+            let m=std.text.show(mode);let r=std.text.show(rounds);let n=std.text.show(ns);let i=std.text.show(sample)
+            std.sys.Stdio.write_out("{\"mode\":$m,\"rounds\":$r,\"elapsed_ns\":$n,\"sample\":$i}\n")?
+        }
+    }
+    0u8
+}

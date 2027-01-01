@@ -72,6 +72,11 @@ priv fn run_query(command:QueryCommand)->u8 needs {std.sys.Stdio,std.sys.Fs} fai
 
 @derive(cli.Command)
 priv enum MiniQueryCommand {
+    @cli.Command(help: "Normalize the supported typed MiniQuery expression")
+    Fmt {
+        @cli.Command(positional: true)
+        query: str
+    }
     @cli.Command(help: "Evaluate the supported MiniQuery expression subset")
     Eval {
         @cli.Command(help: "MiniQuery expression")
@@ -87,6 +92,12 @@ priv enum LangCommand {
 }
 priv fn run_lang(command:LangCommand)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {std.sys.IoError} {
     match command {
+        .Miniquery{command:.Fmt{query}}=>{
+            let expr=wood.lang.miniquery.parse(query) catch {e=>return query_error("parse",std.text.show(e))}
+            let formatted=wood.lang.miniquery.format(expr) catch {e=>return query_error("format",std.text.show(e))}
+            std.sys.Stdio.write_out("$formatted\n")?
+            0u8
+        },
         .Miniquery{command:.Eval{query,input}}=>{
             let expr=wood.lang.miniquery.parse(query) catch {e=>return query_error("parse",std.text.show(e))}
             evaluate_query_expression(expr,input)?
