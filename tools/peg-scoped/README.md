@@ -10,16 +10,16 @@ still validates exact byte span, opaque source body, kind, and
 restricted hook identifier against the actual grammar.
 
 Only direct named labels in an action's immediate sequence (or a single
-named child) are supported. Direct semantic predicates inside that
-action sequence can access exactly the preceding named labels in source
-order; the action gets all direct named labels. Predicates are inline,
-consume no input, and see no later labels. Rule references are normal
-rule execution and isolate lexical scope. The generator explicitly
-refuses nested labels, labels or semantic predicates outside the supported
-action scope, nested actions within the same lexical AST, pluck,
-ambiguous/shared scoped nodes, duplicate labels, implicit/anonymous
-labels, initializers, imports and dynamic/host-code repetition bounds.
-It does not claim full Peggy lexical environment semantics.
+named child) are exported to the action hook. Uniquely owned anonymous
+local plucks within a direct labeled group/repetition are captured locally;
+they do not export extra labels. Direct predicates and supported inherited
+predicates in an unlabeled direct action child's uniquely owned
+sequence/choice/group access exactly the preceding lexical label prefix.
+Predicates consume no input and see no later labels; rule references
+isolate scope. Direct action pluck, nested named labels, unsupported
+nested actions/predicate paths, ambiguous or shared ownership, duplicate
+labels, initializers, imports and dynamic/host-code repetition bounds are
+explicit errors. This is not full Peggy lexical environment semantics.
 
 Generated `NamedCapture{name:Vec<u16>,value:Capture}` owns each named
 value. Actions receive `fn hook(input:Vec<u16>,start:u64,end:u64,move
@@ -55,3 +55,9 @@ and Wasmtime. The probe receives grammar bytes, a NUL delimiter, then
 the separately authored V2 JSON manifest (fixture-specific framing).
 Optional reference verification:
 `PEGGY_MODULE=/path/to/peggy node tools/peg-scoped/oracle.cjs`.
+
+
+The later [local pluck fixture](../peg-wode-logic/README.md) extends scoped
+admission only for anonymous local picks in uniquely owned direct named
+grouped or repeated captures. Direct action pluck and unsupported nested
+labels remain errors; this original fixture is unchanged.

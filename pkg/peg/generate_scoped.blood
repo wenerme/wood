@@ -19,8 +19,8 @@ priv fn scoped_lookup(bindings:Vec<ScopedHookBinding>,site:HookSite,labels:Vec<V
 }
 priv fn scoped_label(g:Grammar,id:ExprId)->Option<LocatedName> fails {GenerateError}{
     let e=generator_expr(g,id.index())?
-    if e.kind is .Labeled{label,pick,..}{
-        if pick{generator_unsupported("pluck in scoped semantic action",e.span)?}
+    if e.kind is .Labeled{label,pick,label_span,..}{
+        if pick{generator_invalid("direct pluck cannot be used with an action block",label_span)?}
         let .Some(name)=label else {fail .Unsupported{feature:"anonymous scoped label",span:e.span}}
         if name.units.len()==0u64||name.units.len()>256u64{generator_unsupported("scoped label length",name.span)?}
         if peggy_reserved_label(name.units.view_of()).is_some(){generator_invalid("reserved scoped label",name.span)?}
@@ -44,7 +44,37 @@ priv fn scoped_no_nested_actions(g:Grammar,body:ExprId) fails {GenerateError}{
         for child in semantic_children(e.kind){pending.push(child)}
     }
 }
-priv fn scoped_validate(g:Grammar,bindings:Vec<ScopedHookBinding>) fails {GenerateError}{
+@derive(Copy)
+priv struct LocalPluckFrame { id:ExprId, isolated:bool, shared:bool }
+
+/// Peggy's reportIncorrectPlucking resets active action context at a
+/// labeled node's child. Admit only anonymous local picks below a direct
+/// named label and an isolating group/repetition. Their value behavior
+/// stays in the existing action-free capture path, never the label map.
+priv fn scoped_local_plucks(g:Grammar,label_id:ExprId,parents:Vec<u64>,mut owned:Vec<bool>) fails {GenerateError}{
+    let label=generator_expr(g,label_id.index())?
+    let .Labeled{expression,..}=label.kind else {generator_invalid("expected scoped label",label.span)?;return}
+    let pending:Vec<LocalPluckFrame>=[LocalPluckFrame{id:expression,isolated:false,shared:false}]
+    let seen=Vec.filled<bool>(g.arena.len(),false)
+    while pending.len()>0u64{
+        let frame=pending.pop() catch {_=>fail .Invalid{message:"invalid local pluck traversal",span:label.span}}
+        let id=frame.id
+        if seen[id.index()]{continue}
+        seen[id.index()]=true
+        let node=generator_expr(g,id.index())?
+        let shared=frame.shared||parents[id.index()]!=1u64
+        let isolated=frame.isolated||node.kind is .Group{..}||node.kind is .ZeroOrMore{..}||node.kind is .OneOrMore{..}||node.kind is .Optional{..}||node.kind is .Repeated{..}
+        if node.kind is .Labeled{label:local_name,pick,..}{
+            if !pick||local_name.is_some(){generator_unsupported("named or ordinary nested label in scoped capture",node.span)?}
+            if !isolated{generator_unsupported("local pluck requires grouped or repeated capture",node.span)?}
+            if shared{generator_unsupported("shared local pluck scope",node.span)?}
+            scoped_owned(mut owned,parents,id,node.span)?
+        }
+        if node.kind is .Action{..}||node.kind is .SemanticAnd{..}||node.kind is .SemanticNot{..}{generator_unsupported("semantic code in local capture scope",node.span)?}
+        for child in semantic_children(node.kind){pending.push(LocalPluckFrame{id:child,isolated,shared})}
+    }
+}
+priv fn scoped_validate(g:Grammar,bindings:Vec<ScopedHookBinding>)->Vec<bool> fails {GenerateError}{
     if bindings.len()>1024u64||g.source.len()>1048576u64{generator_unsupported("prototype scoped semantic binding size limit",g.span)?}
     let sites=semantic_sites(g)?
     if sites.len()==0u64{generator_invalid("scoped parser requires a semantic site",g.span)?}
@@ -54,6 +84,8 @@ priv fn scoped_validate(g:Grammar,bindings:Vec<ScopedHookBinding>) fails {Genera
     if sites.len()!=bindings.len(){generator_invalid("unused scoped semantic binding",g.span)?}
     let parents=Vec.filled<u64>(g.arena.len(),0u64)
     let owned=Vec.filled<bool>(g.arena.len(),false)
+    let inherited=Vec.filled<bool>(g.arena.len(),false)
+    let candidates=scoped_inherited_candidates(g)?
     for rule in g.rules{let index=rule.expression.index();parents[index]=parents[index]+1u64}
     for i in 0u64..g.arena.len(){
         let e=generator_expr(g,i)?
@@ -70,6 +102,7 @@ priv fn scoped_validate(g:Grammar,bindings:Vec<ScopedHookBinding>) fails {Genera
                 let node=generator_expr(g,child.index())?
                 if scoped_label(g,child)? is .Some(name){
                     if child!=expression{scoped_owned(mut owned,parents,child,node.span)?}
+                    scoped_local_plucks(g,child,parents,mut owned)?
                     if labels.len()>=128u64||name.units.len()>4096u64-total{generator_unsupported("scoped label count or unit limit",name.span)?}
                     for prior in labels{if prior==name.units{generator_invalid("duplicate scoped label",name.span)?}}
                     total=total+name.units.len();labels.push(name.units.clone())
@@ -77,6 +110,8 @@ priv fn scoped_validate(g:Grammar,bindings:Vec<ScopedHookBinding>) fails {Genera
                     if site.kind==.Action{generator_unsupported("nested semantic action",node.span)?}
                     if child!=expression{scoped_owned(mut owned,parents,child,node.span)?}
                     let _=scoped_lookup(bindings,site,labels)?
+                }else if candidates[child.index()]{
+                    scoped_inherited_path(g,child,parents,candidates,bindings,labels,mut owned,mut inherited)?
                 }
             }
             let _=scoped_lookup(bindings,HookSite{kind:.Action,code},labels)?
@@ -88,6 +123,7 @@ priv fn scoped_validate(g:Grammar,bindings:Vec<ScopedHookBinding>) fails {Genera
             if !owned[i]{generator_unsupported("label or predicate outside direct supported action scope",node.span)?}
         }
     }
+    move inherited
 }
 priv fn scoped_emit_recognize(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64) fails {GenerateError}{
     let id=std.text.show(index)
@@ -105,7 +141,7 @@ priv fn scoped_emit_name(mut b:std.text.Builder,name:Vec<u16>){
     for unit in name{if !first{b.push_str(",")};first=false;let n=std.text.show(unit);b.push_str("${n}u16")}
     b.push_str("]")
 }
-priv fn scoped_emit_action(mut b:std.text.Builder,g:Grammar,body:ExprId,code:CodeBlock,bindings:Vec<ScopedHookBinding>) fails {GenerateError}{
+priv fn scoped_emit_action(mut b:std.text.Builder,g:Grammar,body:ExprId,code:CodeBlock,bindings:Vec<ScopedHookBinding>,inherited:Vec<bool>) fails {GenerateError}{
     b.push_str("    let p=pos;let labels=Vec.new<NamedCapture>()\n")
     let labels=Vec.new<Vec<u16>>()
     for child in scoped_elements(g,body)?{
@@ -123,6 +159,8 @@ priv fn scoped_emit_action(mut b:std.text.Builder,g:Grammar,body:ExprId,code:Cod
             b.push_str("    peg_charge(depth+1u64,mut budget,1u64)?\n")
             if site.kind==.PositivePredicate{b.push_str("    if !${hook}(input,p,labels){return .None}\n")}
             else{b.push_str("    if ${hook}(input,p,labels){return .None}\n")}
+        }else if inherited[child.index()]{
+            b.push_str("    let .Some(next${n})=peg_s${n}(input,p,depth+1u64,mut budget,labels)? else {return .None};p=next${n}\n")
         }else{
             b.push_str("    let .Some(next${n})=peg_e${n}(input,p,depth+1u64,mut budget)? else {return .None};p=next${n}\n")
         }
@@ -130,11 +168,11 @@ priv fn scoped_emit_action(mut b:std.text.Builder,g:Grammar,body:ExprId,code:Cod
     let hook=scoped_lookup(bindings,HookSite{kind:.Action,code},labels)?
     b.push_str("    let .Some(value)=${hook}(input,pos,p,move labels) else {fail .SemanticHookFailed}\n    .Some(CaptureMatch{end:p,value:move value})\n")
 }
-priv fn scoped_emit_capture(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64,bindings:Vec<ScopedHookBinding>) fails {GenerateError}{
+priv fn scoped_emit_capture(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64,bindings:Vec<ScopedHookBinding>,inherited:Vec<bool>) fails {GenerateError}{
     let id=std.text.show(index)
     if e.kind is .Action{expression,code}{
         b.push_str("priv fn peg_c${id}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget)->Option<CaptureMatch> fails {RecognitionError}{\n    peg_charge(depth,mut budget,1u64)?\n")
-        scoped_emit_action(mut b,g,expression,code,bindings)?
+        scoped_emit_action(mut b,g,expression,code,bindings,inherited)?
         b.push_str("}\n")
     }else if e.kind is .SemanticAnd{..}||e.kind is .SemanticNot{..}{
         b.push_str("priv fn peg_c${id}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget)->Option<CaptureMatch> fails {RecognitionError}{fail .SemanticHookFailed}\n")
@@ -146,7 +184,7 @@ priv fn scoped_emit_capture(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64,bi
 pub fn generate_scoped_bound_parser(g:Grammar,namespace_name:str,allowed_start_rules:Vec<Vec<u16>>,bindings:Vec<ScopedHookBinding>)->str fails {GenerateError}{
     if !generator_namespace(namespace_name){generator_invalid("invalid generated namespace",g.span)?}
     generator_check_subset(g,true)?
-    scoped_validate(g,bindings)?
+    let inherited=scoped_validate(g,bindings)?
     generator_safety(g)?
     let starts=generator_start_rules(g,allowed_start_rules)?
     let out=std.text.Builder.new()
@@ -157,6 +195,7 @@ pub fn generate_scoped_bound_parser(g:Grammar,namespace_name:str,allowed_start_r
         out.push_str("priv fn peg_r${n}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget)->Option<u64> fails {RecognitionError}{peg_charge(depth,mut budget,1u64)?;peg_e${expr}(input,pos,depth+1u64,mut budget)?}\n")
     }
     for i in 0u64..g.arena.len(){scoped_emit_recognize(mut out,g,generator_expr(g,i)?,i)?}
+    for i in 0u64..g.arena.len(){if inherited[i]{scoped_emit_inherited(mut out,generator_expr(g,i)?,i,bindings,inherited)?}}
     generator_emit_dispatch(mut out,g,starts)
     capture_emit_runtime(mut out,true)
     out.push_str("pub struct NamedCapture { pub name:Vec<u16>, pub value:Capture }\n")
@@ -164,7 +203,7 @@ pub fn generate_scoped_bound_parser(g:Grammar,namespace_name:str,allowed_start_r
         let n=std.text.show(i);let expr=generator_id(g.rules[i].expression)
         out.push_str("priv fn peg_cr${n}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget)->Option<CaptureMatch> fails {RecognitionError}{peg_charge(depth,mut budget,1u64)?;peg_c${expr}(input,pos,depth+1u64,mut budget)?}\n")
     }
-    for i in 0u64..g.arena.len(){scoped_emit_capture(mut out,g,generator_expr(g,i)?,i,bindings)?}
+    for i in 0u64..g.arena.len(){scoped_emit_capture(mut out,g,generator_expr(g,i)?,i,bindings,inherited)?}
     capture_emit_dispatch(mut out,g,starts)
     out.finish()
 }

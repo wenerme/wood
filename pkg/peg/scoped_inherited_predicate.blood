@@ -1,0 +1,79 @@
+namespace wood.peg
+
+/// Only these non-label-building recognition combinators preserve a known
+/// inherited prefix in this narrow subset. Every other path is opaque
+/// here; validation will reject any semantic predicate left unowned.
+priv fn scoped_inherited_candidates(g:Grammar)->Vec<bool> fails {GenerateError}{
+    let flags=Vec.filled<bool>(g.arena.len(),false)
+    for i in 0u64..g.arena.len(){
+        let e=generator_expr(g,i)?
+        flags[i]=match e.kind{
+            .SemanticAnd{..}|.SemanticNot{..}=>true,
+            .Choice{alternatives}=>for child in alternatives{if flags[child.index()]{break true}}else{false},
+            .Sequence{elements}=>for child in elements{if flags[child.index()]{break true}}else{false},
+            .Group{expression}=>flags[expression.index()],
+            _=>false,
+        }
+    }
+    move flags
+}
+/// A supported inherited path is uniquely owned all the way from the
+/// direct action child to the predicate. No lexical labels are added in
+/// these combinators; each predicate sees the same immutable prefix.
+priv fn scoped_inherited_path(g:Grammar,root:ExprId,parents:Vec<u64>,candidates:Vec<bool>,bindings:Vec<ScopedHookBinding>,labels:Vec<Vec<u16>>,mut owned:Vec<bool>,mut inherited:Vec<bool>) fails {GenerateError}{
+    let pending:Vec<ExprId>=[root]
+    while pending.len()>0u64{
+        let id=pending.pop() catch {_=>fail .Invalid{message:"invalid inherited predicate traversal",span:g.span}}
+        if !candidates[id.index()]{continue}
+        let node=generator_expr(g,id.index())?
+        if parents[id.index()]!=1u64||inherited[id.index()]{generator_unsupported("shared inherited predicate scope",node.span)?}
+        inherited[id.index()]=true
+        if bound_site(node) is .Some(site){
+            if site.kind==.Action{generator_unsupported("nested action in inherited predicate path",node.span)?}
+            scoped_owned(mut owned,parents,id,node.span)?
+            let _=scoped_lookup(bindings,site,labels)?
+        }else{
+            for child in semantic_children(node.kind){if candidates[child.index()]{pending.push(child)}}
+        }
+    }
+}
+priv fn scoped_inherited_call(mut b:std.text.Builder,id:ExprId,position:str,inherited:Vec<bool>){
+    let n=generator_id(id)
+    if inherited[id.index()]{b.push_str("peg_s${n}(input,${position},depth+1u64,mut budget,labels)?")}
+    else{b.push_str("peg_e${n}(input,${position},depth+1u64,mut budget)?")}
+}
+priv fn scoped_inherited_hook(bindings:Vec<ScopedHookBinding>,site:HookSite)->str fails {GenerateError}{
+    for binding in bindings{
+        if binding.binding.kind==site.kind&&binding.binding.code_span==site.code.span{return binding.binding.function_name.clone()}
+    }
+    fail .Unsupported{feature:"unbound inherited predicate",span:site.code.span}
+}
+priv fn scoped_emit_inherited(mut b:std.text.Builder,e:Expr,index:u64,bindings:Vec<ScopedHookBinding>,inherited:Vec<bool>) fails {GenerateError}{
+    let n=std.text.show(index)
+    b.push_str("priv fn peg_s${n}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget,labels:Vec<NamedCapture>)->Option<u64> fails {RecognitionError}{\n    peg_charge(depth,mut budget,1u64)?\n")
+    match e.kind{
+        .SemanticAnd{code}=>{let hook=scoped_inherited_hook(bindings,HookSite{kind:.PositivePredicate,code})?;b.push_str("    if ${hook}(input,pos,labels){.Some(pos)}else{.None}\n")},
+        .SemanticNot{code}=>{let hook=scoped_inherited_hook(bindings,HookSite{kind:.NegativePredicate,code})?;b.push_str("    if !${hook}(input,pos,labels){.Some(pos)}else{.None}\n")},
+        .Choice{alternatives}=>{
+            for child in alternatives{
+                b.push_str("    if ")
+                scoped_inherited_call(mut b,child,"pos",inherited)
+                b.push_str(" is .Some(next){return .Some(next)}\n")
+            }
+            b.push_str("    .None\n")
+        },
+        .Sequence{elements}=>{
+            b.push_str("    let p=pos\n")
+            for i in 0u64..elements.len(){
+                let slot=std.text.show(i)
+                b.push_str("    let .Some(next${slot})=")
+                scoped_inherited_call(mut b,elements[i],"p",inherited)
+                b.push_str(" else {return .None};p=next${slot}\n")
+            }
+            b.push_str("    .Some(p)\n")
+        },
+        .Group{expression}=>{b.push_str("    ");scoped_inherited_call(mut b,expression,"pos",inherited);b.push_str("\n")},
+        _=>generator_unsupported("inherited predicate combinator",e.span)?,
+    }
+    b.push_str("}\n")
+}

@@ -1,0 +1,45 @@
+namespace wood.peg
+priv fn local_pluck_binding(g:Grammar,body:str,labels:Vec<Vec<u16>>)->Vec<ScopedHookBinding> fails {GenerateError}{
+    let sites=semantic_sites(g)?
+    assert sites.len()==1u64
+    [ScopedHookBinding{binding:HookBinding{kind:.Action,code_span:sites[0].code.span,expected_body:body.clone(),function_name:"hook_action"},labels:labels.clone()}]
+}
+test "anonymous local pluck inside directly labeled repetition uses capture path" {
+    let g=parse("start=head:'a' tail:(',' @'b')* { action(); }")?
+    let bindings=local_pluck_binding(g," action(); ",[utf16_units("head"),utf16_units("tail")])?
+    let generated=generate_scoped_bound_parser(g,"example.pluck",[],bindings)?
+    assert generated.contains("let value=items.pop()")&&generated.contains("hook_action(input,pos,p,move labels)")
+    assert !generated.contains("action();")
+}
+test "direct and unowned pluck remain rejected in action scope" {
+    for source in ["start=@x:'a' { action(); }","start=x:'a' (@'b' 'c') { action(); }","start=x:(',' @local:'b')* { action(); }","start=x:(',' @'b' &{ predicate(); })* { action(); }"]{
+        let g=parse(source)?
+        let sites=semantic_sites(g)?
+        let bindings=Vec.new<ScopedHookBinding>()
+        for site in sites{bindings.push(ScopedHookBinding{binding:HookBinding{kind:site.kind,code_span:site.code.span,expected_body:if site.kind==.Action{" action(); "}else{" predicate(); "},function_name:"hook_action"},labels:[utf16_units("x")]})}
+        assert (try generate_scoped_bound_parser(g,"example.pluck",[],bindings)).is_err()
+    }
+}
+test "direct action pluck diagnostic points to original Peggy label token" {
+    let g=parse("start=@x:'a' { action(); }")?
+    let bindings=local_pluck_binding(g," action(); ",[utf16_units("x")])?
+    let result:Result<str,GenerateError> = try generate_scoped_bound_parser(g,"example.pluck",[],bindings)
+    match result{
+        .Err{error:.Invalid{message,span}}=>{assert message.contains("pluck")||message.contains("action block");assert span==Span{start:7,end:8}},
+        _=>assert false,
+    }
+}
+test "local pluck rejects shared ancestor even with unique pluck node parent" {
+    let g=parse("start=tail:(',' @'b')* { action(); }")?
+    let action=generator_expr(g,g.rules[0].expression.index())?
+    let .Action{expression,..}=action.kind else {assert false;return}
+    let label=generator_expr(g,expression.index())?
+    let .Labeled{expression:body,..}=label.kind else {assert false;return}
+    let layout=g.rules[0].layout
+    g.rules.push(Rule{name:LocatedName.new("other",g.span),expression:body,span:g.span,layout:layout})
+    let result:Result<str,GenerateError> = try generate_scoped_bound_parser(g,"example.pluck",[],local_pluck_binding(g," action(); ",[utf16_units("tail")])?)
+    match result{
+        .Err{error:.Unsupported{feature,..}}=>assert feature=="shared local pluck scope",
+        _=>assert false,
+    }
+}

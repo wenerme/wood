@@ -1,0 +1,47 @@
+namespace wood.peg
+priv fn inherited_test_bindings(g:Grammar,prefix:Vec<Vec<u16>>,final_labels:Vec<Vec<u16>>)->Vec<ScopedHookBinding> fails {GenerateError}{
+    let bindings=Vec.new<ScopedHookBinding>()
+    for site in semantic_sites(g)?{
+        let action=site.kind==.Action
+        bindings.push(ScopedHookBinding{binding:HookBinding{kind:site.kind,code_span:site.code.span,expected_body:if action{" action(); "}else{" predicate(); "},function_name:if action{"hook_action"}else{"hook_predicate"}},labels:if action{final_labels.clone()}else{prefix.clone()}})
+    }
+    move bindings
+}
+test "inherited predicate sees only exact preceding labels in grouped alternative" {
+    let g=parse("start=e:'a' ('x' / &{ predicate(); }) later:'b' { action(); }")?
+    let prefix:Vec<Vec<u16>>=[utf16_units("e")]
+    let final_labels:Vec<Vec<u16>>=[utf16_units("e"),utf16_units("later")]
+    let source=generate_scoped_bound_parser(g,"example.inherited",[],inherited_test_bindings(g,prefix,final_labels)?)?
+    assert source.contains("priv fn peg_s")&&source.contains("hook_predicate(input,pos,labels)")&&source.contains("mut budget,labels)?")
+    assert !source.contains("predicate();")
+    assert (try generate_scoped_bound_parser(g,"example.inherited",[],inherited_test_bindings(g,final_labels,final_labels)?)).is_err()
+}
+test "inherited negative predicate is generated through grouped sequence" {
+    let g=parse("start=e:'a' ('x' !{ predicate(); } / 'x') { action(); }")?
+    let prefix:Vec<Vec<u16>>=[utf16_units("e")]
+    let source=generate_scoped_bound_parser(g,"example.inherited",[],inherited_test_bindings(g,prefix,prefix)?)?
+    assert source.contains("if !hook_predicate(input,pos,labels)")
+    assert source.contains("let .Some(next0)=")
+}
+test "unsupported inherited paths with new labels or capture/repetition fail closed" {
+    for source in ["start=e:'a' ('x' &{ predicate(); })|2| { action(); }","start=e:'a' next:('x' &{ predicate(); }) { action(); }","start=e:'a' (next:'x' &{ predicate(); }) { action(); }"]{
+        let g=parse(source)?
+        let prefix:Vec<Vec<u16>>=[utf16_units("e")]
+        assert (try generate_scoped_bound_parser(g,"example.inherited",[],inherited_test_bindings(g,prefix,prefix)?)).is_err()
+    }
+}
+test "shared inherited predicate ancestor fails even when predicate itself unique" {
+    let g=parse("start=e:'a' ('x' / &{ predicate(); }) { action(); }")?
+    let root=generator_expr(g,g.rules[0].expression.index())?
+    let .Action{expression,..}=root.kind else {assert false;return}
+    let body=generator_expr(g,expression.index())?
+    let .Sequence{elements}=body.kind else {assert false;return}
+    let layout=g.rules[0].layout
+    g.rules.push(Rule{name:LocatedName.new("other",g.span),expression:elements[1],span:g.span,layout:layout})
+    let prefix:Vec<Vec<u16>>=[utf16_units("e")]
+    let result:Result<str,GenerateError> = try generate_scoped_bound_parser(g,"example.inherited",[],inherited_test_bindings(g,prefix,prefix)?)
+    match result{
+        .Err{error:.Unsupported{feature,..}}=>assert feature=="shared inherited predicate scope",
+        _=>assert false,
+    }
+}
