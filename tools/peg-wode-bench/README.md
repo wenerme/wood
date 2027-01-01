@@ -134,3 +134,80 @@ normalization assertions were moved to preflight only while build processes
 were already running, before any timed engine invocation; the initial
 build-start host hash is retained separately in the receipts. Neither the
 generated parser, held fixtures, corpus nor Blood timing kernels changed.
+
+## Optional integrated Search subset (source admission prepared; no timings)
+
+The explicit suite `wode-search-full` references the existing
+`tools/peg-wode-search-full` fixture directory name. Despite that name,
+its semantic scope is **reduced Search**, not full MiniQuery or full
+parseSearch. The only grammar reduction is `ComparisonExpr = KeywordExpr`;
+field comparisons, ranges, dates, numbers and mentions therefore do not
+produce their actual comparison ASTs. The real Main, Item, boolean, keyword,
+quoted string, grouping and comment grammar slices are unchanged, with
+trusted native semantic hooks. The parseSearch wrapper, null/undefined
+input behavior and extreme nesting wrapper fallback are outside scope.
+See that fixture README and origin manifest.
+
+The source-only gate is separate from the historical timed default
+(`--suite all` continues to select string/logic/boundary only):
+
+```sh
+export PEGGY_MODULE=/absolute/path/to/node_modules/peggy
+# Regenerate the tagged corpus from the same reviewed reference and exact
+# tracked expected.blood; this does not compile or time Blood.
+node tools/peg-wode-search-full/oracle.cjs --corpus > \
+  tools/peg-wode-bench/search-full-corpus.json
+python tools/peg-wode-bench/bench.py --suite wode-search-full --verify-inputs
+```
+
+Admission verifies immutable SHA256 of the grammar, reference-only
+initializer, bindings, normalized Wode test goldens, origin, exact generated
+parser, expected cases, native hooks, oracle sources and corpus *before*
+executing trusted reference action code. The independent pinned Wode
+source blob and test blob are verifiable with the existing
+`tools/peg-wode-search-full/verify-origin.mjs`. No arbitrary grammar code
+is accepted. The JS host checks exact normalized recursive captures,
+including optional keyword flags, comments, grouping and logical
+child order, against the same tagged corpus. Its timed path retains
+normalization work but excludes strict structural assertions after
+preflight. Native and WASM future benchmark preflights will run the
+generated parser's existing exact oracle, resource checks and complete
+65,536-code-unit trim contract.
+
+Actual source-only evidence:
+
+| Group | Cases | Structural checksum per round |
+|---|---:|---:|
+| Mixed | 607 | 3208539 |
+| Accepted | 454 | 3203796 |
+| Rejected | 153 | 4743 |
+| Short base (<=8 UTF-16 units) | 446 | 2030630 |
+| Long base (>8 units) | 161 | 1177909 |
+| Main public start | 260 | 1947583 |
+| Selected upstream goldens | 30 | 67577 |
+
+The 30 selected string-only upstream test expectations are **included in**
+607 distinct input/start cases, not an additional 30 inputs. All 260 Main
+inputs are accepted by this lenient reduced grammar, so there is no
+duplicate MainAccepted timing group. Golden indices retain original test
+provenance, while timed subset traversal uses the canonical corpus order
+in both JavaScript and Blood. Lower-rule rejections are not evidence that
+the public Main wrapper rejects the same inputs.
+
+When explicitly authorized for timing, run the existing harness with
+`--suite wode-search-full --scratch ... --output ... --blood ... --bun ...`.
+The receipt will record actual integrated Wood Git revision, dirty state,
+full PEG package source digest, generated kernel and immutable fixture
+pins; it will use the existing reverse-order runtime protocol and a
+distinct reduced-Search scope. **No Native/WASM benchmark build, throughput,
+or size measurement is claimed by this source-only preparation.**
+
+Before timing *full* ComparisonExpr/Search, require a separate scope and
+benchmark suite, real field-comparison grammar without the replacement,
+reviewed typed/native semantic handling for nonempty inherited modifier
+prefixes and value/range/date/number/mention ASTs, independently pinned
+actual Wode comparison goldens, and exact normalized capture verification
+in all selected runtime targets. If measuring the parseSearch wrapper,
+also establish its null/undefined and extreme-nesting policy equivalence;
+otherwise label it grammar-only. Do not overwrite or compare unlike
+reduced/full corpus receipts as a performance improvement.

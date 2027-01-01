@@ -18,6 +18,7 @@ GROUPS = ("mixed", "accepted_only", "rejected_only")
 SCOPES = {
     "action-free exact capture; same structural checksum; rejected JS exceptions vs Blood None; no full Peggy parity": "kernel-capture",
     "exact normalized Wode rule-family capture; same structural checksum; rejected JS exceptions vs Blood None; reduced dependencies for logic/boundary; no full MiniQuery parity": "kernel-wode",
+    "exact normalized Wode Search boolean/keyword subset capture; same structural checksum; rejected JS exceptions vs Blood None; ComparisonExpr reduced to KeywordExpr; no full MiniQuery parity": "kernel-wode",
     "action-free same-result capture subset, exact recursive preflight; parse + value traversal checksum; negative cases still JS SyntaxError vs Blood None": "kernel-capture-legacy",
     "recognition-only action-free subset; Peggy returns values/throws SyntaxError; Blood native/WASM bounded bool recognition": "kernel-recognition-legacy",
     "one-query Blood capture + deterministic tagged JSON via explicit wasm ABI; allocation/copy/free and JS decode/checksum included": "host-fresh",
@@ -136,6 +137,19 @@ def corpus_groups(corpus, scope, receipt):
         if extended:
             groups["extended_accepted"] = partition(extended, True)
             groups["extended_rejected"] = partition(extended, False)
+        if receipt["suite"] == "wode-search-full":
+            require(not extended, "unexpected extended Search corpus")
+            goldens = corpus["upstreamGoldens"]
+            equal(receipt["upstream_goldens"], goldens, "Search upstream goldens")
+            equal(receipt["upstream_goldens_sha256"], goldens["fixtureSha256"], "Search golden digest")
+            indices = goldens["indices"]
+            equal(goldens["count"], 30, "Search golden count")
+            require(len(indices) == len(set(indices)) == 30 and all(type(i) is int and 0 <= i < len(base) for i in indices), "Search golden indices")
+            main = [c for c in base if c["start"] == 0]
+            require(all(c["accepted"] for c in main), "unexpected reduced Search Main rejection")
+            require(all(base[i]["start"] == 0 and base[i]["accepted"] for i in indices), "invalid Search golden case")
+            groups["main_only"] = main
+            groups["upstream_goldens"] = [base[i] for i in sorted(indices)]
     else:
         require(not extended, "extended cases outside Wode scope")
     require(all(groups.values()), "empty benchmark group")
@@ -347,7 +361,7 @@ def inspect(receipt_path, corpus_path, grammar_path=None, bindings_path=None):
     else:
         rows, versions, exact = host_rows(receipt, scope, counts, sums, host_bytes(groups, corpus))
     identity = {"scope": scope, "scope_text": receipt["scope"], "hashes": hashes, "groups": counts, "checksum_per_round": sums, "runtime_versions": versions}
-    for field in ("suite", "baseline_main_commit", "blood", "compiler", "build_flags", "blood_jobs", "host", "origin", "calibration_target_ns", "calibration_consecutive_probes", "warmup_batches"):
+    for field in ("suite", "baseline_main_commit", "blood", "compiler", "build_flags", "blood_jobs", "host", "origin", "calibration_target_ns", "calibration_consecutive_probes", "warmup_batches", "source_dirty", "upstream_goldens"):
         if field in receipt:
             identity[field] = receipt[field]
     return {"receipt_sha256": receipt_hash, "identity": identity, "exact_preflight_recorded": exact, "rows": rows,
