@@ -1,0 +1,46 @@
+namespace wood.api.google.generate_content
+
+test "typed Mldev file search declaration is directly constructible and mode-specific" {
+    let search=FileSearch.new(["fileSearchStores/fixture-a","fileSearchStores/fixture-b"])
+    search.top_k=.Set{value:3}
+    search.metadata_filter=.Set{value:"category = 'manual'"}
+    search.validate_required_fields()?
+    let user=Content.new([Part.new_text("find fixture")]);user.role=.Set{value:.User}
+    let tool=Tool{file_search:.Set{value:move search},url_context:.Set{value:wood.api.wire.parse_object("{}")?}}
+    let request=Request{contents:[move user],tools:.Set{value:[move tool]},extensions:wood.api.wire.Extensions.empty()}
+    request.validate_mode(.Mldev)?
+    assert (try request.validate_mode(.Vertex)).is_err()
+    let golden=r#"{"contents":[{"role":"user","parts":[{"text":"find fixture"}]}],"tools":[{"fileSearch":{"fileSearchStoreNames":["fileSearchStores/fixture-a","fileSearchStores/fixture-b"],"topK":3,"metadataFilter":"category = 'manual'"},"urlContext":{}}]}"#
+    assert request.encode()?==golden
+    let decoded=Request.decode(golden)?
+    let .Set{value:tools}=decoded.tools else {assert false;return}
+    let .Set{value:fs}=tools[0].file_search else {assert false;return}
+    let .Set{value:names}=fs.file_search_store_names else {assert false;return}
+    assert names.len()==2u64 && names[1]=="fileSearchStores/fixture-b"
+    assert fs.top_k==.Set{value:3u64} && fs.metadata_filter==.Set{value:"category = 'manual'"}
+    assert decoded.to_wire_request()?.encode()==golden
+}
+test "file search DTO preserves partial declarations null and independent mode admission" {
+    let raw=r#"{"fileSearch":{"fileSearchStoreNames":[],"topK":0,"metadataFilter":"","future":1.00e50,"future":false},"futureTool":null}"#
+    let tool=Tool.decode(raw)?
+    assert tool.encode()?==raw
+    let .Set{value:fs}=tool.file_search else {assert false;return}
+    assert fs.extensions.wire().encode()==r#"{"future":1.00e50,"future":false}"#
+    fs.validate_required_fields()?
+    let omitted=FileSearch.decode("{}")?
+    assert omitted.file_search_store_names is .Unchanged && (try omitted.validate_required_fields()).is_err()
+    let nullable=FileSearch.decode(r#"{"fileSearchStoreNames":null,"topK":null,"metadataFilter":null}"#)?
+    assert nullable.file_search_store_names is .Clear && nullable.top_k is .Clear && (try nullable.validate_required_fields()).is_err()
+    assert nullable.encode()?==r#"{"fileSearchStoreNames":null,"topK":null,"metadataFilter":null}"#
+    Tool.decode(r#"{"fileSearch":{}}"#)?.validate_mode(.Mldev)?
+    Tool.decode(r#"{"fileSearch":null}"#)?.validate_mode(.Vertex)?
+}
+test "native file search shape rejects duplicate or malformed known fields without executing filters" {
+    for raw in [r#"{"fileSearchStoreNames":"x"}"#,r#"{"fileSearchStoreNames":[0]}"#,r#"{"fileSearchStoreNames":null,"fileSearchStoreNames":["x"]}"#,r#"{"topK":-1}"#,r#"{"topK":1.5}"#,r#"{"metadataFilter":false}"#] {
+        let bad:Option<FileSearch> = try FileSearch.decode(raw);assert bad is .None
+    }
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"topK":0}"#)?,[])?
+    let shadow=FileSearch{extensions:move ext}
+    let collision:Option<str> = try shadow.encode();assert collision is .None
+    assert FileSearch.decode(r#"{"metadataFilter":"opaque provider syntax"}"#)?.encode()?==r#"{"metadataFilter":"opaque provider syntax"}"#
+}

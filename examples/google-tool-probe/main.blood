@@ -24,5 +24,18 @@ pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
     decls[0].description is .Clear&&schema.encode()=="{\"type\":\"object\",\"future\":1.00e99}"&&calling.mode is .Set{value:.Any}&&tool_config.include_server_side_tool_invocations==.Set{value:false}&&round.encode()?==raw
 }
 @export("wood_google_tool_probe")
-pub fn wood_google_tool_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+pub fn wood_google_tool_probe()->u32{let ok:Option<bool> = try all_probes();if ok==.Some(true){1u32}else{0u32}}
 test "external typed Gemini declaration and function replay probe" {assert probe()?}
+
+priv fn all_probes()->bool fails {std.json.Bad,wood.api.wire.WireError}{probe()? && file_search_probe()?}
+priv fn file_search_probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let search=wood.api.google.generate_content.FileSearch.new(["fileSearchStores/fixture"])
+    search.top_k=.Set{value:0}
+    search.metadata_filter=.Set{value:"opaque fixture filter"}
+    search.validate_required_fields()?
+    let tool=wood.api.google.generate_content.Tool{file_search:.Set{value:move search}}
+    tool.validate_mode(.Mldev)?
+    let expected=r#"{"fileSearch":{"fileSearchStoreNames":["fileSearchStores/fixture"],"topK":0,"metadataFilter":"opaque fixture filter"}}"#
+    tool.encode()?==expected && wood.api.google.generate_content.Tool.decode(expected)?.encode()?==expected
+}
+test "external typed Mldev FileSearch declaration only" {assert file_search_probe()?}

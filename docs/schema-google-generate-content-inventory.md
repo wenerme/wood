@@ -235,3 +235,11 @@ Pinned Python GenAI types.py (bbd1aae3) and Google REST/protobuf blob
 Rendered content is not evaluated, links are not fetched, base64 is not
 decoded and scores are not recomputed or clamped. Unknown nested fields
 and null/absent/explicit-empty data remain preserved.
+
+The native Mldev FileSearch declaration now types store names, topK and
+metadataFilter, preserving absent/null/empty and extensions. The pinned
+Python SDK types.py FileSearch and _Tool_to_mldev converter and Gemini REST
+list those fields; _Tool_to_vertex explicitly rejects fileSearch. The
+optional required-field presence check does not infer a minimum count,
+resource existence, filter syntax, model availability or credentials.
+This is a declarative codec, not retrieval or evaluation of the filter.
