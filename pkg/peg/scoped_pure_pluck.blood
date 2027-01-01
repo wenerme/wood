@@ -1,0 +1,29 @@
+namespace wood.peg
+
+@derive(Copy)
+priv struct PurePluckFrame { id:ExprId,shared:bool }
+
+/// Admit anonymous picks on uniquely owned action-free structural paths.
+/// Stop at each Action: its lexical labels/predicates are validated by
+/// the scoped action pass, never authorized by this traversal. A pure
+/// path cannot introduce any named label (or inherited named context).
+priv fn scoped_pure_plucks(g:Grammar,parents:Vec<u64>,mut owned:Vec<bool>) fails {GenerateError}{
+    let pending=Vec.new<PurePluckFrame>()
+    let seen=Vec.filled<bool>(g.arena.len(),false)
+    for rule in g.rules{pending.push(PurePluckFrame{id:rule.expression,shared:false})}
+    while pending.len()>0u64{
+        let frame=pending.pop() catch {_=>fail .Invalid{message:"invalid pure pluck traversal",span:g.span}}
+        let id=frame.id
+        if seen[id.index()]{continue}
+        seen[id.index()]=true
+        let node=generator_expr(g,id.index())?
+        if node.kind is .Action{..}{continue}
+        let shared=frame.shared||parents[id.index()]!=1u64
+        if node.kind is .Labeled{label,pick,..}{
+            if !pick||label.is_some(){generator_unsupported("named or ordinary label outside semantic action",node.span)?}
+            if shared||owned[id.index()]{generator_unsupported("shared pure pluck scope",node.span)?}
+            scoped_owned(mut owned,parents,id,node.span)?
+        }
+        for child in semantic_children(node.kind){pending.push(PurePluckFrame{id:child,shared})}
+    }
+}

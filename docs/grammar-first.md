@@ -260,3 +260,19 @@ validated. Nonempty preceding lexical labels, ambiguous ownership and
 unbound actions remain explicitly rejected. Exact PostgreSQL quoted
 identifier and string rule slices and synthetic fault controls are checked
 against 383 independent Peggy cases; none implies a complete SQL grammar.
+
+The [Wode Search Main closure](../tools/peg-wode-search-main/README.md)
+uses uniquely owned action-free anonymous plucks outside any bound action
+without changing capture emission. Named or ambiguously shared picks
+remain unsupported. Main/Items/Item/GroupItems/GroupItem/EmptyGroup/Comment
+and whitespace are exact pinned Wode rules, with only Expr deliberately
+reduced. The fixture compares 528 independent Peggy normalized outcomes
+and verifies ECMAScript trimming for all BMP units.
+
+The [integrated Wode Search boolean/keyword closure](../tools/peg-wode-search-full/README.md)
+reuses the same generator without a new runtime feature. Exact pinned
+Main/Item, boolean precedence, parentheses, keyword/bare and quoted string
+rules are preserved; only ComparisonExpr is explicitly reduced to
+KeywordExpr. There are 607 independently compared cases, including 30
+actual upstream Wode expected-value cases. Whole field-comparison, range,
+and remaining full MiniQuery syntax are not yet claimed.

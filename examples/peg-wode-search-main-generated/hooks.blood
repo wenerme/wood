@@ -1,0 +1,77 @@
+namespace wood.examples.peg_wode_search_main_generated
+
+// Explicit normalized representation for this reduced search fixture's
+// known keyword/comment/parentheses objects: [Text(type), exact value].
+priv fn node_value(type_name:Vec<u16>,move value:Capture)->Capture{
+    .List{items:[.Text{units:type_name.clone()},move value]}
+}
+priv fn keyword_type()->Vec<u16>{[107u16,101u16,121u16,119u16,111u16,114u16,100u16]}
+priv fn comment_type()->Vec<u16>{[99u16,111u16,109u16,109u16,101u16,110u16,116u16]}
+priv fn parentheses_type()->Vec<u16>{[112u16,97u16,114u16,101u16,110u16,116u16,104u16,101u16,115u16,101u16,115u16]}
+priv fn named_value(move labels:Vec<NamedCapture>,name:Vec<u16>)->Option<Capture>{
+    if labels.len()!=1u64||labels[0].name!=name{return .None}
+    let popped:Option<NamedCapture> = try labels.pop()
+    let .Some(item)=popped else {return .None}
+    .Some(move item.value)
+}
+priv fn hook_keyword(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(value)=named_value(move labels,[118u16,97u16,108u16,117u16,101u16]) else {return .None}
+    if !(value is .Text{..}){return .None}
+    .Some(node_value(keyword_type(),move value))
+}
+priv fn hook_parentheses(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(value)=named_value(move labels,[118u16,97u16,108u16,117u16,101u16]) else {return .None}
+    if !(value is .Text{..}){return .None}
+    let keyword=node_value(keyword_type(),move value)
+    .Some(node_value(parentheses_type(),.List{items:[move keyword]}))
+}
+priv fn hook_closed(input:Vec<u16>,position:u64,labels:Vec<NamedCapture>)->bool{
+    if labels.len()!=1u64||labels[0].name!=[101u16]{return false}
+    let .List{items}=labels[0].value else {return false}
+    if items.len()!=2u64{return false}
+    let .Text{units}=items[0] else {return false}
+    units==parentheses_type()
+}
+priv fn hook_e(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{named_value(move labels,[101u16])}
+priv fn hook_null(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=0u64{return .None}
+    .Some(.Null)
+}
+priv fn hook_empty(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=0u64{return .None}
+    .Some(.Text{units:[]})
+}
+priv fn hook_space(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=0u64{return .None}
+    .Some(.Text{units:[32u16]})
+}
+/// ECMAScript WhiteSpace + LineTerminator set (all BMP).
+priv fn trim_unit(unit:u16)->bool{
+    (unit>=9u16&&unit<=13u16)||unit==32u16||unit==160u16||unit==5760u16||(unit>=8192u16&&unit<=8202u16)||unit==8232u16||unit==8233u16||unit==8239u16||unit==8287u16||unit==12288u16||unit==65279u16
+}
+priv fn hook_comment(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(value)=named_value(move labels,[118u16,97u16,108u16,117u16,101u16]) else {return .None}
+    let .Text{units}=value else {return .None}
+    let lo=0u64;let hi=units.len()
+    while lo<hi&&trim_unit(units[lo]){lo=lo+1u64}
+    while hi>lo&&trim_unit(units[hi-1u64]){hi=hi-1u64}
+    let trimmed=Vec.new<u16>()
+    for i in lo..hi{trimmed.push(units[i])}
+    .Some(node_value(comment_type(),.Text{units:move trimmed}))
+}
+priv fn hook_filter(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(value)=named_value(move labels,[105u16,116u16,101u16,109u16,115u16]) else {return .None}
+    let .List{items}=value else {return .None}
+    let kept=Vec.new<Capture>()
+    for item in items{
+        if item is .Null{continue}
+        // The exact reduced Item/GroupItem domain produces only known
+        // normalized objects or null, never arbitrary JS truthy values.
+        let .List{items:fields}=item else {return .None}
+        if fields.len()!=2u64{return .None}
+        let .Text{units:type_name}=fields[0] else {return .None}
+        if type_name!=keyword_type()&&type_name!=comment_type()&&type_name!=parentheses_type(){return .None}
+        kept.push(item.clone())
+    }
+    .Some(.List{items:move kept})
+}
