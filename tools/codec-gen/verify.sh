@@ -5,12 +5,13 @@ set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$here/../.." && pwd)
 ref=b98f1d419f0478c2fc0215cd8135eb11f4ea958c
+prototype=a518d6998e3174254cb53d953262b026d9631f94
 blood=${BLOOD_BIN:-blood}
 wasmtime=${WASMTIME_BIN:-wasmtime}
 export BLOOD_TOOLCHAIN=local BLOOD_NO_VERDICT_CACHE=1
 case $("$blood" --version) in "blood 0.0.30 "*) ;; *) echo "Expected Blood 0.0.30" >&2; exit 1;; esac
 case $("$wasmtime" --version) in "wasmtime 52.0.1"*) ;; *) echo "Expected Wasmtime 52.0.1" >&2; exit 1;; esac
-python3 "$here/generate.py" "$here/create_request.blood.in" "$here/create_request.generated.blood" --check
+python3 "$here/generate.py" --check
 python3 "$here/test_codec_gen.py"
 mkdir -p "$1"
 work=$(mktemp -d "$1/wood-codec-gen.XXXXXX")
@@ -19,15 +20,20 @@ mkdir "$work/tmp"
 export TMPDIR="$work/tmp"
 # Only the caller-provided verified external cache is reused. No downloads.
 git -C "$root" archive "$ref" > "$work/baseline.tar"
+# Historical experiment inputs are pinned separately from the production generator.
+git -C "$root" archive "$prototype" tools/codec-gen > "$work/prototype.tar"
+tar -xf "$work/prototype.tar" -C "$work"
+historical="$work/tools/codec-gen"
+python3 "$historical/generate.py" "$historical/create_request.blood.in" "$historical/create_request.generated.blood" --check
 for variant in base generated; do
   dir="$work/$variant"
   mkdir "$dir"
   tar -xf "$work/baseline.tar" -C "$dir"
   mkdir -p "$dir/examples/codec-gen-probe" "$dir/target"
-  cp "$here/probe/package.blood" "$here/probe/probe.blood" "$here/probe/probe_tests.blood" "$dir/examples/codec-gen-probe/"
+  cp "$historical/probe/package.blood" "$historical/probe/probe.blood" "$historical/probe/probe_tests.blood" "$dir/examples/codec-gen-probe/"
 done
-cp "$here/create_request.generated.blood" "$work/generated/pkg/api/openai/responses/create_request.blood"
-cp "$here/probe/generated_ergonomics_tests.blood.in" "$work/generated/examples/codec-gen-probe/generated_ergonomics_tests.blood"
+cp "$historical/create_request.generated.blood" "$work/generated/pkg/api/openai/responses/create_request.blood"
+cp "$historical/probe/generated_ergonomics_tests.blood.in" "$work/generated/examples/codec-gen-probe/generated_ergonomics_tests.blood"
 timed() {
   python3 - "$@" <<'PYTIME'
 import subprocess, sys, time

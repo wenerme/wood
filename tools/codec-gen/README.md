@@ -1,19 +1,25 @@
-# Open-object codec generation prototype
+# Open-object codec generation
 
-This is a deliberately small development-time experiment, not an IDL,
-runtime serializer, or automated provider schema translator. The actual
-Responses CreateRequest at Wood b98f1d419f0478c2fc0215cd8135eb11f4ea958c
+This is a deliberately small development-time generator, not an IDL,
+runtime serializer, or automated provider schema translator. It generates
+the production Responses CreateRequest directly. The original hand codec
+at Wood b98f1d419f0478c2fc0215cd8135eb11f4ea958c
 (source blob 1d26647bb5fe14cc083db5f6768694620238912a, reviewed OpenAI SDK
 revision 3b72e6a13e23e746405fd3fe0b30746cda2c5532) contains 35 known fields
 and 167 lines of manually repeated declarations, defaults, reserved keys,
 readers and writers.
 
-The only authoritative input to this prototype is
+The only authoritative input to the generated DTO is
 [create_request.blood.in](create_request.blood.in): reviewed Blood field
 declarations, explicit shape rules for declared opaque JSON, and explicit
 calls to existing handwritten nested codecs. Primitive FieldPatch codecs
-use the same Wood helpers as the original. No new runtime dependency or
-provider package modification is introduced by the prototype.
+use the same Wood helpers as the original. No new runtime dependency is introduced. The canonical production API at
+a518d6998e3174254cb53d953262b026d9631f94 is preserved exactly: the
+generator adds only its checksum header to that source. The endpoint
+bridge remains hand-authored in the template and calls
+`ResponsesRequest.from_value(move value)` directly, with no encode/reparse
+cycle and no new failure type. The resulting provider file is checked in
+for Blood compilation; the former duplicate generated fixture is removed.
 
 The generator emits:
 
@@ -25,11 +31,11 @@ The generator emits:
 - Explicit fallible codecs with existing unknown-member extension merge,
   exact integer/number readers, and provider-specific nested validation.
 
-The template's 45 maintained lines replace 167 hand-maintained lines
+The initial historical experiment template's 45 maintained lines replaced 167 hand-maintained lines
 (73% fewer for this DTO; 3,163 vs 8,650 bytes, 63% fewer).
-The generated artifact is 133 lines / 8,931 bytes (3% more bytes than the
+The initial generated artifact was 133 lines / 8,931 bytes (3% more bytes than the
 hand codec due to annotations and compatible aliases).
-The 142-line / 6,409-byte Python emitter is shared tooling overhead, not
+The initial 142-line / 6,409-byte Python emitter was shared tooling overhead, not
 a runtime reduction. This one experiment does not establish an overall repository
 line-count or build-size reduction.
 
@@ -61,18 +67,27 @@ coverage, not a typed DTO.
 ## Reproducible checks
 
 ```sh
-python3 tools/codec-gen/generate.py tools/codec-gen/create_request.blood.in tools/codec-gen/create_request.generated.blood --check
+python3 tools/codec-gen/generate.py --check
 python3 tools/codec-gen/test_codec_gen.py
 # In an external scratch directory, using pinned installed Blood/Clang/
 # Wasmtime and the already verified package cache (e.g. just fetch first):
 tools/codec-gen/verify.sh /path/to/scratch
 ```
 
-Without --check, generation updates only the explicit output path.
-The verification script requires the exact historical Git commit locally,
-copies it into isolated directories, installs the same public probe into
-both, replaces only the generated checkout's CreateRequest source, and
-never mutates the working checkout. It prints native/WASM release build
+Without --check, the default invocation regenerates
+`pkg/api/openai/responses/create_request.blood` from the authoritative
+template. Both paths may be supplied explicitly for isolated experiments.
+Never edit the generated provider file directly; amend the template and
+run the generator. Python is only needed for code generation/drift checks,
+not for Blood compilation or execution.
+
+The historical verification script requires both exact Git commits
+(b98f1d4 for the baseline and a518d69 for the original prototype) locally,
+including full history if using a shallow checkout. It extracts the
+original artifact and probe from the pinned prototype commit, not the
+current template, copies the same baseline into isolated directories,
+installs the same public probe into both, replaces only the generated
+checkout's CreateRequest source, and never mutates the working checkout. It prints native/WASM release build
 times and sizes and retains scratch directories. Measurements follow
 native probe tests and use successive builds with the same verified cache;
 they are not a portable cold-compiler or performance guarantee.
@@ -84,7 +99,7 @@ unknown duplicate pairs, typed mutation, malformed values and extension
 collisions. A generated-only test proves public defaults and canonical
 methods in an importing package. No network, SDK execution, or credentials.
 
-## Measured prototype
+## Historical measured prototype (not the production adoption)
 
 Actual pinned Blood 0.0.30 (#b47e811c), Debian Clang/LLD 19.1.7,
 Linux x86_64, Node 24.24.0 and Wasmtime 52.0.1. Both isolated source
@@ -113,3 +128,16 @@ Verification receipts: Python generator/drift tests 4/4; hand-codec
 importing native tests 1/1, generated importing native tests 2/2;
 existing Responses reaching native scope 24/24 hand vs 25/25 generated
 (the generated-only ergonomics test adds one reachable test).
+
+## Production adoption checks
+
+The production generated source at adoption is byte-identical to the
+reviewed canonical CreateRequest at a518d69 after its generated header is
+removed; consequently the historical size deltas are not new measurements
+of adoption. The Python tests require exact production drift parity,
+independent key order, one-source field expansion, fail-closed invalid
+templates, and the direct owning DOM bridge. Existing Responses and
+typed external-operation tests remain the principal native and WASM
+behavior gates. No additional DTO families have been migrated by this
+change; required fields and polymorphic shapes still need reviewed
+extension of the generator.

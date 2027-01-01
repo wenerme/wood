@@ -68,7 +68,8 @@ with offline golden fixtures, structural negatives, Native and freestanding WASM
 See [Schema First](schema-first.md).
 
 The isolated [codec-generation experiment](../tools/codec-gen/README.md) is a
-concrete single-source prototype for Responses CreateRequest, not yet production
-codegen adoption. Compare exact pinned source and actual compiled consumer
-behavior before migrating the production DTO. `just codec-gen-check` validates
+concrete single-source generator now used for Responses CreateRequest only.
+The production generated output is identical to the preceding canonical source
+except for its provenance comment. Other DTOs remain handwritten until relevant
+contract shapes and measured validation justify generation. `just codec-gen-check` validates
 determinism and unsupported-input refusal.

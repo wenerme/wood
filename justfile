@@ -73,5 +73,5 @@ schema-inventory:
 
 # Opt-in producer tooling; no runtime consumer dependency.
 codec-gen-check:
-    python3 tools/codec-gen/generate.py tools/codec-gen/create_request.blood.in tools/codec-gen/create_request.generated.blood --check
+    python3 tools/codec-gen/generate.py --check
     python3 tools/codec-gen/test_codec_gen.py

@@ -11,6 +11,7 @@ import generate
 
 ROOT = Path(__file__).resolve().parent
 TEMPLATE = (ROOT / "create_request.blood.in").read_text()
+PRODUCTION = ROOT.parent.parent / "pkg/api/openai/responses/create_request.blood"
 
 
 class GeneratorTests(unittest.TestCase):
@@ -28,12 +29,16 @@ class GeneratorTests(unittest.TestCase):
             "tool_choice", "tools", "top_logprobs", "top_p", "truncation", "user", "stream",
         ])
         result = generate.generate(TEMPLATE)
-        self.assertEqual(result, (ROOT / "create_request.generated.blood").read_text())
+        self.assertEqual(result, PRODUCTION.read_text())
         self.assertEqual(result, generate.generate(TEMPLATE))
         self.assertIn('read_tools(v,true)?', result)
         self.assertIn('emit_tools(mut b,x.tools,true)?', result)
         self.assertIn('Extensions.from_object(v,create_request_keys().view_of())?', result)
         self.assertIn('x.extensions.merge(b.finish(),create_request_keys().view_of())?', result)
+        self.assertIn("wood.api.openai.ResponsesRequest.from_value(move value)?", result)
+        self.assertNotIn("decode_responses_request(x.encode()", result)
+        self.assertNotIn(" // codec:", result)
+        subprocess.run([sys.executable, str(ROOT / "generate.py"), "--check"], check=True)
 
     def test_field_added_once_drives_all_four_generated_sites(self):
         amended = TEMPLATE.replace(

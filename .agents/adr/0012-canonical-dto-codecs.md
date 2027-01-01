@@ -22,3 +22,12 @@ streaming event completeness, and direct typed operations over isolated field
 counts. SDK AST counts remain evidence, not canonical wire coverage denominators.
 
 See [authoring conventions](../../docs/dto-conventions.md).
+
+## Narrow production adoption
+
+Responses CreateRequest alone uses the tracked tools/codec-gen/create_request.blood.in
+source template. The generated provider file retains the exact preceding code
+(with a provenance checksum comment); no extra generated fixture is maintained.
+CI checks drift. Historical experiment remains reproducible from its pinned
+commits. Do not generalize to required member aliases, discriminated unions or
+other providers without concrete compiler-verified tests.
