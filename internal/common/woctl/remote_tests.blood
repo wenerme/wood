@@ -61,3 +61,12 @@ test "same woctl command invokes remote runtime and discovers server-only method
         assert snapshot.stderr.len() == 0u64
     }
 }
+
+test "service description retains known Wode tool title and annotation presence" {
+    let raw = std.json.Value.parse("{\"tools\":{\"preview\":{\"title\":\"Preview\",\"inputSchema\":{},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":true,\"supportsDryRun\":true,\"future\":0}},\"legacy\":{\"inputSchema\":{}},\"noPreview\":{\"inputSchema\":{},\"annotations\":{\"supportsDryRun\":false}},\"empty\":{\"inputSchema\":{},\"annotations\":{}},\"read\":{\"title\":\"\",\"inputSchema\":{},\"annotations\":{\"readOnlyHint\":true,\"destructiveHint\":false}}}}")?
+    let wire = wood.service.remote.Discovery.from_value(raw)?
+    assert wire.wire().encode() == raw.encode()
+    let output = remote_output(.Described{schema:wire.to_service_schema("fixture")?})
+    assert output.code == 0u8 && output.stderr == ""
+    assert output.stdout == "{\"name\":\"fixture\",\"operations\":[{\"name\":\"preview\",\"inputSchema\":{},\"readOnly\":false,\"title\":\"Preview\",\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":true,\"supportsDryRun\":true}},{\"name\":\"legacy\",\"inputSchema\":{},\"readOnly\":false},{\"name\":\"noPreview\",\"inputSchema\":{},\"readOnly\":false,\"annotations\":{\"supportsDryRun\":false}},{\"name\":\"empty\",\"inputSchema\":{},\"readOnly\":false,\"annotations\":{}},{\"name\":\"read\",\"inputSchema\":{},\"readOnly\":true,\"title\":\"\",\"annotations\":{\"readOnlyHint\":true,\"destructiveHint\":false}}]}\n"
+}

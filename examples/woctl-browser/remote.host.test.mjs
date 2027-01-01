@@ -14,7 +14,7 @@ const config=(origin=endpoint)=>({current_context:'remote',defaults:[],profiles:
 const text=bytes=>new TextDecoder('utf-8',{fatal:true}).decode(bytes);
 const response=(body,status=200,headers={})=>new Response(body,{status,headers});
 const tool='server_only_'+Math.random().toString(36).slice(2);
-const discovery=(supportsDryRun=true)=>JSON.stringify({tools:{[tool]:{description:'Remote fixture',inputSchema:{type:'object'},annotations:{supportsDryRun}}}});
+const discovery=(supportsDryRun=true)=>JSON.stringify({tools:{[tool]:{title:'Fixture method',description:'Remote fixture',inputSchema:{type:'object'},annotations:{readOnlyHint:false,destructiveHint:true,supportsDryRun}}}});
 const describe=['service','describe','fixture'];
 const call=(input='{}')=>['service','call','fixture',tool,'--input',input];
 function success(result){assert.equal(result.exitCode,0);assert.equal(text(result.stderr),'');return text(result.stdout);}
@@ -38,6 +38,9 @@ test('actual Blood declarations drive Fetch, dynamic method and lossless bytes; 
   }});
   const described=JSON.parse(success(await remote.run(describe,{config:config()})));
   assert.equal(described.operations[0].name,tool);
+  assert.equal(described.operations[0].title,'Fixture method');
+  assert.equal(described.operations[0].readOnly,false);
+  assert.deepEqual(described.operations[0].annotations,{readOnlyHint:false,destructiveHint:true,supportsDryRun:true});
   assert.equal(success(await remote.run(call('{"n":9007199254740993}'),{config:config()})),'{"n":9007199254740993}\n');
   assert.deepEqual(calls.map(x=>x.method),['GET','POST']);
   const unsupported=await remote.run(['cat'],{config:config()});assert.equal(unsupported.abiError,'unsupported-command');

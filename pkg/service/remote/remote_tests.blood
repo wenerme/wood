@@ -184,3 +184,20 @@ test "direct remote result rejects ambiguous nested JSON like dynamic and steppe
     assert s.issue(1u64) && s.resume(1u64,.Some(response(200u16,"{\"results\":[{\"n\":1,\"n\":2}]}")))
     assert s.pending().is_none() && s.outcome() is .Some(.Failed{describe:false})
 }
+
+test "typed remote discovery exposes explicit false and absent Wode annotations separately" {
+    let raw=std.json.Value.parse("{\"tools\":{\"known\":{\"title\":\"Preview\",\"inputSchema\":{},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":true,\"supportsDryRun\":true}},\"legacy\":{\"inputSchema\":{}},\"empty\":{\"inputSchema\":{},\"annotations\":{}},\"unsupported\":{\"inputSchema\":{},\"annotations\":{\"supportsDryRun\":false}}}}")?
+    let schema=Discovery.from_value(raw)?.to_service_schema("demo")?
+    let .Some(known)=schema.find("known") else {assert false;return}
+    let .Some(hints)=known.annotations else {assert false;return}
+    assert known.title==.Some("Preview") && !known.read_only
+    assert hints.read_only_hint==.Some(false) && hints.destructive_hint==.Some(true) && hints.supports_dry_run==.Some(true)
+    let .Some(legacy)=schema.find("legacy") else {assert false;return}
+    assert legacy.title.is_none() && legacy.annotations.is_none() && !legacy.read_only
+    let .Some(empty)=schema.find("empty") else {assert false;return}
+    let .Some(a)=empty.annotations else {assert false;return}
+    assert a.read_only_hint.is_none() && a.destructive_hint.is_none() && a.supports_dry_run.is_none()
+    let .Some(unsupported)=schema.find("unsupported") else {assert false;return}
+    let .Some(no)=unsupported.annotations else {assert false;return}
+    assert no.supports_dry_run==.Some(false) && no.read_only_hint.is_none()
+}

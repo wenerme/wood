@@ -1,0 +1,71 @@
+namespace wood.api.openai.responses
+
+test "typed Responses flat function declaration and function choice with request required nullables" {
+    let f=FunctionTool.new("lookup")
+    f.parameters=.Set{value:wood.jsonschema.Schema.typed(.Object)}
+    f.strict=.Set{value:false}
+    f.allowed_callers=.Set{value:[.Direct,.Programmatic,.Unknown{wire:"future"}]}
+    f.async_=.Set{value:false}
+    f.description=.Clear
+    f.output_schema=.Set{value:wood.jsonschema.Schema.typed(.String)}
+    let req=CreateRequest.new()
+    req.tools=.Set{value:[.Function{value:f}]}
+    req.tool_choice=.Set{value:.Target{value:.Function{name:"lookup",extensions:wood.api.wire.Extensions.empty()}}}
+    let raw="{\"tool_choice\":{\"type\":\"function\",\"name\":\"lookup\"},\"tools\":[{\"type\":\"function\",\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"},\"strict\":false,\"allowed_callers\":[\"direct\",\"programmatic\",\"future\"],\"async\":false,\"description\":null,\"output_schema\":{\"type\":\"string\"}}]}"
+    assert req.encode()?==raw
+    let parsed=decode_create_request(raw)?
+    let .Set{value:tools}=parsed.tools else {assert false;return}
+    let .Function{value:f2}=tools[0] else {assert false;return}
+    assert f2.strict==.Set{value:false}&&f2.async_==.Set{value:false}&&f2.description is .Clear
+    let .Set{value:callers}=f2.allowed_callers else {assert false;return}
+    let .Unknown{wire}=callers[2] else {assert false;return}
+    assert wire=="future"
+    assert parsed.encode()?==raw
+    let nulls=decode_create_request("{\"tools\":[{\"type\":\"function\",\"name\":\"n\",\"parameters\":null,\"strict\":null}]}")?
+    let .Set{value:ts}=nulls.tools else {assert false;return}
+    let .Function{value:n}=ts[0] else {assert false;return}
+    assert n.parameters is .Clear&&n.strict is .Clear
+}
+test "Responses response tools preserve omitted fields extensions and opaque variants" {
+    let raw="{\"id\":\"r\",\"object\":\"response\",\"output\":[],\"tools\":[{\"type\":\"function\",\"name\":\"f\",\"output_schema\":{\"type\":\"object\",\"vendor\":9007199254740993},\"vendor\":1.00e50,\"vendor\":null},{\"type\":\"future\",\"payload\":false}]}"
+    let response=decode_response(raw)?
+    let .Set{value:tools}=response.tools else {assert false;return}
+    let .Function{value:f}=tools[0] else {assert false;return}
+    assert f.parameters is .Unchanged&&f.strict is .Unchanged
+    let .Set{value:schema}=f.output_schema else {assert false;return}
+    assert schema.encode()=="{\"type\":\"object\",\"vendor\":9007199254740993}"
+    assert f.extensions.wire().encode()=="{\"vendor\":1.00e50,\"vendor\":null}"
+    let .Opaque{value:v}=tools[1] else {assert false;return}
+    assert v.encode()=="{\"type\":\"future\",\"payload\":false}"
+    assert response.encode()?==raw
+}
+test "Responses allowed choice has flat shape and typed references plus arbitrary dictionaries" {
+    let raw="{\"tool_choice\":{\"type\":\"allowed_tools\",\"mode\":\"required\",\"tools\":[{\"type\":\"function\",\"name\":\"f\"},{\"type\":\"mcp\",\"server_label\":\"test\",\"name\":null},{\"type\":\"image_generation\",\"vendor\":false},{\"custom\":1.00e50}],\"vendor\":null}}"
+    let r=decode_create_request(raw)?
+    let .Set{value:.Allowed{value:a}}=r.tool_choice else {assert false;return}
+    let .Required=a.mode else {assert false;return}
+    let .Target{value:.Function{name,..}}=a.tools[0] else {assert false;return}
+    assert name=="f"
+    let .Target{value:.Mcp{server_label,name:optional_name,..}}=a.tools[1] else {assert false;return}
+    assert server_label=="test"&&optional_name is .Clear
+    let .Target{value:.Builtin{kind:.ImageGeneration,..}}=a.tools[2] else {assert false;return}
+    let .Opaque{value:o}=a.tools[3] else {assert false;return}
+    assert o.encode()=="{\"custom\":1.00e50}"
+    assert r.encode()?==raw
+}
+test "Responses known tool shapes cannot use Chat nesting missing request members or forged opaque types" {
+    for bad in ["{\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"f\"}}]}","{\"tools\":[{\"type\":\"function\",\"name\":\"f\",\"strict\":null}]}","{\"tools\":[{\"type\":\"function\",\"name\":\"f\",\"parameters\":null}]}","{\"tools\":[{\"type\":\"function\",\"name\":\"f\",\"parameters\":true,\"strict\":false}]}","{\"tools\":[{\"type\":\"function\",\"name\":\"f\",\"parameters\":null,\"strict\":false,\"async\":\"false\"}]}","{\"tool_choice\":{\"type\":\"function\",\"function\":{\"name\":\"f\"}}}","{\"tool_choice\":{\"type\":\"mcp\",\"name\":\"f\"}}","{\"tool_choice\":{\"type\":\"allowed_tools\",\"allowed_tools\":{\"mode\":\"auto\",\"tools\":[]}}}"] {
+        let invalid:Option<CreateRequest> = try decode_create_request(bad);assert invalid.is_none()
+    }
+    let req=CreateRequest.new();let f=FunctionTool.new("f");f.strict=.Unchanged;req.tools=.Set{value:[.Function{value:f}]};assert (try req.encode()).is_err()
+    let f2=FunctionTool.new("f");f2.output_schema=.Set{value:wood.jsonschema.Schema.boolean(false)};assert (try f2.wire()).is_err()
+    let opaque:Tool=.Opaque{value:wood.api.wire.parse_object("{\"type\":\"function\",\"name\":\"f\"}")?};assert (try opaque.wire()).is_err()
+    let forged:ToolChoice=.Target{value:.Unknown{kind:"allowed_tools",extensions:wood.api.wire.Extensions.empty()}};assert (try forged.wire()).is_err()
+}
+
+test "Responses tool choice all pinned builtin types and modes remain separate" {
+    for raw in ["\"none\"","\"auto\"","\"required\"","\"future-mode\"","{\"type\":\"custom\",\"name\":\"lookup\"}","{\"type\":\"mcp\",\"server_label\":\"fixture\"}","{\"type\":\"file_search\"}","{\"type\":\"web_search_preview\"}","{\"type\":\"computer\"}","{\"type\":\"computer_use_preview\"}","{\"type\":\"computer_use\"}","{\"type\":\"web_search_preview_2025_03_11\"}","{\"type\":\"image_generation\"}","{\"type\":\"code_interpreter\"}","{\"type\":\"programmatic_tool_calling\"}","{\"type\":\"apply_patch\"}","{\"type\":\"shell\"}","{\"type\":\"future-tool\",\"opaque\":false}"] {
+        let v=wood.json.parse(raw)?
+        assert ToolChoice.from_value(v)?.wire()?.encode()==raw
+    }
+}

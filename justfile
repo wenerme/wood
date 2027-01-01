@@ -69,3 +69,4 @@ tls-test:
 schema-inventory:
     python3 scripts/schema-inventory.py check
     python3 scripts/test-schema-inventory.py
+    python3 scripts/test-google-schema-inventory.py

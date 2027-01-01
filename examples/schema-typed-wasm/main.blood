@@ -12,7 +12,12 @@ pub fn chat_typed_smoke()->bool fails {std.json.Bad,wood.api.wire.WireError} {
     function.strict=.Set{value:false}
     request.tools=.Set{value:[.Function{function,extensions:wood.api.wire.Extensions.empty()}]}
     request.tool_choice=.Set{value:.Function{function:wood.api.openai.chat.NamedToolChoice.new("lookup"),extensions:wood.api.wire.Extensions.empty()}}
+    let format=wood.api.openai.chat.JsonSchemaFormat.new("answer")
+    format.schema=.Set{value:wood.jsonschema.Schema.typed(.Object)}
+    request.response_format=.Set{value:.JsonSchema{config:format,extensions:wood.api.wire.Extensions.empty()}}
     let decoded=wood.api.openai.chat.decode_request(wood.api.openai.chat.encode_request(request)?)?
+    let .Set{value:.JsonSchema{config:response_format,..}}=decoded.response_format else {return false}
+    if response_format.name!="answer" {return false}
     let .Set{value:tools}=decoded.tools else {return false}
     let .Function{function:f,..}=tools[0] else {return false}
     if f.name!="lookup" || f.strict!=(.Set{value:false}) {return false}
@@ -40,7 +45,13 @@ pub fn responses_typed_smoke()->bool fails {std.json.Bad,wood.api.wire.WireError
     text.format=.Set{value:.JsonSchema{config:schema}}
     request.text=.Set{value:text}
     request.store=.Clear
+    let tool=wood.api.openai.responses.FunctionTool.new("lookup")
+    request.tools=.Set{value:[.Function{value:tool}]}
+    request.tool_choice=.Set{value:.Target{value:.Function{name:"lookup",extensions:wood.api.wire.Extensions.empty()}}}
     let decoded=wood.api.openai.responses.decode_create_request(request.encode()?)?
+    let .Set{value:response_tools}=decoded.tools else {return false}
+    let .Function{value:response_tool}=response_tools[0] else {return false}
+    if response_tool.name!="lookup" || !(response_tool.parameters is .Clear) {return false}
     let .Set{value:r}=decoded.reasoning else {return false}
     let .Set{value:.Low}=r.effort else {return false}
     let summary:wood.api.openai.responses.ReasoningSummaryTextEvent=.Delta{item_id:"r",output_index:0u64,summary_index:1u64,sequence_number:2u64,delta:"p",extensions:wood.api.wire.Extensions.empty()}
@@ -55,7 +66,12 @@ pub fn anthropic_typed_smoke() -> bool fails {std.json.Bad,wood.api.wire.WireErr
     let request = wood.api.anthropic.messages.Request.new("m",0u64,[message])
     request.stream=.Set{value:false}
     request.speed=.Clear
+    request.thinking=.Set{value:.BetweenTools{extensions:wood.api.wire.Extensions.empty()}}
+    request.tool_choice=.Set{value:.Auto{disable_parallel_tool_use:.Set{value:false},extensions:wood.api.wire.Extensions.empty()}}
     let decoded=wood.api.anthropic.messages.Request.decode(request.encode()?)?
+    let .Set{value:.BetweenTools{..}}=decoded.thinking else {return false}
+    let .Set{value:.Auto{disable_parallel_tool_use,..}}=decoded.tool_choice else {return false}
+    if disable_parallel_tool_use!=(.Set{value:false}) {return false}
     let .Text{value:message_text}=decoded.messages[0].content else {return false}
     let response=wood.api.anthropic.messages.Response.new("msg","m",[.Text{value:wood.api.anthropic.messages.TextBlock.new("ok")}],wood.api.anthropic.messages.Usage.new(9007199254740993u64,0u64))
     response.stop_reason=.Set{value:.EndTurn}

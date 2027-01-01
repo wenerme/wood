@@ -1,0 +1,49 @@
+namespace wood.api.openai.responses
+
+pub enum ToolCaller { Direct, Programmatic, Unknown{wire:str} }
+pub fn ToolCaller.from_wire(v:str)->ToolCaller{if v=="direct"{return .Direct};if v=="programmatic"{return .Programmatic};.Unknown{wire:v.clone()}}
+pub fn ToolCaller.wire(v:ToolCaller)->str{match v{.Direct=>"direct",.Programmatic=>"programmatic",.Unknown{wire}=>wire.clone()}}
+/// Native Responses function declaration is flat, unlike Chat's nested function object.
+/// parameters and strict are required nullable on request, optional on response.
+pub struct FunctionTool {
+    pub name:str
+    pub parameters:std.FieldPatch<wood.jsonschema.Schema> = .Clear
+    pub strict:std.FieldPatch<bool> = .Clear
+    pub allowed_callers:std.FieldPatch<Vec<ToolCaller>> = .Unchanged
+    pub async_:std.FieldPatch<bool> = .Unchanged
+    pub defer_loading:std.FieldPatch<bool> = .Unchanged
+    pub description:std.FieldPatch<str> = .Unchanged
+    pub output_schema:std.FieldPatch<wood.jsonschema.Schema> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn FunctionTool.new(name:str)->FunctionTool{FunctionTool{name:name.clone(),extensions:wood.api.wire.Extensions.empty()}}
+priv fn function_tool_keys()->Vec<str>{["type","name","parameters","strict","allowed_callers","async","defer_loading","description","output_schema"]}
+priv fn read_tool_schema(v:std.json.Value,key:str)->std.FieldPatch<wood.jsonschema.Schema> fails {wood.api.wire.WireError}{
+    match read_shape(v,key,.Object)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{let schema=wood.jsonschema.Schema.from_value(value) catch {_=>fail .WrongType{field:key.clone(),expected:"valid JSON Schema object"}};.Set{value:move schema}},
+    }
+}
+priv fn emit_tool_schema(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<wood.jsonschema.Schema>) fails {wood.api.wire.WireError}{
+    match p{.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{let schema=value.as_value().to_owned();if !schema.is_object(){fail .WrongType{field:key.clone(),expected:"JSON Schema object"}};b.push(key,schema)}}
+}
+priv fn read_tool_callers(v:std.json.Value)->std.FieldPatch<Vec<ToolCaller>> fails {wood.api.wire.WireError}{
+    match read_strings(v,"allowed_callers")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{let out=Vec.new<ToolCaller>();for caller in value{out.push(ToolCaller.from_wire(caller))};.Set{value:move out}}}
+}
+priv fn emit_tool_callers(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<ToolCaller>>){
+    match p{.Unchanged=>{},.Clear=>{b.push("allowed_callers",.Null)},.Set{value}=>{let out=std.buf.new<std.json.Value>();for caller in value{out.push(.Str{value:caller.wire()})};b.push("allowed_callers",.List{items:move out})}}
+}
+pub fn FunctionTool.from_value(v:std.json.Value)->FunctionTool fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind!="function"{fail .WrongProtocol{expected:"function"}}
+    FunctionTool{name:wood.api.wire.required_string(v,"name")?,parameters:read_tool_schema(v,"parameters")?,strict:wood.api.wire.field_bool(v,"strict")?,allowed_callers:read_tool_callers(v)?,async_:wood.api.wire.field_bool(v,"async")?,defer_loading:wood.api.wire.field_bool(v,"defer_loading")?,description:wood.api.wire.field_string(v,"description")?,output_schema:read_tool_schema(v,"output_schema")?,extensions:wood.api.wire.Extensions.from_object(v,function_tool_keys().view_of())?}
+}
+pub fn FunctionTool.wire(v:FunctionTool)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"function"});b.push("name",.Str{value:v.name.clone()})
+    emit_tool_schema(mut b,"parameters",v.parameters)?;emit_bool(mut b,"strict",v.strict);emit_tool_callers(mut b,v.allowed_callers);emit_bool(mut b,"async",v.async_);emit_bool(mut b,"defer_loading",v.defer_loading);emit_str(mut b,"description",v.description);emit_tool_schema(mut b,"output_schema",v.output_schema)?
+    v.extensions.merge(b.finish(),function_tool_keys().view_of())?
+}
+priv fn require_function_request(v:FunctionTool) fails {wood.api.wire.WireError}{
+    if v.parameters is .Unchanged{fail .Missing{field:"parameters"}}
+    if v.strict is .Unchanged{fail .Missing{field:"strict"}}
+}

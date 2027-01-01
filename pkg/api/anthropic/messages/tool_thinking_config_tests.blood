@@ -1,0 +1,59 @@
+namespace wood.api.anthropic.messages
+
+test "typed tool choices preserve absent false null and future variant fields" {
+    for raw in ["{\"type\":\"auto\"}","{\"type\":\"any\",\"disable_parallel_tool_use\":false}","{\"type\":\"auto\",\"disable_parallel_tool_use\":null}","{\"type\":\"none\",\"disable_parallel_tool_use\":7}","{\"type\":\"tool\",\"name\":\"lookup\",\"disable_parallel_tool_use\":true,\"future\":9007199254740993}","{\"type\":\"later\",\"name\":[],\"disable_parallel_tool_use\":0}"] {
+        assert ToolChoice.decode(raw)?.encode()?==raw
+    }
+    let v=ToolChoice.decode("{\"type\":\"any\",\"disable_parallel_tool_use\":false}")?
+    let .Any{disable_parallel_tool_use,extensions}=v else {assert false;return}
+    let .Set{value}=disable_parallel_tool_use else {assert false;return}
+    assert !value
+    assert extensions.wire().encode()=="{}"
+    let direct:ToolChoice=.Tool{name:"fetch",disable_parallel_tool_use:.Unchanged,extensions:wood.api.wire.Extensions.empty()}
+    assert direct.encode()?=="{\"type\":\"tool\",\"name\":\"fetch\"}"
+}
+test "typed thinking config covers all pinned alternatives and exact budget" {
+    for raw in ["{\"type\":\"enabled\",\"budget_tokens\":1024}","{\"type\":\"enabled\",\"budget_tokens\":9007199254740993,\"display\":\"summarized\",\"future\":1.00e50}","{\"type\":\"adaptive\",\"display\":null}","{\"type\":\"adaptive\",\"display\":\"future-display\"}","{\"type\":\"disabled\"}","{\"type\":\"between_tools\"}","{\"type\":\"later\",\"budget_tokens\":{}}"] {
+        assert ThinkingConfig.decode(raw)?.encode()?==raw
+    }
+    let v=ThinkingConfig.decode("{\"type\":\"enabled\",\"budget_tokens\":9007199254740993,\"display\":\"future-display\"}")?
+    let .Enabled{budget_tokens,display,extensions}=v else {assert false;return}
+    let .Set{value}=display else {assert false;return}
+    assert budget_tokens==9007199254740993u64 && value.wire()=="future-display"
+    assert extensions.wire().encode()=="{}"
+    let direct:ThinkingConfig=.Adaptive{display:.Set{value:.Omitted},extensions:wood.api.wire.Extensions.empty()}
+    assert direct.encode()?=="{\"type\":\"adaptive\",\"display\":\"omitted\"}"
+}
+test "typed tool choice rejects malformed known fields and reserved collisions" {
+    for raw in ["{}","{\"type\":\"tool\"}","{\"type\":\"tool\",\"name\":null}","{\"type\":\"any\",\"disable_parallel_tool_use\":0}","{\"type\":\"auto\",\"disable_parallel_tool_use\":true,\"disable_parallel_tool_use\":false}"] {
+        let bad:Option<ToolChoice> = try ToolChoice.decode(raw);assert bad.is_none()
+    }
+    let forged:ToolChoice=.Opaque{kind:"tool",extensions:wood.api.wire.Extensions.empty()}
+    assert (try forged.to_value()).is_err()
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"disable_parallel_tool_use\":false}")?,[])?
+    let collision:ToolChoice=.Auto{disable_parallel_tool_use:.Unchanged,extensions:move ext}
+    assert (try collision.to_value()).is_err()
+}
+test "typed thinking rejects invalid exact count known type and reserved collision" {
+    for raw in ["{}","{\"type\":\"enabled\"}","{\"type\":\"enabled\",\"budget_tokens\":null}","{\"type\":\"enabled\",\"budget_tokens\":-1}","{\"type\":\"enabled\",\"budget_tokens\":1.5}","{\"type\":\"enabled\",\"budget_tokens\":18446744073709551616}","{\"type\":\"enabled\",\"budget_tokens\":1024,\"budget_tokens\":2048}","{\"type\":\"adaptive\",\"display\":7}"] {
+        let bad:Option<ThinkingConfig> = try ThinkingConfig.decode(raw);assert bad.is_none()
+    }
+    let forged:ThinkingConfig=.Opaque{kind:"between_tools",extensions:wood.api.wire.Extensions.empty()}
+    assert (try forged.to_value()).is_err()
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"display\":\"omitted\"}")?,[])?
+    let collision:ThinkingConfig=.Adaptive{display:.Unchanged,extensions:move ext}
+    assert (try collision.to_value()).is_err()
+}
+test "typed request config is directly constructible and preserves outer presence" {
+    let r=Request.new("claude",2048u64,[])
+    assert r.encode()?=="{\"model\":\"claude\",\"max_tokens\":2048,\"messages\":[]}"
+    r.thinking=.Set{value:.Enabled{budget_tokens:1024u64,display:.Unchanged,extensions:wood.api.wire.Extensions.empty()}}
+    r.tool_choice=.Set{value:.Auto{disable_parallel_tool_use:.Set{value:false},extensions:wood.api.wire.Extensions.empty()}}
+    assert r.encode()?=="{\"model\":\"claude\",\"max_tokens\":2048,\"messages\":[],\"thinking\":{\"type\":\"enabled\",\"budget_tokens\":1024},\"tool_choice\":{\"type\":\"auto\",\"disable_parallel_tool_use\":false}}"
+    let nulls="{\"model\":\"claude\",\"max_tokens\":2048,\"messages\":[],\"thinking\":null,\"tool_choice\":null}"
+    assert Request.decode(nulls)?.encode()?==nulls
+    let future="{\"model\":\"claude\",\"max_tokens\":2048,\"messages\":[],\"thinking\":{\"type\":\"future\",\"x\":0},\"tool_choice\":{\"type\":\"future\",\"y\":null}}"
+    assert Request.decode(future)?.encode()?==future
+    let bad:Option<Request> = try Request.decode("{\"model\":\"claude\",\"max_tokens\":2048,\"messages\":[],\"thinking\":{\"type\":\"enabled\"}}")
+    assert bad.is_none()
+}

@@ -1,0 +1,77 @@
+namespace wood.api.openai.responses
+
+pub enum ToolMode { NoneMode, Auto, Required, Unknown{wire:str} }
+pub enum AllowedMode { Auto, Required, Unknown{wire:str} }
+@derive(Copy)
+pub enum BuiltinToolChoice { FileSearch, WebSearchPreview, Computer, ComputerUsePreview, ComputerUse, WebSearchPreview20250311, ImageGeneration, CodeInterpreter, ProgrammaticToolCalling, ApplyPatch, Shell }
+pub fn BuiltinToolChoice.from_wire(s:str)->Option<BuiltinToolChoice>{
+    if s=="file_search"{return .Some(.FileSearch)};if s=="web_search_preview"{return .Some(.WebSearchPreview)};if s=="computer"{return .Some(.Computer)};if s=="computer_use_preview"{return .Some(.ComputerUsePreview)};if s=="computer_use"{return .Some(.ComputerUse)};if s=="web_search_preview_2025_03_11"{return .Some(.WebSearchPreview20250311)};if s=="image_generation"{return .Some(.ImageGeneration)};if s=="code_interpreter"{return .Some(.CodeInterpreter)};if s=="programmatic_tool_calling"{return .Some(.ProgrammaticToolCalling)};if s=="apply_patch"{return .Some(.ApplyPatch)};if s=="shell"{return .Some(.Shell)};.None
+}
+pub fn BuiltinToolChoice.wire(v:BuiltinToolChoice)->str{match v{.FileSearch=>"file_search",.WebSearchPreview=>"web_search_preview",.Computer=>"computer",.ComputerUsePreview=>"computer_use_preview",.ComputerUse=>"computer_use",.WebSearchPreview20250311=>"web_search_preview_2025_03_11",.ImageGeneration=>"image_generation",.CodeInterpreter=>"code_interpreter",.ProgrammaticToolCalling=>"programmatic_tool_calling",.ApplyPatch=>"apply_patch",.Shell=>"shell"}}
+pub enum ToolTarget {
+    Function{name:str,extensions:wood.api.wire.Extensions}
+    Custom{name:str,extensions:wood.api.wire.Extensions}
+    Mcp{server_label:str,name:std.FieldPatch<str>,extensions:wood.api.wire.Extensions}
+    Builtin{kind:BuiltinToolChoice,extensions:wood.api.wire.Extensions}
+    Unknown{kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn ToolTarget.from_value(v:std.json.Value)->ToolTarget fails {wood.api.wire.WireError}{
+    let k=wood.api.wire.required_string(v,"type")?
+    if k=="function"{return .Function{name:wood.api.wire.required_string(v,"name")?,extensions:wood.api.wire.Extensions.from_object(v,["type","name"])?}}
+    if k=="custom"{return .Custom{name:wood.api.wire.required_string(v,"name")?,extensions:wood.api.wire.Extensions.from_object(v,["type","name"])?}}
+    if k=="mcp"{return .Mcp{server_label:wood.api.wire.required_string(v,"server_label")?,name:wood.api.wire.field_string(v,"name")?,extensions:wood.api.wire.Extensions.from_object(v,["type","server_label","name"])?}}
+    if BuiltinToolChoice.from_wire(k) is .Some(kind){return .Builtin{kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}}
+    .Unknown{kind:move k,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn ToolTarget.wire(v:ToolTarget)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v{
+        .Function{name,extensions}=>{b.push("type",.Str{value:"function"});b.push("name",.Str{value:name.clone()});extensions.merge(b.finish(),["type","name"])?},
+        .Custom{name,extensions}=>{b.push("type",.Str{value:"custom"});b.push("name",.Str{value:name.clone()});extensions.merge(b.finish(),["type","name"])?},
+        .Mcp{server_label,name,extensions}=>{b.push("type",.Str{value:"mcp"});b.push("server_label",.Str{value:server_label.clone()});emit_str(mut b,"name",name);extensions.merge(b.finish(),["type","server_label","name"])?},
+        .Builtin{kind,extensions}=>{b.push("type",.Str{value:kind.wire()});extensions.merge(b.finish(),["type"])?},
+        .Unknown{kind,extensions}=>{if kind=="function"||kind=="custom"||kind=="mcp"||BuiltinToolChoice.from_wire(kind).is_some(){fail .WrongProtocol{expected:"typed tool target"}};b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+/// Allowed tools accepts arbitrary dictionaries. Preserve those without a string discriminator as raw.
+pub enum AllowedTool { Target{value:ToolTarget}, Opaque{value:std.json.Value} }
+priv fn allowed_tool_read(v:std.json.Value)->AllowedTool fails {wood.api.wire.WireError}{
+    wood.api.wire.require_object(v)?
+    wood.json.validate_dom(v) catch {_=>fail .WrongType{field:"tools",expected:"valid JSON object"}}
+    match wood.api.wire.wire_field(v,"type")?{.Set{value}=>{if value.is_str(){return .Target{value:ToolTarget.from_value(v)?}}},_=>{}}
+    .Opaque{value:v.clone()}
+}
+priv fn allowed_tool_wire(v:AllowedTool)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{.Target{value}=>value.wire()?,.Opaque{value}=>{let decoded=allowed_tool_read(value)?;if !(decoded is .Opaque{..}){fail .WrongProtocol{expected:"typed allowed tool target"}};value.clone()}}
+}
+pub struct AllowedTools {
+    pub mode:AllowedMode
+    pub tools:Vec<AllowedTool>
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn AllowedTools.new(mode:AllowedMode,tools:Vec<AllowedTool>)->AllowedTools{AllowedTools{mode:mode.clone(),tools:tools.clone(),extensions:wood.api.wire.Extensions.empty()}}
+priv fn allowed_tools_read(v:std.json.Value)->AllowedTools fails {wood.api.wire.WireError}{
+    let mode=wood.api.wire.required_string(v,"mode")?;let raw=wood.api.wire.required_kind(v,"tools",.Array)?;let items=Vec.new<AllowedTool>()
+    for i in 0u64..raw.len(){let .Some(item)=raw.at_view(i) else {fail .OutOfRange{field:"tools"}};items.push(allowed_tool_read(item.to_owned())?)}
+    AllowedTools{mode:if mode=="auto"{.Auto}else if mode=="required"{.Required}else{.Unknown{wire:mode.clone()}},tools:move items,extensions:wood.api.wire.Extensions.from_object(v,["type","mode","tools"])?}
+}
+priv fn allowed_tools_wire(v:AllowedTools)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"allowed_tools"});let mode=match v.mode{.Auto=>"auto",.Required=>"required",.Unknown{wire}=>wire.clone()};b.push("mode",.Str{value:move mode})
+    let tools=std.buf.new<std.json.Value>();for item in v.tools{tools.push(allowed_tool_wire(item)?)};b.push("tools",.List{items:move tools});v.extensions.merge(b.finish(),["type","mode","tools"])?
+}
+pub enum ToolChoice { Mode{value:ToolMode}, Target{value:ToolTarget}, Allowed{value:AllowedTools} }
+pub fn ToolChoice.from_value(v:std.json.Value)->ToolChoice fails {wood.api.wire.WireError}{
+    if v.as_str() is .Some(s){return .Mode{value:if s=="none"{.NoneMode}else if s=="auto"{.Auto}else if s=="required"{.Required}else{.Unknown{wire:s.clone()}}}}
+    let k=wood.api.wire.required_string(v,"type")?
+    if k=="allowed_tools"{return .Allowed{value:allowed_tools_read(v)?}}
+    .Target{value:ToolTarget.from_value(v)?}
+}
+pub fn ToolChoice.wire(v:ToolChoice)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Mode{value}=>.Str{value:match value{.NoneMode=>"none",.Auto=>"auto",.Required=>"required",.Unknown{wire}=>wire.clone()}},
+        .Target{value}=>{if value is .Unknown{kind,..}{if kind=="allowed_tools"{fail .WrongProtocol{expected:"typed allowed tools choice"}}};value.wire()?},
+        .Allowed{value}=>allowed_tools_wire(value)?,
+    }
+}
+priv fn read_tool_choice(v:std.json.Value)->std.FieldPatch<ToolChoice> fails {wood.api.wire.WireError}{match wood.api.wire.wire_field(v,"tool_choice")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ToolChoice.from_value(value)?}}}
+priv fn emit_tool_choice(mut b:std.json.ObjectBuilder,p:std.FieldPatch<ToolChoice>) fails {wood.api.wire.WireError}{match p{.Unchanged=>{},.Clear=>{b.push("tool_choice",.Null)},.Set{value}=>{b.push("tool_choice",value.wire()?)}}}

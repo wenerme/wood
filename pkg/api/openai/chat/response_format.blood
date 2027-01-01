@@ -1,0 +1,70 @@
+namespace wood.api.openai.chat
+
+/// Chat JSON Schema response configuration. Schema is an optional object;
+/// provider subset validation is separate.
+pub struct JsonSchemaFormat {
+    pub name:str
+    pub description:std.FieldPatch<str> = .Unchanged
+    pub schema:std.FieldPatch<wood.jsonschema.Schema> = .Unchanged
+    pub strict:std.FieldPatch<bool> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn JsonSchemaFormat.new(name:str)->JsonSchemaFormat {JsonSchemaFormat{name:name.clone(),extensions:wood.api.wire.Extensions.empty()}}
+pub fn JsonSchemaFormat.from_value(v:std.json.Value)->JsonSchemaFormat fails {wood.api.wire.WireError} {
+    let schema:std.FieldPatch<wood.jsonschema.Schema> = match wood.api.wire.wire_field(v,"schema")? {
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{
+            if !value.is_object(){fail .WrongType{field:"schema",expected:"JSON Schema object"}}
+            let parsed=wood.jsonschema.Schema.from_value(value.clone()) catch {_=>fail .WrongType{field:"schema",expected:"valid JSON Schema object"}}
+            .Set{value:move parsed}
+        },
+    }
+    JsonSchemaFormat{name:wood.api.wire.required_string(v,"name")?,description:wood.api.wire.field_string(v,"description")?,schema:move schema,strict:wood.api.wire.field_bool(v,"strict")?,extensions:wood.api.wire.Extensions.from_object(v,["name","description","schema","strict"])?}
+}
+pub fn JsonSchemaFormat.wire(v:JsonSchemaFormat)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("name",.Str{value:v.name.clone()});push_string(mut b,"description",v.description)
+    match v.schema{
+        .Unchanged=>{},.Clear=>{b.push("schema",.Null)},
+        .Set{value}=>{
+            let schema=value.as_value().to_owned()
+            if !schema.is_object(){fail .WrongType{field:"schema",expected:"JSON Schema object"}}
+            b.push("schema",schema)
+        },
+    }
+    push_bool(mut b,"strict",v.strict)
+    v.extensions.merge(b.finish(),["name","description","schema","strict"])?
+}
+/// Chat has a nested json_schema object, unlike Responses text.format.
+pub enum ResponseFormat {
+    Text{extensions:wood.api.wire.Extensions}
+    JsonObject{extensions:wood.api.wire.Extensions}
+    JsonSchema{config:JsonSchemaFormat,extensions:wood.api.wire.Extensions}
+    Unknown{kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn ResponseFormat.from_value(v:std.json.Value)->ResponseFormat fails {wood.api.wire.WireError} {
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="text"{return .Text{extensions:wood.api.wire.Extensions.from_object(v,["type"])?}}
+    if kind=="json_object"{return .JsonObject{extensions:wood.api.wire.Extensions.from_object(v,["type"])?}}
+    if kind=="json_schema"{return .JsonSchema{config:JsonSchemaFormat.from_value(wood.api.wire.required_kind(v,"json_schema",.Object)?)?,extensions:wood.api.wire.Extensions.from_object(v,["type","json_schema"])?}}
+    .Unknown{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn ResponseFormat.wire(v:ResponseFormat)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v {
+        .Text{extensions}=>{b.push("type",.Str{value:"text"});extensions.merge(b.finish(),["type"])?},
+        .JsonObject{extensions}=>{b.push("type",.Str{value:"json_object"});extensions.merge(b.finish(),["type"])?},
+        .JsonSchema{config,extensions}=>{b.push("type",.Str{value:"json_schema"});b.push("json_schema",config.wire()?);extensions.merge(b.finish(),["type","json_schema"])?},
+        .Unknown{kind,extensions}=>{
+            if kind=="text"||kind=="json_object"||kind=="json_schema"{fail .WrongProtocol{expected:"typed Chat response format"}}
+            b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?
+        },
+    }
+}
+priv fn read_response_format(v:std.json.Value)->std.FieldPatch<ResponseFormat> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v,"response_format")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ResponseFormat.from_value(value)?},
+    }
+}
+priv fn emit_response_format(mut b:std.json.ObjectBuilder,p:std.FieldPatch<ResponseFormat>) fails {wood.api.wire.WireError} {
+    match p{.Unchanged=>{},.Clear=>{b.push("response_format",.Null)},.Set{value}=>{b.push("response_format",value.wire()?)}}
+}

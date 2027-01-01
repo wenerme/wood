@@ -1,0 +1,40 @@
+namespace wood.api.openai.responses
+
+/// Function declarations are modeled; other provider-native and future tool definitions remain opaque.
+pub enum Tool {
+    Function{value:FunctionTool}
+    Opaque{value:std.json.Value}
+}
+pub fn Tool.from_value(v:std.json.Value)->Tool fails {wood.api.wire.WireError}{
+    let tag=wood.api.wire.required_string(v,"type")?
+    if tag=="function"{return .Function{value:FunctionTool.from_value(v)?}}
+    .Opaque{value:opaque_item(v)?}
+}
+pub fn Tool.wire(v:Tool)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{.Function{value}=>value.wire()?,.Opaque{value}=>opaque_untyped(value,["function"])?}
+}
+priv fn read_tools(v:std.json.Value,request:bool)->std.FieldPatch<Vec<Tool>> fails {wood.api.wire.WireError}{
+    match read_shape(v,"tools",.Array)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{
+            let out=Vec.new<Tool>()
+            for i in 0u64..value.len(){
+                let .Some(item)=value.at_view(i) else {fail .OutOfRange{field:"tools"}}
+                let tool=Tool.from_value(item.to_owned())?
+                if request{if tool is .Function{value:f}{require_function_request(f)?}}
+                out.push(tool)
+            }
+            .Set{value:move out}
+        },
+    }
+}
+priv fn emit_tools(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<Tool>>,request:bool) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("tools",.Null)},
+        .Set{value}=>{
+            let out=std.buf.new<std.json.Value>()
+            for item in value{if request{if item is .Function{value:f}{require_function_request(f)?}};out.push(item.wire()?)}
+            b.push("tools",.List{items:move out})
+        },
+    }
+}

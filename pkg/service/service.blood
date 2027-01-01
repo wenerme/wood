@@ -1,11 +1,20 @@
 namespace wood.service
 
+// Descriptive discovery hints, not a grant of authority or enforcement.
+@derive(Copy)
+pub struct OperationAnnotations {
+    pub read_only_hint: Option<bool> = .None
+    pub destructive_hint: Option<bool> = .None
+    pub supports_dry_run: Option<bool> = .None
+}
 pub struct Operation {
     pub name: str
     pub description: Option<str>
     pub input_schema: wood.jsonschema.Schema
     pub output_schema: Option<wood.jsonschema.Schema>
     pub read_only: bool
+    pub title: Option<str> = .None
+    pub annotations: Option<OperationAnnotations> = .None
 }
 
 pub struct Schema {
@@ -42,6 +51,13 @@ pub fn Schema.validate(schema: Schema) fails { Error } {
     let seen = std.Map.new<str, bool>()
     for operation in schema.operations {
         if operation.name.len() == 0 || seen.contains_str(operation.name) { fail .InvalidDefinition }
+        // The existing conservative summary and any explicit read-only
+        // annotation must not contradict each other in a single description.
+        if operation.annotations is .Some(a) {
+            if a.read_only_hint is .Some(hint) {
+                if hint != operation.read_only { fail .InvalidDefinition }
+            }
+        }
         seen.insert(operation.name.clone(), true)
     }
 }

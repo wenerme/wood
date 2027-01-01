@@ -1,0 +1,33 @@
+namespace wood.api.anthropic.messages
+
+/// Stable tool choice alternatives with open future tags. No execution policy.
+pub enum ToolChoice {
+    Auto {disable_parallel_tool_use:std.FieldPatch<bool>,extensions:wood.api.wire.Extensions}
+    Any {disable_parallel_tool_use:std.FieldPatch<bool>,extensions:wood.api.wire.Extensions}
+    Tool {name:str,disable_parallel_tool_use:std.FieldPatch<bool>,extensions:wood.api.wire.Extensions}
+    None {extensions:wood.api.wire.Extensions}
+    Opaque {kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn ToolChoice.from_value(v:std.json.Value)->ToolChoice fails {wood.api.wire.WireError} {
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="auto" {return .Auto{disable_parallel_tool_use:wood.api.wire.field_bool(v,"disable_parallel_tool_use")?,extensions:wood.api.wire.Extensions.from_object(v,["type","disable_parallel_tool_use"])?}}
+    if kind=="any" {return .Any{disable_parallel_tool_use:wood.api.wire.field_bool(v,"disable_parallel_tool_use")?,extensions:wood.api.wire.Extensions.from_object(v,["type","disable_parallel_tool_use"])?}}
+    if kind=="tool" {return .Tool{name:wood.api.wire.required_string(v,"name")?,disable_parallel_tool_use:wood.api.wire.field_bool(v,"disable_parallel_tool_use")?,extensions:wood.api.wire.Extensions.from_object(v,["type","name","disable_parallel_tool_use"])?}}
+    if kind=="none" {return .None{extensions:wood.api.wire.Extensions.from_object(v,["type"])?}}
+    .Opaque{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+priv fn parallel_choice(kind:str,p:std.FieldPatch<bool>,ext:wood.api.wire.Extensions)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("type",.Str{value:kind.clone()});put_bool(mut b,"disable_parallel_tool_use",p)
+    ext.merge(b.finish(),["type","disable_parallel_tool_use"])?
+}
+pub fn ToolChoice.to_value(v:ToolChoice)->std.json.Value fails {wood.api.wire.WireError} {
+    match v {
+        .Auto{disable_parallel_tool_use,extensions}=>parallel_choice("auto",disable_parallel_tool_use,extensions)?,
+        .Any{disable_parallel_tool_use,extensions}=>parallel_choice("any",disable_parallel_tool_use,extensions)?,
+        .Tool{name,disable_parallel_tool_use,extensions}=>{let b=std.json.object();b.push("type",.Str{value:"tool"});b.push("name",.Str{value:name.clone()});put_bool(mut b,"disable_parallel_tool_use",disable_parallel_tool_use);extensions.merge(b.finish(),["type","name","disable_parallel_tool_use"])?},
+        .None{extensions}=>{let b=std.json.object();b.push("type",.Str{value:"none"});extensions.merge(b.finish(),["type"])?},
+        .Opaque{kind,extensions}=>{if kind=="auto" || kind=="any" || kind=="tool" || kind=="none" {fail .WrongProtocol{expected:"typed known tool choice"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+pub fn ToolChoice.decode(text:str)->ToolChoice fails {std.json.Bad,wood.api.wire.WireError} {ToolChoice.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ToolChoice.encode(v:ToolChoice)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}

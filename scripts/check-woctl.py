@@ -42,6 +42,8 @@ with tempfile.TemporaryDirectory() as temp:
     assert json.loads(run("service","list").stdout) == ["retry"]
     schema=json.loads(run("service","describe","retry").stdout)
     assert schema["operations"][0]["name"] == "delay"
+    assert schema["operations"][0]["readOnly"] is True
+    assert "title" not in schema["operations"][0] and "annotations" not in schema["operations"][0]
     assert json.loads(run("service","call","retry","delay","--input",'{"attempt":3}').stdout) == {"delay_ms":2000}
     assert json.loads(run("retry-delay","3").stdout) == {"delay_ms":2000}
     bad=run("retry-delay","bad",code=2)

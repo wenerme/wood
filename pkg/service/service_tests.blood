@@ -81,3 +81,18 @@ test "metadata admission rejects duplicates and empty names" {
     let bad = try Schema.new("fixture", [move invalid])
     assert bad.is_err()
 }
+
+test "operation annotations are optional descriptive hints and cannot contradict the read-only summary" {
+    let op=Operation.typed<EchoInput,EchoOutput>("echo",.None,true)?
+    assert op.title.is_none() && op.annotations.is_none()
+    op.title=.Some("")
+    op.annotations=.Some(OperationAnnotations{read_only_hint:.Some(false),supports_dry_run:.Some(true)})
+    let inconsistent:Option<Schema>=try Schema.new("fixture",[op.clone()])
+    assert inconsistent.is_none()
+    op.annotations=.Some(OperationAnnotations{read_only_hint:.Some(true),destructive_hint:.Some(false)})
+    let schema=Schema.new("fixture",[op])?
+    let .Some(operation)=schema.find("echo") else {assert false;return}
+    let .Some(a)=operation.annotations else {assert false;return}
+    assert operation.title==.Some("") && a.read_only_hint==.Some(true)
+    assert a.destructive_hint==.Some(false) && a.supports_dry_run.is_none()
+}

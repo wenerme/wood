@@ -316,3 +316,10 @@ duplicate JSON outputs fail the same result validation. The direct declaration
 and execution APIs expose typed InvalidInput/InvalidOutput; the native Runtime
 maps them to its existing error variants. Valid requests and explicit identity,
 principal and dry-run preflight behavior are unchanged.
+
+Service descriptions optionally include the Wode operation title and known
+annotations (readOnlyHint, destructiveHint, supportsDryRun). An absent object,
+an empty object and explicit false are preserved; existing local operations
+without annotations produce unchanged descriptions. The hints are descriptive
+only, not authorization, execution, or approval decisions. Unknown annotation
+keys remain in the original remote Discovery wire representation.

@@ -56,7 +56,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/service/demo/schema':
             self.reply(200, {'tools': {current[0]: {
                 'inputSchema': {'type':'object'}, 'outputSchema': {'type':'object'},
-                'description': 'Added after executable was built', 'annotations': {'readOnlyHint':True}}}})
+                'description': 'Added after executable was built', 'title': 'Fixture method',
+                'annotations': {'readOnlyHint':True,'destructiveHint':False,'supportsDryRun':True}}}})
         else:
             self.reply(404, {'secret':secret})
 
@@ -109,6 +110,9 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
         assert not requests
         schema=json.loads(run('--context','loopback','service','describe','demo'))
         assert [o['name'] for o in schema['operations']] == [method]
+        assert schema['operations'][0]['title'] == 'Fixture method'
+        assert schema['operations'][0]['readOnly'] is True
+        assert schema['operations'][0]['annotations'] == {'readOnlyHint':True,'destructiveHint':False,'supportsDryRun':True}
         assert json.loads(run('--context','loopback','service','call','demo',method,'--input','{"large":9007199254740993,"empty":null}')) == {'method':method,'input':{'large':9007199254740993,'empty':None}}
         current[0] = next_method
         schema=json.loads(run('--context','loopback','service','describe','demo'))

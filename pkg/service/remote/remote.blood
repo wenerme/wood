@@ -188,9 +188,20 @@ pub fn Discovery.to_service_schema(d: Discovery, name: str) -> wood.service.Sche
             .Some(raw) => .Some(wood.jsonschema.Schema.from_value(raw.clone())?),
             .None => .None,
         }
-        let read_only = false
-        if optional_object(v,"annotations")? is .Some(a) { read_only = optional_bool(a,"readOnlyHint")? == .Some(true) }
-        operations.push(wood.service.Operation { name: keys.get(i).clone(), description: optional_string(v,"description")?, input_schema: move input, output_schema: move output, read_only })
+        let annotations: Option<wood.service.OperationAnnotations> = match optional_object(v,"annotations")? {
+            .Some(a) => .Some(wood.service.OperationAnnotations {
+                read_only_hint: optional_bool(a,"readOnlyHint")?,
+                destructive_hint: optional_bool(a,"destructiveHint")?,
+                supports_dry_run: optional_bool(a,"supportsDryRun")?,
+            }),
+            .None => .None,
+        }
+        let read_only = if annotations is .Some(a) { a.read_only_hint == .Some(true) } else { false }
+        operations.push(wood.service.Operation {
+            name: keys.get(i).clone(), description: optional_string(v,"description")?,
+            input_schema: move input, output_schema: move output, read_only,
+            title: optional_string(v,"title")?, annotations: move annotations,
+        })
     }
     wood.service.Schema.new(name,move operations)?
 }

@@ -1,0 +1,50 @@
+namespace wood.api.openai.chat
+
+test "Chat response format authors native nested structured outputs shape" {
+    let req=Request{model:"m",messages:[Message{role:.User,content:.Set{value:.Text{text:"answer"}},extensions:wood.api.wire.Extensions.empty()}],extensions:wood.api.wire.Extensions.empty()}
+    let schema=wood.jsonschema.Schema.typed(.Object).with_property("result",wood.jsonschema.Schema.typed(.String))?.with_required(["result"])?
+    let config=JsonSchemaFormat.new("answer");config.schema=.Set{value:move schema};config.description=.Set{value:""};config.strict=.Set{value:false}
+    req.response_format=.Set{value:.JsonSchema{config:move config,extensions:wood.api.wire.Extensions.empty()}}
+    let expected="{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"answer\"}],\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"answer\",\"description\":\"\",\"schema\":{\"type\":\"object\",\"properties\":{\"result\":{\"type\":\"string\"}},\"required\":[\"result\"]},\"strict\":false}}}"
+    assert encode_request(req)?==expected
+    let parsed=decode_request(expected)?
+    let .Set{value:.JsonSchema{config:c,extensions:outer}}=parsed.response_format else {assert false;return}
+    assert c.name=="answer" && c.description==.Set{value:""} && c.strict==.Set{value:false}
+    assert outer.wire().encode()=="{}"
+    assert encode_request(parsed)?==expected
+}
+test "Chat format preserves optional states and nested open extensions" {
+    let req=decode_request("{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}]}")?
+    assert req.response_format is .Unchanged
+    req.response_format=.Clear
+    let round=decode_request(encode_request(req)?)?;assert round.response_format is .Clear
+    let input="{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"n\",\"description\":null,\"schema\":{\"type\":\"object\",\"future_keyword\":{\"big\":9007199254740993,\"decimal\":1.00e50}},\"strict\":null,\"x_inner\":false},\"x_outer\":0}"
+    let fmt=ResponseFormat.from_value(wood.api.wire.parse_object(input)?)?
+    assert fmt.wire()?.encode()==input
+    let .JsonSchema{config,extensions}=fmt else {assert false;return}
+    assert config.description is .Clear && config.strict is .Clear
+    assert config.extensions.wire().encode()=="{\"x_inner\":false}"
+    assert extensions.wire().encode()=="{\"x_outer\":0}"
+    let edited_config=config.clone();edited_config.strict=.Set{value:true}
+    let edited:ResponseFormat=.JsonSchema{config:move edited_config,extensions:extensions.clone()}
+    assert edited.wire()?.encode()=="{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"n\",\"description\":null,\"schema\":{\"type\":\"object\",\"future_keyword\":{\"big\":9007199254740993,\"decimal\":1.00e50}},\"strict\":true,\"x_inner\":false},\"x_outer\":0}"
+    let minimal=JsonSchemaFormat.from_value(wood.api.wire.parse_object("{\"name\":\"n\"}")?)?
+    assert minimal.schema is .Unchanged && minimal.description is .Unchanged && minimal.strict is .Unchanged
+    let nullable=JsonSchemaFormat.from_value(wood.api.wire.parse_object("{\"name\":\"n\",\"schema\":null}")?)?
+    assert nullable.schema is .Clear && nullable.wire()?.encode()=="{\"name\":\"n\",\"schema\":null}"
+}
+test "Chat response format discriminators open but known variants cannot bypass typed validation" {
+    for raw in ["{\"type\":\"text\",\"vendor\":false}","{\"type\":\"json_object\",\"vendor\":null}","{\"type\":\"future-format\",\"json_schema\":false,\"vendor\":{\"x\":0}}"] {
+        assert ResponseFormat.from_value(wood.api.wire.parse_object(raw)?)?.wire()?.encode()==raw
+    }
+    for bad in ["{}","{\"type\":false}","{\"type\":\"json_schema\"}","{\"type\":\"json_schema\",\"json_schema\":{}}","{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"n\",\"schema\":true}}","{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"n\",\"strict\":0}}"] {
+        let decoded:Option<ResponseFormat> = try ResponseFormat.from_value(wood.api.wire.parse_object(bad)?)
+        assert decoded.is_none()
+    }
+    let config=JsonSchemaFormat.new("n");config.schema=.Set{value:wood.jsonschema.Schema.boolean(true)}
+    assert (try config.wire()).is_err()
+    let collision=JsonSchemaFormat.new("n");collision.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"strict\":false}")?,[])?
+    assert (try collision.wire()).is_err()
+    let bypass:ResponseFormat=.Unknown{kind:"json_schema",extensions:wood.api.wire.Extensions.empty()}
+    assert (try bypass.wire()).is_err()
+}

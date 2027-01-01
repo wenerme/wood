@@ -1,0 +1,128 @@
+# Gemini GenerateContent: SDK-to-wire conversion inventory
+
+Source: Google's official [Python SDK](https://github.com/googleapis/python-genai/tree/bbd1aae3a03a89c1aa1e3aaf3db0f2d30a68cf1e),
+version **3.12.0**, immutable commit
+`bbd1aae3a03a89c1aa1e3aaf3db0f2d30a68cf1e` (2026-12-29).
+The generated [fixture](../fixtures/google-schema-inventory/generate-content.json)
+records exact source file SHA-256 digests (including the upstream license),
+SDK declarations, converter source lines, mode-specific mappings and
+explicit SDK rejection branches. This is a source inventory, **not a
+completeness or implementation coverage claim**. No provider requests
+or SDK execution are required.
+
+## Reproduction
+
+Use a local clone containing the pinned SDK commit. No Python package
+installation is required (Python 3.10+ and Git).
+
+```sh
+python3 scripts/google-schema-inventory.py /path/to/python-genai --verify
+python3 scripts/test-google-schema-inventory.py
+```
+
+Regenerating without `--verify` writes the deterministic fixture.
+The extractor reads Git blobs, never working-tree files. It rejects a
+mutable revision, unreviewed pin, unsupported converter patterns or
+mismatched source/destination branches instead of guessing. To upgrade,
+review the selected converter functions and SDK-only classifications,
+change the pin, regenerate and review the diff. The existing
+`schema-inventory.py` and its coverage ledger are intentionally separate:
+Google's monolithic SDK declaration module and explicit wire converter
+functions are not the same evidence model as the other SDK profiles.
+
+## Evidence / scope
+
+9 selected SDK declarations, 14 converter functions and 4 SDK operation
+sites (sync/async unary and SSE). Operation templates in the SDK are
+`POST {model}:generateContent` and
+`POST {model}:streamGenerateContent?alt=sse`; the SDK resolves the
+model resource path and transport base separately. These are not four
+distinct HTTP endpoints and the SDK-only `config` parameter is not a
+wire property. No host or API-version assumption is made here.
+
+| Selected surface | SDK fields | Gemini Developer API (mldev) | Vertex / agent-platform mode |
+|---|---:|---|---|
+| GenerateContent parameters | 3 | 2 request entries, 1 model path parameter | Same |
+| GenerateContentConfig | 40 | 31 mapped (21 generationConfig, 10 root), 5 rejected, 4 SDK-only | 33 mapped (23 generationConfig, 10 root), 3 rejected, 4 SDK-only |
+| Content | 2 | 2 mapped | 2 mapped |
+| Part | 21 | 21 mapped | 20 mapped, 1 rejected |
+| GenerateContentResponse | 10 | 6 response body fields, 3 SDK-only, 1 not mapped | 6 response body fields, 3 SDK-only, 1 not mapped |
+| Candidate | 12 | 12 explicit response mappings | Pass-through, individual fields not inventoried as Vertex response mappings |
+| FunctionCall | 5 | 3 mapped, 2 rejected | Nested pass-through; not independently mapped by this slice |
+| ToolCall | 4 | Nested pass-through; not independently mapped by this slice | 3 mapped, 1 rejected |
+| ToolResponse | 3 | Nested pass-through; not independently mapped by this slice | 3 mapped |
+
+Counts concern separate SDK declaration/branch sites, not distinct native
+field names across all surfaces. A converter mapping is not a guarantee
+that a particular server, model, feature or API version accepts the
+field. For example, an SDK declaration may describe a field as unavailable
+even when a converter branch reads it. Preserve both facts rather than
+infer compatibility from the mapping.
+
+### Request placement and mode differences
+
+The SDK accepts `GenerateContentConfig` convenience fields; its
+converter explicitly sends some to root and some inside
+`generationConfig`. The inventory records complete body paths for
+those fields, separate from the model URL parameter.
+
+- Root examples: `systemInstruction`, `tools`, `toolConfig`,
+  `safetySettings`, `cachedContent`, `serviceTier`, `continuationToken`.
+- Nested examples: `generationConfig.topP`, `generationConfig.responseJsonSchema`,
+  `generationConfig.thinkingConfig`.
+- SDK names do not reliably predict wire names:
+  Vertex `model_selection_config` maps to `generationConfig.modelConfig`,
+  and `generation_output_config` to root `outputConfig`; mldev rejects
+  both in this pin.
+- mldev rejects routing/model-selection/audio-timestamp/model-armor/
+  generation-output config; Vertex rejects enhanced civic answers,
+  store and cache-control config.
+- `http_options` and `should_return_http_response` are SDK transport
+  settings. `automatic_function_calling` and `automatic_continuation`
+  are SDK orchestration settings, not native request fields. Their wire
+  operation inputs and continuation token remain independently meaningful.
+
+The SDK's explicit non-None guards are not a statement about the native
+protocol's omitted versus null semantics. Preserve native presence and
+unknown fields at Wood's wire boundary rather than reproducing the SDK's
+convenience-model coercions.
+
+### Part / response boundaries
+
+The 21 Part declaration sites include text, file/inline media, function
+call/response, thought and opaque thought signature, server tool
+call/response, and multiple metadata fields. These fields are not
+21 mutually exclusive content variants: metadata can accompany another
+part. Vertex explicitly rejects `part_metadata`; mldev maps
+`partMetadata`. mldev delegates `functionCall` to a converter that
+rejects `partial_args` and `will_continue`, while Vertex's Part converter
+passes its function call through. Vertex delegates server-tool fields
+to its own converters, including enum validation. Do not flatten these
+mode differences or infer nested field names from a naming convention.
+
+For GenerateContentResponse, `candidates`, `modelVersion`,
+`promptFeedback`, `responseId`, and `usageMetadata` are mapped in both
+modes. mldev additionally maps `modelStatus`; Vertex additionally maps
+`createTime`. The SDK's `sdk_http_response`, `parsed`, and
+`automatic_function_calling_history` are not native response body
+contracts. Although both converters read an `sdkHttpResponse` key,
+the SDK operation itself populates transport metadata from HTTP response
+headers (or returns the raw response when selected). The fixture
+classifies it as SDK-only while keeping its observed mapping as evidence.
+
+Nested Vertex candidates are passed through, whereas mldev has an
+explicit Candidate conversion. The SDK's common Pydantic alias generator
+can accept camelCase names, but this alone does not establish the complete
+native wire schema for passed-through objects.
+
+## Remaining work
+
+This slice does not recursively expand every delegated converter or
+passthrough object's nested schema, infer field requiredness from Python
+defaults, enumerate all enum/union variants, inventory all Google API
+operations, or establish Native/WASM DTO or codec behavior. Usage detail
+schemas, full tool declarations, generated output, moderation/safety,
+continuation lifecycle, model operation bindings, and explicit REST
+reference comparison remain separate work. Add reviewed Wood coverage
+only after actual DTO construction, unknown-preserving codecs, fixtures
+and compiler validation.

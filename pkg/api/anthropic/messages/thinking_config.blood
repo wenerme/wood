@@ -1,0 +1,47 @@
+namespace wood.api.anthropic.messages
+
+pub enum ThinkingDisplay { Summarized, Omitted, Unknown{wire:str} }
+pub fn ThinkingDisplay.from_wire(s:str)->ThinkingDisplay {
+    if s=="summarized" {return .Summarized}
+    if s=="omitted" {return .Omitted}
+    .Unknown{wire:s.clone()}
+}
+pub fn ThinkingDisplay.wire(v:ThinkingDisplay)->str {
+    match v {.Summarized=>"summarized",.Omitted=>"omitted",.Unknown{wire}=>wire.clone()}
+}
+/// Budget is an exact nonnegative wire integer; model-specific policy belongs to caller.
+pub enum ThinkingConfig {
+    Enabled {budget_tokens:u64,display:std.FieldPatch<ThinkingDisplay>,extensions:wood.api.wire.Extensions}
+    Adaptive {display:std.FieldPatch<ThinkingDisplay>,extensions:wood.api.wire.Extensions}
+    Disabled {extensions:wood.api.wire.Extensions}
+    BetweenTools {extensions:wood.api.wire.Extensions}
+    Opaque {kind:str,extensions:wood.api.wire.Extensions}
+}
+priv fn thinking_display_patch(v:std.json.Value)->std.FieldPatch<ThinkingDisplay> fails {wood.api.wire.WireError} {
+    match wood.api.wire.field_string(v,"display")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ThinkingDisplay.from_wire(value)}}
+}
+priv fn put_thinking_display(mut b:std.json.ObjectBuilder,p:std.FieldPatch<ThinkingDisplay>) {
+    match p {.Unchanged=>{},.Clear=>{b.push("display",.Null)},.Set{value}=>{b.push("display",.Str{value:value.wire()})}}
+}
+pub fn ThinkingConfig.from_value(v:std.json.Value)->ThinkingConfig fails {wood.api.wire.WireError} {
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="enabled" {return .Enabled{budget_tokens:wood.api.wire.required_u64(v,"budget_tokens")?,display:thinking_display_patch(v)?,extensions:wood.api.wire.Extensions.from_object(v,["type","budget_tokens","display"])?}}
+    if kind=="adaptive" {return .Adaptive{display:thinking_display_patch(v)?,extensions:wood.api.wire.Extensions.from_object(v,["type","display"])?}}
+    if kind=="disabled" {return .Disabled{extensions:wood.api.wire.Extensions.from_object(v,["type"])?}}
+    if kind=="between_tools" {return .BetweenTools{extensions:wood.api.wire.Extensions.from_object(v,["type"])?}}
+    .Opaque{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+priv fn thinking_tag(kind:str,ext:wood.api.wire.Extensions)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("type",.Str{value:kind.clone()});ext.merge(b.finish(),["type"])?
+}
+pub fn ThinkingConfig.to_value(v:ThinkingConfig)->std.json.Value fails {wood.api.wire.WireError} {
+    match v {
+        .Enabled{budget_tokens,display,extensions}=>{let b=std.json.object();b.push("type",.Str{value:"enabled"});b.push("budget_tokens",number_value(budget_tokens));put_thinking_display(mut b,display);extensions.merge(b.finish(),["type","budget_tokens","display"])?},
+        .Adaptive{display,extensions}=>{let b=std.json.object();b.push("type",.Str{value:"adaptive"});put_thinking_display(mut b,display);extensions.merge(b.finish(),["type","display"])?},
+        .Disabled{extensions}=>thinking_tag("disabled",extensions)?,
+        .BetweenTools{extensions}=>thinking_tag("between_tools",extensions)?,
+        .Opaque{kind,extensions}=>{if kind=="enabled" || kind=="adaptive" || kind=="disabled" || kind=="between_tools" {fail .WrongProtocol{expected:"typed known thinking config"}};thinking_tag(kind,extensions)?},
+    }
+}
+pub fn ThinkingConfig.decode(text:str)->ThinkingConfig fails {std.json.Bad,wood.api.wire.WireError} {ThinkingConfig.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ThinkingConfig.encode(v:ThinkingConfig)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}
