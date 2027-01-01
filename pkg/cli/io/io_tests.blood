@@ -1,0 +1,66 @@
+namespace wood.cli.io
+
+priv fn fixture() -> BufferConfig {
+    BufferConfig { input: [65u8,240u8,159u8,154u8,128u8,0u8], read_chunk_bytes: 2u64, stdout_limit: 6u64, stderr_limit: 4u64 }
+}
+priv fn echo() needs { Stdio } fails { Error } {
+    loop {
+        match read_chunk(3u64)? {
+            .Eof => { return }
+            .Chunk { bytes } => { write(.Stdout, bytes.view_of())? }
+        }
+    }
+}
+test "same incremental command works with fresh bounded in-memory stdio, preserves binary and separates channels" {
+    provide { Stdio.Buffered(fixture()) } {
+        write_text(.Stderr, "err")?
+        echo()?
+        let got = Capture.snapshot()
+        assert got.stdout.len() == 6u64
+        assert got.stdout[1] == 240u8 && got.stdout[5] == 0u8
+        assert std.bytes.to_str(got.stderr.view_of())? == "err"
+        assert got.stdin_remaining == 0u64
+        assert read_chunk(1u64)? is .Eof
+    }
+    provide { Stdio.Buffered(fixture()) } {
+        let fresh = Capture.snapshot()
+        assert fresh.stdout.len() == 0u64 && fresh.stderr.len() == 0u64 && fresh.stdin_remaining == 6u64
+    }
+}
+test "bounded read_all accepts exact cap but not cap plus one" {
+    provide { Stdio.Buffered(fixture()) } {
+        let got = read_all(6u64)?
+        assert got.len() == 6u64 && got[2] == 159u8
+    }
+    provide { Stdio.Buffered(fixture()) } {
+        let refusal = try { let _ = read_all(4u64)?; false } catch { Error.InputLimit { max_bytes } => max_bytes == 4u64, _ => ? }
+        assert refusal
+        assert Capture.snapshot().stdin_remaining == 1u64
+    }
+}
+test "output limit is atomic per chunk and cancellation does not emit more bytes" {
+    provide { Stdio.Buffered(fixture()) } {
+        write(.Stderr, b"abc")?
+        let refusal = try { write(.Stderr, b"de")?; false } catch { Error.OutputLimit { channel, max_bytes } => channel == .Stderr && max_bytes == 4u64, _ => ? }
+        assert refusal
+        assert Capture.snapshot().stderr.len() == 3u64
+        Capture.cancel()
+        let read_failure = try { let _ = read_chunk(1u64)?; false } catch { Error.Cancelled => true, _ => ? }
+        let write_failure = try { write(.Stdout, b"x")?; false } catch { Error.Cancelled => true, _ => ? }
+        assert read_failure && write_failure
+        let snapshot = Capture.snapshot()
+        assert snapshot.stdout.len() == 0u64 && snapshot.stdin_remaining == 6u64
+    }
+}
+priv layer Stdio.Invalid: Stdio {
+    fn read(_max_bytes: u64) -> Read { .Chunk { bytes: [] } }
+    fn write(_channel: Channel, _bytes: [u8]) {}
+}
+test "reject zero read budget and malformed empty progress instead of looping" {
+    provide { Stdio.Invalid } {
+        assert (try read_chunk(0u64)).is_err()
+        assert (try read_chunk(MAX_CHUNK_BYTES + 1u64)).is_err()
+        let refusal = try { let _ = read_all(6u64)?; false } catch { Error.InvalidRead => true, _ => ? }
+        assert refusal
+    }
+}

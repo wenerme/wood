@@ -1,0 +1,144 @@
+namespace wood.config
+
+// Explicit text sources. Empty strings are values, not missing values.
+@derive(std.Json)
+pub struct Entry { pub key: str, pub value: str }
+@derive(std.Json)
+pub struct Profile { pub name: str, pub entries: Vec<Entry> }
+
+@derive(std.Json)
+pub struct Document {
+    pub current_context: str
+    pub defaults: Vec<Entry>
+    pub profiles: Vec<Profile>
+}
+
+pub fn Document.new() -> Document {
+    Document {current_context:"local", defaults:[], profiles:[Profile{name:"local",entries:[]}]}
+}
+
+@derive(Copy, std.Eq)
+pub enum Source { Flag, Environment, Profile, Default }
+
+@derive(Copy, std.Eq)
+pub enum SelectionSource { Flag, Environment, Current }
+
+pub struct Selection {
+    pub flag: Option<str>
+    pub environment: Option<str>
+}
+
+pub fn Selection.current() -> Selection {
+    Selection {flag:.None,environment:.None}
+}
+
+pub struct Resolved {
+    pub value: str
+    pub source: Source
+}
+
+// A validated snapshot vends values without ambient effects.
+// No Show derivation: configuration values may be sensitive.
+pub struct SelectedContext {
+    pub name: str
+    pub source: SelectionSource
+    priv entries: Vec<Entry>
+    priv defaults: Vec<Entry>
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Error {
+    InvalidName
+    DuplicateProfile
+    DuplicateKey
+    UnknownContext
+}
+
+// Match Wode's explicit configuration name grammar. In particular, a context
+// name is never interpreted as a path. Values have no such restriction.
+priv fn alnum(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8)
+}
+
+pub fn valid_name(name: str) -> bool {
+    let size = name.len()
+    if size == 0 || !alnum(name.byte(0)) { return false }
+    for i in 1u64..size {
+        let c = name.byte(i)
+        if !alnum(c) && c != 95u8 && c != 46u8 && c != 45u8 { return false }
+    }
+    true
+}
+
+priv fn check_entries(entries: Vec<Entry>) fails { Error } {
+    for i in 0u64..entries.len() {
+        if !valid_name(entries[i].key) { fail .InvalidName }
+        for j in 0u64..i {
+            if entries[i].key == entries[j].key { fail .DuplicateKey }
+        }
+    }
+}
+
+pub fn Document.validate(d: Document) fails { Error } {
+    if !valid_name(d.current_context) { fail .InvalidName }
+    check_entries(d.defaults)?
+    let found = false
+    for i in 0u64..d.profiles.len() {
+        let profile = d.profiles[i]
+        if !valid_name(profile.name) { fail .InvalidName }
+        for j in 0u64..i {
+            if profile.name == d.profiles[j].name { fail .DuplicateProfile }
+        }
+        check_entries(profile.entries)?
+        if profile.name == d.current_context { found = true }
+    }
+    if !found { fail .UnknownContext }
+}
+
+pub fn Document.select(d: Document, selection: Selection) -> SelectedContext fails { Error } {
+    d.validate()?
+    let name = d.current_context
+    let origin: SelectionSource = .Current
+    if selection.flag is .Some(v) {
+        name = v
+        origin = .Flag
+    } else if selection.environment is .Some(v) {
+        name = v
+        origin = .Environment
+    }
+    if !valid_name(name) { fail .InvalidName }
+    for i in 0u64..d.profiles.len() {
+        let profile = d.profiles[i]
+        if profile.name == name {
+            return SelectedContext{name:name.clone(),source:origin,entries:profile.entries.clone(),defaults:d.defaults.clone()}
+        }
+    }
+    fail .UnknownContext
+}
+
+priv fn find(entries: Vec<Entry>, key: str) -> Option<str> {
+    for i in 0u64..entries.len() {
+        if entries[i].key == key { return .Some(entries[i].value.clone()) }
+    }
+    .None
+}
+
+pub fn SelectedContext.resolve(context: SelectedContext, key: str, flag: Option<str>, environment: Option<str>) -> Option<Resolved> fails { Error } {
+    if !valid_name(key) { fail .InvalidName }
+    if flag is .Some(value) { return .Some(Resolved{value:value.clone(),source:.Flag}) }
+    if environment is .Some(value) { return .Some(Resolved{value:value.clone(),source:.Environment}) }
+    if find(context.entries,key) is .Some(value) { return .Some(Resolved{value:move value,source:.Profile}) }
+    if find(context.defaults,key) is .Some(value) { return .Some(Resolved{value:move value,source:.Default}) }
+    .None
+}
+
+pub fn resolve(d: Document, selection: Selection, key: str, flag: Option<str>, environment: Option<str>) -> Option<Resolved> fails { Error } {
+    d.select(selection)?.resolve(key,flag,environment)?
+}
+
+// Context selection is ephemeral; a persistent switch is an explicit new
+// snapshot, then the caller may choose to pass it to the Store.
+pub fn Document.with_context(d: Document, name: str) -> Document fails { Error } {
+    let selected = d.select(Selection{flag:.Some(name.clone()),environment:.None})?
+    Document{current_context:selected.name.clone(),defaults:d.defaults.clone(),profiles:d.profiles.clone()}
+}

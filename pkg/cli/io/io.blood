@@ -1,0 +1,66 @@
+namespace wood.cli.io
+
+pub const MAX_CHUNK_BYTES: u64 = 65536
+@derive(Copy, std.Eq, std.Show)
+pub enum Channel { Stdout, Stderr }
+@derive(Copy, std.Eq, std.Show)
+pub enum Error {
+    InvalidChunkSize
+    InvalidRead
+    InputLimit { max_bytes: u64 }
+    OutputLimit { channel: Channel, max_bytes: u64 }
+    Cancelled
+    InputFailed
+    OutputFailed { channel: Channel }
+}
+pub enum Read {
+    Chunk { bytes: Vec<u8> }
+    Eof
+}
+/// Binary stream. Calls are synchronous backpressure boundaries; read returns
+/// nonempty <= requested bytes or definitive EOF, never empty progress. write
+/// reports complete acceptance or failure; no automatic replay after failure.
+pub service Stdio {
+    fn read(max_bytes: u64) -> Read fails { Error };
+    fn write(channel: Channel, bytes: [u8]) fails { Error };
+}
+pub fn read_chunk(max_bytes: u64) -> Read needs { Stdio } fails { Error } {
+    if max_bytes == 0 || max_bytes > MAX_CHUNK_BYTES { fail .InvalidChunkSize }
+    let result = Stdio.read(max_bytes)?
+    if result is .Chunk { bytes } && (bytes.len() == 0 || bytes.len() > max_bytes) { fail .InvalidRead }
+    result
+}
+/// Exact-limit input is accepted only after probing EOF; the probe reads at
+/// most one excess byte. Failure consumes that byte; never retries the stream.
+pub fn read_all(max_bytes: u64) -> Vec<u8> needs { Stdio } fails { Error } {
+    let out = Vec.new<u8>()
+    loop {
+        let remaining = max_bytes - out.len()
+        let want = if remaining >= MAX_CHUNK_BYTES { MAX_CHUNK_BYTES } else { remaining + 1u64 }
+        match read_chunk(want)? {
+            .Eof => { return out }
+            .Chunk { bytes } => {
+                if bytes.len() > remaining { fail .InputLimit { max_bytes } }
+                out.push_bytes(bytes.view_of())
+            }
+        }
+    }
+}
+pub fn write(channel: Channel, bytes: [u8]) needs { Stdio } fails { Error } {
+    if bytes.len() > MAX_CHUNK_BYTES { fail .InvalidChunkSize }
+    Stdio.write(channel, bytes)?
+}
+/// Writes bounded chunks in order. On failure earlier chunks may already be visible;
+/// no replay or rollback is implied.
+pub fn write_all(channel: Channel, bytes: [u8]) needs { Stdio } fails { Error } {
+    let position = 0u64
+    while position < bytes.len() {
+        let count = std.num.min<u64>(bytes.len() - position, MAX_CHUNK_BYTES)
+        write(channel, bytes[position..position+count])?
+        position = position + count
+    }
+}
+pub fn write_text(channel: Channel, text: str) needs { Stdio } fails { Error } {
+    let bytes = std.bytes.of_str(text)
+    write_all(channel, bytes.view_of())?
+}

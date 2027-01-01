@@ -1,0 +1,23 @@
+namespace wood.cli.parse
+
+// An invocation provides UTF-8 argv and an explicit environment without
+// touching process state. Native cli retains all validation/help semantics.
+priv layer InvocationEnv(move args: Vec<str>, move env: std.sys.EnvMap): std.sys.Env {
+    fn var(name: str) -> Option<str> { env.get(name) }
+    fn var_bytes(name: str) -> Option<std.bytes.Bytes> { env.get_bytes(name) }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { env.entries_bytes() }
+    fn arg(i: u64) -> Option<str> { args.get_cloned(i) }
+    fn arg_bytes(i: u64) -> Option<std.bytes.Bytes> {
+        if i >= args.len() { return .None }
+        let b = std.bytes.Bytes.new()
+        b.push_str(args[i])
+        .Some(move b)
+    }
+    fn hostname() -> str fails { std.sys.IoError } { "" }
+}
+
+pub fn parse<T: cli.Command>(move args: Vec<str>, move env: std.sys.EnvMap) -> T fails { cli.Usage } {
+    provide { InvocationEnv(move args, move env) } {
+        cli.try_parse_env_as<T>("", "")?
+    }
+}

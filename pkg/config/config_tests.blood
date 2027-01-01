@@ -1,0 +1,157 @@
+namespace wood.config
+
+priv fn configured() -> Document {
+    Document {current_context:"local",defaults:[Entry{key:"timeout",value:"30"},Entry{key:"mode",value:"default"}],profiles:[
+        Profile{name:"local",entries:[Entry{key:"timeout",value:"15"}]},
+        Profile{name:"remote-1",entries:[Entry{key:"endpoint",value:"https://example.test"},Entry{key:"timeout",value:"5"}]},
+    ]}
+}
+
+priv fn expected(value: Option<Resolved>, text: str, origin: Source) {
+    if value is .Some(found) {
+        assert found.value == text
+        assert found.source == origin
+    } else { assert false }
+}
+
+test "context defaults to local and selection is flag then environment then current" {
+    let initial = Document.new()
+    assert initial.select(Selection.current())?.name == "local"
+    let document = configured()
+    let context = document.select(Selection.current())?
+    assert context.name == "local"
+    assert context.source == .Current
+    let env = document.select(Selection{flag:.None,environment:.Some("remote-1")})?
+    assert env.name == "remote-1"
+    assert env.source == .Environment
+    let flagged = document.select(Selection{flag:.Some("local"),environment:.Some("remote-1")})?
+    assert flagged.name == "local"
+    assert flagged.source == .Flag
+}
+
+test "resolution distinguishes absent from explicitly empty and records provenance" {
+    let ctx = configured().select(Selection{flag:.Some("remote-1"),environment:.None})?
+    expected(ctx.resolve("timeout",.Some("0"),.Some("7"))?,"0",.Flag)
+    expected(ctx.resolve("timeout",.None,.Some("7"))?,"7",.Environment)
+    expected(ctx.resolve("timeout",.None,.None)?,"5",.Profile)
+    expected(ctx.resolve("mode",.None,.None)?,"default",.Default)
+    expected(ctx.resolve("timeout",.Some(""),.Some("7"))?,"",.Flag)
+    expected(ctx.resolve("timeout",.None,.Some(""))?,"",.Environment)
+    let missing = ctx.resolve("unset",.None,.None)?
+    assert missing.is_none()
+    let doc = configured()
+    doc.profiles.push(Profile{name:"empty",entries:[Entry{key:"timeout",value:""}]})
+    expected(resolve(doc,Selection{flag:.Some("empty"),environment:.None},"timeout",.None,.None)?,"",.Profile)
+}
+
+test "selected context is validated and never silently falls back" {
+    let doc = configured()
+    let unknown = try doc.select(Selection{flag:.Some("missing"),environment:.Some("local")})
+    assert unknown.is_err()
+    let invalid = try doc.select(Selection{flag:.None,environment:.Some("")})
+    assert invalid.is_err()
+    assert valid_name("test.US-1_2")
+    assert !valid_name("../local")
+    assert !valid_name("a/b")
+    assert !valid_name(" a")
+    assert !valid_name("中文")
+    assert !valid_name("")
+    doc.current_context = "missing"
+    let invalid_doc = try doc.select(Selection{flag:.Some("local"),environment:.None})
+    assert invalid_doc.is_err()
+}
+
+test "duplicate names and keys are rejected rather than silently shadowed" {
+    let document = configured()
+    document.profiles.push(Profile{name:"local",entries:[]})
+    let duplicate = false
+    let _ = document.validate() catch {
+        Error.DuplicateProfile => {duplicate=true}
+        _ => ?
+    }
+    assert duplicate
+    let defaults = configured()
+    defaults.defaults.push(Entry{key:"timeout",value:"0"})
+    let duplicate_key = false
+    let _ = defaults.validate() catch {
+        Error.DuplicateKey => {duplicate_key=true}
+        _ => ?
+    }
+    assert duplicate_key
+}
+
+priv layer Store.Fixture: Store {
+    fn load() -> Document { configured() }
+    fn save(document: Document) fails {StoreError} {
+        assert document.current_context == "remote-1"
+        // Deliberately return failure to prove it propagates rather than being swallowed.
+        fail .Conflict
+    }
+}
+
+priv layer Store.Unreadable: Store {
+    fn load() -> Document fails {StoreError} {fail .Corrupt}
+    fn save(_document: Document) {assert false}
+}
+
+test "replaceable Store validates snapshot and preserves host failure" {
+    provide { Store.Fixture } {
+        let ctx = load_selected(Selection.current())?
+        expected(ctx.resolve("timeout",.None,.None)?,"15",.Profile)
+        let next = load()?
+        next.current_context = "remote-1"
+        let failed = false
+        let _ = save(next) catch {
+            StoreError.Conflict => {failed=true}
+            _ => ?
+        }
+        assert failed
+    }
+    provide { Store.Unreadable } {
+        let bad = false
+        let _ = load() catch {
+            StoreError.Corrupt => {bad=true;Document.new()}
+            _ => ?
+        }
+        assert bad
+        let invalid = Document.new()
+        invalid.current_context="unknown"
+        let denied = false
+        let _ = save(invalid) catch {
+            Error.UnknownContext => {denied=true}
+            _ => ?
+        }
+        assert denied
+    }
+}
+
+test "explicit context switch creates a new snapshot and does not mutate its base" {
+    let document = configured()
+    let selection = Selection{flag:.Some("remote-1"),environment:.None}
+    assert document.select(selection)?.name == "remote-1"
+    assert document.current_context == "local"
+    let next = document.with_context("remote-1")?
+    assert next.current_context == "remote-1"
+    assert next.select(Selection.current())?.name == "remote-1"
+    assert document.current_context == "local"
+    let missing = try document.with_context("missing")
+    assert missing.is_err()
+}
+
+priv layer Store.Accepted: Store {
+    fn load() -> Document { Document.new() }
+    fn save(document: Document) {
+        assert document.current_context == "local"
+        assert document.defaults.len() == 1
+        assert document.defaults[0].key == "value"
+        assert document.defaults[0].value == ""
+    }
+}
+
+test "host save receives the complete unmodified document with explicit empty values" {
+    provide { Store.Accepted } {
+        let d = load()?
+        d.defaults.push(Entry{key:"value",value:""})
+        save(d)?
+    }
+}

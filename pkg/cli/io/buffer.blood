@@ -1,0 +1,83 @@
+namespace wood.cli.io
+
+pub struct BufferConfig {
+    pub input: Vec<u8>
+    pub read_chunk_bytes: u64
+    pub stdout_limit: u64
+    pub stderr_limit: u64
+}
+pub struct Snapshot {
+    pub stdout: Vec<u8>
+    pub stderr: Vec<u8>
+    pub stdin_remaining: u64
+}
+priv struct BufferState {
+    priv input: Vec<u8>
+    priv cursor: u64
+    priv stdout: Vec<u8>
+    priv stderr: Vec<u8>
+    priv cancelled: bool
+}
+priv fn buffer_state(config: BufferConfig) -> BufferState {
+    BufferState { input: config.input.clone(), cursor: 0u64, stdout: [], stderr: [], cancelled: false }
+}
+priv fn buffer_read(mut state: BufferState, max_bytes: u64, chunk_bytes: u64) -> Vec<u8> fails { Error } {
+    if state.cancelled { fail .Cancelled }
+    if max_bytes == 0 || max_bytes > MAX_CHUNK_BYTES || chunk_bytes == 0 || chunk_bytes > MAX_CHUNK_BYTES { fail .InvalidChunkSize }
+    let left = state.input.len() - state.cursor
+    if left == 0 { return [] }
+    let count = std.num.min<u64>(left, std.num.min<u64>(max_bytes, chunk_bytes))
+    let end = state.cursor + count
+    let bytes = state.input.slice(state.cursor, end)
+    state.cursor = end
+    bytes
+}
+priv fn buffer_write(mut state: BufferState, channel: Channel, bytes: [u8], config: BufferConfig) fails { Error } {
+    if state.cancelled { fail .Cancelled }
+    if bytes.len() > MAX_CHUNK_BYTES { fail .InvalidChunkSize }
+    match channel {
+        .Stdout => {
+            if bytes.len() > config.stdout_limit - state.stdout.len() { fail .OutputLimit { channel, max_bytes: config.stdout_limit } }
+            state.stdout.push_bytes(bytes)
+        }
+        .Stderr => {
+            if bytes.len() > config.stderr_limit - state.stderr.len() { fail .OutputLimit { channel, max_bytes: config.stderr_limit } }
+            state.stderr.push_bytes(bytes)
+        }
+    }
+}
+/// Companion control, exposed only by the in-memory layer, not by commands.
+pub service Capture {
+    fn snapshot() -> Snapshot;
+    fn cancel();
+}
+/// Fresh per provide scope; separate channel bounds and explicit cancelled
+/// state. No global buffers or native I/O. Snapshot is an owned copy.
+priv fn shared_buffer(config: BufferConfig) -> std.sync.Shared<std.sync.Mutex<BufferState>> {
+    std.sync.Shared.new_mutex<BufferState>(buffer_state(config))
+}
+pub layer Stdio.Buffered(config: BufferConfig): Stdio, Capture {
+    let state: std.sync.Shared<std.sync.Mutex<BufferState>> = shared_buffer(config)
+    fn read(max_bytes: u64) -> Read fails { Error } {
+        let result = std.sync.Shared.with_mutex<BufferState, Result<Vec<u8>, Error>>(state, |mut st: BufferState| -> Result<Vec<u8>, Error> {
+            try buffer_read(mut st, max_bytes, config.read_chunk_bytes)
+        })
+        let bytes = result?
+        if bytes.len() == 0 { return .Eof }
+        .Chunk { bytes }
+    }
+    fn write(channel: Channel, bytes: [u8]) fails { Error } {
+        let result = std.sync.Shared.with_mutex<BufferState, Result<(), Error>>(state, |mut st: BufferState| -> Result<(), Error> {
+            try buffer_write(mut st, channel, bytes, config)
+        })
+        result?
+    }
+    fn snapshot() -> Snapshot {
+        std.sync.Shared.with_mutex<BufferState, Snapshot>(state, |mut st: BufferState| -> Snapshot {
+            Snapshot { stdout: st.stdout.clone(), stderr: st.stderr.clone(), stdin_remaining: st.input.len() - st.cursor }
+        })
+    }
+    fn cancel() {
+        std.sync.Shared.with_mutex<BufferState, ()>(state, |mut st: BufferState| { st.cancelled = true })
+    }
+}

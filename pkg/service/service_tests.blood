@@ -1,0 +1,83 @@
+namespace wood.service
+
+@derive(std.Json, std.JsonSchema)
+priv struct EchoInput { priv text: str }
+@derive(std.Json, std.JsonSchema)
+priv struct EchoOutput { priv text: str }
+
+priv service Echo {
+    fn echo(input: EchoInput) -> EchoOutput fails { Error };
+}
+priv layer Echo.First: Echo {
+    fn echo(input: EchoInput) -> EchoOutput fails { Error } {
+        assert input.text == "hello"
+        EchoOutput { text: "first" }
+    }
+}
+priv layer Echo.Second: Echo {
+    fn echo(input: EchoInput) -> EchoOutput fails { Error } {
+        assert input.text == "hello"
+        EchoOutput { text: "second" }
+    }
+}
+priv layer Runtime.Local: Runtime needs { Echo } {
+    fn describe(name: str) -> Schema fails { Error } {
+        if name != "fixture" { fail .UnknownService }
+        Schema.new(name, [Operation.typed<EchoInput, EchoOutput>("echo", .Some("Fixture echo"), true)?])?
+    }
+    fn call(request: Call) -> std.json.Value fails { Error } {
+        if request.service != "fixture" { fail .UnknownService }
+        if request.operation != "echo" { fail .UnknownOperation }
+        let input = decode_input<EchoInput>(request.input)?
+        let output = Echo.echo(input)?
+        encode_output(output)?
+    }
+}
+
+priv fn call_echo() -> str needs { Runtime } fails { Error } {
+    let input = encode_output(EchoInput { text: "hello" })?
+    let output = invoke(Call { service: "fixture", operation: "echo", input: move input })?
+    output.encode()
+}
+
+test "typed local service is replaceable through native layer composition" {
+    provide { Echo.First, Runtime.Local } {
+        let schema = describe("fixture")?
+        assert schema.operations.len() == 1
+        let .Some(operation) = schema.find("echo") else { assert false; return }
+        assert operation.read_only
+        assert operation.input_schema.encode() == "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"]}"
+        assert operation.output_schema.is_some()
+        assert schema.find("missing").is_none()
+        assert call_echo()? == "{\"text\":\"first\"}"
+    }
+    provide { Echo.Second, Runtime.Local } {
+        assert call_echo()? == "{\"text\":\"second\"}"
+    }
+}
+
+test "local dispatch rejects unknown methods and invalid input before invocation" {
+    provide { Echo.First, Runtime.Local } {
+        let unknown = try invoke(Call { service: "fixture", operation: "not-echo", input: .Null })
+        assert unknown.is_err()
+        let service = try describe("not-fixture")
+        assert service.is_err()
+        let missing = wood.json.parse("{}")?
+        let invalid = try invoke(Call { service: "fixture", operation: "echo", input: move missing })
+        assert invalid.is_err()
+        let duplicate = wood.json.parse("{\"text\":\"hello\",\"text\":\"hello\"}")?
+        let ambiguous = try invoke(Call { service: "fixture", operation: "echo", input: move duplicate })
+        assert ambiguous.is_err()
+    }
+}
+
+test "metadata admission rejects duplicates and empty names" {
+    let operation = Operation.typed<EchoInput,EchoOutput>("echo", .None, true)?
+    let duplicate = try Schema.new("fixture", [operation.clone(), operation.clone()])
+    assert duplicate.is_err()
+    let empty = try Schema.new("", [operation.clone()])
+    assert empty.is_err()
+    let invalid = Operation.typed<EchoInput,EchoOutput>("", .None, true)?
+    let bad = try Schema.new("fixture", [move invalid])
+    assert bad.is_err()
+}

@@ -1,0 +1,62 @@
+namespace wood.cli.parse
+
+@derive(cli.Command)
+@cli.Command(name: "tool", about: "Portable tool", version: "1.2.3")
+pub struct Options {
+    @cli.Command(env: "WOOD_TEST_PROFILE", default: "default", short: "p")
+    profile: str,
+    @cli.Command(env: "WOOD_TEST_REQUIRED")
+    required: str,
+    @cli.Command(short: "n", default: "1")
+    count: u64,
+    @cli.Command(negatable: true, default: "true")
+    verbose: bool,
+    @cli.Command(short: "t")
+    tags: Vec<str>,
+    title: Option<str>,
+    @cli.Command(positional: true)
+    words: Vec<str>,
+}
+
+priv fn env() -> std.sys.EnvMap fails { std.Malformed } {
+    std.sys.EnvMap.from_in(.Exact, [("WOOD_TEST_PROFILE", "injected"), ("WOOD_TEST_REQUIRED", "present")])?
+}
+
+test "typed defaults and explicit env required value" {
+    let v = parse<Options>([], env()?)?
+    assert v.profile == "injected"
+    assert v.required == "present"
+    assert v.count == 1
+    assert v.verbose
+    assert v.title.is_none()
+}
+
+test "argv precedence, repeats, empty value, numeric, negation and double dash" {
+    let v = parse<Options>(["-p", "", "-n", "0", "--no-verbose", "-t", "a", "-t", "b", "--title=", "--", "--not-option"], env()?)?
+    assert v.profile == ""
+    assert v.count == 0
+    assert !v.verbose
+    assert v.tags.len() == 2 && v.tags[0] == "a" && v.tags[1] == "b"
+    assert v.title is .Some("")
+    assert v.words.len() == 1 && v.words[0] == "--not-option"
+}
+
+test "usage is structured and no process exit" {
+    let info: cli.Usage = try {
+        let _ = parse<Options>(["--help"], std.sys.EnvMap.empty_in(.Exact))?
+        cli.refuse("unexpected success")
+    } catch { u => u }
+    assert info.code == 0 && info.kind is cli.UsageKind.Help { .. }
+    assert info.message.contains("--profile")
+    let version: cli.Usage = try {
+        let _ = parse<Options>(["--version"], std.sys.EnvMap.empty_in(.Exact))?
+        cli.refuse("unexpected success")
+    } catch { u => u }
+    assert version.code == 0 && version.kind is cli.UsageKind.Version
+    assert version.message.contains("1.2.3")
+    let missing = try parse<Options>([], std.sys.EnvMap.empty_in(.Exact))
+    assert missing.is_err()
+    let e=env()?
+    let invalid = try parse<Options>(["--count", "bad"], e)
+    assert invalid.is_err()
+}

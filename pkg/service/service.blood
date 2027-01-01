@@ -1,0 +1,120 @@
+namespace wood.service
+
+pub struct Operation {
+    pub name: str
+    pub description: Option<str>
+    pub input_schema: wood.jsonschema.Schema
+    pub output_schema: Option<wood.jsonschema.Schema>
+    pub read_only: bool
+}
+
+pub struct Schema {
+    pub name: str
+    pub operations: Vec<Operation>
+}
+
+pub struct Call {
+    pub service: str
+    pub operation: str
+    pub input: std.json.Value
+}
+
+@derive(std.Show)
+pub enum Error {
+    UnknownService
+    UnknownOperation
+    InvalidInput
+    InvalidOutput
+    InvalidDefinition
+    InvocationFailed { message: str }
+    Unavailable
+    Cancelled
+}
+
+pub fn Operation.typed<I: std.JsonSchema, O: std.JsonSchema>(name: str, description: Option<str>, read_only: bool) -> Operation fails { Error } {
+    let input = wood.jsonschema.Schema.from_type<I>() catch { _ => fail .InvalidDefinition }
+    let output = wood.jsonschema.Schema.from_type<O>() catch { _ => fail .InvalidDefinition }
+    Operation { name: name.clone(), description: description.clone(), input_schema: move input, output_schema: .Some(move output), read_only }
+}
+
+pub fn Schema.validate(schema: Schema) fails { Error } {
+    if schema.name.len() == 0 { fail .InvalidDefinition }
+    let seen = std.Map.new<str, bool>()
+    for operation in schema.operations {
+        if operation.name.len() == 0 || seen.contains_str(operation.name) { fail .InvalidDefinition }
+        seen.insert(operation.name.clone(), true)
+    }
+}
+
+pub fn Schema.new(name: str, move operations: Vec<Operation>) -> Schema fails { Error } {
+    let schema = Schema { name: name.clone(), operations: move operations }
+    schema.validate()?
+    move schema
+}
+
+pub fn Schema.find(schema: Schema, name: str) -> Option<Operation> {
+    for operation in schema.operations {
+        if operation.name == name { return .Some(operation.clone()) }
+    }
+    .None
+}
+
+// Service invocation rejects ambiguous object keys at the typed boundary;
+// this is stricter than raw external wire codecs. JSON Schema is descriptive,
+// not an instance validator; the concrete typed codec validates what it accepts.
+priv fn unique(value: std.json.Value) -> bool {
+    match value {
+        .Object { keys, values } => {
+            let seen = std.Map.new<str, bool>()
+            for i in 0u64..keys.len() {
+                let key = keys.get(i)
+                if seen.contains_str(key) { return false }
+                seen.insert(key.clone(), true)
+                if !unique(values.get(i)) { return false }
+            }
+            true
+        },
+        .List { items } => {
+            for i in 0u64..items.len() { if !unique(items.get(i)) { return false } }
+            true
+        },
+        _ => true,
+    }
+}
+
+pub fn decode_input<T: std.Json>(value: std.json.Value) -> T fails { Error } {
+    wood.json.validate_dom(value) catch { _ => fail .InvalidInput }
+    if !unique(value) { fail .InvalidInput }
+    std.json.decode<T>(value.encode()) catch { _ => fail .InvalidInput }
+}
+
+pub fn encode_output<T: std.Json>(value: T) -> std.json.Value fails { Error } {
+    let output = wood.json.parse(std.json.encode<T>(value)) catch { _ => fail .InvalidOutput }
+    if !unique(output) { fail .InvalidOutput }
+    output
+}
+
+// No registry, reflection, implicit creation or transport. The selected layer
+// owns its local operation table and any external effects.
+pub service Runtime {
+    fn describe(name: str) -> Schema fails { Error };
+    fn call(request: Call) -> std.json.Value fails { Error };
+}
+
+pub fn describe(name: str) -> Schema needs { Runtime } fails { Error } {
+    let schema = Runtime.describe(name)?
+    schema.validate()?
+    if schema.name != name { fail .InvalidDefinition }
+    schema
+}
+
+pub fn invoke(request: Call) -> std.json.Value needs { Runtime } fails { Error } {
+    if request.service.len() == 0 { fail .UnknownService }
+    if request.operation.len() == 0 { fail .UnknownOperation }
+    wood.json.validate_dom(request.input) catch { _ => fail .InvalidInput }
+    if !unique(request.input) { fail .InvalidInput }
+    let output = Runtime.call(request)?
+    wood.json.validate_dom(output) catch { _ => fail .InvalidOutput }
+    if !unique(output) { fail .InvalidOutput }
+    output
+}
