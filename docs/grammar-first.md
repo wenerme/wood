@@ -316,3 +316,9 @@ against 512 accepted Main cases, with fixed 64 KiB output capacity and
 explicit resource errors in fresh and reused host modes. Hosted browser
 execution is a separate gate; kernel throughput and end-to-end host
 latency remain distinct measurements.
+
+The first exact unreduced Wode MiniQuery Value closure is available as a
+separate generated example: 14 rules, 11 trusted bindings, 481 independent
+Peggy cases. It does not rewrite full expression dependencies or execute
+JavaScript. Named-pluck and nested inherited action support are further
+milestones for the original QueryExpr/Expr closure.

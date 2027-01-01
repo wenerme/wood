@@ -79,3 +79,13 @@ Wode optimizer direct-comparison results and 27 shape-preserving compositions
 runs 17,808 original test-model meaning checks, 2,976 direct Unknown cases
 and 24 SQL three-valued truth cells. It preserves noncomparison syntax and
 order, does not render/reparse, and does not infer provider-specific semantics.
+
+An experimental exact original Wode MiniQuery Value rule closure (14 rules,
+11 trusted native code-site bindings) is now generated with Woody. Independent
+Peggy 5.1.1 reference compares the exact complete upstream grammar with the
+same unreduced closure across 481 cases (227 accepted, 254 rejected). The
+tested native/WASM capture values preserve UTF-16 strings and numeric bits.
+See tools/peg-wode-miniquery-value. This is an independent proof, not the
+public typed MiniQuery AST or a replacement for the existing handwritten
+predicate parser. Full grammar needs further inherited nested actions and
+named-pluck support.
