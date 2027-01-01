@@ -10,8 +10,14 @@ pub enum Error {
     DryRunUnsupported
 }
 
-pub struct Discovery { priv raw: std.json.Value }
+pub struct Discovery {
+    priv raw: std.json.Value
+    priv metadata: Option<DiscoveryMetadata>
+}
 pub fn Discovery.wire(d: Discovery) -> std.json.Value { d.raw.clone() }
+/// Immutable typed projection of the known, admitted discovery declarations.
+/// Unknown wire fields remain available through wire(); no identity is selected.
+pub fn Discovery.metadata(d:Discovery)->Option<DiscoveryMetadata> { d.metadata.clone() }
 
 priv fn optional_string(v: std.json.Value, key: str) -> Option<str> fails { Error, wood.api.wire.WireError } {
     match wood.api.wire.field_string(v,key)? {
@@ -63,25 +69,10 @@ pub fn Discovery.from_value(raw: std.json.Value) -> Discovery fails { Error, woo
         let _ = wood.api.wire.required(tools,keys.get(i))?
         validate_tool(values.get(i))?
     }
-    if optional_object(raw,"service")? is .Some(meta) {
-        for key in ["id","name","provider"] { let _ = optional_string(meta,key)? }
-        let _ = optional_bool(meta,"readOnly")?
-    }
-    match optional_bool(raw,"principalBinding")? { .Some(b) => { if !b { fail .InvalidSchema } }, _ => {} }
-    match wood.api.wire.wire_field(raw,"identities")? {
-        .Clear => fail .InvalidSchema,
-        .Unchanged => {},
-        .Set { value } => {
-            let .List { items } = value else { fail .InvalidSchema }
-            if items.len() > 32 { fail .InvalidSchema }
-            for i in 0u64..items.len() {
-                let .Some(s) = items.get(i).as_str() else { fail .InvalidSchema }
-                if s.len() == 0 || utf16_len(s) > 64 { fail .InvalidSchema }
-            }
-        },
-    }
-    Discovery { raw: raw.clone() }
+    let metadata=discovery_metadata(raw)?
+    Discovery {raw:raw.clone(),metadata:move metadata}
 }
+
 
 pub struct Context { pub identity: Option<str>, pub principal: Option<str> }
 pub fn Context.new() -> Context { Context { identity: .None, principal: .None } }

@@ -25,3 +25,25 @@ priv fn applicator_fixture() -> bool fails {std.json.Bad,wood.jsonschema.Error,w
     }
 }
 test "independent tool selector oneOf" {assert applicator_fixture()?}
+
+/// A reusable nested tool filter schema and two referenced array items.
+priv fn reference_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"$schema":"https://json-schema.org/draft/2020-12/schema","$defs":{"Filter":{"type":"object","properties":{"field":{"type":"string"},"value":{"type":["string","null"]}},"required":["field","value"],"additionalProperties":false}},"type":"object","properties":{"include":{"type":"array","items":{"$ref":"\u0023/$defs/Filter"}},"exclude":{"type":"array","items":{"$ref":"\u0023/$defs/Filter"}}},"required":["include","exclude"],"additionalProperties":false}"#)?
+    let good=std.json.Value.parse(r#"{"include":[{"field":"雪","value":null}],"exclude":[{"field":"id","value":"123"}]}"#)?
+    wood.jsonschema.validate(schema,good,100000u64)?
+    let bad=std.json.Value.parse(r#"{"include":[],"exclude":[{"field":"id","value":false}]}"#)?
+    let diagnostic=try {wood.jsonschema.validate(schema,bad,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/exclude/0/value"&&schema_path=="/$$defs/Filter/properties/value/type"&&keyword=="type",
+        _=>?,
+    }
+    if !diagnostic {return false}
+    let recursive=wood.jsonschema.Schema.parse(r#"{"type":"object","properties":{"next":{"$ref":"\u0023"}},"additionalProperties":false}"#)?
+    wood.jsonschema.validate(recursive,std.json.Value.parse(r#"{"next":{"next":{}}}"#)?,100000u64)?
+    let cycle=wood.jsonschema.Schema.parse(r#"{"not":{"$ref":"\u0023"}}"#)?
+    // A reference cycle must become a typed resource error, not a WASM
+    // stack trap or a successfully negated mismatch.
+    try {wood.jsonschema.validate(cycle,.Null,1000000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Limit=>true,_=>?,
+    }
+}
+test "tool schema reuses root filter definition" {assert reference_fixture()?}

@@ -1,0 +1,57 @@
+namespace wood.examples.service_window
+
+// Independently authored remote discovery document. The caller's route
+// selector is "page-alias", not the declared service ID or display name.
+priv fn metadata_wire()->str {
+    let raw=r#"{"service":{"id":"page-wire-42","name":"Page display","provider":"paging","readOnly":false,"future":null},"identities":["reader","用户"],"principalBinding":true,"tools":{"window":{"inputSchema":"#
+    raw.push(INPUT_GOLDEN)
+    raw.push(r#","outputSchema":"#)
+    raw.push(OUTPUT_GOLDEN)
+    raw.push(r#","annotations":{"readOnlyHint":true}}},"future":9007199254740993}"#)
+    raw
+}
+
+priv service MetadataProbe {fn count()->u64;}
+priv layer wood.req.Transport.PageMetadataOnly:wood.req.Transport,MetadataProbe {
+    let counter:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0u64)
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError} {
+        std.sync.Shared.with_mutex<u64,()>(counter,|mut n:u64| {n=n+1u64;assert n==1u64})
+        assert request.operation_id=="wode.service.schema" && request.method=="GET"
+        assert request.url=="https://offline.example.test/api/service/page-alias/schema"
+        assert request.body.is_none()
+        // A synthetic header is host-provided; it is never in the disclosed
+        // metadata. No network capability or real credential is present.
+        let auth=false
+        for field in request.headers {
+            if field.name=="authorization" {auth=field.value=="Bearer fixture-only"}
+        }
+        assert auth
+        response(metadata_wire())
+    }
+    fn count()->u64 {
+        std.sync.Shared.with_mutex<u64,u64>(counter,|mut n:u64|->u64 {n})
+    }
+}
+
+priv fn metadata_consumer_fixture()->bool fails {wood.service.Error} {
+    provide {wood.req.Transport.PageMetadataOnly} {
+        let config=wood.service.remote.Config.new("https://offline.example.test/api",.Some("Bearer fixture-only"))
+        let d=wood.service.remote.describe(config,"page-alias") catch {_=>fail .InvalidDefinition}
+        let .Some(metadata)=d.metadata() else {return false}
+        let .Some(service)=metadata.service else {return false}
+        let .Some(identities)=metadata.identities else {return false}
+        if service.id!=.Some("page-wire-42") || service.name!=.Some("Page display") ||
+            service.provider!=.Some("paging") || service.read_only!=.Some(false) ||
+            identities.len()!=2u64 || identities[0]!="reader" || identities[1]!="用户" ||
+            metadata.principal_binding!=.Some(true) {return false}
+        if metadata.to_value().encode()!=r#"{"service":{"id":"page-wire-42","name":"Page display","provider":"paging","readOnly":false},"identities":["reader","用户"],"principalBinding":true}"# {return false}
+        if d.wire().encode()!=metadata_wire(){return false}
+        let common=d.to_service_schema("page-alias") catch {_=>fail .InvalidDefinition}
+        let .Some(op)=common.find("window") else {return false}
+        // Provider-declared service readOnly=false is separate from the
+        // operation hint and cannot change the configured selector.
+        common.name=="page-alias" && op.read_only && op.input_schema.encode()==INPUT_GOLDEN && MetadataProbe.count()==1u64
+    }
+}
+
+test "portable consumer inspects declared metadata through one offline discovery GET" {assert metadata_consumer_fixture()?}

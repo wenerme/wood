@@ -1,0 +1,103 @@
+namespace wood.jsonschema
+
+// Independent reference check uses exact raw token strings (including large
+// integers), not JavaScript's number representation.
+priv fn ref_case(schema:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let s=Schema.parse(schema)?
+    let v=wood.json.parse(input)?
+    let actual=try {validate(s,v,1000000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    assert actual==expected
+}
+test "root definitions and local reference semantic goldens" {
+    ref_case(r#"{"$defs":{"count":{"type":"integer","minimum":0}},"$ref":"\u0023/$defs/count"}"#,r#"1"#,true)?
+    ref_case(r#"{"$defs":{"count":{"type":"integer","minimum":0}},"$ref":"\u0023/$defs/count"}"#,r#"-1"#,false)?
+    ref_case(r#"{"$defs":{"count":{"type":"integer","minimum":0}},"$ref":"\u0023/$defs/count","maximum":5}"#,r#"6"#,false)?
+    ref_case(r#"{"$defs":{"count":{"type":"integer","minimum":0}},"$ref":"\u0023/$defs/count","maximum":5}"#,r#"5"#,true)?
+    ref_case(r#"{"$defs":{"A":{"$ref":"\u0023/$defs/B"},"B":{"type":"integer"}},"$ref":"\u0023/$defs/A"}"#,r#"1"#,true)?
+    ref_case(r#"{"$defs":{"A":{"$ref":"\u0023/$defs/B"},"B":{"type":"integer"}},"$ref":"\u0023/$defs/A"}"#,r#"false"#,false)?
+    ref_case(r#"{"$defs":{"a/b~":{"const":1}},"$ref":"\u0023/$defs/a~1b~0"}"#,r#"1.0"#,true)?
+    ref_case(r#"{"$defs":{"a~1":{"const":2}},"$ref":"\u0023/$defs/a~01"}"#,r#"2"#,true)?
+    ref_case(r#"{"$defs":{"雪":{"type":"boolean"}},"$ref":"\u0023/$defs/%E9%9B%AA"}"#,r#"false"#,true)?
+    ref_case(r#"{"$defs":{"a b":{"const":"yes"}},"$ref":"\u0023/%24defs/a%20b"}"#,r#""yes""#,true)?
+    ref_case(r#"{"$defs":{"":{"const":null}},"$ref":"\u0023/$defs/"}"#,r#"null"#,true)?
+    ref_case(r#"{"$defs":{"never":false},"$ref":"\u0023/$defs/never"}"#,r#"null"#,false)?
+    ref_case(r#"{"$defs":{"never":false},"not":{"$ref":"\u0023/$defs/never"}}"#,r#"null"#,true)?
+    ref_case(r#"{"$defs":{"Number":{"type":"number"}},"type":"array","items":{"$ref":"\u0023/$defs/Number"}}"#,r#"[1,2.5]"#,true)?
+    ref_case(r#"{"$defs":{"Number":{"type":"number"}},"type":"array","items":{"$ref":"\u0023/$defs/Number"}}"#,r#"[1,false]"#,false)?
+    ref_case(r#"{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"node":{"$ref":"\u0023"}},"additionalProperties":false}"#,r#"{"node":{"node":{}}}"#,true)?
+    ref_case(r#"{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"node":{"$ref":"\u0023"}},"additionalProperties":false}"#,r#"{"node":{"bad":0}}"#,false)?
+    ref_case(r#"{"$defs":{"Node":{"type":"object","properties":{"next":{"anyOf":[{"type":"null"},{"$ref":"\u0023/$defs/Node"}]}},"required":["next"],"additionalProperties":false}},"$ref":"\u0023/$defs/Node"}"#,r#"{"next":{"next":null}}"#,true)?
+    ref_case(r#"{"$defs":{"Node":{"type":"object","properties":{"next":{"anyOf":[{"type":"null"},{"$ref":"\u0023/$defs/Node"}]}},"required":["next"],"additionalProperties":false}},"$ref":"\u0023/$defs/Node"}"#,r#"{"next":{"next":1}}"#,false)?
+    ref_case(r#"{"$defs":{"unused":{"type":"string"}},"type":"number"}"#,r#"1"#,true)?
+}
+
+test "exact numeric reference cases and bignum bounds use raw decimals" {
+    // JSON Schema Test Suite 8f7e745 bignum maximum cases, raw exact tokens.
+    ref_case(r#"{"maximum":18446744073709551615}"#,r#"18446744073709551600"#,true)?
+    ref_case(r#"{"maximum":18446744073709551615}"#,r#"18446744073709551615"#,true)?
+    ref_case(r#"{"maximum":18446744073709551615}"#,r#"18446744073709551616"#,false)?
+    ref_case(r#"{"$defs":{"N":{"const":9007199254740993}},"$ref":"\u0023/$defs/N"}"#,r#"9007199254740993.0"#,true)?
+    ref_case(r#"{"$defs":{"N":{"const":9007199254740993}},"$ref":"\u0023/$defs/N"}"#,r#"9007199254740992"#,false)?
+    ref_case(r#"{"const":1}"#,r#"1.0"#,true)?
+    ref_case(r#"{"const":1}"#,r#"1e0"#,true)?
+    ref_case(r#"{"enum":[1]}"#,r#"1.0"#,true)?
+    ref_case(r#"{"enum":[1]}"#,r#"1e0"#,true)?
+    ref_case(r#"{"enum":[0.123456789012345678901]}"#,r#"0.123456789012345678902"#,false)?
+}
+
+test "reference diagnostic targets canonical schema location and real instance" {
+    let s=Schema.parse(r#"{"properties":{"file":{"$ref":"\u0023/$defs/a~1b~0"}},"$defs":{"a/b~":{"type":"string"}}}"#)?
+    let diagnostic=try {validate(s,wood.json.parse(r#"{"file":false}"#)?,100000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/file"&&schema_path=="/$$defs/a~1b~0/type"&&keyword=="type",
+        _=>?,
+    }
+    assert diagnostic
+}
+test "full schema preflight rejects unsupported scope or unresolved ref even if unvisited" {
+    for source in [
+        r#"{"anyOf":[true,{"$ref":"https://example.invalid/schema"}]}"#,
+        r#"{"$defs":{"unused":{"$ref":"\u0023/properties/x"}}}"#,
+        r#"{"$defs":{"unused":{"$ref":"\u0023name"}}}"#,
+        r#"{"properties":{"x":{"$defs":{"nested":true}}}}"#,
+        r#"{"$schema":"https://json-schema.org/draft/2019-09/schema"}"#,
+        r#"{"$defs":{"unused":{"$id":"other"}}}"#
+    ] {
+        let unsupported=try {validate(Schema.parse(source)?,.Null,100000u64)?;false} catch {
+            ValidationError.Unsupported{..}=>true,_=>?,
+        }
+        assert unsupported
+    }
+    for source in [
+        r#"{"$defs":{"unused":{"$ref":"\u0023/$defs/missing"}}}"#,
+        r#"{"$ref":"\u0023/$defs/a~2"}"#,
+        r#"{"$ref":"\u0023/$defs/%GG"}"#,
+        r#"{"$ref":"\u0023/$defs/%FF"}"#,
+        r#"{"$ref":"\u0023/$defs/raw space"}"#,
+        r#"{"$ref":false}"#,
+        r#"{"$defs":{"not-a-schema":null}}"#
+    ] {
+        let invalid=try {validate(Schema.parse(source)?,.Null,100000u64)?;false} catch {
+            ValidationError.InvalidSchema{..}=>true,_=>?,
+        }
+        assert invalid
+    }
+    let missing=Schema.parse(r#"{"properties":{"x":{"$ref":"\u0023/$defs/missing"}}}"#)?
+    let precise=try {validate(missing,wood.json.parse("{}")?,100000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/properties/x/$$ref",_=>?,
+    }
+    assert precise
+}
+test "reference recursion is bounded and not negatable into valid" {
+    for source in [r#"{"$ref":"\u0023"}"#,r#"{"$defs":{"A":{"$ref":"\u0023/$defs/B"},"B":{"$ref":"\u0023/$defs/A"}},"$ref":"\u0023/$defs/A"}"#,r#"{"not":{"$ref":"\u0023"}}"#] {
+        let s=Schema.parse(source)?
+        let limited=try {validate(s,.Null,1000000u64)?;false} catch {
+            ValidationError.Limit=>true,_=>?,
+        }
+        assert limited
+    }
+    let s=Schema.parse(r#"{"$defs":{"A":{"type":"integer"}},"$ref":"\u0023/$defs/A"}"#)?
+    let with_small_budget=try {validate(s,.Null,5u64)?;false} catch {
+        ValidationError.Limit=>true,_=>?,
+    }
+    assert with_small_budget
+}

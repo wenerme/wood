@@ -103,14 +103,16 @@ match or a structured `ValidationError`. The supported constraints are:
   and `items` (one schema for all array entries).
 - Inclusive `minimum` and `maximum`, `enum` and `const`.
 - Logical applicators `allOf`, `anyOf`, `oneOf`, `not`.
+- Bounded local `$ref` to the root (`#`) or named root `$defs` entries.
 - Non-asserting `title`, `description`, `$comment`, `default`, `examples`.
   The default is never applied and annotations never grant capabilities.
 
 All schema positions are preflighted **before** instance evaluation; even an
 unsupported keyword inside an absent property fails with `Unsupported`. This
 is deliberately stricter than a general dialect implementation that can treat
-unknown vocabulary as annotations. `$schema`, `$ref`, `$defs`, conditional applicators,
-`format`, regex/patterns, tuple arrays and any other keyword are currently
+unknown vocabulary as annotations. External and arbitrary-pointer references,
+resource IDs/anchors, nested `$defs`, conditional applicators, `format`,
+regex/patterns, tuple arrays and any other keyword are currently
 unsupported. Representation remains able to carry these keywords. Invalid
 keyword shapes return `InvalidSchema`. This is a subset of 2020-12 semantics,
 not a claim of full compliance or meta-schema validation.
@@ -136,6 +138,40 @@ treated as a non-match. Keywords in different branches do not merge property
 sets: additionalProperties uses only its own schema object's properties.
 No unevaluatedProperties/unevaluatedItems annotation processing is provided.
 
+### Local references (bounded, self-contained)
+
+The authoring layer already provides `with_definition` and `with_ref`.
+The validator now resolves only `#` and one root definition token
+`#/$defs/NAME`, using JSON Pointer ~0/~1 and percent-decoded UTF-8 URI
+fragments. Encoded slash tokens require ~1 (a literal slash separates pointer
+segments). An optional **root-only** dialect marker must be exactly
+`https://json-schema.org/draft/2020-12/schema`. No network, resource loading,
+ID/anchor scopes, dynamic references, nested definitions or other pointer
+locations are supported. URI references over 4096 bytes are a resource limit;
+malformed and missing local targets are invalid schema, while unsupported
+reference forms fail closed.
+
+Every root definition and reference is checked during preflight, even if
+not evaluated. Reference targets are root or admitted definition schemas,
+never opaque values under `const`/annotations. A reference applies its
+target alongside sibling constraints, as in [Draft 2020-12 Core §8.2.3](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.3).
+The instance path remains at the actual checked value; mismatch schemaPath
+is the target's canonical document JSON Pointer (not a URI or a synthetic
+path through reference edges). This does not attempt the standard's full
+hierarchical reference-error output. Bounded recursive data is supported;
+nonterminating or excessively deep reference evaluation returns `Limit`.
+There is a separate total evaluation depth limit of 128, with a shared work
+budget across resolution and each evaluation. A limit error is never a
+Boolean mismatch and cannot be negated into acceptance.
+
+Wode's pinned
+[`toJsonSchema.ts`](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/schema/toJsonSchema.ts)
+uses Zod's JSON Schema emitter for service-facing representations; this
+supports reuse of locally bundled contracts without making every emitted
+Wode schema a supported instance-validation contract. The exact Blood
+compiler's emitter still owns type generation; manually authored references
+remain the way to describe recursive shapes.
+
 Malformed JSON text should first be admitted using `wood.json.parse` or the
 caller's existing decoder; the validation API receives an already decoded DOM.
 
@@ -159,19 +195,28 @@ cross-field invariants (e.g. offset ≤ total), nor does discovery or validation
 authorize a call. The service continues to use its own typed decode and
 business validation. Further examples intersect the actual Service Window
 input schema with a narrower bound using allOf and select disjoint tool
-inputs with oneOf. No network, schema resolution, default application,
+inputs with oneOf. Local-reference examples reuse actual operation input/output
+schemas within a caller-owned envelope and one nested filter schema in two
+tool fields. No network, external resource loading, default application,
 provider restrictions, or implicit service validation are introduced.
 
 ## Verification
 
-Blood 0.0.30: 24 scoped native tests across `pkg/jsonschema`,
+Blood 0.0.30: 31 scoped native tests across `pkg/jsonschema`,
 `examples/jsonschema-wasm`, and `examples/service-window`, check and lint
 (0 findings). Both `wasm32-unknown-unknown` freestanding smokes returned 1
 through Wasmtime 52.0.1, with no host imports.
 The optional development-only `python3 scripts/check-jsonschema-applicators.py`
 checks 33 literal Blood golden cases against the pinned independent
 `jsonschema==4.26.0` Draft 2020-12 validator; no dependency is required by
-Wood's Blood packages or ordinary builds.
+Wood's Blood packages or ordinary builds. The companion
+`python3 scripts/check-jsonschema-references.py` checks 30 root-definition,
+reference and numeric goldens with Python's unbounded integer and exact
+Decimal representations (only adapting the reference type check for integral
+Decimals). This includes raw bignum boundary values from the official [JSON
+Schema Test Suite revision 8f7e745](https://github.com/json-schema-org/JSON-Schema-Test-Suite/tree/8f7e745),
+numeric const/enum semantic equality and differing high-precision values.
+No JavaScript number oracle or float rounding is used.
 
 The exported scalar `wood_jsonschema_smoke` builds and edits a schema
 while retaining an oversized integer lexeme and explicit null, then

@@ -1,0 +1,73 @@
+namespace wood.service.remote
+
+/// Provider-declared discovery descriptors, distinct from the caller's
+/// configured routing selector and authentication.
+pub struct DeclaredService {
+    pub id: Option<str> = .None
+    pub name: Option<str> = .None
+    pub provider: Option<str> = .None
+    pub read_only: Option<bool> = .None
+}
+
+/// Known optional fields on Wode's discovery reply. These are descriptive
+/// claims, not proof of permissions, identity, or server-side enforcement.
+/// An absent identity list differs from an explicitly empty list. The Wode
+/// contract admits only true or absent for principal_binding.
+pub struct DiscoveryMetadata {
+    pub service: Option<DeclaredService> = .None
+    pub identities: Option<Vec<str>> = .None
+    pub principal_binding: Option<bool> = .None
+}
+
+/// Explicit metadata-only projection. No tool schemas, unknown extensions,
+/// credentials or configured selector are added; wire() retains the original
+/// full discovery document. Callers decide how to present these claims.
+pub fn DiscoveryMetadata.to_value(metadata:DiscoveryMetadata)->std.json.Value {
+    let object=std.json.object()
+    if metadata.service is .Some(service) {
+        let declared=std.json.object()
+        if service.id is .Some(value){declared.push("id",.Str{value:value.clone()})}
+        if service.name is .Some(value){declared.push("name",.Str{value:value.clone()})}
+        if service.provider is .Some(value){declared.push("provider",.Str{value:value.clone()})}
+        if service.read_only is .Some(value){declared.push("readOnly",.Bool{value})}
+        object.push("service",declared.finish())
+    }
+    if metadata.identities is .Some(identities) {
+        let selectors=std.buf.new<std.json.Value>()
+        for identity in identities {selectors.push(.Str{value:identity.clone()})}
+        object.push("identities",.List{items:move selectors})
+    }
+    if metadata.principal_binding is .Some(value){object.push("principalBinding",.Bool{value})}
+    object.finish()
+}
+
+priv fn discovery_metadata(raw:std.json.Value)->Option<DiscoveryMetadata> fails { Error,wood.api.wire.WireError } {
+    let service:Option<DeclaredService> = match optional_object(raw,"service")? {
+        .Some(meta)=>.Some(DeclaredService{
+            id:optional_string(meta,"id")?,
+            name:optional_string(meta,"name")?,
+            provider:optional_string(meta,"provider")?,
+            read_only:optional_bool(meta,"readOnly")?,
+        }),
+        .None=>.None,
+    }
+    let principal_binding=optional_bool(raw,"principalBinding")?
+    if principal_binding==.Some(false) {fail .InvalidSchema}
+    let identities:Option<Vec<str>> = match wood.api.wire.wire_field(raw,"identities")? {
+        .Clear=>fail .InvalidSchema,
+        .Unchanged=>.None,
+        .Set{value}=>{
+            let .List{items}=value else {fail .InvalidSchema}
+            if items.len()>32u64 {fail .InvalidSchema}
+            let selectors=Vec.new<str>()
+            for i in 0u64..items.len() {
+                let .Some(selector)=items.get(i).as_str() else {fail .InvalidSchema}
+                if selector.len()==0u64 || utf16_len(selector)>64u64 {fail .InvalidSchema}
+                selectors.push(selector.clone())
+            }
+            .Some(move selectors)
+        },
+    }
+    if service.is_none() && identities.is_none() && principal_binding.is_none() {return .None}
+    .Some(DiscoveryMetadata{service:move service,identities:move identities,principal_binding})
+}

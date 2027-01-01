@@ -1,0 +1,82 @@
+namespace wood.jsonschema
+
+// A deliberately limited local reference vocabulary. It cannot resolve
+// external documents, anchor scopes, IDs, or arbitrary JSON data pointers.
+priv struct LocalReference {
+    pub definition: Option<str>
+    pub target_path: str
+}
+priv fn hex_digit(c:u8)->Option<u8> {
+    if c>=48u8 && c<=57u8 {return .Some(c-48u8)}
+    if c>=65u8 && c<=70u8 {return .Some(c-65u8+10u8)}
+    if c>=97u8 && c<=102u8 {return .Some(c-97u8+10u8)}
+    .None
+}
+priv fn fragment_ascii(c:u8)->bool {
+    // RFC3986 fragment = pchar / "/" / "?" (percent handled separately).
+    if (c>=48u8&&c<=57u8)||(c>=65u8&&c<=90u8)||(c>=97u8&&c<=122u8) {return true}
+    for allowed in [45u8,46u8,95u8,126u8,33u8,36u8,38u8,39u8,40u8,41u8,42u8,43u8,44u8,59u8,61u8,58u8,64u8,47u8,63u8] {
+        if c==allowed {return true}
+    }
+    false
+}
+priv fn parse_reference(value:std.json.Value,path:str,mut budget:u64)->LocalReference fails {ValidationError} {
+    let .Str{value:uri}=value else {fail .InvalidSchema{schema_path:path.clone()}}
+    spend(mut budget,uri.len()+1u64)?
+    if uri.len()>4096u64 {fail .Limit}
+    if !uri.starts_with("#") {fail .Unsupported{schema_path:path.clone()}}
+    // URI percent decoding precedes JSON Pointer token decoding (RFC 6901).
+    let bytes=Vec.new<u8>()
+    let i=1u64
+    while i<uri.len() {
+        let c=uri.byte(i)
+        if c==37u8 {
+            if i+2u64>=uri.len() {fail .InvalidSchema{schema_path:path.clone()}}
+            let .Some(hi)=hex_digit(uri.byte(i+1u64)) else {fail .InvalidSchema{schema_path:path.clone()}}
+            let .Some(lo)=hex_digit(uri.byte(i+2u64)) else {fail .InvalidSchema{schema_path:path.clone()}}
+            bytes.push(hi*16u8+lo)
+            i=i+3u64
+        } else {
+            // ASCII URI fragment characters only; UTF-8 names use percent
+            // escapes. Control bytes, spaces, bare # are not URI syntax.
+            if !fragment_ascii(c) {fail .InvalidSchema{schema_path:path.clone()}}
+            bytes.push(c)
+            i=i+1u64
+        }
+    }
+    let fragment=std.text.from_utf8_slice(bytes.view_of()) catch {_=>fail .InvalidSchema{schema_path:path.clone()}}
+    if fragment.is_empty() {return LocalReference{definition:.None,target_path:""}}
+    let prefix="/$$defs/"
+    if !fragment.starts_with(prefix) {fail .Unsupported{schema_path:path.clone()}}
+    let token=Vec.new<u8>()
+    i=prefix.len()
+    while i<fragment.len() {
+        let c=fragment.byte(i)
+        // Only one root definition token is admitted. Further segments
+        // would require a general schema-location resolver.
+        if c==47u8 {fail .Unsupported{schema_path:path.clone()}}
+        if c==126u8 {
+            if i+1u64>=fragment.len() {fail .InvalidSchema{schema_path:path.clone()}}
+            let escape=fragment.byte(i+1u64)
+            if escape==48u8 {token.push(126u8)}
+            else if escape==49u8 {token.push(47u8)}
+            else {fail .InvalidSchema{schema_path:path.clone()}}
+            i=i+2u64
+        } else {
+            token.push(c)
+            i=i+1u64
+        }
+    }
+    let name=std.text.from_utf8_slice(token.view_of()) catch {_=>fail .InvalidSchema{schema_path:path.clone()}}
+    LocalReference{definition:.Some(name.clone()),target_path:pointer("/$$defs",name)}
+}
+priv fn check_target(root:std.json.Value,reference:LocalReference,path:str,mut budget:u64) fails {ValidationError} {
+    if reference.definition is .Some(name) {
+        lookup_cost(root,"$$defs",mut budget)?
+        let .Some(defs)=root.get_view("$$defs") else {fail .InvalidSchema{schema_path:path.clone()}}
+        if !defs.is_object() {fail .InvalidSchema{schema_path:"/$$defs"}}
+        lookup_cost(defs,name,mut budget)?
+        let .Some(target)=defs.get_view(name) else {fail .InvalidSchema{schema_path:path.clone()}}
+        if !(target.is_object() || target.is_bool()) {fail .InvalidSchema{schema_path:reference.target_path.clone()}}
+    }
+}

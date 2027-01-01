@@ -1,0 +1,102 @@
+namespace wood.service.remote
+
+priv fn metadata_fixture()->str {
+    r#"{"service":{"id":"provider-object","name":"declared name","provider":"fixture","readOnly":false,"future":null},"identities":["user","机器人","user"],"principalBinding":true,"tools":{"echo":{"inputSchema":{}}},"future":1.00e+2,"future":9007199254740993}"#
+}
+test "typed metadata retains exact declared names and optional values, raw discovery remains authoritative" {
+    let source=metadata_fixture()
+    let d=Discovery.from_value(std.json.Value.parse(source)?)?
+    let .Some(metadata)=d.metadata() else {assert false;return}
+    let .Some(declared)=metadata.service else {assert false;return}
+    assert declared.id==.Some("provider-object") && declared.name==.Some("declared name")
+    assert declared.provider==.Some("fixture") && declared.read_only==.Some(false)
+    let .Some(identities)=metadata.identities else {assert false;return}
+    assert identities.len()==3u64 && identities[0]=="user" && identities[1]=="机器人" && identities[2]=="user"
+    assert metadata.principal_binding==.Some(true)
+    assert metadata.to_value().encode()==r#"{"service":{"id":"provider-object","name":"declared name","provider":"fixture","readOnly":false},"identities":["user","机器人","user"],"principalBinding":true}"#
+    assert d.wire().encode()==source
+    // Metadata cannot replace the configured routing selector in the common
+    // service projection, and changing a returned copy cannot alter discovery.
+    metadata.service=.None
+    assert d.metadata().is_some()
+    let .Some(original)=d.metadata() else {assert false;return}
+    assert original.service.is_some()
+    assert d.to_service_schema("configured-alias")?.name=="configured-alias"
+}
+test "metadata distinguishes absent, present empty service, empty identities and explicit false" {
+    let absent=Discovery.from_value(std.json.Value.parse(r#"{"tools":{}}"#)?)?
+    assert absent.metadata().is_none()
+    let empty=Discovery.from_value(std.json.Value.parse(r#"{"tools":{},"service":{},"identities":[]}"#)?)?
+    let .Some(metadata)=empty.metadata() else {assert false;return}
+    assert metadata.service.is_some() && metadata.principal_binding.is_none()
+    let .Some(identities)=metadata.identities else {assert false;return}
+    assert identities.is_empty()
+    assert metadata.to_value().encode()==r#"{"service":{},"identities":[]}"#
+    let one=Discovery.from_value(std.json.Value.parse(r#"{"tools":{},"service":{"name":"","readOnly":false}}"#)?)?
+    let .Some(meta)=one.metadata() else {assert false;return}
+    assert meta.identities.is_none()
+    assert meta.to_value().encode()==r#"{"service":{"name":"","readOnly":false}}"#
+}
+test "metadata admission preserves original Wode identity bounds and known field rejection" {
+    for source in [
+        r#"{"tools":{},"service":null}"#,r#"{"tools":{},"service":{"id":null}}"#,
+        r#"{"tools":{},"service":{"name":"a","name":"b"}}"#,r#"{"tools":{},"service":{"readOnly":1}}"#,
+        r#"{"tools":{},"identities":null}"#,r#"{"tools":{},"identities":[""]}"#,
+        r#"{"tools":{},"identities":[null]}"#,r#"{"tools":{},"principalBinding":false}"#,
+        r#"{"tools":{},"principalBinding":null}"#,r#"{"tools":{},"identities":[],"identities":[]}"#
+    ] {
+        let rejected:Option<Discovery> = try Discovery.from_value(std.json.Value.parse(source)?)
+        assert rejected.is_none()
+    }
+    let value=""
+    for _i in 0u64..32u64 {value.push("😀")}
+    let list=std.buf.new<std.json.Value>()
+    list.push(.Str{value:value.clone()})
+    let object=std.json.object()
+    object.push("tools",std.json.object().finish())
+    object.push("identities",.List{items:move list})
+    let valid=Discovery.from_value(object.finish())?
+    assert valid.metadata().is_some()
+    value.push("😀")
+    let list=std.buf.new<std.json.Value>()
+    list.push(.Str{value:value.clone()})
+    let object=std.json.object()
+    object.push("tools",std.json.object().finish())
+    object.push("identities",.List{items:move list})
+    let rejected:Option<Discovery> = try Discovery.from_value(object.finish())
+    assert rejected.is_none()
+    let list=std.buf.new<std.json.Value>()
+    for _i in 0u64..33u64 {list.push(.Str{value:"user"})}
+    let object=std.json.object()
+    object.push("tools",std.json.object().finish())
+    object.push("identities",.List{items:move list})
+    let rejected:Option<Discovery> = try Discovery.from_value(object.finish())
+    assert rejected.is_none()
+}
+
+priv service MetadataCount {fn count()->u64;}
+priv layer wood.req.Transport.MetadataOnly:wood.req.Transport,MetadataCount {
+    let counter:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0u64)
+    fn send(r:wood.req.Request)->wood.req.Response fails {wood.req.TransportError} {
+        std.sync.Shared.with_mutex<u64,()>(counter,|mut count:u64| {count=count+1u64;assert count==1u64})
+        assert r.method=="GET" && r.operation_id=="wode.service.schema"
+        assert r.url=="https://fixture.test/api/service/configured-alias/schema"
+        assert r.body.is_none()
+        assert header(r,"authorization")==.Some("Bearer fake-fixture")
+        response(200u16,metadata_fixture())
+    }
+    fn count()->u64 {
+        std.sync.Shared.with_mutex<u64,u64>(counter,|mut count:u64|->u64{count})
+    }
+}
+test "metadata is available through explicit offline discovery without invoking a method" {
+    provide {wood.req.Transport.MetadataOnly} {
+        let discovered=describe(fixture_config(),"configured-alias")?
+        let .Some(metadata)=discovered.metadata() else {assert false;return}
+        let .Some(declared)=metadata.service else {assert false;return}
+        assert declared.id==.Some("provider-object")
+        assert metadata.principal_binding==.Some(true)
+        assert !metadata.to_value().encode().contains("fake-fixture")
+        assert MetadataCount.count()==1u64
+    }
+}

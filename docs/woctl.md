@@ -413,3 +413,22 @@ validation shared by local and remote Runtime layers. Independent golden
 schemas and offline Wode-shaped transport fixtures exercise exact u64 values.
 Its native fixture and freestanding exported smoke use the same deterministic
 input/output contract without registering a production command or service.
+
+
+For programmatic consumers needing Wode's native discovery declarations
+rather than only the portable operation schema, call the existing
+`wood.service.remote.describe(config, service)` through an explicitly
+provided transport and inspect `Discovery.metadata()`. This pure typed
+projection preserves optional service `id`, `name`, `provider` and
+`readOnly`, the ordered `identities` list (including explicitly empty),
+and optional `principalBinding:true`, as declared by the returned document.
+`DiscoveryMetadata.to_value()` emits these known fields alone;
+`Discovery.wire()` retains the complete original discovery DOM and unknown
+extensions. The configured service selector remains independent. These
+declarations neither select an execution identity nor establish permission,
+and the projection performs no additional discovery or call. CLI
+`service describe` continues to expose the portable operation description.
+Wode's pinned [ServiceSchema](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/runtime/types.ts)
+and [HTTP discovery client](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/runtime/createHttpServiceRuntimeClient.ts)
+only define schema/call routes; the configured catalog is not a remote
+listing endpoint.

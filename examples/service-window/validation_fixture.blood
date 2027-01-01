@@ -37,3 +37,27 @@ priv fn schema_applicator_fixture() -> bool fails {std.json.Bad,wood.service.Err
     }
 }
 test "compose existing typed operation schema without mutating it" {assert schema_applicator_fixture()?}
+
+// Real typed operation schemas remain independently authored; local refs
+// let a larger caller-owned document reuse the actual contract as a unit.
+priv fn schema_reference_fixture()->bool fails {std.json.Bad,wood.service.Error,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let service=page_schema()?
+    let .Some(op)=service.find("window") else {return false}
+    let .Some(output)=op.output_schema else {return false}
+    let envelope=wood.jsonschema.Schema.typed(.Object)
+    let envelope=wood.jsonschema.Schema.with_definition(move envelope,"WindowInput",op.input_schema.clone())?
+    let envelope=wood.jsonschema.Schema.with_definition(move envelope,"WindowOutput",output.clone())?
+    let request=wood.jsonschema.Schema.with_ref(wood.jsonschema.Schema.any(),"#/$$defs/WindowInput")?
+    let response=wood.jsonschema.Schema.with_ref(wood.jsonschema.Schema.any(),"#/$$defs/WindowOutput")?
+    let envelope=wood.jsonschema.Schema.with_property(move envelope,"request",move request)?
+    let envelope=wood.jsonschema.Schema.with_property(move envelope,"response",move response)?
+    let envelope=wood.jsonschema.Schema.with_required(move envelope,["request","response"])?
+    let envelope=wood.jsonschema.Schema.with_additional_properties(move envelope,wood.jsonschema.Schema.boolean(false))?
+    wood.jsonschema.validate(envelope,std.json.Value.parse(r#"{"request":{"offset":0,"limit":1,"total":3},"response":{"start":0,"end_exclusive":1,"has_more":true}}"#)?,100000u64)?
+    let bad=std.json.Value.parse(r#"{"request":{"offset":0,"limit":1001,"total":3},"response":{"start":0,"end_exclusive":1,"has_more":true}}"#)?
+    try {wood.jsonschema.validate(envelope,bad,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/request/limit"&&schema_path=="/$$defs/WindowInput/properties/limit/maximum"&&keyword=="maximum",
+        _=>?,
+    }
+}
+test "typed operation contract reused through local ref in envelope" {assert schema_reference_fixture()?}

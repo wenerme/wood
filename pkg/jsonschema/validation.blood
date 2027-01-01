@@ -83,7 +83,7 @@ priv fn type_matches(v: std.json.Value, name: str) -> bool fails { ValidationErr
         _ => false,
     }
 }
-priv fn preflight(v: std.json.Value, path: str, mut budget: u64) fails { ValidationError } {
+priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget: u64) fails { ValidationError } {
     spend(mut budget,1u64)?
     if v.is_bool() { return }
     let .Object{keys,values}=v else { fail .InvalidSchema{schema_path:path.clone()} }
@@ -107,7 +107,7 @@ priv fn preflight(v: std.json.Value, path: str, mut budget: u64) fails { Validat
             },
             "properties" => {
                 let .Object{keys:ks,values:vs}=x else { fail .InvalidSchema{schema_path:p} }
-                for j in 0u64..ks.len() {preflight(vs.get(j),pointer(p,ks.get(j)),mut budget)?}
+                for j in 0u64..ks.len() {preflight(root,vs.get(j),pointer(p,ks.get(j)),mut budget)?}
             },
             "required" => {
                 let .List{items}=x else { fail .InvalidSchema{schema_path:p} }
@@ -118,16 +118,30 @@ priv fn preflight(v: std.json.Value, path: str, mut budget: u64) fails { Validat
                     seen.insert(value.clone(),true)
                 }
             },
-            "items" => preflight(x,p,mut budget)?,
-            "additionalProperties" => preflight(x,p,mut budget)?,
+            "items" => preflight(root,x,p,mut budget)?,
+            "additionalProperties" => preflight(root,x,p,mut budget)?,
             "minimum" => {if !(x is .Number{..}) {fail .InvalidSchema{schema_path:p}}},
             "maximum" => {if !(x is .Number{..}) {fail .InvalidSchema{schema_path:p}}},
             "enum" => {if x is .List{items} {if items.len()==0u64 {fail .InvalidSchema{schema_path:p}}} else {fail .InvalidSchema{schema_path:p}}},
             "const" => {},
-            "allOf" => preflight_choices(x,p,mut budget)?,
-            "anyOf" => preflight_choices(x,p,mut budget)?,
-            "oneOf" => preflight_choices(x,p,mut budget)?,
-            "not" => preflight(x,p,mut budget)?,
+            "allOf" => preflight_choices(root,x,p,mut budget)?,
+            "anyOf" => preflight_choices(root,x,p,mut budget)?,
+            "oneOf" => preflight_choices(root,x,p,mut budget)?,
+            "not" => preflight(root,x,p,mut budget)?,
+            "$$schema" => {
+                if !path.is_empty() {fail .Unsupported{schema_path:p}}
+                let .Str{value:dialect}=x else {fail .InvalidSchema{schema_path:p}}
+                if dialect!="https://json-schema.org/draft/2020-12/schema" {fail .Unsupported{schema_path:p}}
+            },
+            "$$defs" => {
+                if !path.is_empty() {fail .Unsupported{schema_path:p}}
+                let .Object{keys:ks,values:vs}=x else {fail .InvalidSchema{schema_path:p}}
+                for j in 0u64..ks.len() {preflight(root,vs.get(j),pointer(p,ks.get(j)),mut budget)?}
+            },
+            "$$ref" => {
+                let reference=parse_reference(x,p,mut budget)?
+                check_target(root,reference,p,mut budget)?
+            },
             "description" => {if !(x is .Str{..}) {fail .InvalidSchema{schema_path:p}}},
             "title" => {if !(x is .Str{..}) {fail .InvalidSchema{schema_path:p}}},
             "default" => {},
@@ -138,11 +152,11 @@ priv fn preflight(v: std.json.Value, path: str, mut budget: u64) fails { Validat
     }
 }
 
-priv fn preflight_choices(value: std.json.Value, path: str, mut budget: u64) fails {ValidationError} {
+priv fn preflight_choices(root:std.json.Value,value: std.json.Value, path: str, mut budget: u64) fails {ValidationError} {
     let .List{items}=value else {fail .InvalidSchema{schema_path:path.clone()}}
     if items.len()==0u64 {fail .InvalidSchema{schema_path:path.clone()}}
     for i in 0u64..items.len() {
-        preflight(items.get(i),pointer(path,std.text.show(i)),mut budget)?
+        preflight(root,items.get(i),pointer(path,std.text.show(i)),mut budget)?
     }
 }
 
@@ -199,6 +213,12 @@ priv fn mismatch(instance_path: str, schema_path: str, keyword: str) -> Option<N
     .Some(Nonmatch{instance_path:instance_path.clone(),schema_path:schema_path.clone(),keyword:keyword.clone()})
 }
 priv fn evaluate(schema: std.json.Value, value: std.json.Value, sp: str, ip: str, mut budget: u64) -> Option<Nonmatch> fails { ValidationError } {
+    evaluate_at(schema,schema,value,sp,ip,0u64,mut budget)?
+}
+priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Value,sp:str,ip:str,depth:u64,mut budget:u64)->Option<Nonmatch> fails {ValidationError} {
+    // DOM admission bounds tree depth, but traversing ref edges is not a
+    // DOM descent. Limit total evaluation recursion independently.
+    if depth>128u64 {fail .Limit}
     spend(mut budget,1u64)?
     if schema is .Bool{value:allowed} {
         if !allowed {return mismatch(ip,sp,"false")}
@@ -237,7 +257,7 @@ priv fn evaluate(schema: std.json.Value, value: std.json.Value, sp: str, ip: str
                         for j in 0u64..props.len() {
                             let name=props.get(j)
                             lookup_cost(value,name,mut budget)?
-                            if value.get_view(name) is .Some(member) {if evaluate(schemas.get(j),member,pointer(p,name),pointer(ip,name),mut budget)? is .Some(f) {return .Some(f)}}
+                            if value.get_view(name) is .Some(member) {if evaluate_at(root,schemas.get(j),member,pointer(p,name),pointer(ip,name),depth+1u64,mut budget)? is .Some(f) {return .Some(f)}}
                         }
                     }
                 }
@@ -252,14 +272,14 @@ priv fn evaluate(schema: std.json.Value, value: std.json.Value, sp: str, ip: str
                         if props is .Some(properties) {if properties is .Object{..} {lookup_cost(properties,name,mut budget)?;known=properties.get_view(name).is_some()}}
                         if !known {
                             if x is .Bool{value:false} { return mismatch(pointer(ip,name),p,k) }
-                            if evaluate(x,instance_values.get(j),p,pointer(ip,name),mut budget)? is .Some(f) {return .Some(f)}
+                            if evaluate_at(root,x,instance_values.get(j),p,pointer(ip,name),depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
                         }
                     }
                 }
             },
             "items" => {
                 if value is .List{items} {
-                    for j in 0u64..items.len() {if evaluate(x,items.get(j),p,pointer(ip,std.text.show(j)),mut budget)? is .Some(f) {return .Some(f)}}
+                    for j in 0u64..items.len() {if evaluate_at(root,x,items.get(j),p,pointer(ip,std.text.show(j)),depth+1u64,mut budget)? is .Some(f) {return .Some(f)}}
                 }
             },
             "minimum" => {
@@ -278,7 +298,7 @@ priv fn evaluate(schema: std.json.Value, value: std.json.Value, sp: str, ip: str
                 // Keep the first failing child's more precise diagnostic.
                 if x is .List{items} {
                     for j in 0u64..items.len() {
-                        if evaluate(items.get(j),value,pointer(p,std.text.show(j)),ip,mut budget)? is .Some(f) {return .Some(f)}
+                        if evaluate_at(root,items.get(j),value,pointer(p,std.text.show(j)),ip,depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
                     }
                 }
             },
@@ -286,7 +306,7 @@ priv fn evaluate(schema: std.json.Value, value: std.json.Value, sp: str, ip: str
                 let matched=false
                 if x is .List{items} {
                     for j in 0u64..items.len() {
-                        if evaluate(items.get(j),value,pointer(p,std.text.show(j)),ip,mut budget)?.is_none() {
+                        if evaluate_at(root,items.get(j),value,pointer(p,std.text.show(j)),ip,depth+1u64,mut budget)?.is_none() {
                             matched=true
                             break
                         }
@@ -300,7 +320,7 @@ priv fn evaluate(schema: std.json.Value, value: std.json.Value, sp: str, ip: str
                 let matches=0u64
                 if x is .List{items} {
                     for j in 0u64..items.len() {
-                        if evaluate(items.get(j),value,pointer(p,std.text.show(j)),ip,mut budget)?.is_none() {
+                        if evaluate_at(root,items.get(j),value,pointer(p,std.text.show(j)),ip,depth+1u64,mut budget)?.is_none() {
                             matches=matches+1u64
                             if matches>1u64 {return mismatch(ip,p,k)}
                         }
@@ -309,7 +329,19 @@ priv fn evaluate(schema: std.json.Value, value: std.json.Value, sp: str, ip: str
                 if matches!=1u64 {return mismatch(ip,p,k)}
             },
             "not" => {
-                if evaluate(x,value,p,ip,mut budget)?.is_none() {return mismatch(ip,p,k)}
+                if evaluate_at(root,x,value,p,ip,depth+1u64,mut budget)?.is_none() {return mismatch(ip,p,k)}
+            },
+            "$$ref" => {
+                let reference=parse_reference(x,p,mut budget)?
+                if reference.definition is .Some(name) {
+                    lookup_cost(root,"$$defs",mut budget)?
+                    let .Some(defs)=root.get_view("$$defs") else {fail .InvalidSchema{schema_path:p.clone()}}
+                    lookup_cost(defs,name,mut budget)?
+                    let .Some(target)=defs.get_view(name) else {fail .InvalidSchema{schema_path:p.clone()}}
+                    if evaluate_at(root,target,value,reference.target_path,ip,depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
+                } else {
+                    if evaluate_at(root,root,value,"",ip,depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
+                }
             },
             _ => {}, // Preflight has already admitted only understood keywords.
         }
@@ -324,7 +356,7 @@ priv fn evaluate(schema: std.json.Value, value: std.json.Value, sp: str, ip: str
 pub fn validate(schema: Schema, instance: std.json.Value, work_limit: u64) fails { ValidationError } {
     let budget=work_limit
     admit_dom(schema.as_value(),"",true,0u64,mut budget)?
-    preflight(schema.as_value(),"",mut budget)?
+    preflight(schema.as_value(),schema.as_value(),"",mut budget)?
     admit_dom(instance,"",false,0u64,mut budget)?
     if evaluate(schema.as_value(),instance,"","",mut budget)? is .Some(f) {
         fail .Mismatch{instance_path:f.instance_path.clone(),schema_path:f.schema_path.clone(),keyword:f.keyword.clone()}
