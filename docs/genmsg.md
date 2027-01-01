@@ -19,3 +19,22 @@ All these packages have caps: []. Dependencies point from adapters to native and
 A normalized projection is intentionally representative. Optional fields carry FieldPatch semantics; opaque data stays native in Source and raw per-item/usage data. The projection includes a note that unmapped properties remain only in the source; callers must not treat it as an exhaustive lossless normalized model. Source.native_json permits only the original protocol, rejects a different target, and does not re-encode edited normalized fields. The text-only outbound emitter reports per-path unsupported semantics and requires a caller-selected loss policy. No request state, reasoning, built-in tool or provider extension is silently translated today.
 
 Responses event projection recognizes item add/done, text/argument deltas and done, terminal/error; other events are retained as opaque. SSE event names, when explicitly set, must match JSON type; OpenAI-compatible data-only frames are accepted. Chat chunk aggregation and conservative text-only outbound emission are implemented. No live provider, automatic retries, tool approval or durable session is implemented; the separate optional native HTTP adapter has a real loopback service fixture and has not been used to contact a provider. The native wire corpus remains unchanged; the independent tests and WASI example exercise the adapter and SSE/collector pipeline. The root justfile is the common developer and CI entry point.
+
+## Bounded incremental Chat SSE reading
+
+`wood.sse.Decoder.push_one` accepts arbitrary byte fragmentation and returns
+consumed bytes plus at most one complete frame; it does not parse the suffix
+before the application decides to resume. The original `push` batch API is
+unchanged. `wood.api.genmsg.adapter.openai.ChatStreamReader` first validates
+HTTP status and a single `text/event-stream` content type, then yields one
+native typed Chat frame, opaque event, in-stream error or `[DONE]`. Line and
+event limits bound decoder-owned data; the caller owns the supplied chunk and
+any outputs it retains. Failure, cancellation and frames after the terminal
+marker never become successful completion. EOF requires at least one chunk
+and `[DONE]`; full choice/tool consistency remains the separate collector's
+responsibility. An offline `wood.req.StreamSink` fixture proves that
+cancelling at the first frame does not parse a malformed suffix or request
+more data. The actual network transport owns socket cleanup; this does not
+claim a general service streaming wire protocol, native HTTP streaming, or
+streaming model inference. Wode's current remote service call is one JSON
+response; don't invent service SSE semantics independently of that contract.

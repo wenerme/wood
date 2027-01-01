@@ -34,3 +34,29 @@ test "limit and invalid UTF8 refusal" {
     let too_large = try event.push(bytes.view_of())
     assert too_large.is_err()
 }
+
+test "single-frame pull does not look ahead into malformed later bytes" {
+    let decoder=Decoder.new(32,32)
+    let bytes=std.text.into_bytes("data: one\r\n\r\n")
+    bytes.push_byte(255u8);bytes.push_byte(10u8)
+    let first=decoder.push_one(bytes.view_of())?
+    assert first.consumed<bytes.len()
+    let .Some(frame)=first.frame else {assert false;return}
+    assert frame.data=="one"
+    let suffix=try decoder.push_one(bytes.view_of()[first.consumed..bytes.len()])
+    assert suffix.is_err()
+    let full=Decoder.new(32,32)
+    let failure=try full.push(bytes.view_of())
+    assert failure.is_err()
+}
+test "single-frame pull consumes CRLF splits and stops exactly at each frame" {
+    let decoder=Decoder.new(32,32)
+    let raw=std.text.into_bytes("data: a\r\n\r\ndata: b\n\n")
+    let first=decoder.push_one(raw.view_of())?
+    let .Some(a)=first.frame else {assert false;return}
+    assert a.data=="a"
+    let second=decoder.push_one(raw.view_of()[first.consumed..raw.len()])?
+    let .Some(b)=second.frame else {assert false;return}
+    assert b.data=="b"
+    assert first.consumed+second.consumed==raw.len()
+}

@@ -1,0 +1,89 @@
+namespace wood.api.openai
+
+test "model list legacy preserves exact unknown fields and no fabricated pagination or shutdown date" {
+    let raw = "{\"object\":\"list\",\"data\":[{\"id\":\"vendor/m\",\"object\":\"model\",\"created\":9007199254740993,\"owned_by\":\"vendor\",\"extra\":{\"large\":1.00e50}}],\"vendor\":false}"
+    let page = decode_list_models_response(raw)?
+    assert page.encode() == raw
+    assert page.count()? == 1u64
+    assert page.has_more()? is .Unchanged
+    assert page.first_id()? is .Unchanged
+    assert page.last_id()? is .Unchanged
+    assert page.pagination()? is .Legacy
+    let model = page.item(0u64)?
+    assert model.id()? == "vendor/m"
+    assert model.created()? == 9007199254740993u64
+    assert model.owned_by()? == "vendor"
+    assert model.shutdown_date()? is .Unchanged
+}
+test "current model paging retains cursor, explicit end and null presence" {
+    let raw = "{\"object\":\"list\",\"data\":[{\"id\":\"a\",\"object\":\"model\",\"created\":0,\"owned_by\":\"openai\",\"shutdown_date\":null}],\"first_id\":\"a\",\"last_id\":\"a\",\"has_more\":true}"
+    let page = decode_list_models_response(raw)?
+    assert page.encode() == raw
+    assert page.item(0u64)?.shutdown_date()? is .Clear
+    assert page.item(0u64)?.created()? == 0u64
+    assert page.first_id()? == .Set {value:"a"}
+    assert page.last_id()? == .Set {value:"a"}
+    assert page.has_more()? == .Set {value:true}
+    let .More {after} = page.pagination()? else {assert false;return}
+    assert after == "a"
+    let end = decode_list_models_response("{\"object\":\"list\",\"data\":[],\"first_id\":null,\"last_id\":null,\"has_more\":false}")?
+    assert end.count()? == 0u64
+    assert end.pagination()? is .End
+    assert end.first_id()? is .Clear
+    assert end.last_id()? is .Clear
+    let unknown = decode_list_models_response("{\"object\":\"list\",\"data\":[],\"has_more\":null}")?
+    assert unknown.has_more()? is .Clear
+    assert unknown.pagination()? is .Indeterminate
+    let partial = decode_list_models_response("{\"object\":\"list\",\"data\":[],\"last_id\":\"cursor\"}")?
+    assert partial.has_more()? is .Unchanged
+    assert partial.pagination()? is .Indeterminate
+    for text in ["{\"object\":\"list\",\"data\":[],\"has_more\":true}","{\"object\":\"list\",\"data\":[],\"has_more\":true,\"last_id\":null}","{\"object\":\"list\",\"data\":[],\"has_more\":true,\"last_id\":\"\"}","{\"object\":\"list\",\"data\":[],\"has_more\":true,\"last_id\":\"a\"}"] {
+        let malformed = decode_list_models_response(text)?
+        assert malformed.encode() == text
+        assert (try malformed.pagination()).is_err()
+    }
+}
+test "model query declaration preserves missing/null, bounded limits and open order" {
+    let raw = "{\"after\":null,\"limit\":1,\"order\":\"desc\",\"future\":0}"
+    let query = decode_list_models_params(raw)?
+    assert query.encode() == raw
+    assert query.after()? is .Clear
+    assert query.limit()? == .Set {value:1}
+    let .Set {value:order} = query.order()? else {assert false;return}
+    assert order is .Desc
+    let defaults = decode_list_models_params("{}")?
+    assert defaults.limit()? is .Unchanged
+    assert defaults.order()? is .Unchanged
+    let q = decode_list_models_params("{\"after\":\"model\",\"limit\":10000,\"order\":\"future-order\"}")?
+    assert q.limit()? == .Set {value:10000}
+    let .Set {value:open_order} = q.order()? else {assert false;return}
+    let .Unknown {wire} = open_order else {assert false;return}
+    assert wire == "future-order"
+    for text in ["{\"limit\":0}","{\"limit\":10001}","{\"after\":\"\"}","{\"limit\":-1}","{\"order\":false}","{\"after\":\"a\",\"after\":\"b\"}"] {
+        let bad: Option<ListModelsParams> = try decode_list_models_params(text)
+        assert bad.is_none()
+    }
+}
+test "retrieve and delete response keep native extensions and validate required fields" {
+    let model = decode_model("{\"id\":\"m\",\"object\":\"model\",\"owned_by\":\"openai\",\"created\":0,\"shutdown_date\":\"2027-02-01\"}")?
+    assert model.shutdown_date()? == .Set {value:"2027-02-01"}
+    let raw = "{\"id\":\"finetuned\",\"object\":\"provider-model\",\"deleted\":false,\"future\":null}"
+    let deletion = decode_model_deleted(raw)?
+    assert deletion.encode() == raw && deletion.id()? == "finetuned" && deletion.object_kind()? == "provider-model"
+    let deleted = deletion.deleted()?
+    assert !deleted
+    for text in ["{\"id\":\"m\",\"object\":\"model\",\"created\":-1,\"owned_by\":\"openai\"}","{\"id\":\"m\",\"id\":\"n\",\"object\":\"model\",\"created\":0,\"owned_by\":\"openai\"}","{\"id\":\"m\",\"object\":\"other\",\"created\":0,\"owned_by\":\"openai\"}","{\"id\":\"m\",\"object\":\"model\",\"owned_by\":\"openai\"}"] {
+        let bad: Option<Model> = try decode_model(text)
+        assert bad.is_none()
+    }
+    let missing: Option<ModelDeleted> = try decode_model_deleted("{\"id\":\"m\",\"object\":\"model\"}")
+    assert missing.is_none()
+    let bad: Option<ListModelsResponse> = try decode_list_models_response("{\"object\":\"list\",\"data\":[],\"has_more\":1}")
+    assert bad.is_none()
+    let nested: Option<ListModelsResponse> = try decode_list_models_response("{\"object\":\"list\",\"data\":[null]}")
+    assert nested.is_none()
+    let def = models_def()
+    assert def.capability.is_none() && def.endpoints.len() == 3u64
+    assert def.endpoints[0].methods == .Some(["GET"])
+    assert def.endpoints[2].methods == .Some(["DELETE"])
+}

@@ -90,22 +90,41 @@ priv fn complete_line(mut d: Decoder, mut frames: Vec<Frame>) fails { DecodeErro
 
 // Arbitrarily split UTF-8 byte chunks, including CRLF across chunk boundaries.
 // The caller must stop using this decoder after a failure.
-pub fn Decoder.push(mut d: Decoder, bytes: [u8]) -> Vec<Frame> fails { DecodeError } {
-    if d.closed { fail .Closed }
-    let frames = Vec.new<Frame>()
-    for byte in bytes {
+pub struct Step {
+    pub consumed: u64
+    pub frame: Option<Frame>
+}
+priv fn push_until_frame(mut d: Decoder, bytes: [u8], mut frames: Vec<Frame>) -> u64 fails { DecodeError } {
+    let before=frames.len()
+    for i in 0u64..bytes.len() {
+        let byte=bytes[i]
         if d.skip_lf {
-            d.skip_lf = false
-            if byte == 10u8 { continue }
+            d.skip_lf=false
+            if byte==10u8 { continue }
         }
-        if byte == 10u8 || byte == 13u8 {
-            complete_line(mut d, mut frames)?
-            if byte == 13u8 { d.skip_lf = true }
+        if byte==10u8 || byte==13u8 {
+            complete_line(mut d,mut frames)?
+            if byte==13u8 { d.skip_lf=true }
+            if frames.len()>before { return i+1u64 }
         } else {
-            if d.line.len() >= d.max_line_bytes { fail .LineLimit }
+            if d.line.len()>=d.max_line_bytes { fail .LineLimit }
             d.line.push(byte)
         }
     }
+    bytes.len()
+}
+// Consume only through the first dispatched frame; caller owns the suffix.
+pub fn Decoder.push_one(mut d: Decoder, bytes: [u8]) -> Step fails { DecodeError } {
+    if d.closed { fail .Closed }
+    let frames=Vec.new<Frame>()
+    let consumed=push_until_frame(mut d,bytes,mut frames)?
+    Step { consumed, frame:if frames.len()==0u64 { .None } else { .Some(frames[0].clone()) } }
+}
+pub fn Decoder.push(mut d: Decoder, bytes: [u8]) -> Vec<Frame> fails { DecodeError } {
+    if d.closed { fail .Closed }
+    let frames=Vec.new<Frame>()
+    let offset=0u64
+    while offset<bytes.len() { offset=offset+push_until_frame(mut d,bytes[offset..bytes.len()],mut frames)? }
     frames
 }
 

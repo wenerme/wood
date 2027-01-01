@@ -1,0 +1,66 @@
+namespace wood.api.anthropic
+
+test "Count Tokens admits its own request, preserves structured inputs and opaque extensions" {
+    let text = "{\"model\":\"claude-test\",\"messages\":[{\"role\":\"user\",\"content\":\"你好\"},{\"role\":\"future_role\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"lookup\",\"input\":{\"n\":9007199254740993}},{\"type\":\"future_block\",\"x\":0,\"x\":1}]}],\"system\":[{\"type\":\"text\",\"text\":\"sys\"}],\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"1h\",\"future\":0},\"speed\":\"future_speed\",\"thinking\":{\"type\":\"adaptive\"},\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}}],\"tool_choice\":{\"type\":\"auto\"},\"output_config\":{\"effort\":null,\"format\":{\"type\":\"json_schema\",\"schema\":{\"type\":\"object\",\"future\":1e50}}},\"future\":{\"a\":1,\"a\":2}}"
+    let req = decode_messages_count_tokens_request(text)?
+    assert req.model()? == "claude-test"
+    assert req.speed()? == .Set { value: "future_speed" }
+    let .User = req.message(0)?.role()? else { assert false; return }
+    let .Unknown { wire } = req.message(1)?.role()? else { assert false; return }
+    assert wire == "future_role"
+    let .ToolUse = req.message(1)?.block(0)?.kind()? else { assert false; return }
+    let .Unknown { wire: block } = req.message(1)?.block(1)?.kind()? else { assert false; return }
+    assert block == "future_block"
+    let .Set { value: cache } = req.cache_control()? else { assert false; return }
+    assert wood.api.wire.required_string(cache,"ttl")? == "1h"
+    let .Set { value: tools } = req.tools()? else { assert false; return }
+    assert tools.len() == 1
+    let .Set { value: output } = req.output_config()? else { assert false; return }
+    assert wood.api.wire.field_string(output,"effort")? == .Clear
+    assert req.encode() == text
+    assert decode_messages_count_tokens_request(req.encode())?.encode() == text
+    let generation: Option<MessagesRequest> = try decode_messages_request(text)
+    assert generation.is_none()
+}
+test "Count Tokens distinguishes absence, null, and unknown variants" {
+    let missing = decode_messages_count_tokens_request("{\"model\":\"m\",\"messages\":[]}")?
+    assert missing.speed()? == .Unchanged
+    let .Unchanged = missing.cache_control()? else { assert false; return }
+    let .Unchanged = missing.output_config()? else { assert false; return }
+    let clear = decode_messages_count_tokens_request("{\"model\":\"m\",\"messages\":[],\"speed\":null,\"cache_control\":null,\"output_config\":null,\"system\":null}")?
+    assert clear.speed()? == .Clear
+    let .Clear = clear.cache_control()? else { assert false; return }
+    let .Clear = clear.output_config()? else { assert false; return }
+    let .Clear = clear.system()? else { assert false; return }
+    let open = "{\"model\":\"m\",\"messages\":[],\"cache_control\":{\"type\":\"future\",\"ttl\":\"future\"},\"output_config\":{\"format\":{\"type\":\"future_format\",\"data\":true}}}"
+    assert decode_messages_count_tokens_request(open)?.encode() == open
+}
+test "Count Tokens rejects malformed queried fields rather than treating them as extensions" {
+    for text in ["{\"messages\":[]}","{\"model\":null,\"messages\":[]}","{\"model\":\"m\",\"messages\":null}","{\"model\":\"m\",\"model\":\"x\",\"messages\":[]}","{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\"}]}]}","{\"model\":\"m\",\"messages\":[],\"speed\":false}","{\"model\":\"m\",\"messages\":[],\"tools\":{}}","{\"model\":\"m\",\"messages\":[],\"cache_control\":{}}","{\"model\":\"m\",\"messages\":[],\"output_config\":{\"format\":{\"type\":\"json_schema\"}}}"] {
+        let bad: Option<MessagesCountTokensRequest> = try decode_messages_count_tokens_request(text)
+        assert bad.is_none()
+    }
+}
+test "Count Tokens response is input-only exact unsigned count with forward-compatible raw fields" {
+    let zero = decode_messages_count_tokens_response("{\"input_tokens\":0}")?
+    assert zero.input_tokens()? == 0u64
+    let text = "{\"input_tokens\":9007199254740993,\"future\":{\"n\":1e50,\"optional\":null}}"
+    let response = decode_messages_count_tokens_response(text)?
+    assert response.input_tokens()? == 9007199254740993u64
+    assert response.encode() == text
+    assert decode_messages_count_tokens_response("{\"input_tokens\":18446744073709551615}")?.input_tokens()? == 18446744073709551615u64
+    assert decode_messages_count_tokens_response("{\"input_tokens\":1e3}")?.input_tokens()? == 1000u64
+    for text in ["{}","{\"input_tokens\":null}","{\"input_tokens\":-1}","{\"input_tokens\":0.1}","{\"input_tokens\":18446744073709551616}","{\"input_tokens\":\"1\"}","{\"input_tokens\":1,\"input_tokens\":2}","{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"busy\"}}"] {
+        let bad: Option<MessagesCountTokensResponse> = try decode_messages_count_tokens_response(text)
+        assert bad.is_none()
+    }
+}
+test "Count Tokens has independent Wode protocol ID and nonstreaming metadata" {
+    let def = messages_count_tokens_def()
+    assert def.api_type.name == "anthropic-messages-count-tokens"
+    assert def.family.name == "anthropic"
+    assert def.capability == .Some(wood.api.schema.Capability{name:"token-counting"})
+    assert def.endpoints[0].operation == "messages/count_tokens"
+    assert def.endpoints[0].path == "/{version}/messages/count_tokens"
+    assert def.endpoints[0].streaming == .Some(false)
+}

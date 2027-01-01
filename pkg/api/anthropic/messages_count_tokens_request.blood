@@ -1,0 +1,47 @@
+namespace wood.api.anthropic
+
+// Native POST /v1/messages/count_tokens body, not a generation request.
+pub struct MessagesCountTokensRequest { priv value: std.json.Value }
+
+pub fn decode_messages_count_tokens_request(text: str) -> MessagesCountTokensRequest fails { std.json.Bad, wood.api.wire.WireError } {
+    let v = wood.api.wire.parse_object(text)?
+    let _ = wood.api.wire.required_string(v, "model")?
+    let messages = wood.api.wire.required_kind(v, "messages", .Array)?
+    for i in 0u64..messages.len() {
+        let .Some(message) = messages.at_view(i) else { fail .OutOfRange { field: "messages" } }
+        validate_message_param(message.to_owned())?
+    }
+    optional_blocks(v, "system")?
+    wood.api.wire.optional_kind(v, "tools", .Array)?
+    wood.api.wire.optional_kind(v, "tool_choice", .Object)?
+    wood.api.wire.optional_kind(v, "thinking", .Object)?
+    wood.api.wire.optional_kind(v, "output_config", .Object)?
+    wood.api.wire.optional_kind(v, "cache_control", .Object)?
+    let _ = wood.api.wire.field_string(v, "speed")?
+    if wood.api.wire.wire_field(v,"cache_control")? is .Set { value: cache } {
+        let _ = wood.api.wire.required_string(cache,"type")?
+        let _ = wood.api.wire.field_string(cache,"ttl")?
+    }
+    if wood.api.wire.wire_field(v,"output_config")? is .Set { value: output } {
+        let _ = wood.api.wire.field_string(output,"effort")?
+        wood.api.wire.optional_kind(output,"format",.Object)?
+        if wood.api.wire.wire_field(output,"format")? is .Set { value: format } {
+            if wood.api.wire.required_string(format,"type")? == "json_schema" {
+                let _ = wood.api.wire.required_kind(format,"schema",.Object)?
+            }
+        }
+    }
+    MessagesCountTokensRequest { value: move v }
+}
+
+pub fn MessagesCountTokensRequest.encode(v: MessagesCountTokensRequest) -> str { v.value.encode() }
+pub fn MessagesCountTokensRequest.wire(v: MessagesCountTokensRequest) -> std.json.Value { v.value.clone() }
+pub fn MessagesCountTokensRequest.model(v: MessagesCountTokensRequest) -> str fails { wood.api.wire.WireError } { wood.api.wire.required_string(v.value,"model")? }
+pub fn MessagesCountTokensRequest.message(v: MessagesCountTokensRequest, i: u64) -> MessageParam fails { wood.api.wire.WireError } { MessageParam { value: wood.api.wire.array_at(v.value,"messages",i)? } }
+pub fn MessagesCountTokensRequest.system(v: MessagesCountTokensRequest) -> std.FieldPatch<std.json.Value> fails { wood.api.wire.WireError } { wood.api.wire.wire_field(v.value,"system")? }
+pub fn MessagesCountTokensRequest.tools(v: MessagesCountTokensRequest) -> std.FieldPatch<std.json.Value> fails { wood.api.wire.WireError } { wood.api.wire.wire_field(v.value,"tools")? }
+pub fn MessagesCountTokensRequest.tool_choice(v: MessagesCountTokensRequest) -> std.FieldPatch<std.json.Value> fails { wood.api.wire.WireError } { wood.api.wire.wire_field(v.value,"tool_choice")? }
+pub fn MessagesCountTokensRequest.thinking(v: MessagesCountTokensRequest) -> std.FieldPatch<std.json.Value> fails { wood.api.wire.WireError } { wood.api.wire.wire_field(v.value,"thinking")? }
+pub fn MessagesCountTokensRequest.output_config(v: MessagesCountTokensRequest) -> std.FieldPatch<std.json.Value> fails { wood.api.wire.WireError } { wood.api.wire.wire_field(v.value,"output_config")? }
+pub fn MessagesCountTokensRequest.cache_control(v: MessagesCountTokensRequest) -> std.FieldPatch<std.json.Value> fails { wood.api.wire.WireError } { wood.api.wire.wire_field(v.value,"cache_control")? }
+pub fn MessagesCountTokensRequest.speed(v: MessagesCountTokensRequest) -> std.FieldPatch<str> fails { wood.api.wire.WireError } { wood.api.wire.field_string(v.value,"speed")? }

@@ -1,0 +1,125 @@
+namespace wood.api.genmsg.adapter.openai
+priv fn stream_head(status:u16)->wood.req.ResponseHead {
+    wood.req.ResponseHead {status,headers:[wood.req.Field{name:"Content-Type",value:" Text/Event-Stream ; charset=utf-8"}]}
+}
+priv fn chunk_line()->str {
+    "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"雪\"},\"finish_reason\":\"stop\"}]}\r\n\r\n"
+}
+test "typed reader emits fragmented Unicode, vendor event and terminal independently" {
+    let reader=ChatStreamReader.new(stream_head(200u16),4096u64,4096u64)?
+    let wire=chunk_line()
+    wire.push("event: vendor.trace\r\ndata: opaque\r\n\r\ndata: [DONE]\n\n")
+    let bytes=std.text.into_bytes(move wire)
+    let count=0u64
+    for byte in bytes.view_of(){
+        let step=reader.push_one([byte])?
+        assert step.consumed==1u64
+        if step.frame is .Some(frame) {
+            if count==0u64 { assert frame is .Chunk{..} }
+            if count==1u64 { let .Opaque{frame:opaque}=frame else {assert false;return};assert opaque.data=="opaque" }
+            if count==2u64 { assert frame is .Done }
+            count=count+1u64
+        }
+    }
+    assert count==3u64
+    reader.finish()?
+}
+test "status and MIME refusal precede streaming; truncation and in-stream error are not success" {
+    let rejected=try ChatStreamReader.new(stream_head(429u16),4096u64,4096u64)
+    assert rejected is .Err(.HttpStatus{status:429u16})
+    let missing=try ChatStreamReader.new(wood.req.ResponseHead{status:200u16,headers:[]},4096u64,4096u64)
+    assert missing is .Err(.InvalidContentType)
+    let reader=ChatStreamReader.new(stream_head(200u16),4096u64,4096u64)?
+    let bytes=std.text.into_bytes(chunk_line())
+    assert reader.push_one(bytes.view_of())?.frame is .Some(.Chunk{..})
+    let truncated=try reader.finish()
+    assert truncated is .Err(.MissingDone)
+    let reader=ChatStreamReader.new(stream_head(200u16),4096u64,4096u64)?
+    let bytes=std.text.into_bytes("event: error\ndata: {\"error\":{\"message\":\"fixture\"}}\n\n")
+    assert reader.push_one(bytes.view_of())?.frame is .Some(.Error{..})
+    let failed=try reader.finish()
+    assert failed is .Err(.InStreamFailure)
+}
+test "consumer may cancel after first frame without parsing malformed suffix" {
+    let reader=ChatStreamReader.new(stream_head(200u16),4096u64,4096u64)?
+    let bytes=std.text.into_bytes(chunk_line());bytes.push_byte(255u8);bytes.push_byte(10u8)
+    let first=reader.push_one(bytes.view_of())?
+    assert first.frame is .Some(.Chunk{..})
+    assert first.consumed<bytes.len()
+    reader.cancel()
+    let after:Option<ChatStreamStep>=try reader.push_one(bytes.view_of()[first.consumed..bytes.len()])
+    assert after.is_none()
+    let cancelled=try reader.finish()
+    assert cancelled is .Err(.Cancelled)
+}
+
+test "terminal and decoding errors poison the stream instead of permitting later success" {
+    let reader=ChatStreamReader.new(stream_head(200u16),4096u64,4096u64)?
+    let bytes=std.text.into_bytes(chunk_line())
+    assert reader.push_one(bytes.view_of())?.frame is .Some(.Chunk{..})
+    let terminal=std.text.into_bytes("data: [DONE]\n\n")
+    assert reader.push_one(terminal.view_of())?.frame is .Some(.Done)
+    let late: Option<ChatStreamStep> = try reader.push_one(bytes.view_of())
+    assert late.is_none()
+    assert (try reader.finish()).is_err()
+    let malformed=ChatStreamReader.new(stream_head(200u16),4096u64,4096u64)?
+    let bytes=std.text.into_bytes(chunk_line());bytes.push_byte(255u8);bytes.push_byte(10u8)
+    let first=malformed.push_one(bytes.view_of())?
+    let bad: Option<ChatStreamStep> = try malformed.push_one(bytes.view_of()[first.consumed..bytes.len()])
+    assert bad.is_none()
+    assert (try malformed.finish()).is_err()
+}
+
+priv struct ReaderFixtureState {
+    reader:Option<ChatStreamReader>
+    stopped:bool
+}
+priv fn fixture_state()->std.sync.Shared<std.sync.Mutex<ReaderFixtureState>> {
+    std.sync.Shared.new_mutex<ReaderFixtureState>(ReaderFixtureState{reader:.None,stopped:false})
+}
+priv service ReaderFixtureCapture { fn stopped()->bool; }
+priv layer wood.req.StreamSink.StopAfterTypedFrame: wood.req.StreamSink, ReaderFixtureCapture {
+    let state:std.sync.Shared<std.sync.Mutex<ReaderFixtureState>>=fixture_state()
+    fn head(head:wood.req.ResponseHead)->bool {
+        std.sync.Shared.with_mutex<ReaderFixtureState,bool>(state,|mut st:ReaderFixtureState|->bool {
+            let admitted:Option<ChatStreamReader>=try ChatStreamReader.new(head,4096u64,4096u64)
+            st.reader=admitted.clone()
+            admitted.is_some()
+        })
+    }
+    fn chunk(bytes:Vec<u8>)->bool {
+        std.sync.Shared.with_mutex<ReaderFixtureState,bool>(state,|mut st:ReaderFixtureState|->bool {
+            let .Some(existing)=st.reader else {assert false;return false}
+            let reader=existing.clone()
+            let parsed:Option<ChatStreamStep>=try reader.push_one(bytes.view_of())
+            let .Some(step)=parsed else {assert false;return false}
+            assert step.frame is .Some(.Chunk{..})
+            assert step.consumed<bytes.len()
+            reader.cancel()
+            st.reader=.Some(move reader)
+            st.stopped=true
+            false
+        })
+    }
+    fn stopped()->bool {
+        std.sync.Shared.with_mutex<ReaderFixtureState,bool>(state,|mut st:ReaderFixtureState|->bool {st.stopped})
+    }
+}
+priv layer wood.req.StreamTransport.ChatReaderFixture: wood.req.StreamTransport needs {wood.req.StreamSink} {
+    fn stream(request:wood.req.Request) fails {wood.req.TransportError} {
+        assert request.response_format==.Stream
+        if !wood.req.StreamSink.head(stream_head(200u16)) {fail .Cancelled}
+        let bytes=std.text.into_bytes(chunk_line());bytes.push_byte(255u8);bytes.push_byte(10u8)
+        if !wood.req.StreamSink.chunk(bytes.into_vec()) {fail .Cancelled}
+        assert false
+    }
+}
+test "typed stream sink rejects further transport chunks on consumer cancellation" {
+    let operation=wood.req.Operation{id:"fixture",method:.Some("POST"),path:[],response_format:.Stream,replay:.NonIdempotent}
+    let request=wood.req.resolve(wood.req.Client.new("https://offline.test"),operation,wood.req.Options.new(),[])?
+    provide {wood.req.StreamSink.StopAfterTypedFrame,wood.req.StreamTransport.ChatReaderFixture} {
+        let cancelled=try wood.req.stream(request)
+        assert cancelled.is_err()
+        assert ReaderFixtureCapture.stopped()
+    }
+}

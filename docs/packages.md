@@ -26,7 +26,7 @@ Wood's extended standard-library and application infrastructure use a semantic `
 | wood.api.catalog | pkg/api/catalog | optional composition of metadata; schema and all five providers |
 | wood.api.genmsg | pkg/api/genmsg | normalized capability schema; schema |
 | wood.api.genmsg.collect | pkg/api/genmsg/collect | pure event collection; genmsg |
-| wood.api.genmsg.adapter.openai | pkg/api/genmsg/adapter/openai | native-to-IR adapters, Chat stream collector and outbound text emission; schema, wire, SSE, native OpenAI, IR; collector, Anthropic and Gemini projection for tests |
+| wood.api.genmsg.adapter.openai | pkg/api/genmsg/adapter/openai | native-to-IR adapters, Chat incremental reader, collector and outbound text emission; req, schema, wire, SSE, native OpenAI, IR; collector, Anthropic and Gemini projection for tests |
 | wood.api.genmsg.adapter.anthropic, wood.api.genmsg.adapter.google | pkg/api/genmsg/adapter/<family> | native-to-IR projections; native family, wire, genmsg |
 | common | internal/common | internal shared protocol smoke, no public contract; schema, catalog, native OpenAI, wire, genmsg, SSE, adapter and collector |
 | wood.cli.parse | pkg/cli/parse | explicit invocation environment over standard CLI parser; none |

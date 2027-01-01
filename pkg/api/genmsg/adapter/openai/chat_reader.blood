@@ -1,0 +1,82 @@
+namespace wood.api.genmsg.adapter.openai
+
+@derive(Copy, std.Eq)
+pub enum ChatStreamReadError {
+    HttpStatus { status:u16 }
+    InvalidContentType
+    InvalidLimits
+    Closed
+    Cancelled
+    MissingDone
+    EmptyStream
+    FrameAfterDone
+    InStreamFailure
+}
+
+pub struct ChatStreamReader {
+    priv decoder:wood.sse.Decoder
+    priv saw_chunk:bool
+    priv done:bool
+    priv errored:bool
+    priv closed:bool
+    priv cancelled:bool
+}
+pub struct ChatStreamStep {
+    pub consumed:u64
+    pub frame:Option<ChatFrame>
+}
+priv fn is_ows(b:u8)->bool { b==32u8 || b==9u8 }
+priv fn sse_media_type(value:str)->bool {
+    let low=0u64
+    let high=value.len()
+    for i in 0u64..value.len() { if value.byte(i)==59u8 { high=i;break } }
+    while low<high && is_ows(value.byte(low)) { low=low+1u64 }
+    while high>low && is_ows(value.byte(high-1u64)) { high=high-1u64 }
+    std.text.ascii_lower_str(value[low..high].clone())=="text/event-stream"
+}
+pub fn ChatStreamReader.new(head:wood.req.ResponseHead,max_line_bytes:u64,max_event_bytes:u64)->ChatStreamReader fails {ChatStreamReadError} {
+    if head.status<200u16 || head.status>299u16 { fail .HttpStatus {status:head.status} }
+    if max_line_bytes==0u64 || max_event_bytes==0u64 { fail .InvalidLimits }
+    let seen=false
+    for field in head.headers {
+        if std.text.ascii_lower_str(field.name)=="content-type" {
+            if seen || !sse_media_type(field.value) { fail .InvalidContentType }
+            seen=true
+        }
+    }
+    if !seen { fail .InvalidContentType }
+    ChatStreamReader{decoder:wood.sse.Decoder.new(max_line_bytes,max_event_bytes),saw_chunk:false,done:false,errored:false,closed:false,cancelled:false}
+}
+// Caller owns suffix; this reader never archives or joins all frames.
+pub fn ChatStreamReader.push_one(mut reader:ChatStreamReader,bytes:[u8])->ChatStreamStep fails {ChatStreamReadError,wood.sse.DecodeError,std.json.Bad,wood.api.wire.WireError} {
+    if reader.errored { fail .InStreamFailure }
+    if reader.cancelled { fail .Cancelled }
+    if reader.closed { fail ChatStreamReadError.Closed }
+    let step=reader.decoder.push_one(bytes) catch { e => { reader.decoder.finish();reader.closed=true;fail e } }
+    let .Some(frame)=step.frame else { return ChatStreamStep{consumed:step.consumed,frame:.None} }
+    if reader.done { reader.decoder.finish();reader.closed=true;fail .FrameAfterDone }
+    let parsed=chat_sse(frame) catch { e => { reader.decoder.finish();reader.closed=true;fail e } }
+    match parsed {
+        .Chunk{..}=>{reader.saw_chunk=true},
+        .Done=>{reader.done=true},
+        .Error{..}=>{reader.errored=true},
+        .Opaque{..}=>{},
+    }
+    ChatStreamStep{consumed:step.consumed,frame:.Some(move parsed)}
+}
+// Transport owns actual socket/stream cleanup. This is decoder cancellation.
+pub fn ChatStreamReader.cancel(mut reader:ChatStreamReader) {
+    if reader.closed {return}
+    reader.decoder.finish()
+    reader.closed=true
+    if !reader.errored {reader.cancelled=true}
+}
+pub fn ChatStreamReader.finish(mut reader:ChatStreamReader) fails {ChatStreamReadError} {
+    if reader.errored { fail .InStreamFailure }
+    if reader.cancelled { fail .Cancelled }
+    if reader.closed { fail ChatStreamReadError.Closed }
+    reader.decoder.finish()
+    reader.closed=true
+    if !reader.done { fail .MissingDone }
+    if !reader.saw_chunk { fail .EmptyStream }
+}

@@ -6,17 +6,28 @@ Wood intentionally invests in established, externally specified contracts before
 
 - `wood.api.schema` (pkg/api/schema): open API type, family and capability identifiers; endpoint metadata; immutable-by-API registry and provider endpoint bindings. It has no provider-specific dependencies. An API family is a wire convention, not a provider or model identity. A provider may support several API types. Model capabilities do not imply that any particular provider offers an endpoint. A service describes a capability contract, not a transport.
 - `wood.ai` (pkg/ai): model and service metadata, narrow typed text-generation capability. No provider/client dependency.
-- `wood.api.openai` (pkg/api/openai): capability-free OpenAI protocol metadata, native wire documents, typed views and codecs for Chat Completions, Responses and Embeddings. No HTTP, credentials, routing, provider dispatch, network or host dependency.
+- `wood.api.openai` (pkg/api/openai): capability-free OpenAI protocol metadata, native wire documents, typed views and codecs for Chat Completions, Responses, Embeddings and [Models](openai-models.md). No HTTP, credentials, routing, provider dispatch, network or host dependency.
 - `wood.api.anthropic` and `wood.api.google`: representative native Messages and GenerateContent request/response and streaming wire views, independently reusable; see [coverage](native-anthropic-gemini.md). Gemini belongs to the Google protocol family. `wood.api.jina` has representative Rerank native schema and metadata. See [Embeddings/Rerank](embeddings-rerank.md).
 - `wood.api.openai.operations`: direct typed operation bindings and response codecs over wood.req, no mandatory provider client; see [operations](openai-operations.md).
 - `wood.api.wecom` and `wood.api.wecom.operations`: native WeCom token/user contracts and direct operations; optional `wood.client.wecom` owns token lifetime and provider error handling; see [WeCom](wecom.md). This demonstrates a non-AI external service on the same req contract.
 - `wood.api.openrouter`: a distinct provider with compatible Chat and Responses endpoint bindings to existing protocol IDs, not a new alias or a new native protocol. Its [documented Responses API](https://www.openrouter.ai/docs/api_reference/responses/overview) is stateless; the metadata deliberately does not imply server-side conversation persistence, full OpenAI parity, or all OpenRouter endpoints.
-- `wood.api.catalog`: explicit composition of six native protocol definitions and five provider identities; provider modules depend only on shared `wood.api.schema` (and wire schema helpers where used), not the composition package or each other.
+- `wood.api.catalog`: explicit composition of eight native protocol definitions and five provider identities; provider modules depend only on shared `wood.api.schema` (and wire schema helpers where used), not the composition package or each other.
 - `wood.json` is shared strict JSON and field access; `wood.api.wire` builds wire diagnostics and shape helpers atop it; `wood.sse` is pure byte framing. `wood.api.genmsg` owns the normalized capability schema and semantic events, with provider projections in `wood.api.genmsg.adapter.openai`, `wood.api.genmsg.adapter.anthropic`, and `wood.api.genmsg.adapter.google`, plus a pure collector in `wood.api.genmsg.collect`. See [genmsg architecture](genmsg.md).
 - `apps/wood`: native I/O and explicit document selection; offline round-trip and metadata inspection.
 - Later packages: broader protocol coverage, additional loss-aware IR adapters, optional value-adding clients, runtime routing and agent abstractions, in that order of dependencies. Native schemas never depend on these layers.
 
 The actual `GenerateText` service is deliberately text-only, with an explicit ModelRef, optional usage, typed failures, needs/provide and a replaceable test layer. It is not the complete normalized message API. There is no implicit provider, global container or default transport.
+
+## DTO expansion policy
+
+OpenAI and Anthropic are long-term native-schema domains, not just message
+providers. Expand them endpoint family by endpoint family using the official
+wire reference and independent offline fixtures. Prefer one substantial DTO
+per focused `.blood` file (as for Models and Count Tokens), retaining shared
+validators only for established wire semantics. Separate capability-neutral
+resource APIs from inference capabilities; do not create a mandatory client
+wrapper or an empty package for every endpoint. The matrix below is implemented
+coverage, not the list of every endpoint available from those providers.
 
 ## Coverage matrix (representative)
 
@@ -27,6 +38,8 @@ Registry entries are metadata, not a promise of codecs or provider support. Prov
 | openai-chat-completions | typed native wrappers, message/content parts, choices | chunks, deltas, tool fragments, usage-only chunk | error envelope, typed token counts | representative structure implemented |
 | openai-responses | typed native wrappers, mixed input/output items, reasoning and tools | typed known event views, open unknown events | error envelope, response usage, terminal events | representative structure implemented |
 | anthropic-messages | ordered role/content/blocks and tools | Messages start/delta/stop/error/open event | error envelope, partial/final usage | representative native implemented |
+| anthropic-messages-count-tokens | independent count request, input estimate response | n/a | not generation usage | representative native implemented |
+| openai-models | list, query, retrieve, deletion DTOs, nullable shutdown and pagination | n/a | native wire validation | representative native implemented |
 | google-generative-ai | Contents/Parts, Candidates and prompt feedback | GenerateContent response chunks, blocked and usage-only | Google error envelope, usage metadata | representative native implemented |
 | openai-embeddings | token/text input, output vector/base64 | n/a | usage | representative native implemented |
 | jina-rerank | document/query union, result scores and vectors | n/a | usage | representative native implemented |

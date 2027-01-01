@@ -6,7 +6,10 @@ pub fn wood_protocol_families() -> u32 {
     let a: Option<wood.api.anthropic.MessagesRequest> = try wood.api.anthropic.decode_messages_request("{\"model\":\"m\",\"max_tokens\":0,\"messages\":[],\"future\":1e50}")
     let g: Option<wood.api.google.GenerateContentResponse> = try wood.api.google.decode_generate_content_response("{\"promptFeedback\":{\"blockReason\":\"SAFETY\"},\"usageMetadata\":{\"promptTokenCount\":0}}")
     let pass: Option<bool> = try projected()
-    if a.is_some() && g.is_some() && pass == .Some(true) { 1 } else { 0 }
+    let models: Option<bool> = try models_smoke()
+    let count: Option<bool> = try count_smoke()
+    let chat_reader: Option<bool> = try chat_reader_smoke()
+    if a.is_some() && g.is_some() && pass == .Some(true) && models == .Some(true) && count == .Some(true) && chat_reader == .Some(true) { 1 } else { 0 }
 }
 
 pub fn projected() -> bool fails { std.json.Bad, wood.api.wire.WireError } {
@@ -26,4 +29,29 @@ pub fn projected() -> bool fails { std.json.Bad, wood.api.wire.WireError } {
     let .Emitted{json: gemini_body,model: gemini_model,stream:gemini_stream,diagnostics: gemini_diagnostics,..}=to_google else {return false}
     let expected="{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"hello\"}]}],\"generationConfig\":{\"maxOutputTokens\":0}}"
     gemini_model=="gemini-target" && gemini_stream is .Unchanged && gemini_body==expected && gemini_diagnostics.len()==0 && diagnostics.len() == 0 && wood.api.wire.required_string(encoded,"model")? == "openai-target" && wood.api.wire.required_u64(encoded,"max_output_tokens")? == 0 && p.max_output_tokens == .Set { value: 0 } && q.id == .Unchanged && google_diagnostics.len() == 0 && wood.api.wire.required_u64(google_encoded,"max_completion_tokens")? == 0
+}
+
+priv fn models_smoke() -> bool fails { std.json.Bad, wood.api.wire.WireError } {
+    let raw="{\"object\":\"list\",\"data\":[{\"id\":\"m\",\"object\":\"model\",\"created\":9007199254740993,\"owned_by\":\"openai\",\"shutdown_date\":null}],\"first_id\":\"m\",\"last_id\":\"m\",\"has_more\":true}"
+    let page=wood.api.openai.decode_list_models_response(raw)?
+    let .More {after} = page.pagination()? else {return false}
+    page.encode()==raw && after=="m" && page.item(0u64)?.created()? == 9007199254740993u64 && page.item(0u64)?.shutdown_date()? is .Clear
+}
+
+priv fn count_smoke() -> bool fails { std.json.Bad, wood.api.wire.WireError } {
+    let response = wood.api.anthropic.decode_messages_count_tokens_response("{\"input_tokens\":9007199254740993,\"future\":null}")?
+    let request = wood.api.anthropic.decode_messages_count_tokens_request("{\"model\":\"claude-fixture\",\"messages\":[],\"cache_control\":null}")?
+    response.input_tokens()? == 9007199254740993u64 && request.cache_control()? is .Clear
+}
+
+priv fn chat_reader_smoke() -> bool fails { std.json.Bad, wood.api.wire.WireError, wood.sse.DecodeError, wood.api.genmsg.adapter.openai.ChatStreamReadError } {
+    let head = wood.req.ResponseHead {status:200u16,headers:[wood.req.Field{name:"Content-Type",value:"text/event-stream"}]}
+    let reader = wood.api.genmsg.adapter.openai.ChatStreamReader.new(head,4096u64,4096u64)?
+    let text = std.text.into_bytes("data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[]}\n\ndata: [DONE]\n\n")
+    let first = reader.push_one(text.view_of())?
+    if !(first.frame is .Some(.Chunk{..})) {return false}
+    let next = reader.push_one(text.view_of()[first.consumed..text.len()])?
+    if !(next.frame is .Some(.Done)) {return false}
+    reader.finish()?
+    first.consumed+next.consumed==text.len()
 }

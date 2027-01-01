@@ -47,3 +47,21 @@ automatically translated. The Gemini stream format has no Anthropic-style
 event discriminator; the HTTP/SSE framing and normalized collection layers
 must own that difference. No credentials, live API requests or paid inference
 were used.
+
+## Anthropic Count Tokens
+
+Separate native `MessagesCountTokensRequest` and `MessagesCountTokensResponse`
+DTO files describe `anthropic-messages-count-tokens` (the stable Wode API ID).
+The request requires model/messages, not generation `max_tokens`, and retains
+structured messages/system, tools and opaque extension fields. `cache_control`,
+`speed` and `output_config` distinguish absent/null/open values. Selected known
+nested fields are validated; unknown variants and raw values are preserved.
+The response contains exact unsigned `input_tokens`: a server estimate, not
+message generation usage, an offline tokenizer or billing accounting. SDK
+`user_profile_id`/`workspace_id` are header parameters rather than body controls.
+Server-side tool and image/document eligibility is not validated by these DTOs.
+
+References: [Anthropic Count Tokens REST](https://platform.claude.com/docs/en/api/http/messages/count_tokens),
+[pinned official TypeScript SDK](https://github.com/anthropics/anthropic-sdk-typescript/blob/36669d1d1fb1e2fc17c687b97b3cf6291d5ee919/src/resources/messages/messages.ts),
+[pinned Wode schemas](https://github.com/wenerme/wode/blob/5d8bc810ee90aa19db0f01e6ce666dbc79c1a5e8/packages/wener-client/src/api/anthropic-messages/schema/AnthropicMessagesSchema.ts).
+No HTTP, server admission, paid call or new SDK dependency.

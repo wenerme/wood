@@ -79,7 +79,7 @@ The compiled CLI and WASM use the same reusable package; no host capabilities ar
 
 ## AI protocol foundations
 
-The API catalog includes six protocol metadata definitions, five provider identities and native OpenAI Chat, Responses and Embeddings, Anthropic Messages, Gemini GenerateContent and Jina Rerank wire documents. Inspect metadata and round-trip a fixture without contacting a provider:
+The API catalog includes eight protocol metadata definitions, five provider identities and native OpenAI Chat, Responses, Embeddings and Models, Anthropic Messages and Count Tokens, Gemini GenerateContent and Jina Rerank wire documents. Inspect metadata and round-trip a fixture without contacting a provider:
 
     just build
     target/wood api-info openai-responses

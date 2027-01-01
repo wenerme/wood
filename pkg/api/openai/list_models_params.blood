@@ -1,0 +1,29 @@
+namespace wood.api.openai
+
+// Query declaration is not a GET body. Unknown order is preserved.
+pub struct ListModelsParams { priv value: std.json.Value }
+pub enum ModelListOrder { Asc, Desc, Unknown { wire: str } }
+
+pub fn decode_list_models_params(text: str) -> ListModelsParams fails { std.json.Bad, wood.api.wire.WireError } {
+    let value = wood.api.wire.parse_object(text)?
+    if wood.api.wire.field_string(value,"after")? is .Set {value:cursor} {
+        if cursor.len() == 0 { fail .OutOfRange {field:"after"} }
+    }
+    if wood.api.wire.field_u64(value,"limit")? is .Set {value:limit} {
+        if limit == 0 || limit > 10000 { fail .OutOfRange {field:"limit"} }
+    }
+    let _ = wood.api.wire.field_string(value,"order")?
+    ListModelsParams {value:move value}
+}
+pub fn ListModelsParams.wire(v: ListModelsParams) -> std.json.Value { v.value.clone() }
+pub fn ListModelsParams.encode(v: ListModelsParams) -> str { v.value.encode() }
+pub fn ListModelsParams.after(v: ListModelsParams) -> std.FieldPatch<str> fails { wood.api.wire.WireError } { wood.api.wire.field_string(v.value,"after")? }
+pub fn ListModelsParams.limit(v: ListModelsParams) -> std.FieldPatch<u64> fails { wood.api.wire.WireError } { wood.api.wire.field_u64(v.value,"limit")? }
+pub fn ListModelsParams.order(v: ListModelsParams) -> std.FieldPatch<ModelListOrder> fails { wood.api.wire.WireError } {
+    match wood.api.wire.field_string(v.value,"order")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set {value:s} => .Set {value:if s == "asc" {.Asc} else if s == "desc" {.Desc} else {.Unknown {wire:s.clone()}}},
+    }
+}
+

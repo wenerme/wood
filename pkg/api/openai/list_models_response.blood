@@ -1,0 +1,39 @@
+namespace wood.api.openai
+
+pub struct ListModelsResponse { priv value: std.json.Value }
+pub enum ModelListPagination { Legacy, Indeterminate, End, More { after: str } }
+
+pub fn decode_list_models_response(text: str) -> ListModelsResponse fails { std.json.Bad, wood.api.wire.WireError } {
+    let value = wood.api.wire.parse_object(text)?
+    wood.api.wire.check_protocol(value,"list")?
+    let data = wood.api.wire.required_kind(value,"data",.Array)?
+    for i in 0u64..data.len() {
+        let .Some(item) = data.at_view(i) else { fail .OutOfRange {field:"data"} }
+        validate_model(item.to_owned())?
+    }
+    let _ = wood.api.wire.field_string(value,"first_id")?
+    let _ = wood.api.wire.field_string(value,"last_id")?
+    let _ = wood.api.wire.field_bool(value,"has_more")?
+    ListModelsResponse {value:move value}
+}
+pub fn ListModelsResponse.wire(v: ListModelsResponse) -> std.json.Value { v.value.clone() }
+pub fn ListModelsResponse.encode(v: ListModelsResponse) -> str { v.value.encode() }
+pub fn ListModelsResponse.count(v: ListModelsResponse) -> u64 fails { wood.api.wire.WireError } { wood.api.wire.required_kind(v.value,"data",.Array)?.len() }
+pub fn ListModelsResponse.item(v: ListModelsResponse,i: u64) -> Model fails { wood.api.wire.WireError } { Model {value:wood.api.wire.array_at(v.value,"data",i)?} }
+pub fn ListModelsResponse.first_id(v: ListModelsResponse) -> std.FieldPatch<str> fails { wood.api.wire.WireError } { wood.api.wire.field_string(v.value,"first_id")? }
+pub fn ListModelsResponse.last_id(v: ListModelsResponse) -> std.FieldPatch<str> fails { wood.api.wire.WireError } { wood.api.wire.field_string(v.value,"last_id")? }
+pub fn ListModelsResponse.has_more(v: ListModelsResponse) -> std.FieldPatch<bool> fails { wood.api.wire.WireError } { wood.api.wire.field_bool(v.value,"has_more")? }
+// No requests or inferred cursors. Caller owns budgets and repeat/stale checks.
+pub fn ListModelsResponse.pagination(v: ListModelsResponse) -> ModelListPagination fails { wood.api.wire.WireError } {
+    match v.has_more()? {
+        .Unchanged => { if v.first_id()? is .Unchanged && v.last_id()? is .Unchanged { .Legacy } else { .Indeterminate } },
+        .Clear => .Indeterminate,
+        .Set {value:more} => {
+            if !more { return .End }
+            let cursor = wood.api.wire.required_string(v.value,"last_id")?
+            if cursor.len() == 0 || v.count()? == 0 { fail .OutOfRange {field:"last_id"} }
+            .More {after:move cursor}
+        },
+    }
+}
+
