@@ -1,0 +1,19 @@
+namespace wood.examples.peg_capture_profile
+pub fn main()->u8 needs {std.sys.Clock,std.sys.Stdio} fails {std.sys.IoError}{
+    let bytes=std.sys.Stdio.read_all_bytes(3u64)?
+    let arg=bytes.to_str() catch {_=>return 3u8}
+    if arg.len()!=3u64{return 3u8}
+    if arg.byte(0)<48u8||arg.byte(0)>50u8||arg.byte(1)<48u8||arg.byte(1)>49u8||arg.byte(2)<48u8||arg.byte(2)>50u8{return 3u8}
+    let mode=(arg.byte(0)-48u8).to_u32()
+    let group=(arg.byte(1)-48u8).to_u32()
+    let rounds=if arg.byte(2)==48u8{0u32}else if arg.byte(2)==49u8{1024u32}else{8192u32}
+    if !wood.examples.peg_capture_bench_kernel.verify(){return 2u8}
+    let before=std.sys.Clock.now()
+    let sum=wood.examples.peg_capture_bench_kernel.profile(rounds,mode,group)
+    let elapsed=std.sys.Clock.now()-before
+    let expected=if mode==2u32{if group==0u32{481931u64}else{479110u64}}else{41u64}
+    if sum!=rounds.to_u64()*expected{return 1u8}
+    let n=std.text.show(elapsed);let s=std.text.show(sum);let r=std.text.show(rounds)
+    std.sys.Stdio.write_out("{\"ns\":$n,\"sum\":$s,\"rounds\":$r}\n")?
+    0u8
+}

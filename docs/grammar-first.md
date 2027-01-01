@@ -171,3 +171,12 @@ greedy matching, tentative pair rollback, item-only captures and explicit
 resource errors. The original recognition and capture benchmark artifacts are
 unchanged and regenerate byte-identically. These extensions are not a claim
 of JavaScript action compatibility.
+
+
+The optional [capture profiling receipt](../tools/peg-capture-profile/README.md)
+finds excess sequence collector construction on failed alternatives. An
+[isolated deferral experiment](../tools/peg-capture-opt/README.md) preserves
+all 132 exact result and resource-threshold comparisons and reduces executed
+list construction sites, but noisy paired timings and a negative public
+allocator probe do not establish heap savings or a stable throughput gain.
+The production generator remains unchanged by that experiment.

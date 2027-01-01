@@ -1,0 +1,24 @@
+--- a/pkg/peg/capture.blood
++++ b/pkg/peg/capture.blood
+@@ -53,11 +53,19 @@
+ priv fn capture_emit_sequence(mut b:std.text.Builder,g:Grammar,elements:Vec<ExprId>) fails {GenerateError}{
+     let picked=0u64
+     for id in elements{if capture_pick(g,id)?{picked=picked+1u64}}
+-    b.push_str("    let p=pos;let items=Vec.new<Capture>()\n")
++    b.push_str("    let p=pos\n")
++    let collector_emitted=false
+     for k in 0u64..elements.len(){
+         let id=elements[k];let n=generator_id(id);let slot=std.text.show(k)
+         if picked==0u64||capture_pick(g,id)?{
+-            b.push_str("    let .Some(next${slot})=peg_c${n}(input,p,depth+1u64,mut budget)? else {return .None};p=next${slot}.end;items.push(move next${slot}.value)\n")
++            b.push_str("    let .Some(next${slot})=peg_c${n}(input,p,depth+1u64,mut budget)? else {return .None};p=next${slot}.end\n")
++            if !collector_emitted{
++                // Failed prefixes do not construct an empty collector.
++                // This does not change semantic step/depth accounting.
++                b.push_str("    let items=Vec.new<Capture>()\n")
++                collector_emitted=true
++            }
++            b.push_str("    items.push(move next${slot}.value)\n")
+         }else{
+             b.push_str("    let .Some(next${slot})=peg_e${n}(input,p,depth+1u64,mut budget)? else {return .None};p=next${slot}\n")
+         }
