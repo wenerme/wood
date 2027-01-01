@@ -1,0 +1,56 @@
+namespace wood.api.openai.chat
+
+test "typed native logprobs share token shape in final and stream choices" {
+    let top = TopLogprob.new("候補", std.json.Number {text: "-9999.0"})
+    top.bytes = .Clear
+    let token = TokenLogprob.new("雪", std.json.Number {text: "-1.2300e-4"}, [move top])
+    token.bytes = .Set {value: [0u8, 255u8]}
+    let probs = ChoiceLogprobs.new()
+    probs.content = .Set {value: [move token]}
+    probs.refusal = .Set {value: []}
+    let expected = "{\"content\":[{\"token\":\"雪\",\"bytes\":[0,255],\"logprob\":-1.2300e-4,\"top_logprobs\":[{\"token\":\"候補\",\"bytes\":null,\"logprob\":-9999.0}]}],\"refusal\":[]}"
+    assert probs.encode()? == expected
+    let choice = Choice {index: 0u64, message: ResponseMessage {role: .Assistant, content: .Set {value: "雪"}}, logprobs: .Set {value: probs.clone()}}
+    let response = Response.new("c", 0u64, "m", [move choice])
+    let final_text = "{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"雪\"},\"logprobs\":{\"content\":[{\"token\":\"雪\",\"bytes\":[0,255],\"logprob\":-1.2300e-4,\"top_logprobs\":[{\"token\":\"候補\",\"bytes\":null,\"logprob\":-9999.0}]}],\"refusal\":[]}}]}"
+    assert response.encode()? == final_text
+    let final = Response.decode(final_text)?
+    let .Set {value: final_probs} = final.choices[0].logprobs else {assert false; return}
+    assert final_probs.encode()? == expected
+    let chunk_choice = ChunkChoice {index: 0u64, delta: Delta {content: .Set {value: "雪"}, extensions: wood.api.wire.Extensions.empty()}, logprobs: .Set {value: move probs}, extensions: wood.api.wire.Extensions.empty()}
+    let chunk = Chunk {id: "c", created: 0u64, model: "m", choices: [move chunk_choice], extensions: wood.api.wire.Extensions.empty()}
+    let chunk_text = "{\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"雪\"},\"logprobs\":{\"content\":[{\"token\":\"雪\",\"bytes\":[0,255],\"logprob\":-1.2300e-4,\"top_logprobs\":[{\"token\":\"候補\",\"bytes\":null,\"logprob\":-9999.0}]}],\"refusal\":[]}}]}"
+    assert encode_chunk(chunk)? == chunk_text
+    let replay = decode_chunk(chunk_text)?
+    let .Set {value: p} = replay.choices[0].logprobs else {assert false; return}
+    let .Set {value: tokens} = p.content else {assert false; return}
+    let .Set {value: bytes} = tokens[0].bytes else {assert false; return}
+    assert bytes[0] == 0u8 && bytes[1] == 255u8 && tokens[0].logprob.text == "-1.2300e-4"
+    assert encode_chunk(replay)? == chunk_text
+}
+
+test "native logprob optional states exact lexeme and ordered extensions" {
+    let raw = "{\"content\":[{\"token\":\"x\",\"logprob\":-0.000e+2,\"top_logprobs\":[{\"token\":\"t\",\"bytes\":[],\"logprob\":1.00e-99,\"vendor\":false,\"vendor\":0}],\"other\":9007199254740993,\"other\":null}],\"refusal\":null,\"future\":{\"n\":1.00e50},\"future\":0}"
+    let p = ChoiceLogprobs.decode(raw)?
+    assert p.encode()? == raw
+    let .Set {value: tokens} = p.content else {assert false; return}
+    assert p.refusal is .Clear && tokens[0].bytes is .Unchanged
+    assert tokens[0].logprob.text == "-0.000e+2"
+    let .Set {value: bytes} = tokens[0].top_logprobs[0].bytes else {assert false; return}
+    assert bytes.len() == 0u64 && tokens[0].top_logprobs[0].logprob.text == "1.00e-99"
+    assert tokens[0].top_logprobs[0].extensions.wire().encode() == "{\"vendor\":false,\"vendor\":0}"
+    let canonical = TopLogprob.decode("{\"token\":\"x\",\"bytes\":[2.55e2],\"logprob\":0.0}")?
+    assert canonical.encode()? == "{\"token\":\"x\",\"bytes\":[255],\"logprob\":0.0}"
+}
+test "known logprob fields byte ranges and duplicate collisions are validated" {
+    for raw in ["{\"token\":\"x\",\"logprob\":null,\"top_logprobs\":[]}","{\"token\":\"x\",\"logprob\":\"0\",\"top_logprobs\":[]}","{\"token\":\"x\",\"logprob\":0}","{\"token\":\"x\",\"bytes\":[-1],\"logprob\":0,\"top_logprobs\":[]}","{\"token\":\"x\",\"bytes\":[256],\"logprob\":0,\"top_logprobs\":[]}","{\"token\":\"x\",\"bytes\":[0.5],\"logprob\":0,\"top_logprobs\":[]}","{\"token\":\"x\",\"logprob\":0,\"logprob\":1,\"top_logprobs\":[]}"] {
+        let rejected: Option<TokenLogprob> = try TokenLogprob.decode(raw)
+        assert rejected.is_none()
+    }
+    let invalid = TopLogprob.new("x", std.json.Number {text: "NaN"})
+    assert (try invalid.encode()).is_err()
+    let malformed = "{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\"},\"logprobs\":{\"content\":[{\"token\":\"x\"}]}}]}"
+    assert wood.api.openai.decode_chat_response(malformed)?.encode() == malformed
+    let final_bad: Option<Response> = try Response.decode(malformed)
+    assert final_bad.is_none()
+}

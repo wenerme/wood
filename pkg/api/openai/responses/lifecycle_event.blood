@@ -1,0 +1,52 @@
+namespace wood.api.openai.responses
+
+/// Native lifecycle tags. Other events use the compatibility ResponsesEvent.
+@derive(Copy)
+pub enum LifecycleEventKind { Created, Queued, InProgress, Completed, Failed, Incomplete }
+pub fn LifecycleEventKind.from_wire(s: str) -> LifecycleEventKind fails {wood.api.wire.WireError} {
+    if s == "response.created" {return .Created}
+    if s == "response.queued" {return .Queued}
+    if s == "response.in_progress" {return .InProgress}
+    if s == "response.completed" {return .Completed}
+    if s == "response.failed" {return .Failed}
+    if s == "response.incomplete" {return .Incomplete}
+    fail .WrongProtocol {expected: "response lifecycle event"}
+}
+pub fn LifecycleEventKind.wire(v: LifecycleEventKind) -> str {
+    match v {
+        .Created => "response.created", .Queued => "response.queued", .InProgress => "response.in_progress",
+        .Completed => "response.completed", .Failed => "response.failed", .Incomplete => "response.incomplete",
+    }
+}
+/// Event kind is authoritative. Decoding does not rewrite response.status or
+/// enforce stream order; framing and collection are separate responsibilities.
+pub struct LifecycleEvent {
+    pub kind: LifecycleEventKind
+    pub sequence_number: u64
+    pub response: Response
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn LifecycleEvent.new(kind: LifecycleEventKind, sequence_number: u64, response: Response) -> LifecycleEvent {
+    LifecycleEvent {kind, sequence_number, response: response.clone()}
+}
+pub fn LifecycleEvent.from_value(v: std.json.Value) -> LifecycleEvent fails {wood.api.wire.WireError} {
+    LifecycleEvent {
+        kind: LifecycleEventKind.from_wire(wood.api.wire.required_string(v, "type")?)?,
+        sequence_number: wood.api.wire.required_u64(v, "sequence_number")?,
+        response: Response.from_value(wood.api.wire.required_kind(v, "response", .Object)?)?,
+        extensions: wood.api.wire.Extensions.from_object(v, ["type", "sequence_number", "response"])?,
+    }
+}
+pub fn LifecycleEvent.decode(text: str) -> LifecycleEvent fails {std.json.Bad, wood.api.wire.WireError} {
+    LifecycleEvent.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn LifecycleEvent.to_value(v: LifecycleEvent) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("type", .Str {value: v.kind.wire()})
+    b.push("sequence_number", count_json(v.sequence_number))
+    b.push("response", v.response.to_value()?)
+    v.extensions.merge(b.finish(), ["type", "sequence_number", "response"])?
+}
+pub fn LifecycleEvent.encode(v: LifecycleEvent) -> str fails {wood.api.wire.WireError} {
+    v.to_value()?.encode()
+}

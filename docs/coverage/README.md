@@ -47,3 +47,10 @@ subtrees (including Anthropic browser state and some Responses cache metadata)
 remain partial. External Native and freestanding WASM consumer fixtures verify
 these contracts; no inference or provider-side tool execution is implied. See
 the detailed provider tracks for remaining coverage.
+
+The [reviewed directional wire inventory](../../fixtures/schema-inventory/wire-contracts.md)
+complements raw SDK AST declaration-site counts with 24 selected workflow object
+occurrences, aliases, union membership and field requiredness. It verifies the
+actual inherited request async key from pinned private functional TypedDict
+source. Compiled independent witness examples exercise selected typed contracts.
+This is a scoped review, not a global coverage denominator.

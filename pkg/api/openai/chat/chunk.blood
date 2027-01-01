@@ -9,7 +9,7 @@ pub struct ChunkChoice {
     pub finish_reason:std.FieldPatch<FinishReason> = .Unchanged
     // Token logprob representation is shared with final response and still
     // DOM-backed; no numeric fidelity is lost here.
-    pub logprobs:std.FieldPatch<std.json.Value> = .Unchanged
+    pub logprobs:std.FieldPatch<ChoiceLogprobs> = .Unchanged
     pub extensions:wood.api.wire.Extensions
 }
 
@@ -33,13 +33,13 @@ priv fn chunk_fields()->Vec<str>{["id","object","created","model","choices","mod
 priv fn chunk_choice_fields()->Vec<str>{["index","delta","finish_reason","logprobs"]}
 pub fn ChunkChoice.from_value(v:std.json.Value)->ChunkChoice fails {wood.api.wire.WireError} {
     let finish:std.FieldPatch<FinishReason> = match wood.api.wire.field_string(v,"finish_reason")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:finish_from_wire(value)}}
-    ChunkChoice {index:wood.api.wire.required_u64(v,"index")?,delta:Delta.from_value(wood.api.wire.required_kind(v,"delta",.Object)?)?,finish_reason:move finish,logprobs:read_shape(v,"logprobs",.Object)?,extensions:wood.api.wire.Extensions.from_object(v,chunk_choice_fields())?}
+    ChunkChoice {index:wood.api.wire.required_u64(v,"index")?,delta:Delta.from_value(wood.api.wire.required_kind(v,"delta",.Object)?)?,finish_reason:move finish,logprobs:read_choice_logprobs(v)?,extensions:wood.api.wire.Extensions.from_object(v,chunk_choice_fields())?}
 }
 pub fn ChunkChoice.wire(v:ChunkChoice)->std.json.Value fails {wood.api.wire.WireError} {
     let b=std.json.object()
     push_count(mut b,"index",v.index);b.push("delta",v.delta.wire()?)
     match v.finish_reason {.Unchanged=>{},.Clear=>{b.push("finish_reason",.Null)},.Set{value}=>{b.push("finish_reason",.Str{value:finish_wire(value)})}}
-    emit_shape(mut b,"logprobs",v.logprobs,.Object)?
+    emit_choice_logprobs(mut b,v.logprobs)?
     v.extensions.merge(b.finish(),chunk_choice_fields())?
 }
 pub fn Chunk.from_value(v:std.json.Value)->Chunk fails {wood.api.wire.WireError} {

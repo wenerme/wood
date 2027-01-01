@@ -1,0 +1,47 @@
+namespace wood.api.openai.responses
+
+@derive(Copy)
+pub enum OutputItemEventKind { Added, Done }
+pub fn OutputItemEventKind.from_wire(s: str) -> OutputItemEventKind fails {wood.api.wire.WireError} {
+    if s == "response.output_item.added" {return .Added}
+    if s == "response.output_item.done" {return .Done}
+    fail .WrongProtocol {expected: "response output item event"}
+}
+pub fn OutputItemEventKind.wire(v: OutputItemEventKind) -> str {
+    match v {.Added => "response.output_item.added", .Done => "response.output_item.done"}
+}
+/// The added event may contain incomplete provider-supplied opaque data.
+/// Use done for completed items. This is not a collector.
+pub struct OutputItemEvent {
+    pub kind: OutputItemEventKind
+    pub sequence_number: u64
+    pub output_index: u64
+    pub item: OutputItem
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn OutputItemEvent.new(kind: OutputItemEventKind, sequence_number: u64, output_index: u64, item: OutputItem) -> OutputItemEvent {
+    OutputItemEvent {kind, sequence_number, output_index, item: item.clone()}
+}
+pub fn OutputItemEvent.from_value(v: std.json.Value) -> OutputItemEvent fails {wood.api.wire.WireError} {
+    OutputItemEvent {
+        kind: OutputItemEventKind.from_wire(wood.api.wire.required_string(v, "type")?)?,
+        sequence_number: wood.api.wire.required_u64(v, "sequence_number")?,
+        output_index: wood.api.wire.required_u64(v, "output_index")?,
+        item: decode_output_item_value(wood.api.wire.required_kind(v, "item", .Object)?)?,
+        extensions: wood.api.wire.Extensions.from_object(v, ["type", "sequence_number", "output_index", "item"])?,
+    }
+}
+pub fn OutputItemEvent.decode(text: str) -> OutputItemEvent fails {std.json.Bad, wood.api.wire.WireError} {
+    OutputItemEvent.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn OutputItemEvent.to_value(v: OutputItemEvent) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("type", .Str {value: v.kind.wire()})
+    b.push("sequence_number", count_json(v.sequence_number))
+    b.push("output_index", count_json(v.output_index))
+    b.push("item", v.item.wire()?)
+    v.extensions.merge(b.finish(), ["type", "sequence_number", "output_index", "item"])?
+}
+pub fn OutputItemEvent.encode(v: OutputItemEvent) -> str fails {wood.api.wire.WireError} {
+    v.to_value()?.encode()
+}

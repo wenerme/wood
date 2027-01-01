@@ -48,3 +48,9 @@ false/null and unknown nested fields, and rejects malformed known content.
 No actual provider requests or server-tool execution. Thinking, redacted
 thinking, output citations, server tool result families and full stream
 collection remain priorities.
+
+Thinking and RedactedThinking completed block contracts are identical for the
+pinned input and final output models, and share a DTO while remaining separate
+union occurrences. Preserve supplied text/signature and redacted data exactly
+as strings and in original order; stream fragments remain distinct. No
+cryptographic signature validation, decryption or content generation.

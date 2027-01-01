@@ -1,0 +1,52 @@
+namespace wood.api.openai.responses.consumer_tests
+
+test "all six native lifecycle event tags decode typed response envelopes" {
+    for tag in ["response.created", "response.queued", "response.in_progress", "response.completed", "response.failed", "response.incomplete"] {
+        let raw = "{\"type\":\""
+        raw.push(tag)
+        raw.push("\",\"sequence_number\":9007199254740993,\"response\":{\"id\":\"r\",\"object\":\"response\",\"output\":[],\"status\":null,\"vendor\":1.00e50,\"vendor\":false},\"future\":9007199254740993,\"future\":null}")
+        let event = wood.api.openai.responses.LifecycleEvent.decode(raw)?
+        assert event.kind.wire() == tag
+        assert event.sequence_number == 9007199254740993u64 && event.response.id == "r"
+        assert event.response.status is .Clear
+        assert event.response.extensions.wire().encode() == "{\"vendor\":1.00e50,\"vendor\":false}"
+        assert event.extensions.wire().encode() == "{\"future\":9007199254740993,\"future\":null}"
+        assert event.encode()? == raw
+    }
+    let r = wood.api.openai.responses.Response.new("r", [])
+    r.status = .Set {value: "in_progress"}
+    let done = wood.api.openai.responses.LifecycleEvent.new(.Completed, 0u64, r)
+    assert done.encode()? == "{\"type\":\"response.completed\",\"sequence_number\":0,\"response\":{\"id\":\"r\",\"object\":\"response\",\"output\":[],\"status\":\"in_progress\"}}"
+}
+test "output item added and done have distinct kinds and typed function call" {
+    let call = wood.api.openai.responses.FunctionCall.new("c", "fixture", "{")
+    let added = wood.api.openai.responses.OutputItemEvent.new(.Added, 9007199254740993u64, 0u64, .FunctionCall {value: call})
+    let raw = "{\"type\":\"response.output_item.added\",\"sequence_number\":9007199254740993,\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"c\",\"name\":\"fixture\",\"arguments\":\"{\"}}"
+    assert added.encode()? == raw
+    let read = wood.api.openai.responses.OutputItemEvent.decode(raw)?
+    let .Added = read.kind else {assert false; return}
+    let .FunctionCall {value: f} = read.item else {assert false; return}
+    assert f.call_id == "c" && f.arguments == "{"
+    let done = "{\"type\":\"response.output_item.done\",\"sequence_number\":2,\"output_index\":9007199254740993,\"item\":{\"type\":\"function_call\",\"call_id\":\"c\",\"name\":\"fixture\",\"arguments\":\"{}\",\"vendor\":1.00e50},\"vendor\":null}"
+    let finished = wood.api.openai.responses.OutputItemEvent.decode(done)?
+    let .Done = finished.kind else {assert false; return}
+    let .FunctionCall {value: full} = finished.item else {assert false; return}
+    assert full.arguments == "{}" && finished.output_index == 9007199254740993u64
+    assert finished.encode()? == done
+    let future = "{\"type\":\"response.output_item.done\",\"sequence_number\":3,\"output_index\":2,\"item\":{\"type\":\"future_item\",\"n\":9007199254740993}}"
+    assert wood.api.openai.responses.OutputItemEvent.decode(future)?.encode()? == future
+}
+test "focused event decoder rejects malformed known shapes and leaves unknown events to legacy decoder" {
+    for raw in ["{\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"object\":\"response\",\"output\":[]}}", "{\"type\":\"response.completed\",\"sequence_number\":-1,\"response\":{\"id\":\"r\",\"object\":\"response\",\"output\":[]}}", "{\"type\":\"response.failed\",\"sequence_number\":0,\"response\":null}", "{\"type\":\"response.created\",\"sequence_number\":0,\"sequence_number\":1,\"response\":{\"id\":\"r\",\"object\":\"response\",\"output\":[]}}"] {
+        let rejected: Option<wood.api.openai.responses.LifecycleEvent> = try wood.api.openai.responses.LifecycleEvent.decode(raw)
+        assert rejected.is_none()
+    }
+    for raw in ["{\"type\":\"response.output_item.added\",\"sequence_number\":0,\"item\":{\"type\":\"future\"}}", "{\"type\":\"response.output_item.done\",\"sequence_number\":0,\"output_index\":1.5,\"item\":{\"type\":\"future\"}}"] {
+        let rejected: Option<wood.api.openai.responses.OutputItemEvent> = try wood.api.openai.responses.OutputItemEvent.decode(raw)
+        assert rejected.is_none()
+    }
+    let future = "{\"type\":\"response.future_event\",\"sequence_number\":0,\"opaque\":{\"n\":9007199254740993}}"
+    let unknown: Option<wood.api.openai.responses.LifecycleEvent> = try wood.api.openai.responses.LifecycleEvent.decode(future)
+    assert unknown.is_none()
+    assert wood.api.openai.decode_responses_event(future)?.encode() == future
+}

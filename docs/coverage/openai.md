@@ -66,3 +66,11 @@ or assert provider eligibility. The final result requires its own id/status; bot
 retain the protocol's optional call_id independently. Legacy raw wrappers retain their
 original validation behavior. Further server-tool, reasoning event lifecycle,
 and streaming collection remain open.
+
+Chat final and chunk choices now share the native token logprob DTO where the
+SDK contract is identical; byte arrays use exact integers 0..255 and preserve
+missing/null/empty, logprob number lexemes retain original decimal representation,
+unknown nested extensions remain. No stream aggregation is implied. Six focused
+Responses lifecycle and two output-item event payloads have native typed decoding;
+other/future event tags retain the separate broad legacy decoder. Lifecycle
+events do not rewrite nested response status or establish terminal collection.

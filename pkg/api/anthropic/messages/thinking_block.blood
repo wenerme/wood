@@ -1,0 +1,32 @@
+namespace wood.api.anthropic.messages
+
+/// Provider-supplied completed wire values; retain without interpretation.
+pub struct ThinkingBlock {
+    pub thinking: str
+    pub signature: str
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ThinkingBlock.new(thinking: str, signature: str) -> ThinkingBlock {
+    ThinkingBlock {thinking: thinking.clone(), signature: signature.clone()}
+}
+pub fn ThinkingBlock.from_value(v: std.json.Value) -> ThinkingBlock fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v, "type")? != "thinking" {fail .WrongProtocol {expected: "thinking"}}
+    ThinkingBlock {
+        thinking: wood.api.wire.required_string(v, "thinking")?,
+        signature: wood.api.wire.required_string(v, "signature")?,
+        extensions: wood.api.wire.Extensions.from_object(v, ["type", "thinking", "signature"])?,
+    }
+}
+pub fn ThinkingBlock.to_value(v: ThinkingBlock) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("type", .Str {value: "thinking"})
+    b.push("thinking", .Str {value: v.thinking.clone()})
+    b.push("signature", .Str {value: v.signature.clone()})
+    v.extensions.merge(b.finish(), ["type", "thinking", "signature"])?
+}
+pub fn ThinkingBlock.decode(text: str) -> ThinkingBlock fails {std.json.Bad, wood.api.wire.WireError} {
+    ThinkingBlock.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn ThinkingBlock.encode(v: ThinkingBlock) -> str fails {wood.api.wire.WireError} {
+    v.to_value()?.encode()
+}

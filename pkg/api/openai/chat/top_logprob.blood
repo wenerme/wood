@@ -1,0 +1,63 @@
+namespace wood.api.openai.chat
+
+/// Log probability lexeme is authoritative and never converted through f64.
+pub struct TopLogprob {
+    pub token: str
+    pub logprob: std.json.Number
+    pub bytes: std.FieldPatch<Vec<u8>> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn TopLogprob.new(token: str, logprob: std.json.Number) -> TopLogprob {
+    TopLogprob {token: token.clone(), logprob: logprob.clone()}
+}
+priv fn require_logprob(v: std.json.Value) -> std.json.Number fails {wood.api.wire.WireError} {
+    match wood.api.wire.field_number(v, "logprob")? {
+        .Set {value} => value.clone(),
+        .Unchanged => fail .Missing {field: "logprob"},
+        .Clear => fail .WrongType {field: "logprob", expected: "number"},
+    }
+}
+priv fn read_logprob_bytes(v: std.json.Value) -> std.FieldPatch<Vec<u8>> fails {wood.api.wire.WireError} {
+    match read_shape(v, "bytes", .Array)? {
+        .Unchanged => .Unchanged, .Clear => .Clear,
+        .Set {value} => {
+            let bytes = Vec.new<u8>()
+            for i in 0u64..value.len() {
+                let .Some(item) = value.at_view(i) else {fail .OutOfRange {field: "bytes"}}
+                let .Some(n) = wood.json.exact_u64(item.to_owned()) else {fail .WrongType {field: "bytes", expected: "unsigned byte integer"}}
+                if n > 255u64 {fail .OutOfRange {field: "bytes"}}
+                bytes.push(n.to_u8())
+            }
+            .Set {value: move bytes}
+        },
+    }
+}
+priv fn emit_logprob_bytes(mut b: std.json.ObjectBuilder, p: std.FieldPatch<Vec<u8>>) {
+    match p {
+        .Unchanged => {}, .Clear => {b.push("bytes", .Null)},
+        .Set {value} => {
+            let out = std.buf.new<std.json.Value>()
+            for n in value {out.push(.Number {value: std.json.Number {text: std.text.show(n.to_u64())}})}
+            b.push("bytes", .List {items: move out})
+        },
+    }
+}
+pub fn TopLogprob.from_value(v: std.json.Value) -> TopLogprob fails {wood.api.wire.WireError} {
+    TopLogprob {
+        token: wood.api.wire.required_string(v, "token")?,
+        logprob: require_logprob(v)?,
+        bytes: read_logprob_bytes(v)?,
+        extensions: wood.api.wire.Extensions.from_object(v, ["token", "bytes", "logprob"])?,
+    }
+}
+pub fn TopLogprob.to_value(v: TopLogprob) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("token", .Str {value: v.token.clone()})
+    emit_logprob_bytes(mut b, v.bytes)
+    b.push("logprob", .Number {value: v.logprob.clone()})
+    v.extensions.merge(b.finish(), ["token", "bytes", "logprob"])?
+}
+pub fn TopLogprob.decode(text: str) -> TopLogprob fails {std.json.Bad, wood.api.wire.WireError} {
+    TopLogprob.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn TopLogprob.encode(v: TopLogprob) -> str fails {wood.api.wire.WireError} {v.to_value()?.encode()}

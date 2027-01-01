@@ -1,0 +1,19 @@
+namespace wood.examples.google_response_probe
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError} {
+    let content=wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part.new_text("雪")])
+    content.role=.Set{value:.Model}
+    let candidate=wood.api.google.generate_content.Candidate{content:.Set{value:move content},finish_reason:.Set{value:"FUTURE_REASON"},index:.Set{value:0},extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"future\":1.00e50}")?,[])?}
+    let modality=wood.api.google.generate_content.ModalityTokenCount{modality:.Set{value:"TEXT"},token_count:.Clear,extensions:wood.api.wire.Extensions.empty()}
+    let usage=wood.api.google.generate_content.UsageMetadata{prompt_token_count:.Set{value:0},prompt_tokens_details:.Set{value:[move modality]},total_token_count:.Set{value:9007199254740993},extensions:wood.api.wire.Extensions.empty()}
+    let response=wood.api.google.generate_content.Response{candidates:.Set{value:[move candidate]},response_id:.Clear,usage_metadata:.Set{value:move usage},extensions:wood.api.wire.Extensions.empty()}
+    let expected="{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"雪\"}]},\"finishReason\":\"FUTURE_REASON\",\"index\":0,\"future\":1.00e50}],\"responseId\":null,\"usageMetadata\":{\"promptTokenCount\":0,\"promptTokensDetails\":[{\"modality\":\"TEXT\",\"tokenCount\":null}],\"totalTokenCount\":9007199254740993}}"
+    if response.encode()?!=expected{return false}
+    let round=wood.api.google.generate_content.Response.decode(expected)?
+    let .Set{value:candidates}=round.candidates else {return false}
+    let .Set{value:usage}=round.usage_metadata else {return false}
+    let .Set{value:details}=usage.prompt_tokens_details else {return false}
+    round.model_version is .Unchanged && round.response_id is .Clear && candidates[0].finish_reason==.Set{value:"FUTURE_REASON"} && candidates[0].extensions.wire().encode()=="{\"future\":1.00e50}" && usage.prompt_token_count==.Set{value:0} && usage.total_token_count==.Set{value:9007199254740993} && details[0].token_count is .Clear
+}
+@export("wood_google_response_probe")
+pub fn wood_google_response_probe()->u32 {let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external typed Mldev response probe" { assert probe()? }

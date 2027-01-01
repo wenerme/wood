@@ -136,3 +136,11 @@ FileData, FunctionCall and FunctionResponse are typed, while named DOM-backed
 fields remain explicit gaps. The actual external consumer is compiled under
 `examples/schema-typed-wasm`. No SDK host client integration or actual API
 request is required.
+
+The Mldev final response slice adds typed Response, Candidate, UsageMetadata,
+ModalityTokenCount and PromptFeedback. Counts and numeric confidence retain
+exact wire values, absent/null/zero values and unknown extensions. Citation,
+safety, grounding, URL/logprob metadata, tokenCount/modelStatus and other
+complex paths remain named or unknown DOM, not full typed coverage. The
+external consumer fixture tests independently authored Mldev wire shape.
+No Vertex parity or provider admission/actual model request is implied.

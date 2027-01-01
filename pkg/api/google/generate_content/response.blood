@@ -1,0 +1,45 @@
+namespace wood.api.google.generate_content
+
+/// Mldev native envelope (also admits partial envelopes).
+/// Source: python-genai bbd1aae3a03a89c1aa1e3aaf3db0f2d30a68cf1e,
+/// google/genai/models.py::_GenerateContentResponse_from_mldev.
+/// modelStatus is converter-observed but documented unsupported by Gemini.
+/// SDK-host-only parsed/automaticFunctionCallingHistory/sdkHttpResponse and
+/// Vertex-only createTime are not typed here; opaque incoming keys survive.
+pub struct Response {
+    pub candidates:std.FieldPatch<Vec<Candidate>> = .Unchanged
+    pub model_version:std.FieldPatch<str> = .Unchanged
+    pub prompt_feedback:std.FieldPatch<PromptFeedback> = .Unchanged
+    pub response_id:std.FieldPatch<str> = .Unchanged
+    pub usage_metadata:std.FieldPatch<UsageMetadata> = .Unchanged
+    pub model_status:std.FieldPatch<std.json.Value> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+priv fn response_fields()->Vec<str> { ["candidates","modelVersion","promptFeedback","responseId","usageMetadata","modelStatus"] }
+pub fn Response.from_value(v:std.json.Value)->Response fails {wood.api.wire.WireError} {
+    if wood.api.wire.wire_field(v,"error")? is .Set{..} {fail .WrongProtocol{expected:"generateContent response (not API error)"}}
+    let candidates:std.FieldPatch<Vec<Candidate>> = match wood.api.wire.wire_field(v,"candidates")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{if !value.is_array() {fail .WrongType{field:"candidates",expected:"array"}};let items=Vec.new<Candidate>();for i in 0u64..value.len(){let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"candidates"}};items.push(Candidate.from_value(entry.to_owned())?)};.Set{value:move items}}}
+    let prompt_feedback:std.FieldPatch<PromptFeedback> = match wood.api.wire.wire_field(v,"promptFeedback")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:PromptFeedback.from_value(value)?}}
+    let usage_metadata:std.FieldPatch<UsageMetadata> = match wood.api.wire.wire_field(v,"usageMetadata")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:UsageMetadata.from_value(value)?}}
+    Response{
+        candidates:move candidates,
+        model_version:wood.api.wire.field_string(v,"modelVersion")?,
+        prompt_feedback:move prompt_feedback,
+        response_id:wood.api.wire.field_string(v,"responseId")?,
+        usage_metadata:move usage_metadata,
+        model_status:read_shape(v,"modelStatus",.Object)?,
+        extensions:wood.api.wire.Extensions.from_object(v,response_fields())?}
+}
+pub fn Response.to_value(v:Response)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v.candidates {.Unchanged=>{},.Clear=>{b.push("candidates",.Null)},.Set{value}=>{let items=std.buf.new<std.json.Value>();for entry in value{items.push(entry.to_value()?)};b.push("candidates",.List{items:move items})}}
+    emit_string(mut b,"modelVersion",v.model_version)
+    match v.prompt_feedback {.Unchanged=>{},.Clear=>{b.push("promptFeedback",.Null)},.Set{value}=>{b.push("promptFeedback",value.to_value()?)}}
+    emit_string(mut b,"responseId",v.response_id)
+    match v.usage_metadata {.Unchanged=>{},.Clear=>{b.push("usageMetadata",.Null)},.Set{value}=>{b.push("usageMetadata",value.to_value()?)}}
+    emit_shape(mut b,"modelStatus",v.model_status,.Object)?
+    if wood.api.wire.wire_field(v.extensions.wire(),"error")? is .Set{..} {fail .WrongProtocol{expected:"generateContent response (not API error)"}}
+    v.extensions.merge(b.finish(),response_fields())?
+}
+pub fn Response.decode(text:str)->Response fails {std.json.Bad,wood.api.wire.WireError} {Response.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Response.encode(v:Response)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}

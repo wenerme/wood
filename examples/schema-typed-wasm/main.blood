@@ -160,11 +160,30 @@ pub fn google_typed_smoke()->bool fails {std.json.Bad,wood.api.wire.WireError} {
     parts[0].text==.Set{value:"雪"} && parts[1].thought==.Set{value:false} && data.display_name is .Clear && data.extensions.wire().encode()=="{\"future\":1.00e50}" && round.store==.Set{value:false} && legacy.model()? is .Unchanged
 }
 
+/// Cross-package consumers exercise focused new DTO contracts, not transport.
+pub fn typed_events_smoke() -> bool fails {std.json.Bad, wood.api.wire.WireError} {
+    let token = wood.api.openai.chat.TokenLogprob.new("雪", std.json.Number {text: "-1.00e-3"}, [])
+    token.bytes = .Set {value: [0u8, 255u8]}
+    let probabilities = wood.api.openai.chat.ChoiceLogprobs.new()
+    probabilities.content = .Set {value: [token]}
+    let raw = "{\"content\":[{\"token\":\"雪\",\"bytes\":[0,255],\"logprob\":-1.00e-3,\"top_logprobs\":[]}]}"
+    if probabilities.encode()? != raw {return false}
+    if wood.api.openai.chat.ChoiceLogprobs.decode(raw)?.encode()? != raw {return false}
+    let event = wood.api.openai.responses.LifecycleEvent.new(.Completed, 9007199254740993u64, wood.api.openai.responses.Response.new("r", []))
+    let encoded = "{\"type\":\"response.completed\",\"sequence_number\":9007199254740993,\"response\":{\"id\":\"r\",\"object\":\"response\",\"output\":[]}}"
+    if event.encode()? != encoded {return false}
+    if wood.api.openai.responses.LifecycleEvent.decode(encoded)?.sequence_number != 9007199254740993u64 {return false}
+    let reasoning = wood.api.anthropic.messages.ThinkingBlock.decode("{\"type\":\"thinking\",\"thinking\":\"fixture\",\"signature\":\"fixture-only\"}")?
+    let opaque = wood.api.anthropic.messages.RedactedThinkingBlock.decode("{\"type\":\"redacted_thinking\",\"data\":\"fixture-opaque\"}")?
+    reasoning.signature == "fixture-only" && opaque.data == "fixture-opaque"
+}
+
 @export("wood_schema_typed_smoke")
 pub fn wood_schema_typed_smoke()->u32 {
     let chat:Option<bool> = try chat_typed_smoke()
     let responses:Option<bool> = try responses_typed_smoke()
     let anthropic:Option<bool> = try anthropic_typed_smoke()
     let google:Option<bool> = try google_typed_smoke()
-    if chat==.Some(true) && responses==.Some(true) && anthropic==.Some(true) && google==.Some(true) {1u32}else{0u32}
+    let events:Option<bool> = try typed_events_smoke()
+    if chat==.Some(true) && responses==.Some(true) && anthropic==.Some(true) && google==.Some(true) && events==.Some(true) {1u32}else{0u32}
 }

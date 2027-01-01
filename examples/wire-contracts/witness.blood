@@ -1,0 +1,41 @@
+namespace wood.examples.wire_contracts
+
+// Independent wire expectations at the consuming package boundary; not full
+// provider validation or a typed-coverage denominator.
+pub fn chat_call()->bool fails {std.json.Bad,wood.api.wire.WireError} {
+    let raw="{\"type\":\"function\",\"id\":\"call-a\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{partial\",\"vendor\":9007199254740993}}"
+    let call=wood.api.openai.chat.ToolCall.from_value(wood.api.wire.parse_object(raw)?)?
+    let .Function{id,function,..}=call else {return false}
+    if id!="call-a"||function.name!="lookup"||function.arguments!="{partial" {return false}
+    if call.wire()?.encode()!=raw {return false}
+    let result=wood.api.openai.chat.Message.tool_result(id,.Text{text:"found"})?
+    let request=wood.api.openai.chat.Request.new("m",[result])
+    if request.encode()?!="{\"model\":\"m\",\"messages\":[{\"role\":\"tool\",\"content\":\"found\",\"tool_call_id\":\"call-a\"}]}"{return false}
+    let delta=wood.api.openai.chat.ToolCallDelta.from_value(wood.api.wire.parse_object("{\"index\":0,\"function\":{\"arguments\":\"{\"}}")?)?
+    delta.index==0u64 && delta.kind is .Unchanged && delta.id is .Unchanged &&
+        delta.wire()?.encode()=="{\"index\":0,\"function\":{\"arguments\":\"{\"}}"
+}
+
+pub fn responses_call()->bool fails {std.json.Bad,wood.api.wire.WireError} {
+    let raw="{\"type\":\"function_call\",\"call_id\":\"call-b\",\"name\":\"lookup\",\"arguments\":\"opaque\",\"id\":\"fc-b\",\"status\":\"completed\",\"async\":false,\"namespace\":\"catalog\",\"vendor\":1.00e3}"
+    let call=wood.api.openai.responses.decode_function_call_value(wood.api.wire.parse_object(raw)?)?
+    call.call_id=="call-b" && call.name=="lookup" && call.arguments=="opaque" &&
+        call.id==.Set("fc-b") && call.status is .Set{value:.Completed} &&
+        wood.api.wire.field_bool(call.wire()?,"async")?==.Set(false) &&
+        wood.api.wire.field_string(call.wire()?,"namespace")?==.Set("catalog") &&
+        call.extensions.wire().encode().contains("\"vendor\":1.00e3")
+}
+
+pub fn anthropic_use()->bool fails {std.json.Bad,wood.api.wire.WireError} {
+    let raw="{\"type\":\"tool_use\",\"id\":\"tool-c\",\"name\":\"lookup\",\"input\":{\"n\":9007199254740993},\"toolset_name\":\"catalog\",\"vendor\":false}"
+    let call=wood.api.anthropic.messages.ToolUseBlock.from_value(wood.api.wire.parse_object(raw)?)?
+    call.id=="tool-c" && call.name=="lookup" && call.input.encode()=="{\"n\":9007199254740993}" &&
+        call.toolset_name==.Set("catalog") && call.to_value()?.encode()==raw
+}
+@export("wood_wire_contracts_smoke")
+pub fn wood_wire_contracts_smoke()->u32 {
+    let a:Option<bool> = try chat_call()
+    let b:Option<bool> = try responses_call()
+    let c:Option<bool> = try anthropic_use()
+    if a==.Some(true)&&b==.Some(true)&&c==.Some(true){1u32}else{0u32}
+}

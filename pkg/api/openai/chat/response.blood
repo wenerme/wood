@@ -21,7 +21,7 @@ pub struct Choice {
     pub message:ResponseMessage
     // The SDK declares a required string; compatible wire presence remains explicit.
     pub finish_reason:std.FieldPatch<FinishReason> = .Unchanged
-    pub logprobs:std.FieldPatch<std.json.Value> = .Unchanged
+    pub logprobs:std.FieldPatch<ChoiceLogprobs> = .Unchanged
     pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
 }
 pub struct Usage {
@@ -78,7 +78,7 @@ priv fn response_message_from_wire(value:std.json.Value) -> ResponseMessage fail
 }
 priv fn choice_from_wire(value:std.json.Value) -> Choice fails {wood.api.wire.WireError} {
     let finish:std.FieldPatch<FinishReason> = match wood.api.wire.field_string(value,"finish_reason")? {.Unchanged=>.Unchanged, .Clear=>.Clear, .Set {value:wire}=>.Set {value:finish_from_wire(wire)}}
-    Choice {index:wood.api.wire.required_u64(value,"index")?,message:response_message_from_wire(wood.api.wire.required_kind(value,"message",.Object)?)?,finish_reason:move finish,logprobs:read_shape(value,"logprobs",.Object)?,extensions:wood.api.wire.Extensions.from_object(value,choice_fields())?}
+    Choice {index:wood.api.wire.required_u64(value,"index")?,message:response_message_from_wire(wood.api.wire.required_kind(value,"message",.Object)?)?,finish_reason:move finish,logprobs:read_choice_logprobs(value)?,extensions:wood.api.wire.Extensions.from_object(value,choice_fields())?}
 }
 priv fn usage_from_wire(value:std.json.Value) -> Usage fails {wood.api.wire.WireError} {
     let prompt:std.FieldPatch<PromptTokensDetails> = match wood.api.wire.wire_field(value,"prompt_tokens_details")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value:raw}=>.Set{value:PromptTokensDetails.from_value(raw)?}}
@@ -119,7 +119,7 @@ priv fn choice_wire(choice:Choice) -> std.json.Value fails {wood.api.wire.WireEr
     push_count(mut obj,"index",choice.index)
     obj.push("message",response_message_wire(choice.message)?)
     match choice.finish_reason {.Unchanged=>{},.Clear=>{obj.push("finish_reason",.Null)},.Set {value}=>{obj.push("finish_reason",.Str {value:finish_wire(value)})}}
-    emit_shape(mut obj,"logprobs",choice.logprobs,.Object)?
+    emit_choice_logprobs(mut obj,choice.logprobs)?
     choice.extensions.merge(obj.finish(),choice_fields())?
 }
 priv fn usage_wire(usage:Usage) -> std.json.Value fails {wood.api.wire.WireError} {

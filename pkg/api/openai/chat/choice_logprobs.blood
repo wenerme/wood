@@ -1,0 +1,61 @@
+namespace wood.api.openai.chat
+
+/// Final and streaming choices share the identical token object contract,
+/// independent from the delta or any stream aggregation logic.
+pub struct ChoiceLogprobs {
+    pub content: std.FieldPatch<Vec<TokenLogprob>> = .Unchanged
+    pub refusal: std.FieldPatch<Vec<TokenLogprob>> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ChoiceLogprobs.new() -> ChoiceLogprobs {ChoiceLogprobs {}}
+priv fn read_token_logprobs(v: std.json.Value, key: str) -> std.FieldPatch<Vec<TokenLogprob>> fails {wood.api.wire.WireError} {
+    match read_shape(v, key, .Array)? {
+        .Unchanged => .Unchanged, .Clear => .Clear,
+        .Set {value} => {
+            let tokens = Vec.new<TokenLogprob>()
+            for i in 0u64..value.len() {
+                let .Some(item) = value.at_view(i) else {fail .OutOfRange {field: key.clone()}}
+                tokens.push(TokenLogprob.from_value(item.to_owned())?)
+            }
+            .Set {value: move tokens}
+        },
+    }
+}
+priv fn emit_token_logprobs(mut b: std.json.ObjectBuilder, key: str, p: std.FieldPatch<Vec<TokenLogprob>>) fails {wood.api.wire.WireError} {
+    match p {
+        .Unchanged => {}, .Clear => {b.push(key, .Null)},
+        .Set {value} => {
+            let out = std.buf.new<std.json.Value>()
+            for item in value {out.push(item.to_value()?)}
+            b.push(key, .List {items: move out})
+        },
+    }
+}
+pub fn ChoiceLogprobs.from_value(v: std.json.Value) -> ChoiceLogprobs fails {wood.api.wire.WireError} {
+    ChoiceLogprobs {
+        content: read_token_logprobs(v, "content")?, refusal: read_token_logprobs(v, "refusal")?,
+        extensions: wood.api.wire.Extensions.from_object(v, ["content", "refusal"])?,
+    }
+}
+pub fn ChoiceLogprobs.to_value(v: ChoiceLogprobs) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    emit_token_logprobs(mut b, "content", v.content)?
+    emit_token_logprobs(mut b, "refusal", v.refusal)?
+    v.extensions.merge(b.finish(), ["content", "refusal"])?
+}
+pub fn ChoiceLogprobs.decode(text: str) -> ChoiceLogprobs fails {std.json.Bad, wood.api.wire.WireError} {
+    ChoiceLogprobs.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn ChoiceLogprobs.encode(v: ChoiceLogprobs) -> str fails {wood.api.wire.WireError} {v.to_value()?.encode()}
+priv fn read_choice_logprobs(v: std.json.Value) -> std.FieldPatch<ChoiceLogprobs> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v, "logprobs")? {
+        .Unchanged => .Unchanged, .Clear => .Clear,
+        .Set {value} => .Set {value: ChoiceLogprobs.from_value(value)?},
+    }
+}
+priv fn emit_choice_logprobs(mut b: std.json.ObjectBuilder, p: std.FieldPatch<ChoiceLogprobs>) fails {wood.api.wire.WireError} {
+    match p {
+        .Unchanged => {}, .Clear => {b.push("logprobs", .Null)},
+        .Set {value} => {b.push("logprobs", value.to_value()?)},
+    }
+}

@@ -1,0 +1,69 @@
+namespace wood.api.google.generate_content
+
+test "Mldev response authored through public candidate and usage types" {
+    let text=Part.new_text("雪")
+    let content=Content.new([move text]);content.role=.Set{value:.Model}
+    let candidate=Candidate{content:.Set{value:move content},finish_reason:.Set{value:"STOP"},index:.Set{value:0},avg_logprobs:.Set{value:std.json.Number{text:"-1.250e-1"}},extensions:wood.api.wire.Extensions.empty()}
+    let modality=ModalityTokenCount{modality:.Set{value:"TEXT"},token_count:.Set{value:0},extensions:wood.api.wire.Extensions.empty()}
+    let usage=UsageMetadata{cached_content_token_count:.Clear,candidates_token_count:.Set{value:1},prompt_tokens_details:.Set{value:[move modality]},total_token_count:.Set{value:9007199254740993},extensions:wood.api.wire.Extensions.empty()}
+    let response=Response{candidates:.Set{value:[move candidate]},model_version:.Set{value:"gemini-fixture"},response_id:.Set{value:""},usage_metadata:.Set{value:move usage},extensions:wood.api.wire.Extensions.empty()}
+    let expected="{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"雪\"}]},\"finishReason\":\"STOP\",\"avgLogprobs\":-1.250e-1,\"index\":0}],\"modelVersion\":\"gemini-fixture\",\"responseId\":\"\",\"usageMetadata\":{\"cachedContentTokenCount\":null,\"candidatesTokenCount\":1,\"promptTokensDetails\":[{\"modality\":\"TEXT\",\"tokenCount\":0}],\"totalTokenCount\":9007199254740993}}"
+    assert response.encode()?==expected
+    let decoded=Response.decode(expected)?
+    let .Set{value:candidates}=decoded.candidates else {assert false;return}
+    assert candidates[0].index==.Set{value:0}
+    let .Set{value:usage}=decoded.usage_metadata else {assert false;return}
+    assert usage.total_token_count==.Set{value:9007199254740993} && usage.cached_content_token_count is .Clear && usage.prompt_token_count is .Unchanged
+    let .Set{value:details}=usage.prompt_tokens_details else {assert false;return}
+    assert details[0].token_count==.Set{value:0}
+    assert wood.api.google.decode_generate_content_response(expected)?.encode()==expected
+}
+test "Mldev native response retains unknown nested fields and distinguishes absent null and empty" {
+    let raw="{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hello\",\"vendorPart\":1.00e30}],\"futureContent\":false},\"citationMetadata\":{\"citationSources\":[{\"uri\":\"https://example.invalid\",\"vendor\":0}]},\"finishReason\":\"FUTURE_FINISH\",\"safetyRatings\":[],\"continuationToken\":\"AA==\",\"vendorCandidate\":null}],\"promptFeedback\":null,\"responseId\":\"r\",\"usageMetadata\":{\"cacheTokensDetails\":[{\"modality\":\"FUTURE_MEDIA\",\"tokenCount\":null,\"future\":0}],\"promptTokenCount\":0,\"toolUsePromptTokensDetails\":[],\"trafficType\":\"FUTURE_TRAFFIC\",\"serviceTier\":null,\"vendorUsage\":1.00e100},\"modelStatus\":{},\"createTime\":\"future\",\"sdkHttpResponse\":{\"opaque\":true},\"parsed\":null,\"future\":0,\"future\":false}"
+    let response=Response.decode(raw)?
+    assert response.model_version is .Unchanged && response.prompt_feedback is .Clear
+    assert response.extensions.wire().encode()=="{\"createTime\":\"future\",\"sdkHttpResponse\":{\"opaque\":true},\"parsed\":null,\"future\":0,\"future\":false}"
+    let .Set{value:candidates}=response.candidates else {assert false;return}
+    assert candidates[0].finish_reason==.Set{value:"FUTURE_FINISH"} && candidates[0].continuation_token==.Set{value:"AA=="}
+    assert candidates[0].extensions.wire().encode()=="{\"vendorCandidate\":null}"
+    let .Set{value:content}=candidates[0].content else {assert false;return}
+    let .Set{value:parts}=content.parts else {assert false;return}
+    assert parts[0].extensions.wire().encode()=="{\"vendorPart\":1.00e30}"
+    let .Set{value:usage}=response.usage_metadata else {assert false;return}
+    let .Set{value:details}=usage.cache_tokens_details else {assert false;return}
+    assert details[0].modality==.Set{value:"FUTURE_MEDIA"} && details[0].token_count is .Clear
+    assert usage.traffic_type==.Set{value:"FUTURE_TRAFFIC"} && usage.service_tier is .Clear
+    assert response.encode()?==raw
+}
+test "Mldev blocked and partial response remain valid without synthetic candidates or finish reason" {
+    let blocked=Response.decode("{\"candidates\":[],\"promptFeedback\":{\"blockReason\":\"SAFETY\",\"safetyRatings\":[],\"future\":true},\"usageMetadata\":null}")?
+    assert blocked.usage_metadata is .Clear
+    let .Set{value:items}=blocked.candidates else {assert false;return}
+    assert items.len()==0u64
+    let .Set{value:feedback}=blocked.prompt_feedback else {assert false;return}
+    assert feedback.block_reason==.Set{value:"SAFETY"} && feedback.block_reason_message is .Unchanged
+    assert Response.decode("{\"candidates\":[{\"content\":null}],\"usageMetadata\":{\"totalTokenCount\":0}}")?.encode()?=="{\"candidates\":[{\"content\":null}],\"usageMetadata\":{\"totalTokenCount\":0}}"
+    assert Response.decode("{}")?.encode()?=="{}"
+    assert Response.decode("{\"candidates\":null}")?.encode()?=="{\"candidates\":null}"
+}
+test "Mldev known malformed values and extension shadowing rejected" {
+    for raw in ["{\"error\":{\"code\":400}}","{\"candidates\":{}}","{\"candidates\":[null]}","{\"candidates\":[{\"index\":-1}]}","{\"candidates\":[{\"avgLogprobs\":\"x\"}]}","{\"candidates\":[{\"finishReason\":0}]}","{\"candidates\":[{\"finishReason\":null,\"finishReason\":null}]}","{\"usageMetadata\":{\"totalTokenCount\":1.5}}","{\"usageMetadata\":{\"promptTokensDetails\":[false]}}","{\"usageMetadata\":{\"promptTokensDetails\":[{\"tokenCount\":-1}]}}"] {
+        let result:Option<Response> = try Response.decode(raw);assert result is .None
+    }
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"usageMetadata\":false}")?,[])?
+    let shadow:Option<str> = try Response{extensions:move ext}.encode();assert shadow is .None
+    let err=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"error\":{\"code\":403}}")?,[])?
+    let error_result:Option<str> = try Response{extensions:move err}.encode();assert error_result is .None
+}
+test "Mldev converter observed candidate and usage fields use native casing" {
+    let raw="{\"candidates\":[{\"citationMetadata\":{\"citationSources\":[]},\"finishMessage\":null,\"tokenCount\":0,\"finishReason\":\"CONTINUATION\",\"groundingMetadata\":{\"groundingChunks\":[]},\"avgLogprobs\":-1.25,\"index\":1,\"logprobsResult\":{},\"safetyRatings\":[],\"urlContextMetadata\":{},\"continuationToken\":\"Zg==\"}],\"usageMetadata\":{\"cacheTokensDetails\":[],\"cachedContentTokenCount\":0,\"candidatesTokenCount\":1,\"candidatesTokensDetails\":[{\"modality\":\"IMAGE\",\"tokenCount\":2}],\"promptTokenCount\":3,\"promptTokensDetails\":[],\"thoughtsTokenCount\":4,\"toolUsePromptTokenCount\":5,\"toolUsePromptTokensDetails\":null,\"totalTokenCount\":10,\"trafficType\":\"ON_DEMAND\",\"serviceTier\":\"FLEX\"},\"modelStatus\":{\"modelStage\":\"EXPERIMENTAL\"}}"
+    let response=Response.decode(raw)?
+    let .Set{value:candidates}=response.candidates else {assert false;return}
+    assert candidates[0].content is .Unchanged && candidates[0].finish_message is .Clear && candidates[0].token_count==.Set{value:0}
+    assert candidates[0].grounding_metadata is .Set{..} && candidates[0].logprobs_result is .Set{..} && candidates[0].url_context_metadata is .Set{..}
+    let .Set{value:usage}=response.usage_metadata else {assert false;return}
+    assert usage.cache_tokens_details is .Set{..} && usage.candidates_tokens_details is .Set{..} && usage.thoughts_token_count==.Set{value:4} && usage.tool_use_prompt_token_count==.Set{value:5}
+    assert usage.tool_use_prompt_tokens_details is .Clear && usage.service_tier==.Set{value:"FLEX"}
+    assert response.model_status is .Set{..}
+    assert response.encode()?==raw
+}

@@ -1,0 +1,34 @@
+namespace wood.api.anthropic.messages
+
+test "completed thinking and redacted fixture strings replay unchanged in order" {
+    // Fake offline sentinel values, not valid signatures.
+    let raw = "{\"type\":\"message\",\"id\":\"fixture\",\"model\":\"claude\",\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"fixture text\\n第二行\",\"signature\":\"fixture-only-signature\",\"extra\":9007199254740993},{\"type\":\"redacted_thinking\",\"data\":\"fixture-only-redacted\",\"extra\":null},{\"type\":\"tool_use\",\"id\":\"toolu_fixture\",\"name\":\"lookup\",\"input\":{}}],\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}"
+    let response = Response.decode(raw)?
+    assert response.encode()? == raw
+    let .Thinking {value: thinking} = response.content[0] else {assert false; return}
+    let .RedactedThinking {value: redacted} = response.content[1] else {assert false; return}
+    let .ToolUse {value: tool} = response.content[2] else {assert false; return}
+    assert thinking.thinking == "fixture text\n第二行" && thinking.signature == "fixture-only-signature" && redacted.data == "fixture-only-redacted"
+    assert thinking.extensions.wire().encode() == "{\"extra\":9007199254740993}"
+    let result = ToolResultBlockParam.new(tool.id)
+    result.content = .Set {value: .Text {value: "fixture result"}}
+    let req = Request.new("claude", 1024u64, [
+        MessageParam.new(.User, .Text {value: "fixture request"}),
+        MessageParam.new(.Assistant, .Blocks {items: [.Thinking {value: thinking.clone()}, .RedactedThinking {value: redacted.clone()}, .ToolUse {value: tool.clone()}]}),
+        MessageParam.new(.User, .Blocks {items: [.ToolResult {value: result}]}),
+    ])
+    let expected = "{\"model\":\"claude\",\"max_tokens\":1024,\"messages\":[{\"role\":\"user\",\"content\":\"fixture request\"},{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"fixture text\\n第二行\",\"signature\":\"fixture-only-signature\",\"extra\":9007199254740993},{\"type\":\"redacted_thinking\",\"data\":\"fixture-only-redacted\",\"extra\":null},{\"type\":\"tool_use\",\"id\":\"toolu_fixture\",\"name\":\"lookup\",\"input\":{}}]},{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_fixture\",\"content\":\"fixture result\"}]}]}"
+    assert req.encode()? == expected
+    assert Request.decode(expected)?.encode()? == expected
+}
+test "known completed thinking blocks reject malformed fields; opaque future branch remains" {
+    for raw in ["{\"type\":\"thinking\",\"thinking\":\"a\"}","{\"type\":\"thinking\",\"thinking\":null,\"signature\":\"x\"}","{\"type\":\"thinking\",\"thinking\":\"a\",\"signature\":0}","{\"type\":\"thinking\",\"thinking\":\"a\",\"signature\":\"x\",\"signature\":\"y\"}","{\"type\":\"redacted_thinking\"}","{\"type\":\"redacted_thinking\",\"data\":null}"] {
+        let dom = wood.api.wire.parse_object(raw)?
+        assert (try Block.from_value(dom)).is_err()
+        assert (try InputBlock.from_value(dom)).is_err()
+    }
+    let future = Block.from_value(wood.api.wire.parse_object("{\"type\":\"future_reasoning\",\"signature\":0}")?)?
+    assert future.to_value()?.encode() == "{\"type\":\"future_reasoning\",\"signature\":0}"
+    let t = ThinkingBlock.new("", "fixture-only-signature")
+    assert t.encode()? == "{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"fixture-only-signature\"}"
+}
