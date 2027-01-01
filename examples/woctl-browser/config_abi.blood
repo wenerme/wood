@@ -67,45 +67,6 @@ priv fn exact_object(value: std.json.Value, allowed: Vec<str>) -> bool {
     }
 }
 
-priv fn exact_entries(value: std.json.Value) -> bool {
-    match value {
-        .List { items } => {
-            for i in 0u64..items.len() {
-                if !exact_object(items.get(i), ["key","value"]) { return false }
-            }
-            true
-        },
-        _ => false,
-    }
-}
-
-priv fn exact_profiles(value: std.json.Value) -> bool {
-    match value {
-        .List { items } => {
-            for i in 0u64..items.len() {
-                let profile = items.get(i)
-                if !exact_object(profile,["name","entries"]) { return false }
-                let entries: Option<std.FieldPatch<std.json.Value>> = try wood.json.field(profile,"entries")
-                if entries is .Some(.Set{value:entry_list}) {
-                    if !exact_entries(entry_list) { return false }
-                } else { return false }
-            }
-            true
-        },
-        _ => false,
-    }
-}
-
-priv fn exact_document(value: std.json.Value) -> bool {
-    if !exact_object(value, ["current_context","defaults","profiles"]) { return false }
-    let defaults: Option<std.FieldPatch<std.json.Value>> = try wood.json.field(value,"defaults")
-    let profiles: Option<std.FieldPatch<std.json.Value>> = try wood.json.field(value,"profiles")
-    if defaults is .Some(.Set{value:entries}) {
-        if profiles is .Some(.Set{value:items}) { return exact_entries(entries) && exact_profiles(items) }
-    }
-    false
-}
-
 priv fn admit_config(request: [u8]) -> ConfigRequest fails { wood.service.Error } {
     let value = wood.json.parse_bytes(request) catch { _ => fail .InvalidInput }
     if !exact_object(value,["argv","env","config_json"]) { fail .InvalidInput }
@@ -113,9 +74,7 @@ priv fn admit_config(request: [u8]) -> ConfigRequest fails { wood.service.Error 
 }
 
 priv fn admit_document(text: str) -> wood.config.Document fails { wood.service.Error } {
-    let value = wood.json.parse(text) catch { _ => fail .InvalidInput }
-    if !exact_document(value) { fail .InvalidInput }
-    let document = wood.service.decode_input<wood.config.Document>(value)?
+    let document = wood.config.Document.decode_json(text) catch { _ => fail .InvalidInput }
     document.validate() catch { _ => fail .InvalidInput }
     document
 }

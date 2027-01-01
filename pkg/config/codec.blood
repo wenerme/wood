@@ -1,0 +1,75 @@
+namespace wood.config
+
+// Strict structural admission prevents a typed rewrite discarding unknown or duplicate fields.
+priv fn exact_object(value: std.json.Value, allowed: Vec<str>) -> bool {
+    match value {
+        .Object {keys,values} => {
+            if keys.len() != allowed.len() || keys.len() != values.len() { return false }
+            let seen = std.Map.new<str,bool>()
+            for i in 0u64..keys.len() {
+                let key = keys.get(i)
+                if seen.contains_str(key) { return false }
+                let known = false
+                for member in allowed {
+                    if key == member { known = true }
+                }
+                if !known { return false }
+                seen.insert(key.clone(),true)
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+priv fn exact_entries(value: std.json.Value) -> bool {
+    match value {
+        .List { items } => {
+            for i in 0u64..items.len() {
+                if !exact_object(items.get(i), ["key","value"]) { return false }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+priv fn exact_profiles(value: std.json.Value) -> bool {
+    match value {
+        .List { items } => {
+            for i in 0u64..items.len() {
+                let profile = items.get(i)
+                if !exact_object(profile,["name","entries"]) { return false }
+                let entries: Option<std.FieldPatch<std.json.Value>> = try wood.json.field(profile,"entries")
+                if entries is .Some(.Set{value:entry_list}) {
+                    if !exact_entries(entry_list) { return false }
+                } else { return false }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+priv fn exact_document(value: std.json.Value) -> bool {
+    if !exact_object(value, ["current_context","defaults","profiles"]) { return false }
+    let defaults: Option<std.FieldPatch<std.json.Value>> = try wood.json.field(value,"defaults")
+    let profiles: Option<std.FieldPatch<std.json.Value>> = try wood.json.field(value,"profiles")
+    if defaults is .Some(.Set{value:entries}) {
+        if profiles is .Some(.Set{value:items}) { return exact_entries(entries) && exact_profiles(items) }
+    }
+    false
+}
+
+priv fn decode_document(value: std.json.Value) -> Document fails { StoreError } {
+    if !exact_document(value) { fail .Corrupt }
+    std.json.decode<Document>(value.encode()) catch { _ => fail .Corrupt }
+}
+pub fn Document.decode_json(text: str) -> Document fails { StoreError } {
+    let value=wood.json.parse(text) catch { _ => fail .Corrupt }
+    decode_document(value)?
+}
+pub fn Document.decode_json_bytes(bytes: [u8]) -> Document fails { StoreError } {
+    let value=wood.json.parse_bytes(bytes) catch { _ => fail .Corrupt }
+    decode_document(value)?
+}

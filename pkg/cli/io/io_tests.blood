@@ -64,3 +64,25 @@ test "reject zero read budget and malformed empty progress instead of looping" {
         assert refusal
     }
 }
+
+test "write_text splits UTF8 as bytes and keeps earlier accepted chunks on later failure" {
+    let prefix = Vec.filled<u8>(MAX_CHUNK_BYTES-1u64,65u8)
+    let text = std.bytes.to_str(prefix.view_of())?
+    text.push("雪")
+    let expected = std.bytes.of_str(text)
+    provide { Stdio.Buffered(BufferConfig { input: [], read_chunk_bytes: 1u64, stdout_limit: expected.len(), stderr_limit: 4u64 }) } {
+        write_text(.Stderr,"err")?
+        write_text(.Stdout,text)?
+        let got = Capture.snapshot()
+        assert got.stdout == expected
+        assert std.bytes.to_str(got.stderr.view_of())? == "err"
+    }
+    provide { Stdio.Buffered(BufferConfig { input: [], read_chunk_bytes: 1u64, stdout_limit: MAX_CHUNK_BYTES, stderr_limit: 4u64 }) } {
+        write_text(.Stderr,"err")?
+        let refusal = try { write_text(.Stdout,text)?; false } catch { Error.OutputLimit { channel, .. } => channel == .Stdout, _ => ? }
+        assert refusal
+        let got = Capture.snapshot()
+        assert got.stdout == expected.slice(0u64,MAX_CHUNK_BYTES)
+        assert std.bytes.to_str(got.stderr.view_of())? == "err"
+    }
+}

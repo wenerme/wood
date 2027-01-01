@@ -28,7 +28,7 @@ priv enum ServiceCommand {
         name: str
         @cli.Command(positional: true)
         method: str
-        @cli.Command(help: "JSON input", default: "{}")
+        @cli.Command(help: "JSON input (use - for one stdin document, max 1 MiB)", default: "{}")
         input: str
     }
 }
@@ -113,14 +113,24 @@ priv fn service_schema_json(schema: wood.service.Schema) -> std.json.Value {
     object.finish()
 }
 
+priv const SERVICE_INPUT_MAX_BYTES: u64 = 1048576
+priv fn service_input(input: str) -> std.json.Value needs { wood.cli.io.Stdio } fails { std.json.Bad, wood.cli.io.Error } {
+    if input == "-" {
+        let bytes = wood.cli.io.read_all(SERVICE_INPUT_MAX_BYTES)?
+        return wood.json.parse_bytes(bytes.view_of())?
+    }
+    if input.len() > SERVICE_INPUT_MAX_BYTES { fail wood.cli.io.Error.InputLimit { max_bytes: SERVICE_INPUT_MAX_BYTES } }
+    wood.json.parse(input)?
+}
 priv fn invoke(name: str, method: str, input: str) -> u8 needs { wood.cli.io.Stdio, wood.service.Runtime } fails { wood.cli.io.Error } {
     try {
-        let value = wood.json.parse(input)?
+        let value = service_input(input)?
         let result = wood.service.invoke(wood.service.Call { service: name.clone(), operation: method.clone(), input: move value })?
         line(result.encode())?
         0u8
     } catch {
         std.json.Bad { .. } => usage_error("invalid JSON input")?,
+        wood.cli.io.Error.InputLimit { .. } => usage_error("service JSON input exceeds 1048576 bytes")?,
         wood.service.Error.UnknownService => usage_error("unknown service")?,
         wood.service.Error.UnknownOperation => usage_error("unknown operation")?,
         wood.service.Error.InvalidInput => usage_error("invalid service input")?,

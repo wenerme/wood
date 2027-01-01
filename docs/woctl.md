@@ -249,6 +249,20 @@ remain follow-up work. JSPI feature detection may be explored; an ordinary
 Promise import does not suspend a guest. No claim of transparent Asyncify
 or JSPI integration.
 
+## Service JSON from stdin
+
+```sh
+printf '{"attempt":3}' | target/woctl service call retry delay --input -
+```
+
+Use `--input -` to read one UTF-8 JSON document through the explicit host STDIO
+service. The argument and stdin paths are bounded to 1 MiB; stdin is read in
+chunks until EOF, with a separate exact-limit EOF probe. Invalid encoding,
+malformed/trailing JSON and overflow fail before invoking the service, with
+no replay. This is buffered JSON execution, not incremental service output;
+the native cat pre-EOF behavior is distinct. An asynchronous remote host
+must not treat the sentinel as a literal request body.
+
 ## Next implementation stages
 
 - Audited native TLS and browser Fetch transport, with explicit redirect

@@ -1,0 +1,37 @@
+namespace wood.config
+
+test "strict config JSON preserves explicit empty and Unicode values" {
+    let text="{\"current_context\":\"local\",\"defaults\":[{\"key\":\"mode\",\"value\":\"文字\"}],\"profiles\":[{\"name\":\"local\",\"entries\":[{\"key\":\"empty\",\"value\":\"\"}]}]}"
+    let doc=Document.decode_json(text)?
+    doc.validate()?
+    assert doc.defaults[0].value == "文字"
+    assert doc.profiles[0].entries[0].value == ""
+    let raw=std.bytes.of_str(text)
+    let from_bytes=Document.decode_json_bytes(raw.view_of())?
+    assert std.json.encode(from_bytes)==std.json.encode(doc)
+}
+test "strict config JSON rejects unknown duplicate missing and invalidly typed members" {
+    for text in [
+        "{bad",
+        "{\"current_context\":\"local\",\"defaults\":[],\"profiles\":[],\"extension\":true}",
+        "{\"current_context\":\"local\",\"defaults\":[],\"profiles\":[],\"current_context\":\"other\"}",
+        "{\"current_context\":\"local\",\"profiles\":[],\"profiles\":[]}",
+        "{\"current_context\":\"local\",\"defaults\":[],\"profiles\":[{\"name\":\"local\",\"entries\":[],\"extension\":true}]}",
+        "{\"current_context\":\"local\",\"defaults\":[{\"key\":\"mode\",\"value\":\"x\",\"extension\":true}],\"profiles\":[]}",
+        "{\"current_context\":\"local\",\"defaults\":[{\"key\":\"mode\",\"key\":\"other\"}],\"profiles\":[]}",
+        "{\"current_context\":\"local\",\"defaults\":null,\"profiles\":[]}",
+        "{\"current_context\":\"local\",\"defaults\":[{\"key\":\"mode\",\"value\":null}],\"profiles\":[]}",
+        "{\"current_context\":0,\"defaults\":[],\"profiles\":[]}",
+        "{\"current_context\":\"local\",\"defaults\":[{\"key\":\"mode\",\"value\":\"\\uD800\"}],\"profiles\":[]}",
+    ] {
+        let bad=try Document.decode_json(text)
+        assert bad.is_err()
+    }
+    let malformed=try Document.decode_json_bytes([123u8,255u8,125u8])
+    assert malformed.is_err()
+}
+test "structural decoding and semantic context validation remain distinct" {
+    let doc=Document.decode_json("{\"current_context\":\"local\",\"defaults\":[],\"profiles\":[{\"name\":\"local\",\"entries\":[]},{\"name\":\"local\",\"entries\":[]}]}")?
+    let duplicate=try doc.validate()
+    assert duplicate.is_err()
+}

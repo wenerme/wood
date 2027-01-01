@@ -51,3 +51,61 @@ test "help and usage are values, not process exits" {
         assert snapshot.stderr.len() > 0u64
     }
 }
+
+priv fn stdin_fixture(move input: Vec<u8>, chunk: u64) -> wood.cli.io.BufferConfig {
+    wood.cli.io.BufferConfig { input: move input, read_chunk_bytes: chunk, stdout_limit: 8192u64, stderr_limit: 8192u64 }
+}
+priv layer wood.service.Runtime.NoStdinCall: wood.service.Runtime {
+    fn describe(_name: str) -> wood.service.Schema fails { wood.service.Error } { fail .Unavailable }
+    fn call(_request: wood.service.Call) -> std.json.Value fails { wood.service.Error } {
+        assert false
+        fail .Unavailable
+    }
+}
+test "service input from stdin reads to EOF with fragmented bytes and does not touch stdin for argv JSON" {
+    provide { wood.cli.io.Stdio.Buffered(stdin_fixture(std.bytes.of_str("{\"attempt\":3}"),1u64)), wood.config.Store.Fixture, Retry.Standard, wood.service.Runtime.LocalRetry } {
+        assert run(["service","call","retry","delay","--input","-"],env()?,local_catalog(),"local")? == 0u8
+        let snapshot = wood.cli.io.Capture.snapshot()
+        assert std.bytes.to_str(snapshot.stdout.view_of())? == "{\"delay_ms\":2000}\n"
+        assert snapshot.stderr.len() == 0u64 && snapshot.stdin_remaining == 0u64
+    }
+    provide { wood.cli.io.Stdio.Buffered(stdin_fixture([255u8],1u64)), wood.config.Store.Fixture, Retry.Standard, wood.service.Runtime.LocalRetry } {
+        assert run(["service","call","retry","delay","--input","{\"attempt\":3}"],env()?,local_catalog(),"local")? == 0u8
+        assert wood.cli.io.Capture.snapshot().stdin_remaining == 1u64
+    }
+}
+test "service stdin exact bound accepts EOF and one extra byte fails before invocation" {
+    let exact = std.bytes.of_str("{\"attempt\":3}")
+    let padding = Vec.filled<u8>(1048576u64-exact.len(),32u8)
+    exact.push_bytes(padding.view_of())
+    provide { wood.cli.io.Stdio.Buffered(stdin_fixture(exact.clone(),65536u64)), wood.config.Store.Fixture, Retry.Standard, wood.service.Runtime.LocalRetry } {
+        assert run(["service","call","retry","delay","--input=-"],env()?,local_catalog(),"local")? == 0u8
+        assert wood.cli.io.Capture.snapshot().stdin_remaining == 0u64
+    }
+    exact.push(32u8)
+    provide { wood.cli.io.Stdio.Buffered(stdin_fixture(move exact,65536u64)), wood.config.Store.Fixture, Retry.Standard, wood.service.Runtime.NoStdinCall } {
+        assert run(["service","call","retry","delay","--input=-"],env()?,local_catalog(),"local")? == 2u8
+        let snapshot = wood.cli.io.Capture.snapshot()
+        assert snapshot.stdout.len() == 0u64
+        assert snapshot.stdin_remaining == 0u64
+        assert std.bytes.to_str(snapshot.stderr.view_of())?.contains("1048576")
+    }
+}
+test "service stdin refuses malformed UTF8 JSON and preserves cancellation without calling runtime" {
+    let inputs: Vec<Vec<u8>> = [[255u8],std.bytes.of_str("{bad"),std.bytes.of_str("{} {}"),[]]
+    for input in inputs {
+        provide { wood.cli.io.Stdio.Buffered(stdin_fixture(input.clone(),2u64)), wood.config.Store.Fixture, Retry.Standard, wood.service.Runtime.NoStdinCall } {
+            assert run(["service","call","retry","delay","--input=-"],env()?,local_catalog(),"local")? == 2u8
+            let snapshot = wood.cli.io.Capture.snapshot()
+            assert snapshot.stdout.len() == 0u64 && snapshot.stderr.len() > 0u64
+        }
+    }
+    provide { wood.cli.io.Stdio.Buffered(stdin_fixture([1u8],1u64)), wood.config.Store.Fixture, Retry.Standard, wood.service.Runtime.NoStdinCall } {
+        wood.cli.io.Capture.cancel()
+        let environment = env()?
+        let cancelled = try { let _ = run(["service","call","retry","delay","--input=-"],environment,local_catalog(),"local")?; false } catch { wood.cli.io.Error.Cancelled => true, _ => ? }
+        assert cancelled
+        let snapshot = wood.cli.io.Capture.snapshot()
+        assert snapshot.stdout.len() == 0u64 && snapshot.stderr.len() == 0u64 && snapshot.stdin_remaining == 1u64
+    }
+}

@@ -22,9 +22,9 @@ with tempfile.TemporaryDirectory() as temp:
     }))
     env = {"WOCTL_CONFIG": str(config)}
 
-    def run(*args, code=0, extra=None):
+    def run(*args, code=0, extra=None, input_bytes=None):
         result = subprocess.run([exe,*args],env=env | (extra or {}),
-                                capture_output=True,check=False,timeout=15)
+                                capture_output=True,input=input_bytes,check=False,timeout=15)
         assert result.returncode == code, (args,result.returncode,result.stderr)
         if code == 0:
             assert not result.stderr, (args,result.stderr)
@@ -53,6 +53,36 @@ with tempfile.TemporaryDirectory() as temp:
     failed=run("context","current",code=1)
     assert not failed.stdout and failed.stderr and config.read_text()=="{bad"
     config.write_bytes(corrupt)
+    raw=json.loads(corrupt)
+    raw['unknown_extension']={'value':'fixture-not-logged'}
+    opaque=json.dumps(raw).encode()
+    config.write_bytes(opaque)
+    failure=run("context","use","local",code=1)
+    assert not failure.stdout and b"fixture-not-logged" not in failure.stderr and config.read_bytes()==opaque
+    raw.pop("unknown_extension")
+    duplicate=json.dumps(raw)[:-1]+',"current_context":"local"}'
+    config.write_text(duplicate)
+    failure=run("context","use","local",code=1)
+    assert not failure.stdout and config.read_text()==duplicate
+    config.write_bytes(corrupt)
+    assert run("service","call","retry","delay","--input","-",input_bytes=b'{"attempt":3}').stdout == b'{"delay_ms":2000}\n'
+    failure=run("service","call","retry","delay","--input","-",code=2,input_bytes=b"\xff")
+    assert not failure.stdout and b"invalid JSON" in failure.stderr
+    with subprocess.Popen([exe,"service","call","retry","delay","--input","-"],env=env,stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
+        try:
+            proc.stdin.write(b'{"attempt":3}')
+            proc.stdin.flush()
+            assert not select.select([proc.stdout],[],[],0.15)[0], "service invoked before EOF"
+            proc.stdin.write(b" ")
+            proc.stdin.close()
+            assert proc.stdout.read()==b'{"delay_ms":2000}\n'
+            assert proc.stderr.read()==b""
+            assert proc.wait(timeout=5)==0
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
 
     with subprocess.Popen([exe,"cat"],env=env,stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:

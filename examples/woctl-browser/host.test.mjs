@@ -140,3 +140,16 @@ test('explicit browser and native context file hosts share command results', asy
     }
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
+
+test('buffered service stdin shares native Blood parser and validates before invocation',async()=>{
+  const cli=await loadWoodCli(module);
+  const args=['service','call','retry','delay','--input','-'];
+  for(const stdin of [new TextEncoder().encode('{"attempt":3}'), new Uint8Array([255]),new TextEncoder().encode('{} {}')]){
+    const guest=cli.run(args,{stdin,env:{}});
+    const proc=spawnSync(native,args,{input:stdin,env:{}});
+    assert.equal(proc.error,undefined);
+    assert.equal(guest.exitCode,proc.status);
+    assert.deepEqual(guest.stdout,new Uint8Array(proc.stdout));
+    assert.deepEqual(guest.stderr,new Uint8Array(proc.stderr));
+  }
+});
