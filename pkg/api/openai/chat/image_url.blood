@@ -1,0 +1,28 @@
+namespace wood.api.openai.chat
+
+pub enum ImageDetail { Auto, Low, High, Original, Unknown{wire:str} }
+priv fn ImageDetail.from_wire(s:str)->ImageDetail {
+    if s=="auto" {return .Auto}
+    if s=="low" {return .Low}
+    if s=="high" {return .High}
+    if s=="original" {return .Original}
+    .Unknown{wire:s.clone()}
+}
+priv fn ImageDetail.wire(v:ImageDetail)->str {match v{.Auto=>"auto",.Low=>"low",.High=>"high",.Original=>"original",.Unknown{wire}=>wire.clone()}}
+pub struct ImageUrl {
+    pub url:str
+    pub detail:std.FieldPatch<ImageDetail> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn ImageUrl.new(url:str)->ImageUrl {ImageUrl{url:url.clone(),extensions:wood.api.wire.Extensions.empty()}}
+pub fn ImageUrl.from_value(v:std.json.Value)->ImageUrl fails {wood.api.wire.WireError} {
+    ImageUrl{url:wood.api.wire.required_string(v,"url")?,
+detail:match wood.api.wire.field_string(v,"detail")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ImageDetail.from_wire(value)}},
+        extensions:wood.api.wire.Extensions.from_object(v,["url","detail"])?}
+}
+pub fn ImageUrl.wire(v:ImageUrl)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    b.push("url",.Str{value:v.url.clone()})
+    match v.detail{.Unchanged=>{},.Clear=>{b.push("detail",.Null)},.Set{value}=>{b.push("detail",.Str{value:value.wire()})}}
+    v.extensions.merge(b.finish(),["url","detail"])?
+}

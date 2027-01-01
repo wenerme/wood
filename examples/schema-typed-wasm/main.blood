@@ -16,6 +16,11 @@ pub fn chat_typed_smoke()->bool fails {std.json.Bad,wood.api.wire.WireError} {
     let .Set{value:tools}=decoded.tools else {return false}
     let .Function{function:f,..}=tools[0] else {return false}
     if f.name!="lookup" || f.strict!=(.Set{value:false}) {return false}
+    let media_request=wood.api.openai.chat.Request{model:"m",messages:[wood.api.openai.chat.Message{role:.User,content:.Set{value:.Parts{parts:[.Image{image_url:wood.api.openai.chat.ImageUrl.new("data:image/png;base64,AA=="),prompt_cache_breakpoint:.Set{value:wood.api.openai.chat.PromptCacheBreakpoint.new()},extensions:wood.api.wire.Extensions.empty()}]}},extensions:wood.api.wire.Extensions.empty()}],extensions:wood.api.wire.Extensions.empty()}
+    let media=wood.api.openai.chat.decode_request(wood.api.openai.chat.encode_request(media_request)?)?
+    let .Set{value:.Parts{parts}}=media.messages[0].content else {return false}
+    let .Image{image_url,..}=parts[0] else {return false}
+    if image_url.url!="data:image/png;base64,AA==" {return false}
     let response=wood.api.openai.chat.Response{id:"c",created:9007199254740993u64,model:"fixture-model",choices:[wood.api.openai.chat.Choice{index:0,message:wood.api.openai.chat.ResponseMessage{role:.Assistant,content:.Set{value:"answer"},extensions:wood.api.wire.Extensions.empty()},finish_reason:.Set{value:.Stop},extensions:wood.api.wire.Extensions.empty()}],extensions:wood.api.wire.Extensions.empty()}
     let read=wood.api.openai.chat.decode_response(wood.api.openai.chat.encode_response(response)?)?
     let chunk=wood.api.openai.chat.Chunk{id:"stream",created:1u64,model:"fixture-model",choices:[wood.api.openai.chat.ChunkChoice{index:0u64,delta:wood.api.openai.chat.Delta{content:.Set{value:"partial"},extensions:wood.api.wire.Extensions.empty()},finish_reason:.Clear,extensions:wood.api.wire.Extensions.empty()}],extensions:wood.api.wire.Extensions.empty()}
@@ -27,8 +32,20 @@ pub fn responses_typed_smoke()->bool fails {std.json.Bad,wood.api.wire.WireError
     let request=wood.api.openai.responses.CreateRequest.new()
     request.model=.Set{value:"fixture-model"}
     request.input=.Set{value:.Items{items:[.Message{value:wood.api.openai.responses.InputMessage.new("user",.Parts{parts:[.Text{value:wood.api.openai.responses.InputText.new("Hi")}]})}]}}
+    let reasoning=wood.api.openai.responses.ReasoningConfig.new()
+    reasoning.effort=.Set{value:.Low}
+    request.reasoning=.Set{value:reasoning}
+    let text=wood.api.openai.responses.RequestTextConfig.new()
+    let schema=wood.api.openai.responses.JsonSchemaFormat.new("answer",wood.jsonschema.Schema.typed(.Object))
+    text.format=.Set{value:.JsonSchema{config:schema}}
+    request.text=.Set{value:text}
     request.store=.Clear
     let decoded=wood.api.openai.responses.decode_create_request(request.encode()?)?
+    let .Set{value:r}=decoded.reasoning else {return false}
+    let .Set{value:.Low}=r.effort else {return false}
+    let summary:wood.api.openai.responses.ReasoningSummaryTextEvent=.Delta{item_id:"r",output_index:0u64,summary_index:1u64,sequence_number:2u64,delta:"p",extensions:wood.api.wire.Extensions.empty()}
+    let .Delta{delta,..}=wood.api.openai.responses.decode_reasoning_summary_text_event(summary.wire()?.encode())? else {return false}
+    if delta!="p" {return false}
     let result=wood.api.openai.responses.decode_response("{\"id\":\"r\",\"object\":\"response\",\"output\":[],\"usage\":{\"input_tokens\":9007199254740993,\"output_tokens\":0,\"total_tokens\":9007199254740993},\"future\":null}")?
     let .Set{value:usage}=result.usage else {return false}
     decoded.store is .Clear && decoded.model==.Set{value:"fixture-model"} && usage.input_tokens==9007199254740993u64 && result.extensions.wire().encode()=="{\"future\":null}"

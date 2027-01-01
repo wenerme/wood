@@ -1,0 +1,42 @@
+namespace wood.api.openai.responses
+/// Responses structured outputs are flat at text.format, unlike Chat.
+pub struct JsonSchemaFormat {
+    pub name:str
+    pub schema:wood.jsonschema.Schema
+    pub description:std.FieldPatch<str> = .Unchanged
+    pub strict:std.FieldPatch<bool> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn JsonSchemaFormat.new(name:str,schema:wood.jsonschema.Schema)->JsonSchemaFormat{JsonSchemaFormat{name:name.clone(),schema:schema.clone(),extensions:wood.api.wire.Extensions.empty()}}
+pub enum TextFormat {
+    Text{extensions:wood.api.wire.Extensions}
+    JsonObject{extensions:wood.api.wire.Extensions}
+    JsonSchema{config:JsonSchemaFormat}
+    Unknown{kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn TextFormat.from_value(v:std.json.Value)->TextFormat fails {wood.api.wire.WireError}{
+    let k=wood.api.wire.required_string(v,"type")?
+    if k=="text"{return .Text{extensions:wood.api.wire.Extensions.from_object(v,["type"])?}}
+    if k=="json_object"{return .JsonObject{extensions:wood.api.wire.Extensions.from_object(v,["type"])?}}
+    if k=="json_schema"{
+        let raw=wood.api.wire.required_kind(v,"schema",.Object)?
+        let schema=wood.jsonschema.Schema.from_value(raw) catch {_=>fail .WrongType{field:"schema",expected:"valid JSON Schema object"}}
+        return .JsonSchema{config:JsonSchemaFormat{name:wood.api.wire.required_string(v,"name")?,schema:move schema,description:wood.api.wire.field_string(v,"description")?,strict:wood.api.wire.field_bool(v,"strict")?,extensions:wood.api.wire.Extensions.from_object(v,["type","name","schema","description","strict"])?}}
+    }
+    .Unknown{kind:move k,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn TextFormat.wire(v:TextFormat)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v {
+        .Text{extensions}=>{b.push("type",.Str{value:"text"});extensions.merge(b.finish(),["type"])?},
+        .JsonObject{extensions}=>{b.push("type",.Str{value:"json_object"});extensions.merge(b.finish(),["type"])?},
+        .JsonSchema{config}=>{
+            let schema=config.schema.as_value().to_owned()
+            if !schema.is_object(){fail .WrongType{field:"schema",expected:"JSON Schema object"}}
+            b.push("type",.Str{value:"json_schema"});b.push("name",.Str{value:config.name.clone()});b.push("schema",schema)
+            emit_str(mut b,"description",config.description);emit_bool(mut b,"strict",config.strict)
+            config.extensions.merge(b.finish(),["type","name","schema","description","strict"])?
+        },
+        .Unknown{kind,extensions}=>{if kind=="text"||kind=="json_object"||kind=="json_schema"{fail .WrongProtocol{expected:"typed text format"}};b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}

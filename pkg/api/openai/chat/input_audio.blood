@@ -1,0 +1,26 @@
+namespace wood.api.openai.chat
+
+pub enum InputAudioFormat { Wav, Mp3, Unknown{wire:str} }
+priv fn InputAudioFormat.from_wire(s:str)->InputAudioFormat {
+    if s=="wav" {return .Wav}
+    if s=="mp3" {return .Mp3}
+    .Unknown{wire:s.clone()}
+}
+priv fn InputAudioFormat.wire(v:InputAudioFormat)->str {match v{.Wav=>"wav",.Mp3=>"mp3",.Unknown{wire}=>wire.clone()}}
+pub struct InputAudio {
+    pub data:str
+    pub format:InputAudioFormat
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn InputAudio.new(data:str,format:InputAudioFormat)->InputAudio {InputAudio{data:data.clone(),format:format.clone(),extensions:wood.api.wire.Extensions.empty()}}
+pub fn InputAudio.from_value(v:std.json.Value)->InputAudio fails {wood.api.wire.WireError} {
+    InputAudio{data:wood.api.wire.required_string(v,"data")?,
+format:InputAudioFormat.from_wire(wood.api.wire.required_string(v,"format")?),
+        extensions:wood.api.wire.Extensions.from_object(v,["data","format"])?}
+}
+pub fn InputAudio.wire(v:InputAudio)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    b.push("data",.Str{value:v.data.clone()})
+    b.push("format",.Str{value:v.format.wire()})
+    v.extensions.merge(b.finish(),["data","format"])?
+}

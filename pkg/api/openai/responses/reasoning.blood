@@ -1,0 +1,102 @@
+namespace wood.api.openai.responses
+
+pub enum ReasoningContext { Auto, CurrentTurn, AllTurns, Unknown{wire:str} }
+pub fn ReasoningContext.from_wire(s:str)->ReasoningContext {
+    if s=="auto"{return .Auto}
+    if s=="current_turn"{return .CurrentTurn}
+    if s=="all_turns"{return .AllTurns}
+    .Unknown{wire:s.clone()}
+}
+pub fn ReasoningContext.wire(v:ReasoningContext)->str { match v{.Auto=>"auto",.CurrentTurn=>"current_turn",.AllTurns=>"all_turns",.Unknown{wire}=>wire.clone()} }
+pub enum ReasoningEffort { NoneMode, Minimal, Low, Medium, High, XHigh, Max, Unknown{wire:str} }
+pub fn ReasoningEffort.from_wire(s:str)->ReasoningEffort {
+    if s=="none"{return .NoneMode}
+    if s=="minimal"{return .Minimal}
+    if s=="low"{return .Low}
+    if s=="medium"{return .Medium}
+    if s=="high"{return .High}
+    if s=="xhigh"{return .XHigh}
+    if s=="max"{return .Max}
+    .Unknown{wire:s.clone()}
+}
+pub fn ReasoningEffort.wire(v:ReasoningEffort)->str { match v{.NoneMode=>"none",.Minimal=>"minimal",.Low=>"low",.Medium=>"medium",.High=>"high",.XHigh=>"xhigh",.Max=>"max",.Unknown{wire}=>wire.clone()} }
+pub enum ReasoningSummary { Auto, Concise, Detailed, Unknown{wire:str} }
+pub fn ReasoningSummary.from_wire(s:str)->ReasoningSummary {
+    if s=="auto"{return .Auto}
+    if s=="concise"{return .Concise}
+    if s=="detailed"{return .Detailed}
+    .Unknown{wire:s.clone()}
+}
+pub fn ReasoningSummary.wire(v:ReasoningSummary)->str { match v{.Auto=>"auto",.Concise=>"concise",.Detailed=>"detailed",.Unknown{wire}=>wire.clone()} }
+pub enum ReasoningMode { Standard, Pro, Unknown{wire:str} }
+pub fn ReasoningMode.from_wire(s:str)->ReasoningMode {
+    if s=="standard"{return .Standard}
+    if s=="pro"{return .Pro}
+    .Unknown{wire:s.clone()}
+}
+pub fn ReasoningMode.wire(v:ReasoningMode)->str { match v{.Standard=>"standard",.Pro=>"pro",.Unknown{wire}=>wire.clone()} }
+pub enum ReasoningDeadline { Day, Unknown{wire:str} }
+pub fn ReasoningDeadline.from_wire(s:str)->ReasoningDeadline {
+    if s=="24h"{return .Day}
+    .Unknown{wire:s.clone()}
+}
+pub fn ReasoningDeadline.wire(v:ReasoningDeadline)->str { match v{.Day=>"24h",.Unknown{wire}=>wire.clone()} }
+pub struct PersistentReasoning {
+    pub deadline:ReasoningDeadline
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn PersistentReasoning.new(deadline:ReasoningDeadline)->PersistentReasoning{PersistentReasoning{deadline:deadline.clone(),extensions:wood.api.wire.Extensions.empty()}}
+pub fn PersistentReasoning.from_value(v:std.json.Value)->PersistentReasoning fails {wood.api.wire.WireError}{
+    PersistentReasoning{deadline:ReasoningDeadline.from_wire(wood.api.wire.required_string(v,"deadline")?),
+    extensions:wood.api.wire.Extensions.from_object(v,["deadline"])?}
+}
+pub fn PersistentReasoning.wire(x:PersistentReasoning)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("deadline",.Str{value:x.deadline.wire()})
+    x.extensions.merge(b.finish(),["deadline"])?
+}
+pub struct ExperimentalReasoning {
+    pub persistent:std.FieldPatch<PersistentReasoning> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn ExperimentalReasoning.new()->ExperimentalReasoning{ExperimentalReasoning{extensions:wood.api.wire.Extensions.empty()}}
+pub fn ExperimentalReasoning.from_value(v:std.json.Value)->ExperimentalReasoning fails {wood.api.wire.WireError}{
+    ExperimentalReasoning{persistent:match wood.api.wire.wire_field(v,"persistent")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:PersistentReasoning.from_value(value)?}},
+    extensions:wood.api.wire.Extensions.from_object(v,["persistent"])?}
+}
+pub fn ExperimentalReasoning.wire(x:ExperimentalReasoning)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match x.persistent{.Unchanged=>{},.Clear=>{b.push("persistent",.Null)},.Set{value}=>{b.push("persistent",value.wire()?)}}
+    x.extensions.merge(b.finish(),["persistent"])?
+}
+pub struct ReasoningConfig {
+    pub context:std.FieldPatch<ReasoningContext> = .Unchanged
+    pub effort:std.FieldPatch<ReasoningEffort> = .Unchanged
+    pub experimental:std.FieldPatch<ExperimentalReasoning> = .Unchanged
+    pub generate_summary:std.FieldPatch<ReasoningSummary> = .Unchanged
+    pub mode:std.FieldPatch<ReasoningMode> = .Unchanged
+    pub summary:std.FieldPatch<ReasoningSummary> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn ReasoningConfig.new()->ReasoningConfig{ReasoningConfig{extensions:wood.api.wire.Extensions.empty()}}
+pub fn ReasoningConfig.from_value(v:std.json.Value)->ReasoningConfig fails {wood.api.wire.WireError}{
+    ReasoningConfig{context:match wood.api.wire.field_string(v,"context")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ReasoningContext.from_wire(value)}},
+effort:match wood.api.wire.field_string(v,"effort")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ReasoningEffort.from_wire(value)}},
+experimental:match wood.api.wire.wire_field(v,"experimental")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ExperimentalReasoning.from_value(value)?}},
+generate_summary:match wood.api.wire.field_string(v,"generate_summary")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ReasoningSummary.from_wire(value)}},
+mode:match wood.api.wire.field_string(v,"mode")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ReasoningMode.from_wire(value)}},
+summary:match wood.api.wire.field_string(v,"summary")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ReasoningSummary.from_wire(value)}},
+    extensions:wood.api.wire.Extensions.from_object(v,["context","effort","experimental","generate_summary","mode","summary"])?}
+}
+pub fn ReasoningConfig.wire(x:ReasoningConfig)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match x.context{.Unchanged=>{},.Clear=>{b.push("context",.Null)},.Set{value}=>{b.push("context",.Str{value:value.wire()})}}
+    match x.effort{.Unchanged=>{},.Clear=>{b.push("effort",.Null)},.Set{value}=>{b.push("effort",.Str{value:value.wire()})}}
+    match x.experimental{.Unchanged=>{},.Clear=>{b.push("experimental",.Null)},.Set{value}=>{b.push("experimental",value.wire()?)}}
+    match x.generate_summary{.Unchanged=>{},.Clear=>{b.push("generate_summary",.Null)},.Set{value}=>{b.push("generate_summary",.Str{value:value.wire()})}}
+    match x.mode{.Unchanged=>{},.Clear=>{b.push("mode",.Null)},.Set{value}=>{b.push("mode",.Str{value:value.wire()})}}
+    match x.summary{.Unchanged=>{},.Clear=>{b.push("summary",.Null)},.Set{value}=>{b.push("summary",.Str{value:value.wire()})}}
+    x.extensions.merge(b.finish(),["context","effort","experimental","generate_summary","mode","summary"])?
+}
+priv fn read_reasoning(v:std.json.Value)->std.FieldPatch<ReasoningConfig> fails {wood.api.wire.WireError}{ match wood.api.wire.wire_field(v,"reasoning")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ReasoningConfig.from_value(value)?}} }
+priv fn emit_reasoning(mut b:std.json.ObjectBuilder,p:std.FieldPatch<ReasoningConfig>) fails {wood.api.wire.WireError}{ match p{.Unchanged=>{},.Clear=>{b.push("reasoning",.Null)},.Set{value}=>{b.push("reasoning",value.wire()?)}} }

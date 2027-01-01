@@ -1,0 +1,38 @@
+namespace wood.api.openai.chat
+
+pub enum PromptCacheBreakpointMode { Explicit, Unknown{wire:str} }
+priv fn PromptCacheBreakpointMode.from_wire(s:str)->PromptCacheBreakpointMode {
+    if s=="explicit" {return .Explicit}
+    .Unknown{wire:s.clone()}
+}
+priv fn PromptCacheBreakpointMode.wire(v:PromptCacheBreakpointMode)->str {match v{.Explicit=>"explicit",.Unknown{wire}=>wire.clone()}}
+pub enum PromptCacheBreakpointTtl { ThirtyMinutes, TwelveHours, Unknown{wire:str} }
+priv fn PromptCacheBreakpointTtl.from_wire(s:str)->PromptCacheBreakpointTtl {
+    if s=="30m" {return .ThirtyMinutes}
+    if s=="12h" {return .TwelveHours}
+    .Unknown{wire:s.clone()}
+}
+priv fn PromptCacheBreakpointTtl.wire(v:PromptCacheBreakpointTtl)->str {match v{.ThirtyMinutes=>"30m",.TwelveHours=>"12h",.Unknown{wire}=>wire.clone()}}
+pub struct PromptCacheBreakpoint {
+    pub mode:PromptCacheBreakpointMode
+    pub ttl:std.FieldPatch<PromptCacheBreakpointTtl> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn PromptCacheBreakpoint.new()->PromptCacheBreakpoint {PromptCacheBreakpoint{mode:.Explicit,extensions:wood.api.wire.Extensions.empty()}}
+pub fn PromptCacheBreakpoint.from_value(v:std.json.Value)->PromptCacheBreakpoint fails {wood.api.wire.WireError} {
+    PromptCacheBreakpoint{mode:PromptCacheBreakpointMode.from_wire(wood.api.wire.required_string(v,"mode")?),
+ttl:match wood.api.wire.field_string(v,"ttl")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:PromptCacheBreakpointTtl.from_wire(value)}},
+        extensions:wood.api.wire.Extensions.from_object(v,["mode","ttl"])?}
+}
+pub fn PromptCacheBreakpoint.wire(v:PromptCacheBreakpoint)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    b.push("mode",.Str{value:v.mode.wire()})
+    match v.ttl{.Unchanged=>{},.Clear=>{b.push("ttl",.Null)},.Set{value}=>{b.push("ttl",.Str{value:value.wire()})}}
+    v.extensions.merge(b.finish(),["mode","ttl"])?
+}
+priv fn read_cache_breakpoint(v:std.json.Value)->std.FieldPatch<PromptCacheBreakpoint> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v,"prompt_cache_breakpoint")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:PromptCacheBreakpoint.from_value(value)?}}
+}
+priv fn emit_cache_breakpoint(mut b:std.json.ObjectBuilder,p:std.FieldPatch<PromptCacheBreakpoint>) fails {wood.api.wire.WireError} {
+    match p{.Unchanged=>{},.Clear=>{b.push("prompt_cache_breakpoint",.Null)},.Set{value}=>{b.push("prompt_cache_breakpoint",value.wire()?)}}
+}

@@ -5,7 +5,10 @@ pub enum Role { Developer, System, User, Assistant, Tool, Function, Unknown {wir
 pub enum Part {
     Text {text:str, extensions:wood.api.wire.Extensions}
     Refusal {refusal:str, extensions:wood.api.wire.Extensions}
-    // Known non-text variants remain opaque until their own DTOs land.
+    Image {image_url:ImageUrl, prompt_cache_breakpoint:std.FieldPatch<PromptCacheBreakpoint>, extensions:wood.api.wire.Extensions}
+    Audio {input_audio:InputAudio, prompt_cache_breakpoint:std.FieldPatch<PromptCacheBreakpoint>, extensions:wood.api.wire.Extensions}
+    File {file:FileInput, prompt_cache_breakpoint:std.FieldPatch<PromptCacheBreakpoint>, extensions:wood.api.wire.Extensions}
+    // Future unknown discriminators remain opaque.
     Opaque {kind:str, wire:std.json.Value}
 }
 pub enum Content { Text {text:str}, Parts {parts:Vec<Part>} }
@@ -42,6 +45,15 @@ priv fn part_from_wire(value:std.json.Value) -> Part fails {wood.api.wire.WireEr
     }
     if kind=="refusal" {
         return .Refusal {refusal:wood.api.wire.required_string(value,"refusal")?,extensions:wood.api.wire.Extensions.from_object(value,["type","refusal"])?}
+    }
+    if kind=="image_url" {
+        return .Image {image_url:ImageUrl.from_value(wood.api.wire.required_kind(value,"image_url",.Object)?)?,prompt_cache_breakpoint:read_cache_breakpoint(value)?,extensions:wood.api.wire.Extensions.from_object(value,["type","image_url","prompt_cache_breakpoint"])?}
+    }
+    if kind=="input_audio" {
+        return .Audio {input_audio:InputAudio.from_value(wood.api.wire.required_kind(value,"input_audio",.Object)?)?,prompt_cache_breakpoint:read_cache_breakpoint(value)?,extensions:wood.api.wire.Extensions.from_object(value,["type","input_audio","prompt_cache_breakpoint"])?}
+    }
+    if kind=="file" {
+        return .File {file:FileInput.from_value(wood.api.wire.required_kind(value,"file",.Object)?)?,prompt_cache_breakpoint:read_cache_breakpoint(value)?,extensions:wood.api.wire.Extensions.from_object(value,["type","file","prompt_cache_breakpoint"])?}
     }
     .Opaque {kind:move kind,wire:value.clone()}
 }
@@ -83,8 +95,23 @@ priv fn part_wire(part:Part) -> std.json.Value fails {wood.api.wire.WireError} {
             obj.push("type",.Str {value:"refusal"});obj.push("refusal",.Str {value:refusal.clone()})
             extensions.merge(obj.finish(),["type","refusal"])?
         },
+        .Image {image_url,prompt_cache_breakpoint,extensions} => {
+            let obj=std.json.object();obj.push("type",.Str{value:"image_url"});obj.push("image_url",image_url.wire()?)
+            emit_cache_breakpoint(mut obj,prompt_cache_breakpoint)?
+            extensions.merge(obj.finish(),["type","image_url","prompt_cache_breakpoint"])?
+        },
+        .Audio {input_audio,prompt_cache_breakpoint,extensions} => {
+            let obj=std.json.object();obj.push("type",.Str{value:"input_audio"});obj.push("input_audio",input_audio.wire()?)
+            emit_cache_breakpoint(mut obj,prompt_cache_breakpoint)?
+            extensions.merge(obj.finish(),["type","input_audio","prompt_cache_breakpoint"])?
+        },
+        .File {file,prompt_cache_breakpoint,extensions} => {
+            let obj=std.json.object();obj.push("type",.Str{value:"file"});obj.push("file",file.wire()?)
+            emit_cache_breakpoint(mut obj,prompt_cache_breakpoint)?
+            extensions.merge(obj.finish(),["type","file","prompt_cache_breakpoint"])?
+        },
         .Opaque {kind,wire} => {
-            if kind=="text" || kind=="refusal" || wood.api.wire.required_string(wire,"type")? != kind {fail .WrongProtocol {expected:"opaque content discriminator"}}
+            if kind=="text" || kind=="refusal" || kind=="image_url" || kind=="input_audio" || kind=="file" || wood.api.wire.required_string(wire,"type")? != kind {fail .WrongProtocol {expected:"opaque content discriminator"}}
             wire.clone()
         },
     }

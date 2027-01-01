@@ -1,0 +1,27 @@
+namespace wood.api.openai.responses
+
+/// Focused native SSE contracts, distinct from final response reasoning configuration.
+pub enum ReasoningSummaryTextEvent {
+    Delta{item_id:str,output_index:u64,summary_index:u64,sequence_number:u64,delta:str,extensions:wood.api.wire.Extensions}
+    Done{item_id:str,output_index:u64,summary_index:u64,sequence_number:u64,text:str,extensions:wood.api.wire.Extensions}
+}
+pub fn ReasoningSummaryTextEvent.from_value(v:std.json.Value)->ReasoningSummaryTextEvent fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind!="response.reasoning_summary_text.delta"&&kind!="response.reasoning_summary_text.done"{fail .WrongProtocol{expected:"reasoning summary text event"}}
+    let item_id=wood.api.wire.required_string(v,"item_id")?
+    let output_index=wood.api.wire.required_u64(v,"output_index")?
+    let summary_index=wood.api.wire.required_u64(v,"summary_index")?
+    let sequence_number=wood.api.wire.required_u64(v,"sequence_number")?
+    if kind=="response.reasoning_summary_text.delta"{return .Delta{item_id,output_index,summary_index,sequence_number,delta:wood.api.wire.required_string(v,"delta")?,extensions:wood.api.wire.Extensions.from_object(v,["type","item_id","output_index","summary_index","sequence_number","delta"])?}}
+    .Done{item_id,output_index,summary_index,sequence_number,text:wood.api.wire.required_string(v,"text")?,extensions:wood.api.wire.Extensions.from_object(v,["type","item_id","output_index","summary_index","sequence_number","text"])?}
+}
+priv fn emit_summary_event_base(mut b:std.json.ObjectBuilder,kind:str,item_id:str,output_index:u64,summary_index:u64,sequence_number:u64){
+    b.push("type",.Str{value:kind.clone()});b.push("item_id",.Str{value:item_id.clone()});b.push("output_index",count_json(output_index));b.push("summary_index",count_json(summary_index));b.push("sequence_number",count_json(sequence_number))
+}
+pub fn ReasoningSummaryTextEvent.wire(v:ReasoningSummaryTextEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    match v {
+        .Delta{item_id,output_index,summary_index,sequence_number,delta,extensions}=>{let b=std.json.object();emit_summary_event_base(mut b,"response.reasoning_summary_text.delta",item_id,output_index,summary_index,sequence_number);b.push("delta",.Str{value:delta.clone()});extensions.merge(b.finish(),["type","item_id","output_index","summary_index","sequence_number","delta"])?},
+        .Done{item_id,output_index,summary_index,sequence_number,text,extensions}=>{let b=std.json.object();emit_summary_event_base(mut b,"response.reasoning_summary_text.done",item_id,output_index,summary_index,sequence_number);b.push("text",.Str{value:text.clone()});extensions.merge(b.finish(),["type","item_id","output_index","summary_index","sequence_number","text"])?},
+    }
+}
+pub fn decode_reasoning_summary_text_event(raw:str)->ReasoningSummaryTextEvent fails {std.json.Bad,wood.api.wire.WireError}{ReasoningSummaryTextEvent.from_value(wood.api.wire.parse_object(raw)?)?}

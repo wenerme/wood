@@ -1,0 +1,69 @@
+namespace wood.api.openai.responses
+
+test "Responses typed persistent reasoning and flat structured outputs" {
+    let req=CreateRequest.new()
+    req.model=.Set{value:"m"}
+    let reasoning=ReasoningConfig.new()
+    reasoning.context=.Set{value:.AllTurns}
+    reasoning.effort=.Clear
+    let experimental=ExperimentalReasoning.new()
+    experimental.persistent=.Set{value:PersistentReasoning.new(.Day)}
+    reasoning.experimental=.Set{value:experimental}
+    reasoning.mode=.Set{value:.Pro}
+    req.reasoning=.Set{value:reasoning}
+    let config=JsonSchemaFormat.new("answer",wood.jsonschema.Schema.typed(.Object))
+    config.strict=.Set{value:false}
+    let text=RequestTextConfig.new()
+    text.format=.Set{value:.JsonSchema{config}}
+    text.verbosity=.Set{value:.Low}
+    req.text=.Set{value:text}
+    let expected="{\"model\":\"m\",\"reasoning\":{\"context\":\"all_turns\",\"effort\":null,\"experimental\":{\"persistent\":{\"deadline\":\"24h\"}},\"mode\":\"pro\"},\"text\":{\"format\":{\"type\":\"json_schema\",\"name\":\"answer\",\"schema\":{\"type\":\"object\"},\"strict\":false},\"verbosity\":\"low\"}}"
+    assert req.encode()?==expected
+    let parsed=decode_create_request(expected)?
+    assert parsed.encode()?==expected
+    let .Set{value:r}=parsed.reasoning else {assert false;return}
+    assert r.effort is .Clear
+    assert r.generate_summary is .Unchanged
+    let .Set{value:.AllTurns}=r.context else {assert false;return}
+    let .Set{value:t}=parsed.text else {assert false;return}
+    let .Set{value:.JsonSchema{config:c}}=t.format else {assert false;return}
+    assert c.name=="answer"&&c.strict==.Set{value:false}
+    for raw in ["{\"text\":{\"format\":{\"type\":\"text\",\"vendor\":false}}}","{\"text\":{\"format\":{\"type\":\"json_object\"}}}"] {
+        assert decode_create_request(raw)?.encode()?==raw
+    }
+}
+test "Responses effective reasoning and text preserve nested extensions and open wire enum" {
+    let response=decode_response("{\"id\":\"r\",\"object\":\"response\",\"output\":[],\"reasoning\":{\"effort\":\"future-effort\",\"experimental\":{\"persistent\":{\"deadline\":\"future-deadline\",\"vendor\":9007199254740993}},\"vendor\":1.00e50,\"vendor\":false},\"text\":{\"format\":{\"type\":\"future\",\"opaque\":null},\"verbosity\":null}}")?
+    let .Set{value:r}=response.reasoning else {assert false;return}
+    let .Set{value:.Unknown{wire}}=r.effort else {assert false;return}
+    assert wire=="future-effort"
+    let .Set{value:e}=r.experimental else {assert false;return}
+    let .Set{value:p}=e.persistent else {assert false;return}
+    assert p.extensions.wire().encode()=="{\"vendor\":9007199254740993}"
+    assert r.extensions.wire().encode()=="{\"vendor\":1.00e50,\"vendor\":false}"
+    let .Set{value:t}=response.text else {assert false;return}
+    assert t.verbosity is .Clear
+    let .Set{value:.Unknown{kind,extensions}}=t.format else {assert false;return}
+    assert kind=="future"&&extensions.wire().encode()=="{\"opaque\":null}"
+    assert decode_response(response.encode()?)?.encode()?==response.encode()?
+}
+test "Responses configs reject malformed known shapes and known discriminator forgery" {
+    for bad in ["{\"reasoning\":{\"effort\":false}}","{\"reasoning\":{\"experimental\":{\"persistent\":{}}}}","{\"reasoning\":{\"effort\":\"low\",\"effort\":null}}","{\"text\":{\"format\":{\"type\":\"json_schema\",\"name\":\"x\",\"schema\":true}}}","{\"text\":{\"format\":{\"type\":\"json_schema\",\"schema\":{}}}}"] {let invalid:Option<CreateRequest> = try decode_create_request(bad);assert invalid.is_none()}
+    let opaque:TextFormat=.Unknown{kind:"json_schema",extensions:wood.api.wire.Extensions.empty()}
+    assert (try opaque.wire()).is_err()
+    let config=JsonSchemaFormat.new("x",wood.jsonschema.Schema.boolean(true))
+    let invalid:TextFormat=.JsonSchema{config}
+    assert (try invalid.wire()).is_err()
+}
+test "Responses reasoning summary stream delta and done have distinct payloads and exact indices" {
+    let delta:ReasoningSummaryTextEvent=.Delta{item_id:"rs_0",output_index:0,summary_index:1,sequence_number:9007199254740993u64,delta:"part",extensions:wood.api.wire.Extensions.empty()}
+    let raw="{\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_0\",\"output_index\":0,\"summary_index\":1,\"sequence_number\":9007199254740993,\"delta\":\"part\"}"
+    assert delta.wire()?.encode()==raw
+    let .Delta{sequence_number,delta:d,..}=decode_reasoning_summary_text_event(raw)? else {assert false;return}
+    assert sequence_number==9007199254740993u64&&d=="part"
+    let done="{\"type\":\"response.reasoning_summary_text.done\",\"item_id\":\"rs_0\",\"output_index\":0,\"summary_index\":1,\"sequence_number\":2,\"text\":\"complete\",\"vendor\":1.00e50}"
+    let .Done{text,extensions,..}=decode_reasoning_summary_text_event(done)? else {assert false;return}
+    assert text=="complete"&&extensions.wire().encode()=="{\"vendor\":1.00e50}"
+    assert decode_reasoning_summary_text_event(done)?.wire()?.encode()==done
+    for bad in ["{\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_0\",\"output_index\":0,\"summary_index\":1,\"sequence_number\":2,\"text\":\"wrong\"}","{\"type\":\"response.reasoning_summary_text.done\",\"item_id\":\"rs_0\",\"output_index\":0,\"summary_index\":-1,\"sequence_number\":2,\"text\":\"x\"}","{\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_0\",\"output_index\":0,\"summary_index\":1,\"delta\":\"x\"}"] {let invalid:Option<ReasoningSummaryTextEvent> = try decode_reasoning_summary_text_event(bad);assert invalid.is_none()}
+}
