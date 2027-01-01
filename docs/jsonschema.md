@@ -100,6 +100,7 @@ match or a structured `ValidationError`. The supported constraints are:
 
 - Boolean schemas and `type` (all seven kinds, or a nonempty union).
 - `properties`, `required`, `additionalProperties` (boolean or schema),
+  `dependentRequired`, `dependentSchemas`,
   and `prefixItems` plus `items` for positional and tail schemas.
 - Inclusive `minimum` and `maximum`, exact `multipleOf`, `enum` and `const`.
 - `minItems`/`maxItems`, `minProperties`/`maxProperties`,
@@ -114,7 +115,7 @@ All schema positions are preflighted **before** instance evaluation; even an
 unsupported keyword inside an absent property fails with `Unsupported`. This
 is deliberately stricter than a general dialect implementation that can treat
 unknown vocabulary as annotations. External and arbitrary-pointer references,
-resource IDs/anchors, nested `$defs`, conditional applicators, `format`,
+resource IDs/anchors, nested `$defs`, if/then/else, legacy dependencies, `format`,
 regex/patterns, legacy array-form items, additionalItems, unevaluatedItems
 and any other keyword are currently
 unsupported. Representation remains able to carry these keywords. Invalid
@@ -284,6 +285,41 @@ contains, sibling/reference scope and shared work. The optional
 cases through pinned jsonschema 4.26.0's contains applicator with exact
 integer/Decimal inputs and Fraction for any multipleOf assertion. The
 portable tool fixture verifies these semantics without host dependencies.
+
+### Object member dependencies
+
+`dependentRequired` is a map from triggering property name to a unique
+array of dependent property names (empty arrays are valid). A trigger is
+member **presence**, including null, empty string, zero or false, not the
+member's truthiness. Required dependents also need only be present.
+`dependentSchemas` maps each trigger to a valid subschema that evaluates
+the **entire same object** when the trigger occurs. Both apply only to
+objects and remain independent of properties/additionalProperties,
+other logical applicators and any reference target's own schema object.
+No values are created, defaults applied, inferred authorization, or
+annotation sets merged between them.
+
+All dependency lists/subschemas are admitted at preflight, even if a
+trigger is absent or the instance is not an object. Lookup comparisons
+and dependent subschema evaluation consume the shared work budget; cycles
+through references remain limited by the existing recursion depth.
+Missing-dependent diagnostics identify the would-be member instance path
+and the trigger/list index in the schema; dependent subschemas report
+their actual recursive mismatch. Empty names, Unicode and JSON Pointer
+escaping retain exact semantics. Legacy `dependencies` and
+unevaluatedProperties remain unsupported. These keywords can be authored
+with the existing `Schema.with_keyword` representation API.
+
+52 selected modern official raw vectors from pinned
+[dependentRequired.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/dependentRequired.json)
+and [dependentSchemas.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/dependentSchemas.json)
+exclude legacy dependencies. Another 29 Wood controls exercise absent
+and false/null values, whole-object application, exact numeric equality,
+escaped names and local references. The optional exact-reference
+`python3 scripts/check-jsonschema-dependencies.py` checks all 81 literal
+cases using jsonschema 4.26.0. The portable tool fixture demonstrates
+conditional structural requirements for cursor and limit, not business
+authorization or effects.
 
 ### Exact decimal multiples
 

@@ -1,0 +1,24 @@
+namespace wood.examples.jsonschema_wasm
+
+// Tool input's cursor and limit are cross-field structural requirements.
+// The dependent schema checks the containing object, not the cursor value.
+priv fn dependency_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"type":"object","$defs":{"Limit":{"properties":{"limit":{"type":"integer","minimum":1,"maximum":100}}}},"dependentRequired":{"cursor":["limit"]},"dependentSchemas":{"cursor":{"$ref":"\u0023/$defs/Limit"}}}"#)?
+    wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"cursor":null,"limit":10}"#)?,10000u64)?
+    wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"query":"雪"}"#)?,10000u64)?
+    let missing=try {wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"cursor":false}"#)?,10000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/limit"&&schema_path=="/dependentRequired/cursor/0"&&keyword=="dependentRequired",
+        _=>?,
+    }
+    if !missing{return false}
+    let invalid=try {wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"cursor":"token","limit":101}"#)?,10000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/limit"&&schema_path=="/$$defs/Limit/properties/limit/maximum"&&keyword=="maximum",
+        _=>?,
+    }
+    if !invalid{return false}
+    let cycle=wood.jsonschema.Schema.parse(r#"{"$defs":{"Loop":{"dependentSchemas":{"a":{"$ref":"\u0023/$defs/Loop"}}}},"not":{"$ref":"\u0023/$defs/Loop"}}"#)?
+    try {wood.jsonschema.validate(cycle,std.json.Value.parse(r#"{"a":null}"#)?,1000000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Limit=>true,_=>?,
+    }
+}
+test "portable object dependency tool contract with recursive Limit" {assert dependency_fixture()?}

@@ -1,0 +1,182 @@
+namespace wood.jsonschema
+
+// Modern cases selected from pinned JSON Schema Test Suite 8f7e745
+// validation/tests/{dependentRequired,dependentSchemas}.json.
+// MIT: fixtures/reference/jsonschema-test-suite.LICENSE
+priv fn dependency_case(schema:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let s=Schema.parse(schema)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(s,value,1000000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    assert actual==expected
+}
+test "pinned modern dependentRequired and dependentSchemas raw fixtures" {
+    dependency_case(r#"{"dependentRequired":{"bar":["foo"]}}"#,r#"{}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"bar":["foo"]}}"#,r#"{"foo":1}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"bar":["foo"]}}"#,r#"{"foo":1,"bar":2}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"bar":["foo"]}}"#,r#"{"bar":2}"#,false)?
+    dependency_case(r#"{"dependentRequired":{"bar":["foo"]}}"#,r#"{"bar":null}"#,false)?
+    dependency_case(r#"{"dependentRequired":{"bar":["foo"]}}"#,r#"{"bar":2,"foo":null}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"bar":["foo"]}}"#,r#"["bar"]"#,true)?
+    dependency_case(r#"{"dependentRequired":{"bar":["foo"]}}"#,r#""foobar""#,true)?
+    dependency_case(r#"{"dependentRequired":{"bar":["foo"]}}"#,r#"12"#,true)?
+    dependency_case(r#"{"dependentRequired":{"bar":[]}}"#,r#"{}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"bar":[]}}"#,r#"{"bar":2}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"bar":[]}}"#,r#"1"#,true)?
+    dependency_case(r#"{"dependentRequired":{"quux":["foo","bar"]}}"#,r#"{}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"quux":["foo","bar"]}}"#,r#"{"foo":1,"bar":2}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"quux":["foo","bar"]}}"#,r#"{"foo":1,"bar":2,"quux":3}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"quux":["foo","bar"]}}"#,r#"{"foo":1,"quux":2}"#,false)?
+    dependency_case(r#"{"dependentRequired":{"quux":["foo","bar"]}}"#,r#"{"bar":1,"quux":2}"#,false)?
+    dependency_case(r#"{"dependentRequired":{"quux":["foo","bar"]}}"#,r#"{"quux":1}"#,false)?
+    dependency_case(r#"{"dependentRequired":{"foo\nbar":["foo\rbar"],"foo\"bar":["foo'bar"]}}"#,r#"{"foo\nbar":1,"foo\rbar":2}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"foo\nbar":["foo\rbar"],"foo\"bar":["foo'bar"]}}"#,r#"{"foo'bar":1,"foo\"bar":2}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"foo\nbar":["foo\rbar"],"foo\"bar":["foo'bar"]}}"#,r#"{"foo\nbar":1,"foo":2}"#,false)?
+    dependency_case(r#"{"dependentRequired":{"foo\nbar":["foo\rbar"],"foo\"bar":["foo'bar"]}}"#,r#"{"foo\"bar":2}"#,false)?
+    dependency_case(r#"{"required":["foo"],"dependentRequired":{"foo":["bar"]}}"#,r#"{"foo":1,"bar":2}"#,true)?
+    dependency_case(r#"{"required":["foo"],"dependentRequired":{"foo":["bar"]}}"#,r#"{"foo":1}"#,false)?
+    dependency_case(r#"{"dependentRequired":{"foo":["bar"],"baz":["qux"]}}"#,r#"{"foo":1,"bar":2,"baz":3,"qux":4}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"foo":["bar"],"baz":["qux"]}}"#,r#"{"foo":1,"bar":2,"baz":3}"#,false)?
+    dependency_case(r#"{"dependentRequired":{"":["foo"],"bar":[""]}}"#,r#"{"":1,"foo":2}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"":["foo"],"bar":[""]}}"#,r#"{"":1}"#,false)?
+    dependency_case(r#"{"dependentRequired":{"":["foo"],"bar":[""]}}"#,r#"{"bar":1,"":2,"foo":3}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"":["foo"],"bar":[""]}}"#,r#"{"bar":1}"#,false)?
+    dependency_case(r#"{"dependentSchemas":{"bar":{"properties":{"foo":{"type":"integer"},"bar":{"type":"integer"}}}}}"#,r#"{"foo":1,"bar":2}"#,true)?
+    dependency_case(r#"{"dependentSchemas":{"bar":{"properties":{"foo":{"type":"integer"},"bar":{"type":"integer"}}}}}"#,r#"{"foo":"quux"}"#,true)?
+    dependency_case(r#"{"dependentSchemas":{"bar":{"properties":{"foo":{"type":"integer"},"bar":{"type":"integer"}}}}}"#,r#"{"foo":"quux","bar":2}"#,false)?
+    dependency_case(r#"{"dependentSchemas":{"bar":{"properties":{"foo":{"type":"integer"},"bar":{"type":"integer"}}}}}"#,r#"{"foo":2,"bar":"quux"}"#,false)?
+    dependency_case(r#"{"dependentSchemas":{"bar":{"properties":{"foo":{"type":"integer"},"bar":{"type":"integer"}}}}}"#,r#"{"foo":"quux","bar":"quux"}"#,false)?
+    dependency_case(r#"{"dependentSchemas":{"bar":{"properties":{"foo":{"type":"integer"},"bar":{"type":"integer"}}}}}"#,r#"["bar"]"#,true)?
+    dependency_case(r#"{"dependentSchemas":{"bar":{"properties":{"foo":{"type":"integer"},"bar":{"type":"integer"}}}}}"#,r#""foobar""#,true)?
+    dependency_case(r#"{"dependentSchemas":{"bar":{"properties":{"foo":{"type":"integer"},"bar":{"type":"integer"}}}}}"#,r#"12"#,true)?
+    dependency_case(r#"{"dependentSchemas":{"foo":true,"bar":false}}"#,r#"{"foo":1}"#,true)?
+    dependency_case(r#"{"dependentSchemas":{"foo":true,"bar":false}}"#,r#"{"bar":2}"#,false)?
+    dependency_case(r#"{"dependentSchemas":{"foo":true,"bar":false}}"#,r#"{"foo":1,"bar":2}"#,false)?
+    dependency_case(r#"{"dependentSchemas":{"foo":true,"bar":false}}"#,r#"{}"#,true)?
+    dependency_case(r#"{"dependentSchemas":{"foo\tbar":{"minProperties":4},"foo'bar":{"required":["foo\"bar"]}}}"#,r#"{"foo\tbar":1,"a":2,"b":3,"c":4}"#,true)?
+    dependency_case(r#"{"dependentSchemas":{"foo\tbar":{"minProperties":4},"foo'bar":{"required":["foo\"bar"]}}}"#,r#"{"foo'bar":{"foo\"bar":1}}"#,false)?
+    dependency_case(r#"{"dependentSchemas":{"foo\tbar":{"minProperties":4},"foo'bar":{"required":["foo\"bar"]}}}"#,r#"{"foo\tbar":1,"a":2}"#,false)?
+    dependency_case(r#"{"dependentSchemas":{"foo\tbar":{"minProperties":4},"foo'bar":{"required":["foo\"bar"]}}}"#,r#"{"foo'bar":1}"#,false)?
+    dependency_case(r#"{"properties":{"foo":{}},"dependentSchemas":{"foo":{"properties":{"bar":{}},"additionalProperties":false}}}"#,r#"{"foo":1}"#,false)?
+    dependency_case(r#"{"properties":{"foo":{}},"dependentSchemas":{"foo":{"properties":{"bar":{}},"additionalProperties":false}}}"#,r#"{"bar":1}"#,true)?
+    dependency_case(r#"{"properties":{"foo":{}},"dependentSchemas":{"foo":{"properties":{"bar":{}},"additionalProperties":false}}}"#,r#"{"foo":1,"bar":2}"#,false)?
+    dependency_case(r#"{"properties":{"foo":{}},"dependentSchemas":{"foo":{"properties":{"bar":{}},"additionalProperties":false}}}"#,r#"{"baz":1}"#,true)?
+    dependency_case(r#"{"dependentSchemas":{"":{"properties":{"foo":{"type":"integer"}}}}}"#,r#"{"":1,"foo":2}"#,true)?
+    dependency_case(r#"{"dependentSchemas":{"":{"properties":{"foo":{"type":"integer"}}}}}"#,r#"{"":1,"foo":"bar"}"#,false)?
+}
+
+test "Wood exact presence, same-object and referenced dependency controls" {
+    dependency_case(r#"{"dependentRequired":{"a":["b"]}}"#,r#"{"a":false}"#,false)?
+    dependency_case(r#"{"dependentRequired":{"a":["b"]}}"#,r#"{"a":false,"b":false}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"a":["b"]}}"#,r#"{"b":null}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"a":["a"]}}"#,r#"{"a":null}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"a":["b"],"b":["a"]}}"#,r#"{"a":1}"#,false)?
+    dependency_case(r#"{"dependentRequired":{"a":["b"],"b":["a"]}}"#,r#"{"a":null,"b":0}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"a":["b"],"b":["c"]}}"#,r#"{"a":1,"b":2}"#,false)?
+    dependency_case(r#"{"dependentRequired":{"a":["b"],"b":["c"]}}"#,r#"{"a":1,"b":2,"c":3}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"雪😀":["a/b~"]}}"#,r#"{"雪😀":null,"a/b~":0}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"雪😀":["a/b~"]}}"#,r#"{"雪😀":null}"#,false)?
+    dependency_case(r#"{"dependentRequired":{}}"#,r#"{"a":1}"#,true)?
+    dependency_case(r#"{"dependentRequired":{"__proto__":["constructor"]}}"#,r#"{"__proto__":null}"#,false)?
+    dependency_case(r#"{"dependentRequired":{"__proto__":["constructor"]}}"#,r#"{"__proto__":null,"constructor":false}"#,true)?
+    dependency_case(r#"{"dependentSchemas":{"a":false}}"#,r#"{"a":null}"#,false)?
+    dependency_case(r#"{"dependentSchemas":{"a":false}}"#,r#"{"a":false}"#,false)?
+    dependency_case(r#"{"dependentSchemas":{"a":{"required":["b"]}}}"#,r#"{"a":{"b":1}}"#,false)?
+    dependency_case(r#"{"dependentSchemas":{"a":{"required":["b"]}}}"#,r#"{"a":null,"b":null}"#,true)?
+    dependency_case(r#"{"dependentSchemas":{"a":{"properties":{"b":{"const":9007199254740993}}}}}"#,r#"{"a":true,"b":9007199254740993.0}"#,true)?
+    dependency_case(r#"{"dependentSchemas":{"a":{"properties":{"b":{"const":9007199254740993}}}}}"#,r#"{"a":true,"b":9007199254740992}"#,false)?
+    dependency_case(r#"{"dependentSchemas":{"a":{"properties":{"b":{"maxLength":1}}}}}"#,r#"{"a":true,"b":"😀"}"#,true)?
+    dependency_case(r#"{"dependentSchemas":{"a":{"properties":{"b":{"maxLength":1}}}}}"#,r#"{"a":true,"b":"é"}"#,false)?
+    dependency_case(r#"{"$defs":{"D":{"required":["b"]}},"dependentSchemas":{"a":{"$ref":"\u0023/$defs/D"}}}"#,r#"{"a":null}"#,false)?
+    dependency_case(r#"{"$defs":{"D":{"required":["b"]}},"dependentSchemas":{"a":{"$ref":"\u0023/$defs/D"}}}"#,r#"{"a":null,"b":null}"#,true)?
+    dependency_case(r#"{"dependentSchemas":{"a":{"properties":{"b":{}},"additionalProperties":false}},"properties":{"a":{}}}"#,r#"{"a":1,"b":2}"#,false)?
+    dependency_case(r#"{"dependentSchemas":{"a":{"properties":{"b":{}}}},"properties":{"a":{}},"additionalProperties":false}"#,r#"{"a":1,"b":2}"#,false)?
+    dependency_case(r#"{"dependentRequired":{"a":["b"]},"dependentSchemas":{"a":{"properties":{"b":{"type":"integer"}}}}}"#,r#"{"a":1,"b":false}"#,false)?
+    dependency_case(r#"{"dependentRequired":{"a":["b"]},"dependentSchemas":{"a":{"properties":{"b":{"type":"integer"}}}}}"#,r#"{"a":1,"b":2}"#,true)?
+    dependency_case(r#"{"dependentSchemas":{}}"#,r#"[]"#,true)?
+    dependency_case(r#"{"dependentSchemas":{"a":false}}"#,r#"null"#,true)?
+}
+
+test "dependency schema maps and names are fully preflighted even without triggers" {
+    for raw in ["null","[]","true","\"a\"","1"] {
+        for key in ["dependentRequired","dependentSchemas"] {
+            let text="{\"$key\":$raw}"
+            let rejected=try {validate(Schema.parse(text)?,.Null,10000u64)?;false} catch {
+                ValidationError.InvalidSchema{schema_path}=>schema_path=="/$key",_=>?,
+            }
+            assert rejected
+        }
+    }
+    for raw in ["null","true","\"x\"","1","{}"] {
+        let text="{\"dependentRequired\":{\"a\":$raw}}"
+        let invalid=try {validate(Schema.parse(text)?,wood.json.parse("{}")?,10000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path=="/dependentRequired/a",_=>?,
+        }
+        assert invalid
+    }
+    for raw in [r#"{"dependentRequired":{"a":["b","b"]}}"#,r#"{"dependentRequired":{"a":["b",false]}}"#] {
+        let invalid=try {validate(Schema.parse(raw)?,.Null,10000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path=="/dependentRequired/a/1",_=>?,
+        }
+        assert invalid
+    }
+    let malformed=try {validate(Schema.parse(r#"{"dependentSchemas":{"a":null}}"#)?,.Null,10000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/dependentSchemas/a",_=>?,
+    }
+    assert malformed
+    let hidden=try {validate(Schema.parse(r#"{"anyOf":[true,{"dependentSchemas":{"a":{"pattern":"x"}}}]}"#)?,.Null,10000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/anyOf/1/dependentSchemas/a/pattern",_=>?,
+    }
+    assert hidden
+    let unresolved=try {validate(Schema.parse(r#"{"dependentSchemas":{"a":{"$ref":"\u0023/$defs/missing"}}}"#)?,wood.json.parse("{}")?,10000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/dependentSchemas/a/$$ref",_=>?,
+    }
+    assert unresolved
+    let legacy=try {validate(Schema.parse(r#"{"dependencies":{"a":["b"]}}"#)?,.Null,10000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/dependencies",_=>?,
+    }
+    assert legacy
+}
+
+test "dependency diagnostics preserve Unicode keys, missing member paths and local references" {
+    let schema=Schema.parse(r#"{"properties":{"scope":{"dependentRequired":{"雪/😀~":["missing/x~"]}}}}"#)?
+    let missing=try {validate(schema,wood.json.parse(r#"{"scope":{"雪/😀~":false}}"#)?,10000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/scope/missing~1x~0"&&schema_path=="/properties/scope/dependentRequired/雪~1😀~0/0"&&keyword=="dependentRequired",
+        _=>?,
+    }
+    assert missing
+    let nested=Schema.parse(r#"{"properties":{"scope":{"dependentSchemas":{"start/x~":{"required":["end"]}}}}}"#)?
+    let missing=try {validate(nested,wood.json.parse(r#"{"scope":{"start/x~":null}}"#)?,10000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/scope/end"&&schema_path=="/properties/scope/dependentSchemas/start~1x~0/required"&&keyword=="required",
+        _=>?,
+    }
+    assert missing
+    let referenced=Schema.parse(r#"{"$defs":{"Window":{"properties":{"limit":{"maximum":2}}}},"dependentSchemas":{"start":{"$ref":"\u0023/$defs/Window"}}}"#)?
+    let invalid=try {validate(referenced,wood.json.parse(r#"{"start":false,"limit":3}"#)?,10000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/limit"&&schema_path=="/$$defs/Window/properties/limit/maximum"&&keyword=="maximum",
+        _=>?,
+    }
+    assert invalid
+}
+
+test "dependency lookups and recursion share bounded work errors" {
+    let object=std.json.object()
+    let requirements=std.buf.new<std.json.Value>()
+    for i in 0u64..50u64 {
+        let name=std.text.show(i)
+        object.push(name,.Null)
+        requirements.push(.Str{value:name.clone()})
+    }
+    let data=object.finish()
+    let deps=std.json.object()
+    deps.push("0",.List{items:move requirements})
+    let schema=Schema.with_keyword(Schema.any(),"dependentRequired",deps.finish())?
+    let bounded=try {validate(schema,data,1000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert bounded
+    validate(schema,data,100000u64)?
+    let negated=Schema.with_keyword(Schema.any(),"not",schema.as_value().to_owned())?
+    let bounded=try {validate(negated,data,1000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert bounded
+    let cycle=Schema.parse(r#"{"$defs":{"Loop":{"dependentSchemas":{"a":{"$ref":"\u0023/$defs/Loop"}}}},"not":{"$ref":"\u0023/$defs/Loop"}}"#)?
+    let limited=try {validate(cycle,wood.json.parse(r#"{"a":null}"#)?,1000000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limited
+}
