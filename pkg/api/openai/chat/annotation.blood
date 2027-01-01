@@ -1,0 +1,57 @@
+namespace wood.api.openai.chat
+
+/// Native citation indices are wire integers, not local string byte offsets.
+pub struct UrlCitation {
+    pub end_index:u64
+    pub start_index:u64
+    pub title:str
+    pub url:str
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn UrlCitation.new(start_index:u64,end_index:u64,title:str,url:str)->UrlCitation {
+    UrlCitation{start_index:start_index,end_index:end_index,title:title.clone(),url:url.clone(),extensions:wood.api.wire.Extensions.empty()}
+}
+pub fn UrlCitation.from_value(v:std.json.Value)->UrlCitation fails {wood.api.wire.WireError} {
+    UrlCitation{end_index:wood.api.wire.required_u64(v,"end_index")?,start_index:wood.api.wire.required_u64(v,"start_index")?,title:wood.api.wire.required_string(v,"title")?,url:wood.api.wire.required_string(v,"url")?,extensions:wood.api.wire.Extensions.from_object(v,["end_index","start_index","title","url"])?}
+}
+pub fn UrlCitation.wire(v:UrlCitation)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();push_count(mut b,"end_index",v.end_index);push_count(mut b,"start_index",v.start_index);b.push("title",.Str{value:v.title.clone()});b.push("url",.Str{value:v.url.clone()})
+    v.extensions.merge(b.finish(),["end_index","start_index","title","url"])?
+}
+pub enum Annotation {
+    UrlCitation{url_citation:UrlCitation,extensions:wood.api.wire.Extensions}
+    Unknown{kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn Annotation.from_value(v:std.json.Value)->Annotation fails {wood.api.wire.WireError} {
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="url_citation"{return .UrlCitation{url_citation:UrlCitation.from_value(wood.api.wire.required_kind(v,"url_citation",.Object)?)?,extensions:wood.api.wire.Extensions.from_object(v,["type","url_citation"])?}}
+    .Unknown{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn Annotation.wire(v:Annotation)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v{
+        .UrlCitation{url_citation,extensions}=>{b.push("type",.Str{value:"url_citation"});b.push("url_citation",url_citation.wire()?);extensions.merge(b.finish(),["type","url_citation"])?},
+        .Unknown{kind,extensions}=>{if kind=="url_citation"{fail .WrongProtocol{expected:"typed URL citation"}};b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+priv fn read_annotations(v:std.json.Value)->std.FieldPatch<Vec<Annotation>> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v,"annotations")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:"annotations",expected:"array"}}
+            let annotations=Vec.new<Annotation>()
+            for i in 0u64..value.len(){let .Some(item)=value.at_view(i) else {fail .OutOfRange{field:"annotations"}};annotations.push(Annotation.from_value(item.to_owned())?)}
+            .Set{value:move annotations}
+        },
+    }
+}
+priv fn emit_annotations(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<Annotation>>) fails {wood.api.wire.WireError} {
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("annotations",.Null)},
+        .Set{value}=>{
+            let list=std.buf.new<std.json.Value>()
+            for item in value{list.push(item.wire()?)}
+            b.push("annotations",.List{items:move list})
+        },
+    }
+}

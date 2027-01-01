@@ -27,3 +27,12 @@ eager_input_streaming, arbitrary object examples and strict. Hosted tool tags
 remain opaque, not validated or executed. The input schema reuses the portable
 wood.jsonschema package without host dependencies. No provider-specific
 schema validation or tool authorization is implied.
+
+
+InputContent and InputBlock now separate Messages request/context blocks
+from final response Block, reusing compatible text/tool-use DTOs. Image
+supports Base64, URL and file references with typed media type, cache control
+and transformations; the rest of input/output block union coverage remains
+partial. No file upload, URL fetch, decoding, provider runtime policy or
+output-image support is implied. Request.system retains its original
+compatibility projection pending separate system-role refinement.

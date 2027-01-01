@@ -33,8 +33,12 @@ pub fn chat_typed_smoke()->bool fails {std.json.Bad,wood.api.wire.WireError} {
     let .Set{value:.Parts{parts}}=media.messages[0].content else {return false}
     let .Image{image_url,..}=parts[0] else {return false}
     if image_url.url!="data:image/png;base64,AA==" {return false}
-    let response=wood.api.openai.chat.Response{id:"c",created:9007199254740993u64,model:"fixture-model",choices:[wood.api.openai.chat.Choice{index:0,message:wood.api.openai.chat.ResponseMessage{role:.Assistant,content:.Set{value:"answer"},extensions:wood.api.wire.Extensions.empty()},finish_reason:.Set{value:.Stop},extensions:wood.api.wire.Extensions.empty()}],extensions:wood.api.wire.Extensions.empty()}
+    let final_audio=wood.api.openai.chat.ResponseAudio.new("audio","AA==",0u64,"fixture")
+    let final_annotation:wood.api.openai.chat.Annotation=.UrlCitation{url_citation:wood.api.openai.chat.UrlCitation.new(0u64,1u64,"fixture","https://example.invalid"),extensions:wood.api.wire.Extensions.empty()}
+    let response=wood.api.openai.chat.Response{id:"c",created:9007199254740993u64,model:"fixture-model",choices:[wood.api.openai.chat.Choice{index:0,message:wood.api.openai.chat.ResponseMessage{role:.Assistant,content:.Set{value:"answer"},audio:.Set{value:final_audio},annotations:.Set{value:[final_annotation]},extensions:wood.api.wire.Extensions.empty()},finish_reason:.Set{value:.Stop},extensions:wood.api.wire.Extensions.empty()}],extensions:wood.api.wire.Extensions.empty()}
     let read=wood.api.openai.chat.decode_response(wood.api.openai.chat.encode_response(response)?)?
+    let .Set{value:a}=read.choices[0].message.audio else {return false}
+    if a.id!="audio" || a.expires_at!=0u64 {return false}
     let chunk=wood.api.openai.chat.Chunk{id:"stream",created:1u64,model:"fixture-model",choices:[wood.api.openai.chat.ChunkChoice{index:0u64,delta:wood.api.openai.chat.Delta{content:.Set{value:"partial"},extensions:wood.api.wire.Extensions.empty()},finish_reason:.Clear,extensions:wood.api.wire.Extensions.empty()}],extensions:wood.api.wire.Extensions.empty()}
     let chunk_read=wood.api.openai.chat.decode_chunk(wood.api.openai.chat.encode_chunk(chunk)?)?
     if chunk_read.choices[0].delta.content!=(.Set{value:"partial"}) || chunk_read.choices[0].finish_reason is .Unchanged {return false}
@@ -71,6 +75,13 @@ pub fn responses_typed_smoke()->bool fails {std.json.Bad,wood.api.wire.WireError
     let compact_response=wood.api.openai.responses.decode_compacted_response("{\"id\":\"cmp\",\"created_at\":0,\"object\":\"response.compaction\",\"output\":[{\"type\":\"compaction\",\"id\":\"c\",\"encrypted_content\":\"opaque\"}],\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"total_tokens\":0}}")?
     let .Compaction{value:c}=compact_response.output[0] else {return false}
     if c.encrypted_content!="opaque" {return false}
+    let count_request=wood.api.openai.responses.InputTokenCountRequest.new()
+    count_request.input=.Set{value:.Items{items:[.Reference{value:wood.api.openai.responses.ContextItemReference.new("item")}]}}
+    let counted_request=wood.api.openai.responses.decode_input_token_count_request(count_request.encode()?)?
+    let .Set{value:.Items{items}}=counted_request.input else {return false}
+    let .Reference{value:item}=items[0] else {return false}
+    let counted=wood.api.openai.responses.decode_input_token_count_response("{\"input_tokens\":9007199254740993,\"object\":\"response.input_tokens\"}")?
+    if item.id!="item" || counted.input_tokens!=9007199254740993u64 {return false}
     let result=wood.api.openai.responses.decode_response("{\"id\":\"r\",\"object\":\"response\",\"output\":[],\"usage\":{\"input_tokens\":9007199254740993,\"output_tokens\":0,\"total_tokens\":9007199254740993},\"future\":null}")?
     let .Set{value:usage}=result.usage else {return false}
     decoded.store is .Clear && decoded.model==.Set{value:"fixture-model"} && usage.input_tokens==9007199254740993u64 && result.extensions.wire().encode()=="{\"future\":null}"
@@ -82,6 +93,8 @@ pub fn anthropic_typed_smoke() -> bool fails {std.json.Bad,wood.api.wire.WireErr
     request.speed=.Clear
     request.thinking=.Set{value:.BetweenTools{extensions:wood.api.wire.Extensions.empty()}}
     request.tool_choice=.Set{value:.Auto{disable_parallel_tool_use:.Set{value:false},extensions:wood.api.wire.Extensions.empty()}}
+    let image=wood.api.anthropic.messages.ImageBlockParam.new(.File{file_id:"fixture",extensions:wood.api.wire.Extensions.empty()})
+    request.messages.push(wood.api.anthropic.messages.MessageParam.new(.User,.Blocks{items:[.Image{value:image}]}))
     let custom=wood.api.anthropic.messages.CustomTool.new("lookup",wood.jsonschema.Schema.typed(.Object))
     custom.strict=.Set{value:false}
     request.tools=.Set{value:[.Custom{tool:custom}]}
@@ -92,6 +105,10 @@ pub fn anthropic_typed_smoke() -> bool fails {std.json.Bad,wood.api.wire.WireErr
     let .Set{value:.BetweenTools{..}}=decoded.thinking else {return false}
     let .Set{value:.Auto{disable_parallel_tool_use,..}}=decoded.tool_choice else {return false}
     if disable_parallel_tool_use!=(.Set{value:false}) {return false}
+    let .Blocks{items:input_parts}=decoded.messages[1].content else {return false}
+    let .Image{value:input_image}=input_parts[0] else {return false}
+    let .File{file_id,..}=input_image.source else {return false}
+    if file_id!="fixture" {return false}
     let .Text{value:message_text}=decoded.messages[0].content else {return false}
     let response=wood.api.anthropic.messages.Response.new("msg","m",[.Text{value:wood.api.anthropic.messages.TextBlock.new("ok")}],wood.api.anthropic.messages.Usage.new(9007199254740993u64,0u64))
     response.stop_reason=.Set{value:.EndTurn}
@@ -107,10 +124,24 @@ pub fn anthropic_typed_smoke() -> bool fails {std.json.Bad,wood.api.wire.WireErr
     if partial_json!="{" {return false}
     decoded.model=="m" && decoded.max_tokens==0u64 && decoded.stream==.Set{value:false} && decoded.speed==.Clear && message_text=="hello" && roundtrip.usage.input_tokens==9007199254740993u64 && roundtrip.usage.output_tokens==0u64
 }
+pub fn google_typed_smoke()->bool fails {std.json.Bad,wood.api.wire.WireError} {
+    let blob=wood.api.google.generate_content.Blob{data:.Set{value:"AA=="},mime_type:.Set{value:"image/png"},display_name:.Clear,extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"future\":1.00e50}")?,[])?}
+    let image=wood.api.google.generate_content.Part{inline_data:.Set{value:move blob},thought:.Set{value:false},extensions:wood.api.wire.Extensions.empty()}
+    let content=wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part.new_text("雪"),move image])
+    content.role=.Set{value:.User}
+    let request=wood.api.google.generate_content.Request{contents:[move content],store:.Set{value:false},extensions:wood.api.wire.Extensions.empty()}
+    let round=wood.api.google.generate_content.decode_request(wood.api.google.generate_content.encode_request(request)?)?
+    let .Set{value:parts}=round.contents[0].parts else {return false}
+    let .Set{value:data}=parts[1].inline_data else {return false}
+    let legacy=round.to_wire_request()?
+    parts[0].text==.Set{value:"雪"} && parts[1].thought==.Set{value:false} && data.display_name is .Clear && data.extensions.wire().encode()=="{\"future\":1.00e50}" && round.store==.Set{value:false} && legacy.model()? is .Unchanged
+}
+
 @export("wood_schema_typed_smoke")
 pub fn wood_schema_typed_smoke()->u32 {
     let chat:Option<bool> = try chat_typed_smoke()
     let responses:Option<bool> = try responses_typed_smoke()
     let anthropic:Option<bool> = try anthropic_typed_smoke()
-    if chat==.Some(true) && responses==.Some(true) && anthropic==.Some(true) {1u32}else{0u32}
+    let google:Option<bool> = try google_typed_smoke()
+    if chat==.Some(true) && responses==.Some(true) && anthropic==.Some(true) && google==.Some(true) {1u32}else{0u32}
 }

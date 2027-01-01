@@ -126,3 +126,13 @@ continuation lifecycle, model operation bindings, and explicit REST
 reference comparison remain separate work. Add reviewed Wood coverage
 only after actual DTO construction, unknown-preserving codecs, fixtures
 and compiler validation.
+
+
+The first portable public request DTOs are in
+`pkg/api/google/generate_content/`. The nine source files implement seven
+public DTOs plus shared wire helpers and golden tests. The 14 observed union
+request body fields and 21 Part converter fields are named; nested Blob,
+FileData, FunctionCall and FunctionResponse are typed, while named DOM-backed
+fields remain explicit gaps. The actual external consumer is compiled under
+`examples/schema-typed-wasm`. No SDK host client integration or actual API
+request is required.

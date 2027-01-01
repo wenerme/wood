@@ -1,0 +1,103 @@
+namespace wood.api.google.generate_content
+
+test "typed Gemini native request authoring keeps ordered text media function turns and path-bound model" {
+    let text=Part.new_text("你好")
+    text.thought=.Set{value:false}
+    let blob=Blob{data:.Set{value:"AA=="},mime_type:.Set{value:"image/png"},display_name:.Clear,extensions:wood.api.wire.Extensions.empty()}
+    let image=Part{inline_data:.Set{value:move blob},extensions:wood.api.wire.Extensions.empty()}
+    let file=FileData{file_uri:"gs://fixture/image.png",mime_type:.Set{value:"image/png"},extensions:wood.api.wire.Extensions.empty()}
+    let file_part=Part{file_data:.Set{value:move file},extensions:wood.api.wire.Extensions.empty()}
+    let user=Content.new([move text,move image,move file_part]);user.role=.Set{value:.User}
+    let call=FunctionCall{name:"lookup",id:.Set{value:"call-1"},args:.Set{value:wood.api.wire.parse_object("{\"n\":9007199254740993}")?},extensions:wood.api.wire.Extensions.empty()}
+    let model=Content.new([Part{function_call:.Set{value:move call},thought_signature:.Set{value:"opaque"},extensions:wood.api.wire.Extensions.empty()}]);model.role=.Set{value:.Model}
+    let result=FunctionResponse{name:"lookup",id:.Set{value:"call-1"},response:wood.api.wire.parse_object("{\"ok\":false,\"score\":1.00e50}")?,extensions:wood.api.wire.Extensions.empty()}
+    let reply=Content.new([Part{function_response:.Set{value:move result},extensions:wood.api.wire.Extensions.empty()}]);reply.role=.Set{value:.User}
+    let request=Request{contents:[move user,move model,move reply],system_instruction:.Set{value:Content.new([Part.new_text("Be brief")])},cached_content:.Clear,extensions:wood.api.wire.Extensions.empty()}
+    let expected="{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"你好\",\"thought\":false},{\"inlineData\":{\"data\":\"AA==\",\"displayName\":null,\"mimeType\":\"image/png\"}},{\"fileData\":{\"fileUri\":\"gs://fixture/image.png\",\"mimeType\":\"image/png\"}}]},{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"lookup\",\"id\":\"call-1\",\"args\":{\"n\":9007199254740993}},\"thoughtSignature\":\"opaque\"}]},{\"role\":\"user\",\"parts\":[{\"functionResponse\":{\"name\":\"lookup\",\"response\":{\"ok\":false,\"score\":1.00e50},\"id\":\"call-1\"}}]}],\"systemInstruction\":{\"parts\":[{\"text\":\"Be brief\"}]},\"cachedContent\":null}"
+    assert encode_request(request)?==expected
+    let round=decode_request(expected)?
+    let .Set{value:parts}=round.contents[0].parts else {assert false;return}
+    assert parts[0].thought==.Set{value:false}
+    let .Set{value:inline_data}=parts[1].inline_data else {assert false;return}
+    assert inline_data.data==.Set{value:"AA=="} && inline_data.display_name is .Clear
+    let .Set{value:file_data}=parts[2].file_data else {assert false;return}
+    assert file_data.file_uri=="gs://fixture/image.png"
+    let .Set{value:model_parts}=round.contents[1].parts else {assert false;return}
+    let .Set{value:fc}=model_parts[0].function_call else {assert false;return}
+    assert fc.id==.Set{value:"call-1"} && model_parts[0].thought_signature==.Set{value:"opaque"}
+    let .Set{value:args}=fc.args else {assert false;return}
+    assert args.encode()=="{\"n\":9007199254740993}"
+    let .Set{value:reply_parts}=round.contents[2].parts else {assert false;return}
+    let .Set{value:fr}=reply_parts[0].function_response else {assert false;return}
+    assert fr.response.encode()=="{\"ok\":false,\"score\":1.00e50}"
+    let raw=round.to_wire_request()?
+    assert raw.model()? is .Unchanged && raw.encode()==expected
+}
+test "typed Gemini part preserves null siblings all named metadata and unknown nested extension values" {
+    let raw="{\"text\":null,\"inlineData\":{\"data\":\"\",\"mimeType\":null,\"vendor\":1.00e50,\"dup\":0,\"dup\":false},\"thought\":false,\"thoughtSignature\":\"\",\"mediaResolution\":{\"level\":\"future\",\"numTokens\":0},\"videoMetadata\":{\"fps\":1.0},\"partMetadata\":{},\"audioTranscription\":{\"text\":null},\"mediaProcessing\":\"FUTURE_MODE\",\"speechMetadata\":{\"speaker\":\"雪\"},\"documentMetadata\":null,\"spreadsheetMetadata\":{},\"audioMetadata\":{},\"imageMetadata\":{},\"futureData\":{\"n\":9007199254740993}}"
+    let part=Part.from_value(wood.api.wire.parse_object(raw)?)?
+    assert part.text is .Clear && part.thought==.Set{value:false} && part.thought_signature==.Set{value:""}
+    assert part.media_processing==.Set{value:"FUTURE_MODE"} && part.document_metadata is .Clear
+    let .Set{value:blob}=part.inline_data else {assert false;return}
+    assert blob.data==.Set{value:""} && blob.mime_type is .Clear && blob.display_name is .Unchanged
+    assert blob.extensions.wire().encode()=="{\"vendor\":1.00e50,\"dup\":0,\"dup\":false}"
+    assert part.extensions.wire().encode()=="{\"futureData\":{\"n\":9007199254740993}}"
+    let encoded=part.wire()?.encode()
+    assert Part.from_value(wood.api.wire.parse_object(encoded)?)?.wire()?.encode()==encoded
+    assert encoded.contains("\"speechMetadata\":{\"speaker\":\"雪\"}")
+    let absent=Content.from_value(wood.api.wire.parse_object("{\"role\":\"future_role\",\"parts\":null,\"vendor\":0}")?)?
+    let .Set{value:role}=absent.role else {assert false;return}
+    let .Unknown{wire}=role else {assert false;return}
+    assert wire=="future_role" && absent.parts is .Clear
+    assert absent.wire()?.encode()=="{\"role\":\"future_role\",\"parts\":null,\"vendor\":0}"
+}
+test "typed Gemini keeps observed mode-specific body paths without SDK convenience fields" {
+    let raw="{\"contents\":[],\"systemInstruction\":null,\"generationConfig\":{\"candidateCount\":0,\"topK\":1,\"future\":false},\"tools\":[],\"safetySettings\":null,\"toolConfig\":{},\"cachedContent\":\"\",\"labels\":{\"a\":\"b\"},\"serviceTier\":\"FUTURE\",\"continuationToken\":\"token\",\"store\":false,\"cacheControl\":{},\"modelArmorConfig\":{},\"outputConfig\":{},\"model\":\"compatibility-body\",\"vendor\":null}"
+    let r=decode_request(raw)?
+    assert r.contents.len()==0u64 && r.system_instruction is .Clear && r.store==.Set{value:false}
+    assert r.cached_content==.Set{value:""} && r.continuation_token==.Set{value:"token"}
+    assert r.extensions.wire().encode()=="{\"model\":\"compatibility-body\",\"vendor\":null}"
+    assert encode_request(r)?==raw
+    let call=Part.from_value(wood.api.wire.parse_object("{\"functionCall\":{\"name\":\"f\",\"partialArgs\":[],\"willContinue\":false},\"thoughtSignature\":null}")?)?
+    let .Set{value:f}=call.function_call else {assert false;return}
+    let .Set{value:partial}=f.partial_args else {assert false;return}
+    assert partial.encode()=="[]" && f.will_continue==.Set{value:false}
+    let response=Part.from_value(wood.api.wire.parse_object("{\"functionResponse\":{\"name\":\"f\",\"response\":{},\"parts\":[{\"inlineData\":{\"displayName\":\"x\",\"future\":0}}],\"scheduling\":\"FUTURE\",\"willContinue\":null}}")?)?
+    let .Set{value:fr}=response.function_response else {assert false;return}
+    assert fr.scheduling==.Set{value:"FUTURE"} && fr.will_continue is .Clear
+    assert response.wire()?.encode()=="{\"functionResponse\":{\"name\":\"f\",\"response\":{},\"parts\":[{\"inlineData\":{\"displayName\":\"x\",\"future\":0}}],\"scheduling\":\"FUTURE\",\"willContinue\":null}}"
+}
+test "typed Gemini known union collision required fields duplicates and extension shadows rejected" {
+    let invalid=[
+        "{\"contents\":[{\"parts\":[{\"text\":\"x\",\"inlineData\":{}}]}]}",
+        "{\"contents\":[{\"parts\":null}]}",
+        "{\"contents\":[{}]}",
+        "{\"contents\":[{\"parts\":[{\"fileData\":{}}]}]}",
+        "{\"contents\":[{\"parts\":[{\"functionCall\":{\"name\":\"x\",\"args\":[]}}]}]}",
+        "{\"contents\":[{\"parts\":[{\"functionResponse\":{\"name\":\"x\"}}]}]}",
+        "{\"contents\":[{\"parts\":[{\"inlineData\":{\"data\":\"a\",\"data\":\"b\"}}]}]}",
+        "{\"contents\":[{\"parts\":[{\"text\":\"a\",\"thought\":false,\"thought\":true}]}]}",
+        "{\"contents\":[{\"parts\":[{\"text\":\"a\",\"mediaResolution\":\"wrong\"}]}]}",
+        "{\"contents\":[{\"parts\":[{\"toolCall\":{}}]}]}",
+    ]
+    for text in invalid {let rejected:Option<Request> = try decode_request(text);assert rejected.is_none()}
+    let shadow=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"mimeType\":\"x\"}")?,[])?
+    let blob=Blob{extensions:move shadow}
+    assert (try blob.wire()).is_err()
+    let conflicting=Part{text:.Set{value:"x"},inline_data:.Set{value:Blob{extensions:wood.api.wire.Extensions.empty()}},extensions:wood.api.wire.Extensions.empty()}
+    assert (try conflicting.wire()).is_err()
+    let unknown=decode_request("{\"contents\":[{\"parts\":[{\"future\":{\"x\":0},\"text\":null}]}]}")?
+    let .Set{value:parts}=unknown.contents[0].parts else {assert false;return}
+    assert parts[0].text is .Clear && parts[0].extensions.wire().encode()=="{\"future\":{\"x\":0}}"
+}
+test "typed Gemini named opaque server and code payloads preserve fields and ordering" {
+    let raw="{\"contents\":[{\"parts\":[{\"executableCode\":{\"language\":\"PYTHON\",\"code\":\"x=1\",\"vendor\":0}},{\"codeExecutionResult\":{\"outcome\":\"FUTURE\",\"output\":null}},{\"toolCall\":{\"toolType\":\"FUTURE\",\"args\":{},\"toolName\":\"x\"}},{\"toolResponse\":{\"toolType\":\"FUTURE\",\"response\":{\"n\":1.00e2}}}]}]}"
+    let r=decode_request(raw)?
+    let .Set{value:parts}=r.contents[0].parts else {assert false;return}
+    assert parts.len()==4u64
+    assert parts[0].executable_code is .Set{..}
+    assert parts[1].code_execution_result is .Set{..}
+    assert parts[2].tool_call is .Set{..}
+    assert parts[3].tool_response is .Set{..}
+    assert encode_request(r)?==raw && r.to_wire_request()?.encode()==raw
+}

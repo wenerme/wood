@@ -1,0 +1,25 @@
+namespace wood.api.openai.responses
+
+/// Context tool declarations have the pinned ResponseContextToolParam boundary.
+pub struct ContextTool { priv value:Tool }
+priv fn validate_context_tool_tag(v:std.json.Value) fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?;if kind=="video_read"{fail .WrongType{field:"tools",expected:"context tool (not video_read)"}}
+}
+priv fn validate_context_tool(v:Tool) fails {wood.api.wire.WireError}{
+    if v is .Function{value:f}{require_function_request(f)?}
+    if v is .Opaque{value:raw}{validate_context_tool_tag(raw)?;let _=opaque_untyped(raw,["function"])?}
+}
+pub fn ContextTool.new(v:Tool)->ContextTool fails {wood.api.wire.WireError}{validate_context_tool(v)?;ContextTool{value:v.clone()}}
+pub fn ContextTool.from_value(v:std.json.Value)->ContextTool fails {wood.api.wire.WireError}{
+    validate_context_tool_tag(v)?;ContextTool.new(Tool.from_value(v)?)?
+}
+pub fn ContextTool.tool(v:ContextTool)->Tool{v.value.clone()}
+pub fn ContextTool.wire(v:ContextTool)->std.json.Value fails {wood.api.wire.WireError}{
+    validate_context_tool(v.value)?;v.value.wire()?
+}
+priv fn read_context_tools(v:std.json.Value)->std.FieldPatch<Vec<ContextTool>> fails {wood.api.wire.WireError}{
+    match read_shape(v,"tools",.Array)?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{let out=Vec.new<ContextTool>();for i in 0u64..value.len(){let .Some(item)=value.at_view(i) else {fail .OutOfRange{field:"tools"}};out.push(ContextTool.from_value(item.to_owned())?)};.Set{value:move out}}}
+}
+priv fn emit_context_tools(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<ContextTool>>) fails {wood.api.wire.WireError}{
+    match p{.Unchanged=>{},.Clear=>{b.push("tools",.Null)},.Set{value}=>{let out=std.buf.new<std.json.Value>();for item in value{out.push(item.wire()?)};b.push("tools",.List{items:move out})}}
+}

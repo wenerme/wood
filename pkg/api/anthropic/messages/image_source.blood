@@ -1,0 +1,38 @@
+namespace wood.api.anthropic.messages
+
+pub enum ImageMediaType { Jpeg, Png, Gif, Webp, Unknown{wire:str} }
+pub fn ImageMediaType.from_wire(s:str)->ImageMediaType {
+    if s=="image/jpeg" {return .Jpeg}
+    if s=="image/png" {return .Png}
+    if s=="image/gif" {return .Gif}
+    if s=="image/webp" {return .Webp}
+    .Unknown{wire:s.clone()}
+}
+pub fn ImageMediaType.wire(v:ImageMediaType)->str {
+    match v {.Jpeg=>"image/jpeg",.Png=>"image/png",.Gif=>"image/gif",.Webp=>"image/webp",.Unknown{wire}=>wire.clone()}
+}
+/// Wire-only image source. No Base64 decoding, URL access or files execution.
+pub enum ImageSource {
+    Base64 {data:str,media_type:ImageMediaType,extensions:wood.api.wire.Extensions}
+    Url {url:str,extensions:wood.api.wire.Extensions}
+    File {file_id:str,extensions:wood.api.wire.Extensions}
+    Opaque {kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn ImageSource.from_value(v:std.json.Value)->ImageSource fails {wood.api.wire.WireError} {
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="base64" {return .Base64{data:wood.api.wire.required_string(v,"data")?,media_type:ImageMediaType.from_wire(wood.api.wire.required_string(v,"media_type")?),extensions:wood.api.wire.Extensions.from_object(v,["type","data","media_type"])?}}
+    if kind=="url" {return .Url{url:wood.api.wire.required_string(v,"url")?,extensions:wood.api.wire.Extensions.from_object(v,["type","url"])?}}
+    if kind=="file" {return .File{file_id:wood.api.wire.required_string(v,"file_id")?,extensions:wood.api.wire.Extensions.from_object(v,["type","file_id"])?}}
+    .Opaque{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+priv fn image_source_string(kind:str,key:str,value:str,ext:wood.api.wire.Extensions)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("type",.Str{value:kind.clone()});b.push(key,.Str{value:value.clone()});ext.merge(b.finish(),["type",key.clone()])?
+}
+pub fn ImageSource.to_value(v:ImageSource)->std.json.Value fails {wood.api.wire.WireError} {
+    match v {
+        .Base64{data,media_type,extensions}=>{let b=std.json.object();b.push("type",.Str{value:"base64"});b.push("data",.Str{value:data.clone()});b.push("media_type",.Str{value:media_type.wire()});extensions.merge(b.finish(),["type","data","media_type"])?},
+        .Url{url,extensions}=>image_source_string("url","url",url,extensions)?,
+        .File{file_id,extensions}=>image_source_string("file","file_id",file_id,extensions)?,
+        .Opaque{kind,extensions}=>{if kind=="base64" || kind=="url" || kind=="file" {fail .WrongProtocol{expected:"typed known image source"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}

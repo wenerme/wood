@@ -1,0 +1,63 @@
+namespace wood.api.openai.responses
+
+test "count request is separate optional model and context settings with typed nested tools" {
+    let r=InputTokenCountRequest.new()
+    r.model=.Clear;r.parallel_tool_calls=.Set{value:false};r.personality=.Set{value:"custom-style"};r.truncation=.Set{value:.Disabled}
+    r.conversation=.Set{value:.Reference{value:CountConversationReference.new("conv_1")}}
+    r.input=.Set{value:.Items{items:[.Item{value:.Message{value:InputMessage.new("user",.Text{text:"hello"})}},.Reference{value:ContextItemReference.new("item_1")} ]}}
+    let f=FunctionTool.new("lookup");r.tools=.Set{value:[ContextTool.new(.Function{value:f})?]}
+    r.tool_choice=.Set{value:.Mode{value:.Auto}}
+    let raw="{\"conversation\":{\"id\":\"conv_1\"},\"input\":[{\"role\":\"user\",\"content\":\"hello\"},{\"id\":\"item_1\"}],\"model\":null,\"parallel_tool_calls\":false,\"personality\":\"custom-style\",\"tool_choice\":\"auto\",\"tools\":[{\"type\":\"function\",\"name\":\"lookup\",\"parameters\":null,\"strict\":null}],\"truncation\":\"disabled\"}"
+    assert r.encode()?==raw
+    let p=decode_input_token_count_request(raw)?
+    assert p.model is .Clear
+    assert p.instructions is .Unchanged
+    assert p.parallel_tool_calls==.Set{value:false}
+    let .Set{value:.Items{items}}=p.input else {assert false;return}
+    let .Reference{value:item_ref}=items[1] else {assert false;return}
+    assert item_ref.id=="item_1"
+    assert item_ref.item_type is .Unchanged
+    let .Set{value:tools}=p.tools else {assert false;return}
+    let .Function{value:fn_tool}=tools[0].tool() else {assert false;return}
+    assert fn_tool.name=="lookup"
+    assert p.encode()?==raw
+    assert InputTokenCountRequest.new().encode()?=="{}"
+}
+test "count context preserves references tool audio replay future unknowns and ambiguous state wire" {
+    let raw="{\"access_programs\":{\"cyber\":\"future-mode\",\"vendor\":false},\"conversation\":\"conv_1\",\"input\":[{\"type\":null,\"id\":\"id_2\",\"future\":1.00e50},{\"type\":\"function_call_output\",\"call_id\":\"c\",\"output\":[{\"type\":\"input_audio\",\"file_id\":\"audio_fixture\"}]},{\"type\":\"future_item\",\"content\":[{\"type\":\"input_video_reference\"}]}],\"model\":\"future-model\",\"previous_response_id\":\"resp_1\",\"tools\":[{\"type\":\"future_tool\",\"n\":9007199254740993}],\"truncation\":\"future-truncation\",\"vendor\":null,\"vendor\":false}"
+    let r=decode_input_token_count_request(raw)?
+    let .Set{value:.Id{value:id}}=r.conversation else {assert false;return}
+    assert id=="conv_1"&&r.previous_response_id==.Set{value:"resp_1"}
+    let .Set{value:.Items{items}}=r.input else {assert false;return}
+    let .Reference{value:item_ref}=items[0] else {assert false;return}
+    assert item_ref.item_type is .Clear
+    assert item_ref.extensions.wire().encode()=="{\"future\":1.00e50}"
+    let .Item{value:.Opaque{value:tool_output}}=items[1] else {assert false;return}
+    assert tool_output.encode().contains("audio_fixture")
+    let .Set{value:.Unknown{wire}}=r.truncation else {assert false;return}
+    assert wire=="future-truncation"
+    assert r.encode()?==raw
+}
+test "count context rejects only known out-of-context media and malformed declared members" {
+    for raw in ["{\"input\":[{\"type\":\"video_read_call\"}]}","{\"input\":[{\"type\":\"video_metadata_call\"}]}","{\"input\":[{\"type\":\"video_metadata_call_output\"}]}","{\"input\":[{\"type\":\"video_read_call_output\"}]}","{\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_audio\",\"file_id\":\"a\"}]}]}","{\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_video_reference\"}]}]}","{\"tools\":[{\"type\":\"video_read\"}]}","{\"tools\":[{\"type\":\"function\",\"name\":\"f\"}]}","{\"conversation\":{}}","{\"model\":false}","{\"model\":null,\"model\":\"m\"}","{\"input\":[{\"type\":\"item_reference\"}]}"]{
+        let invalid:Option<InputTokenCountRequest> = try decode_input_token_count_request(raw);assert invalid.is_none()
+    }
+    let forbidden=wood.api.wire.parse_object("{\"type\":\"video_read\"}")?
+    let raw_tool:Tool=.Opaque{value:forbidden}
+    assert (try ContextTool.new(raw_tool)).is_err()
+    let video=wood.api.wire.parse_object("{\"type\":\"video_read_call\"}")?
+    let item:ContextItem=.Item{value:.Opaque{value:video}}
+    assert (try item.wire()).is_err()
+    let item_ref=ContextItemReference.new("r");item_ref.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"role\":\"user\"}")?,[])?
+    let ambiguous:ContextItem=.Reference{value:item_ref};assert (try ambiguous.wire()).is_err()
+    let create=decode_create_request("{\"input\":[{\"type\":\"video_read_call\"}],\"tools\":[{\"type\":\"video_read\"}]}")?
+    assert create.input is .Set{..}
+}
+test "count result requires native discriminator and exact nonnegative count" {
+    assert InputTokenCountResponse.new(0).encode()?=="{\"input_tokens\":0,\"object\":\"response.input_tokens\"}"
+    let raw="{\"input_tokens\":9007199254740993,\"object\":\"response.input_tokens\",\"vendor\":1.00e50,\"vendor\":false}"
+    let r=decode_input_token_count_response(raw)?;assert r.input_tokens==9007199254740993u64;assert r.encode()?==raw
+    for bad in ["{\"object\":\"response.input_tokens\"}","{\"input_tokens\":0,\"object\":\"response\"}","{\"input_tokens\":-1,\"object\":\"response.input_tokens\"}","{\"input_tokens\":1.5,\"object\":\"response.input_tokens\"}","{\"input_tokens\":0,\"input_tokens\":1,\"object\":\"response.input_tokens\"}"]{
+        let invalid:Option<InputTokenCountResponse> = try decode_input_token_count_response(bad);assert invalid.is_none()
+    }
+}

@@ -1,0 +1,55 @@
+namespace wood.api.openai.responses
+
+/// SDK context inputs admit optional nullable item-reference discriminator.
+pub struct ContextItemReference {
+    pub id:str
+    pub item_type:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn ContextItemReference.new(id:str)->ContextItemReference{ContextItemReference{id:id.clone(),extensions:wood.api.wire.Extensions.empty()}}
+priv fn validate_context_reference_type(p:std.FieldPatch<str>) fails {wood.api.wire.WireError}{if p is .Set{value}{if value!="item_reference"{fail .WrongProtocol{expected:"item_reference"}}}}
+pub fn ContextItemReference.from_value(v:std.json.Value)->ContextItemReference fails {wood.api.wire.WireError}{
+    let item_type=wood.api.wire.field_string(v,"type")?;validate_context_reference_type(item_type)?
+    ContextItemReference{id:wood.api.wire.required_string(v,"id")?,item_type,extensions:wood.api.wire.Extensions.from_object(v,["type","id"])?}
+}
+pub fn ContextItemReference.wire(v:ContextItemReference)->std.json.Value fails {wood.api.wire.WireError}{
+    validate_context_reference_type(v.item_type)?;let b=std.json.object();emit_str(mut b,"type",v.item_type);b.push("id",.Str{value:v.id.clone()});v.extensions.merge(b.finish(),["type","id"])?
+}
+/// ContextInputItem excludes four Create-only video item tags and direct media-only message alternatives.
+priv fn validate_context_input_item(v:std.json.Value) fails {wood.api.wire.WireError}{
+    let tag=wood.api.wire.field_string(v,"type")?
+    if tag is .Set{value:k}{
+        if k=="video_metadata_call"||k=="video_read_call"||k=="video_metadata_call_output"||k=="video_read_call_output"{fail .WrongType{field:"input",expected:"context input item (not video execution item)"}}
+        if k!="message"{return}
+    }
+    // Restrict only direct message content; never descend into tools or unknown future items.
+    if wood.api.wire.wire_field(v,"content")? is .Set{value:parts}{
+        if parts.is_array(){for i in 0u64..parts.len(){let .Some(part)=parts.at_view(i) else {fail .OutOfRange{field:"content"}};let kind=wood.api.wire.required_string(part.to_owned(),"type")?;if kind=="input_audio"||kind=="input_video_reference"{fail .WrongType{field:"content",expected:"context message text/image/file or assistant output content"}}}}
+    }
+}
+priv fn is_context_reference(v:std.json.Value)->bool fails {wood.api.wire.WireError}{
+    match wood.api.wire.field_string(v,"type")?{
+        .Set{value}=>value=="item_reference",
+        _=>{let role=wood.api.wire.wire_field(v,"role")?;let content=wood.api.wire.wire_field(v,"content")?;let id=wood.api.wire.wire_field(v,"id")?;(role is .Unchanged) && (content is .Unchanged) && !(id is .Unchanged)},
+    }
+}
+pub enum ContextItem { Item{value:InputItem}, Reference{value:ContextItemReference} }
+pub fn ContextItem.from_value(v:std.json.Value)->ContextItem fails {wood.api.wire.WireError}{
+    if is_context_reference(v)?{return .Reference{value:ContextItemReference.from_value(v)?}}
+    validate_context_input_item(v)?
+    .Item{value:decode_input_item_value(v)?}
+}
+pub fn ContextItem.wire(v:ContextItem)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{.Reference{value}=>{let raw=value.wire()?;if !(is_context_reference(raw)?){fail .WrongProtocol{expected:"unambiguous context item reference"}};raw},.Item{value}=>{let raw=value.wire()?;if is_context_reference(raw)?{fail .WrongProtocol{expected:"typed context reference"}};validate_context_input_item(raw)?;raw}}
+}
+pub enum ContextInput { Text{text:str}, Items{items:Vec<ContextItem>} }
+pub fn ContextInput.from_value(v:std.json.Value)->ContextInput fails {wood.api.wire.WireError}{
+    if v.as_str() is .Some(text){return .Text{text:text.clone()}}
+    if !v.is_array(){fail .WrongType{field:"input",expected:"context input string or array"}}
+    let out=Vec.new<ContextItem>();for i in 0u64..v.len(){let .Some(item)=v.at_view(i) else {fail .OutOfRange{field:"input"}};out.push(ContextItem.from_value(item.to_owned())?)};.Items{items:move out}
+}
+pub fn ContextInput.wire(v:ContextInput)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{.Text{text}=>.Str{value:text.clone()},.Items{items}=>{let out=std.buf.new<std.json.Value>();for item in items{out.push(item.wire()?)};.List{items:move out}}}
+}
+priv fn read_context_input(v:std.json.Value)->std.FieldPatch<ContextInput> fails {wood.api.wire.WireError}{match wood.api.wire.wire_field(v,"input")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ContextInput.from_value(value)?}}}
+priv fn emit_context_input(mut b:std.json.ObjectBuilder,p:std.FieldPatch<ContextInput>) fails {wood.api.wire.WireError}{match p{.Unchanged=>{},.Clear=>{b.push("input",.Null)},.Set{value}=>{b.push("input",value.wire()?)}}}

@@ -1,0 +1,34 @@
+namespace wood.api.google.generate_content
+
+/// Structured function response. Rich response parts remain a named DOM
+/// array until their independent payload DTOs are introduced.
+pub struct FunctionResponse {
+    pub name:str
+    pub response:std.json.Value
+    pub id:std.FieldPatch<str> = .Unchanged
+    pub parts:std.FieldPatch<std.json.Value> = .Unchanged
+    pub scheduling:std.FieldPatch<str> = .Unchanged
+    pub will_continue:std.FieldPatch<bool> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn FunctionResponse.from_value(v:std.json.Value)->FunctionResponse fails {wood.api.wire.WireError} {
+    FunctionResponse {
+        name:wood.api.wire.required_string(v,"name")?,
+        response:wood.api.wire.required_kind(v,"response",.Object)?,
+        id:wood.api.wire.field_string(v,"id")?,
+        parts:read_shape(v,"parts",.Array)?,
+        scheduling:wood.api.wire.field_string(v,"scheduling")?,
+        will_continue:wood.api.wire.field_bool(v,"willContinue")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["name","response","id","parts","scheduling","willContinue"])?
+    }
+}
+pub fn FunctionResponse.wire(v:FunctionResponse)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    b.push("name",.Str{value:v.name.clone()})
+    if !v.response.is_object() {fail .WrongType{field:"response",expected:"object"}};b.push("response",v.response)
+    emit_string(mut b,"id",v.id)
+    emit_shape(mut b,"parts",v.parts,.Array)?
+    emit_string(mut b,"scheduling",v.scheduling)
+    emit_bool(mut b,"willContinue",v.will_continue)
+    v.extensions.merge(b.finish(),["name","response","id","parts","scheduling","willContinue"])?
+}

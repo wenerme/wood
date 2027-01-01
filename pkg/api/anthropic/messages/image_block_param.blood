@@ -1,0 +1,22 @@
+namespace wood.api.anthropic.messages
+
+/// Input-only image content block from the stable Messages request protocol.
+pub struct ImageBlockParam {
+    pub source:ImageSource
+    pub cache_control:std.FieldPatch<CacheControl> = .Unchanged
+    pub transformations:std.FieldPatch<ImageTransformations> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn ImageBlockParam.new(source:ImageSource)->ImageBlockParam {ImageBlockParam{source:source.clone(),extensions:wood.api.wire.Extensions.empty()}}
+pub fn ImageBlockParam.from_value(v:std.json.Value)->ImageBlockParam fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v,"type")? != "image" {fail .WrongProtocol{expected:"image"}}
+    ImageBlockParam{source:ImageSource.from_value(wood.api.wire.required_kind(v,"source",.Object)?)?,cache_control:match value_patch(v,"cache_control",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CacheControl.from_value(value)?}},transformations:match value_patch(v,"transformations",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ImageTransformations.from_value(value)?}},extensions:wood.api.wire.Extensions.from_object(v,["type","source","cache_control","transformations"])?}
+}
+pub fn ImageBlockParam.to_value(v:ImageBlockParam)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("type",.Str{value:"image"});b.push("source",v.source.to_value()?)
+    match v.cache_control {.Unchanged=>{},.Clear=>{b.push("cache_control",.Null)},.Set{value}=>{b.push("cache_control",value.to_value()?)}}
+    match v.transformations {.Unchanged=>{},.Clear=>{b.push("transformations",.Null)},.Set{value}=>{b.push("transformations",value.to_value()?)}}
+    v.extensions.merge(b.finish(),["type","source","cache_control","transformations"])?
+}
+pub fn ImageBlockParam.decode(text:str)->ImageBlockParam fails {std.json.Bad,wood.api.wire.WireError} {ImageBlockParam.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ImageBlockParam.encode(v:ImageBlockParam)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}

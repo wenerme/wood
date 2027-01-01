@@ -323,3 +323,10 @@ an empty object and explicit false are preserved; existing local operations
 without annotations produce unchanged descriptions. The hints are descriptive
 only, not authorization, execution, or approval decisions. Unknown annotation
 keys remain in the original remote Discovery wire representation.
+
+
+The separate [typed service window example](../examples/service-window/README.md)
+demonstrates a local replaceable Blood service, operation schema independently
+authored from structs and explicit semantic admission/result validation.
+Its native fixture and freestanding exported smoke use the same deterministic
+input/output contract without registering a production command or service.

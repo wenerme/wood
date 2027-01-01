@@ -1,0 +1,13 @@
+namespace wood.api.anthropic.messages
+
+pub enum InputContent { Text {value:str}, Blocks {items:Vec<InputBlock>} }
+pub fn InputContent.from_value(v:std.json.Value)->InputContent fails {wood.api.wire.WireError} {
+    if v.as_str() is .Some(s) {return .Text{value:s.clone()}}
+    if !v.is_array() {fail .WrongType{field:"content",expected:"string or array"}}
+    let items=Vec.new<InputBlock>()
+    for i in 0u64..v.len(){let .Some(item)=v.at_view(i) else {fail .OutOfRange{field:"content"}};items.push(InputBlock.from_value(item.to_owned())?)}
+    .Blocks{items:move items}
+}
+pub fn InputContent.to_value(v:InputContent)->std.json.Value fails {wood.api.wire.WireError} {
+    match v {.Text{value}=>.Str{value:value.clone()},.Blocks{items}=>{let b=std.buf.new<std.json.Value>();for item in items {b.push(item.to_value()?)};.List{items:move b}}}
+}

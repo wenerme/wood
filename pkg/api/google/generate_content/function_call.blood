@@ -1,0 +1,31 @@
+namespace wood.api.google.generate_content
+
+/// Function arguments are structured JSON, not text. Partial arguments
+/// and continuation flags are mode-dependent wire fields, not a client loop.
+pub struct FunctionCall {
+    pub name:str
+    pub id:std.FieldPatch<str> = .Unchanged
+    pub args:std.FieldPatch<std.json.Value> = .Unchanged
+    pub partial_args:std.FieldPatch<std.json.Value> = .Unchanged
+    pub will_continue:std.FieldPatch<bool> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn FunctionCall.from_value(v:std.json.Value)->FunctionCall fails {wood.api.wire.WireError} {
+    FunctionCall {
+        name:wood.api.wire.required_string(v,"name")?,
+        id:wood.api.wire.field_string(v,"id")?,
+        args:read_shape(v,"args",.Object)?,
+        partial_args:read_shape(v,"partialArgs",.Array)?,
+        will_continue:wood.api.wire.field_bool(v,"willContinue")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["name","id","args","partialArgs","willContinue"])?
+    }
+}
+pub fn FunctionCall.wire(v:FunctionCall)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    b.push("name",.Str{value:v.name.clone()})
+    emit_string(mut b,"id",v.id)
+    emit_shape(mut b,"args",v.args,.Object)?
+    emit_shape(mut b,"partialArgs",v.partial_args,.Array)?
+    emit_bool(mut b,"willContinue",v.will_continue)
+    v.extensions.merge(b.finish(),["name","id","args","partialArgs","willContinue"])?
+}

@@ -1,0 +1,87 @@
+namespace wood.examples.service_window
+
+priv const OUTPUT_GOLDEN: str = "{\"type\":\"object\",\"properties\":{\"start\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":18446744073709551615},\"end_exclusive\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":18446744073709551615},\"has_more\":{\"type\":\"boolean\"}},\"required\":[\"start\",\"end_exclusive\",\"has_more\"],\"additionalProperties\":false}"
+
+priv fn call_value(raw: str) -> wood.service.Call fails { std.json.Bad } {
+    wood.service.Call{service:"page",operation:"window",input:std.json.Value.parse(raw)?}
+}
+pub fn valid_fixture() -> bool fails { std.json.Bad, wood.service.Error } {
+    provide { Window.Standard, wood.service.Runtime.PageWindow } {
+        let schema=wood.service.describe("page")?
+        let .Some(op)=schema.find("window") else {return false}
+        let .Some(output)=op.output_schema else {return false}
+        if !op.read_only || op.title!=.Some("Page window") || output.encode()!=OUTPUT_GOLDEN {return false}
+        let .Some(properties)=op.input_schema.keyword("properties") else {return false}
+        let found:Option<std.json.Value> = try properties.get("limit")
+        let .Some(limit)=found else {return false}
+        if limit.encode()!="{\"type\":\"integer\",\"minimum\":1,\"maximum\":1000}" {return false}
+        let normal=wood.service.invoke(call_value("{\"offset\":2,\"limit\":3,\"total\":10}")?)?
+        if normal.encode()!="{\"start\":2,\"end_exclusive\":5,\"has_more\":true}" {return false}
+        let edge=wood.service.invoke(call_value("{\"offset\":18446744073709551613,\"limit\":1000,\"total\":18446744073709551615}")?)?
+        if edge.encode()!="{\"start\":18446744073709551613,\"end_exclusive\":18446744073709551615,\"has_more\":false}" {return false}
+        let empty=wood.service.invoke(call_value("{\"offset\":7,\"limit\":1,\"total\":7}")?)?
+        empty.encode()=="{\"start\":7,\"end_exclusive\":7,\"has_more\":false}"
+    }
+}
+priv layer Window.NeverCalled: Window {
+    fn read(_input: Input) -> Output fails { wood.service.Error } {
+        assert false
+        fail .Unavailable
+    }
+}
+pub fn rejected_input_fixture() -> bool fails { std.json.Bad, wood.service.Error } {
+    provide { Window.NeverCalled, wood.service.Runtime.PageWindow } {
+        for raw in [
+            "null", "{}", "{\"offset\":0,\"limit\":0,\"total\":5}",
+            "{\"offset\":0,\"limit\":1001,\"total\":5}",
+            "{\"offset\":6,\"limit\":1,\"total\":5}",
+            "{\"offset\":-1,\"limit\":1,\"total\":5}",
+            "{\"offset\":0,\"limit\":1,\"limit\":2,\"total\":5}",
+            "{\"offset\":0,\"limit\":1,\"total\":5,\"extra\":true}"
+        ] {
+            let request=call_value(raw)?
+            let rejected=try {let _=wood.service.invoke(request)?;false}
+                catch {wood.service.Error.InvalidInput=>true,_=>?}
+            if !rejected {return false}
+        }
+        let unknown=try {
+            let _=wood.service.invoke(wood.service.Call{service:"page",operation:"missing",input:.Null})?
+            false
+        } catch {wood.service.Error.UnknownOperation=>true,_=>?}
+        if !unknown {return false}
+        try {
+            let _=wood.service.invoke(wood.service.Call{service:"missing",operation:"window",input:.Null})?
+            false
+        } catch {wood.service.Error.UnknownService=>true,_=>?}
+    }
+}
+priv layer Window.Incorrect(kind:u8): Window {
+    fn read(input: Input) -> Output fails { wood.service.Error } {
+        if kind==0u8 { return Output{start:input.offset,end_exclusive:0u64,has_more:true} }
+        if kind==1u8 { return Output{start:input.offset,end_exclusive:input.total,has_more:false} }
+        Output{start:input.offset,end_exclusive:input.offset+input.limit,has_more:false}
+    }
+}
+pub fn rejected_output_fixture() -> bool fails { std.json.Bad, wood.service.Error } {
+    for kind in [0u8,1u8,2u8] {
+        provide { Window.Incorrect(kind), wood.service.Runtime.PageWindow } {
+            let rejected=try {
+                let _=wood.service.invoke(call_value("{\"offset\":2,\"limit\":3,\"total\":10}")?)?
+                false
+            } catch {wood.service.Error.InvalidOutput=>true,_=>?}
+            if !rejected {return false}
+        }
+    }
+    true
+}
+
+priv fn contract_smoke() -> bool {
+    let valid:Option<bool> = try valid_fixture()
+    let bad_input:Option<bool> = try rejected_input_fixture()
+    let bad_output:Option<bool> = try rejected_output_fixture()
+    valid==.Some(true) && bad_input==.Some(true) && bad_output==.Some(true)
+}
+// Native exit status and freestanding WASM result exercise the SAME fixture.
+pub fn main() -> u8 { if contract_smoke() {0u8}else{1u8} }
+@export("wood_service_window_smoke")
+pub fn wood_service_window_smoke() -> u32 { if contract_smoke() {1u32}else{0u32} }

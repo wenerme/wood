@@ -1,0 +1,54 @@
+namespace wood.api.openai.chat
+
+test "typed final Chat audio and URL citation author native wire response" {
+    let audio=ResponseAudio.new("audio-1","AA==",9007199254740993u64,"雪")
+    let citation=UrlCitation.new(0u64,2u64,"Web result","https://example.invalid/source")
+    let message=ResponseMessage{role:.Assistant,content:.Set{value:"雪"},audio:.Set{value:move audio},annotations:.Set{value:[.UrlCitation{url_citation:move citation,extensions:wood.api.wire.Extensions.empty()}]},extensions:wood.api.wire.Extensions.empty()}
+    let response=Response{id:"c",created:0u64,model:"m",choices:[Choice{index:0u64,message:move message,finish_reason:.Set{value:.Stop},extensions:wood.api.wire.Extensions.empty()}],extensions:wood.api.wire.Extensions.empty()}
+    let expected="{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"雪\",\"annotations\":[{\"type\":\"url_citation\",\"url_citation\":{\"end_index\":2,\"start_index\":0,\"title\":\"Web result\",\"url\":\"https://example.invalid/source\"}}],\"audio\":{\"id\":\"audio-1\",\"data\":\"AA==\",\"expires_at\":9007199254740993,\"transcript\":\"雪\"}},\"finish_reason\":\"stop\"}]}"
+    assert encode_response(response)?==expected
+    let parsed=decode_response(expected)?
+    let .Set{value:a}=parsed.choices[0].message.audio else {assert false;return}
+    assert a.expires_at==9007199254740993u64 && a.transcript=="雪" && a.data=="AA=="
+    let .Set{value:annotations}=parsed.choices[0].message.annotations else {assert false;return}
+    let .UrlCitation{url_citation:c,..}=annotations[0] else {assert false;return}
+    assert c.start_index==0u64 && c.end_index==2u64 && c.title=="Web result"
+    assert encode_response(parsed)?==expected
+}
+test "final response media preserves missing null empty and nested future fields" {
+    let absent=decode_response("{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\"}}]}")?
+    assert absent.choices[0].message.audio is .Unchanged && absent.choices[0].message.annotations is .Unchanged
+    let nullable=decode_response("{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"annotations\":null,\"audio\":null}}]}")?
+    assert nullable.choices[0].message.audio is .Clear && nullable.choices[0].message.annotations is .Clear
+    let empty=decode_response("{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"annotations\":[]}}]}")?
+    let .Set{value:items}=empty.choices[0].message.annotations else {assert false;return}
+    assert items.len()==0u64
+    let raw="{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"annotations\":[{\"type\":\"url_citation\",\"url_citation\":{\"end_index\":9007199254740993,\"start_index\":0,\"title\":\"\",\"url\":\"u\",\"vendor\":1.00e50},\"v\":false},{\"type\":\"future_annotation\",\"v\":null}],\"audio\":{\"id\":\"a\",\"data\":\"\",\"expires_at\":0,\"transcript\":\"\",\"vendor\":{\"big\":9007199254740993}}}}]}"
+    let response=decode_response(raw)?
+    assert encode_response(response)?==raw
+    let .Set{value:audio}=response.choices[0].message.audio else {assert false;return}
+    assert audio.data=="" && audio.expires_at==0u64 && audio.transcript==""
+    let edited=audio.clone();edited.transcript="changed"
+    assert edited.wire()?.encode()=="{\"id\":\"a\",\"data\":\"\",\"expires_at\":0,\"transcript\":\"changed\",\"vendor\":{\"big\":9007199254740993}}"
+    let .Set{value:annotations}=response.choices[0].message.annotations else {assert false;return}
+    let .UrlCitation{url_citation:c,extensions:outer}=annotations[0] else {assert false;return}
+    assert c.end_index==9007199254740993u64 && c.extensions.wire().encode()=="{\"vendor\":1.00e50}"
+    assert outer.wire().encode()=="{\"v\":false}"
+    let .Unknown{kind,extensions}=annotations[1] else {assert false;return}
+    assert kind=="future_annotation" && extensions.wire().encode()=="{\"v\":null}"
+}
+test "final audio requires complete fields while streaming delta admits expiry only" {
+    let partial=wood.api.wire.parse_object("{\"expires_at\":0}")?
+    let delta=AudioDelta.from_value(partial)?;assert delta.expires_at==.Set{value:0u64}
+    let absent:Option<ResponseAudio> = try ResponseAudio.from_value(partial);assert absent.is_none()
+    for raw in ["{\"id\":\"a\",\"data\":\"x\",\"expires_at\":0}","{\"id\":\"a\",\"data\":\"x\",\"expires_at\":-1,\"transcript\":\"x\"}","{\"id\":\"a\",\"data\":false,\"expires_at\":0,\"transcript\":\"x\"}"]{
+        let bad:Option<ResponseAudio> = try ResponseAudio.from_value(wood.api.wire.parse_object(raw)?);assert bad.is_none()
+    }
+    for raw in ["{}","{\"type\":\"url_citation\"}","{\"type\":\"url_citation\",\"url_citation\":{\"start_index\":0,\"end_index\":1,\"title\":\"missing url\"}}","{\"type\":\"url_citation\",\"url_citation\":{\"start_index\":-1,\"end_index\":1,\"title\":\"t\",\"url\":\"u\"}}"]{
+        let bad:Option<Annotation> = try Annotation.from_value(wood.api.wire.parse_object(raw)?);assert bad.is_none()
+    }
+    let audio=ResponseAudio.new("a","",0u64,"");audio.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"transcript\":null}")?,[])?
+    assert (try audio.wire()).is_err()
+    let bypass:Annotation=.Unknown{kind:"url_citation",extensions:wood.api.wire.Extensions.empty()}
+    assert (try bypass.wire()).is_err()
+}

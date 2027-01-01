@@ -1,0 +1,33 @@
+namespace wood.api.google.generate_content
+
+/// Content can also represent partial responses, so preserve absence of
+/// parts here. A request enforces non-null parts for each content entry.
+pub struct Content {
+    pub role:std.FieldPatch<wood.api.google.ContentRole> = .Unchanged
+    pub parts:std.FieldPatch<Vec<Part>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn Content.new(parts:Vec<Part>)->Content {Content{parts:.Set{value:parts.clone()},extensions:wood.api.wire.Extensions.empty()}}
+priv fn read_parts(raw:std.json.Value)->Vec<Part> fails {wood.api.wire.WireError} {
+    if !raw.is_array() {fail .WrongType{field:"parts",expected:"array"}}
+    let out=Vec.new<Part>()
+    for i in 0u64..raw.len(){let .Some(item)=raw.at_view(i) else {fail .OutOfRange{field:"parts"}};out.push(Part.from_value(item.to_owned())?)}
+    move out
+}
+pub fn Content.from_value(v:std.json.Value)->Content fails {wood.api.wire.WireError} {
+    let role:std.FieldPatch<wood.api.google.ContentRole> = match wood.api.wire.field_string(v,"role")? {
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:if value=="user"{.User}else if value=="model"{.Model}else{.Unknown{wire:value.clone()}}},
+    }
+    let parts:std.FieldPatch<Vec<Part>> = match wood.api.wire.wire_field(v,"parts")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:read_parts(value)?}}
+    Content{role:move role,parts:move parts,extensions:wood.api.wire.Extensions.from_object(v,["role","parts"])?}
+}
+pub fn Content.wire(v:Content)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v.role {.Unchanged=>{},.Clear=>{b.push("role",.Null)},.Set{value}=>{let role=match value {.User=>"user",.Model=>"model",.Unknown{wire}=>wire.clone()};b.push("role",.Str{value:move role})}}
+    match v.parts {.Unchanged=>{},.Clear=>{b.push("parts",.Null)},.Set{value}=>{let parts=std.buf.new<std.json.Value>();for item in value{parts.push(item.wire()?)};b.push("parts",.List{items:move parts})}}
+    v.extensions.merge(b.finish(),["role","parts"])?
+}
+priv fn request_content(v:Content) fails {wood.api.wire.WireError} {
+    if v.parts is .Unchanged {fail .Missing{field:"parts"}}
+    if v.parts is .Clear {fail .WrongType{field:"parts",expected:"array"}}
+}

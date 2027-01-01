@@ -1,0 +1,101 @@
+namespace wood.examples.service_window
+
+@derive(Copy, std.Json)
+pub struct Input {
+    pub offset: u64
+    pub limit: u64
+    pub total: u64
+}
+@derive(Copy, std.Json)
+pub struct Output {
+    pub start: u64
+    pub end_exclusive: u64
+    pub has_more: bool
+}
+priv const MAX_LIMIT: u64 = 1000
+
+priv fn validate_input(input: Input) fails { wood.service.Error } {
+    if input.limit == 0u64 || input.limit > MAX_LIMIT || input.offset > input.total {
+        fail .InvalidInput
+    }
+}
+priv fn decode_window_input(raw: std.json.Value) -> Input fails { wood.service.Error } {
+    // This local contract is closed; the generic JSON codec is not a
+    // JSON Schema validator and need not reject additional fields.
+    let input = wood.service.decode_input<Input>(raw)?
+    let .Object { keys, .. } = raw else { fail .InvalidInput }
+    for i in 0u64..keys.len() {
+        let key = keys.get(i)
+        if key != "offset" && key != "limit" && key != "total" { fail .InvalidInput }
+    }
+    validate_input(input)?
+    input
+}
+priv fn validate_output(input: Input, output: Output) fails { wood.service.Error } {
+    // JSON Schema describes shape; these cross-field invariants need a
+    // typed check before any replaceable service result is exposed.
+    if output.start != input.offset || output.end_exclusive < output.start || output.end_exclusive > input.total {
+        fail .InvalidOutput
+    }
+    let count = output.end_exclusive - output.start
+    if count > input.limit || (count < input.limit && output.end_exclusive != input.total) ||
+        output.has_more != (output.end_exclusive < input.total) { fail .InvalidOutput }
+}
+
+priv fn input_schema() -> wood.jsonschema.Schema fails { wood.service.Error } {
+    wood.jsonschema.Schema.parse("{\"type\":\"object\",\"properties\":{\"offset\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":18446744073709551615},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1000},\"total\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":18446744073709551615}},\"required\":[\"offset\",\"limit\",\"total\"],\"additionalProperties\":false}") catch { _ => fail .InvalidDefinition }
+}
+priv fn unsigned_schema() -> wood.jsonschema.Schema fails { wood.jsonschema.Error } {
+    let schema = wood.jsonschema.Schema.typed(.Integer)
+    let min = wood.jsonschema.Schema.with_keyword(move schema,"minimum",.Number{value:std.json.Number{text:"0"}})?
+    wood.jsonschema.Schema.with_keyword(move min,"maximum",.Number{value:std.json.Number{text:"18446744073709551615"}})?
+}
+/// Independently authored public output schema, not generated from Output.
+pub fn output_schema() -> wood.jsonschema.Schema fails { wood.jsonschema.Error } {
+    let schema = wood.jsonschema.Schema.typed(.Object)
+    let start = wood.jsonschema.Schema.with_property(move schema,"start",unsigned_schema()?)?
+    let end = wood.jsonschema.Schema.with_property(move start,"end_exclusive",unsigned_schema()?)?
+    let flags = wood.jsonschema.Schema.with_property(move end,"has_more",wood.jsonschema.Schema.typed(.Boolean))?
+    let required = wood.jsonschema.Schema.with_required(move flags,["start","end_exclusive","has_more"])?
+    wood.jsonschema.Schema.with_additional_properties(move required,wood.jsonschema.Schema.boolean(false))?
+}
+pub fn page_schema() -> wood.service.Schema fails { wood.service.Error } {
+    let output = output_schema() catch { _ => fail .InvalidDefinition }
+    wood.service.Schema.new("page",[
+        wood.service.Operation {
+            name:"window",description:.Some("Bounded half-open page window"),
+            input_schema:input_schema()?,output_schema:.Some(move output),read_only:true,
+            title:.Some("Page window"),
+        }
+    ])?
+}
+
+// The explicit typed service is replaceable. The dynamic adapter has no
+// registry, reflection, HTTP, credentials, or implicit preflight.
+pub service Window {
+    fn read(input: Input) -> Output fails { wood.service.Error };
+}
+pub layer Window.Standard: Window {
+    fn read(input: Input) -> Output fails { wood.service.Error } {
+        validate_input(input)?
+        let remaining = input.total - input.offset
+        let count = if input.limit < remaining { input.limit } else { remaining }
+        // count <= total - offset, so this addition cannot overflow u64.
+        let end = input.offset + count
+        Output {start:input.offset,end_exclusive:end,has_more:end<input.total}
+    }
+}
+pub layer wood.service.Runtime.PageWindow: wood.service.Runtime needs { Window } {
+    fn describe(name: str) -> wood.service.Schema fails { wood.service.Error } {
+        if name != "page" { fail .UnknownService }
+        page_schema()?
+    }
+    fn call(request: wood.service.Call) -> std.json.Value fails { wood.service.Error } {
+        if request.service != "page" { fail .UnknownService }
+        if request.operation != "window" { fail .UnknownOperation }
+        let input = decode_window_input(request.input)?
+        let output = Window.read(input)?
+        validate_output(input,output)?
+        wood.service.encode_output(output)?
+    }
+}

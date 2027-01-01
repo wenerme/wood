@@ -1,0 +1,94 @@
+namespace wood.api.google.generate_content
+
+/// A native part has at most one non-null known data member. Separate field
+/// presence is deliberate: null data keys and metadata may coexist with the
+/// selected member; unrecognized future data survives without guessing its kind.
+/// All selected 21 SDK converter fields have native wire names. Code and
+/// server-tool payloads plus complex metadata remain named DOM fields.
+pub struct Part {
+    pub text:std.FieldPatch<str> = .Unchanged
+    pub inline_data:std.FieldPatch<Blob> = .Unchanged
+    pub file_data:std.FieldPatch<FileData> = .Unchanged
+    pub function_call:std.FieldPatch<FunctionCall> = .Unchanged
+    pub function_response:std.FieldPatch<FunctionResponse> = .Unchanged
+    pub executable_code:std.FieldPatch<std.json.Value> = .Unchanged
+    pub code_execution_result:std.FieldPatch<std.json.Value> = .Unchanged
+    pub tool_call:std.FieldPatch<std.json.Value> = .Unchanged
+    pub tool_response:std.FieldPatch<std.json.Value> = .Unchanged
+    pub thought:std.FieldPatch<bool> = .Unchanged
+    pub thought_signature:std.FieldPatch<str> = .Unchanged
+    pub media_resolution:std.FieldPatch<std.json.Value> = .Unchanged
+    pub video_metadata:std.FieldPatch<std.json.Value> = .Unchanged
+    pub part_metadata:std.FieldPatch<std.json.Value> = .Unchanged
+    pub audio_transcription:std.FieldPatch<std.json.Value> = .Unchanged
+    pub media_processing:std.FieldPatch<str> = .Unchanged
+    pub speech_metadata:std.FieldPatch<std.json.Value> = .Unchanged
+    pub document_metadata:std.FieldPatch<std.json.Value> = .Unchanged
+    pub spreadsheet_metadata:std.FieldPatch<std.json.Value> = .Unchanged
+    pub audio_metadata:std.FieldPatch<std.json.Value> = .Unchanged
+    pub image_metadata:std.FieldPatch<std.json.Value> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+priv fn part_fields()->Vec<str> {
+    ["text","inlineData","fileData","functionCall","functionResponse","executableCode","codeExecutionResult","toolCall","toolResponse","thought","thoughtSignature","mediaResolution","videoMetadata","partMetadata","audioTranscription","mediaProcessing","speechMetadata","documentMetadata","spreadsheetMetadata","audioMetadata","imageMetadata"]
+}
+priv fn check_data(v:std.json.Value) fails {wood.api.wire.WireError} {
+    let seen=false
+    for key in ["text","inlineData","fileData","functionCall","functionResponse","executableCode","codeExecutionResult","toolCall","toolResponse"] {
+        if wood.api.wire.wire_field(v,key)? is .Set{value:raw} {
+            if seen {fail .WrongType{field:"part",expected:"at most one supported non-null data member"}}
+            seen=true
+            if key=="executableCode"{let _=wood.api.wire.required_string(raw,"language")?;let _=wood.api.wire.required_string(raw,"code")?}
+            if key=="codeExecutionResult"{let _=wood.api.wire.required_string(raw,"outcome")?;let _=wood.api.wire.field_string(raw,"output")?}
+            if key=="toolCall"||key=="toolResponse"{let _=wood.api.wire.required_string(raw,"toolType")?;let _=wood.api.wire.field_string(raw,"id")?}
+            if key=="toolCall"{wood.api.wire.optional_kind(raw,"args",.Object)?}
+            if key=="toolResponse"{wood.api.wire.optional_kind(raw,"response",.Object)?}
+        }
+    }
+}
+pub fn Part.new_text(text:str)->Part {Part{text:.Set{value:text.clone()},extensions:wood.api.wire.Extensions.empty()}}
+pub fn Part.from_value(v:std.json.Value)->Part fails {wood.api.wire.WireError} {
+    check_data(v)?
+    let inline_data:std.FieldPatch<Blob> = match wood.api.wire.wire_field(v,"inlineData")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:Blob.from_value(value)?}}
+    let file_data:std.FieldPatch<FileData> = match wood.api.wire.wire_field(v,"fileData")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:FileData.from_value(value)?}}
+    let function_call:std.FieldPatch<FunctionCall> = match wood.api.wire.wire_field(v,"functionCall")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:FunctionCall.from_value(value)?}}
+    let function_response:std.FieldPatch<FunctionResponse> = match wood.api.wire.wire_field(v,"functionResponse")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:FunctionResponse.from_value(value)?}}
+    Part {
+        text:wood.api.wire.field_string(v,"text")?,inline_data:move inline_data,file_data:move file_data,function_call:move function_call,function_response:move function_response,
+        executable_code:read_shape(v,"executableCode",.Object)?,code_execution_result:read_shape(v,"codeExecutionResult",.Object)?,
+        tool_call:read_shape(v,"toolCall",.Object)?,tool_response:read_shape(v,"toolResponse",.Object)?,
+        thought:wood.api.wire.field_bool(v,"thought")?,thought_signature:wood.api.wire.field_string(v,"thoughtSignature")?,
+        media_resolution:read_shape(v,"mediaResolution",.Object)?,video_metadata:read_shape(v,"videoMetadata",.Object)?,
+        part_metadata:read_shape(v,"partMetadata",.Object)?,audio_transcription:read_shape(v,"audioTranscription",.Object)?,
+        media_processing:wood.api.wire.field_string(v,"mediaProcessing")?,speech_metadata:read_shape(v,"speechMetadata",.Object)?,
+        document_metadata:read_shape(v,"documentMetadata",.Object)?,spreadsheet_metadata:read_shape(v,"spreadsheetMetadata",.Object)?,
+        audio_metadata:read_shape(v,"audioMetadata",.Object)?,image_metadata:read_shape(v,"imageMetadata",.Object)?,
+        extensions:wood.api.wire.Extensions.from_object(v,part_fields())?,
+    }
+}
+pub fn Part.wire(v:Part)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    emit_string(mut b,"text",v.text)
+    match v.inline_data {.Unchanged=>{},.Clear=>{b.push("inlineData",.Null)},.Set{value}=>{b.push("inlineData",value.wire()?)}}
+    match v.file_data {.Unchanged=>{},.Clear=>{b.push("fileData",.Null)},.Set{value}=>{b.push("fileData",value.wire()?)}}
+    match v.function_call {.Unchanged=>{},.Clear=>{b.push("functionCall",.Null)},.Set{value}=>{b.push("functionCall",value.wire()?)}}
+    match v.function_response {.Unchanged=>{},.Clear=>{b.push("functionResponse",.Null)},.Set{value}=>{b.push("functionResponse",value.wire()?)}}
+    emit_shape(mut b,"executableCode",v.executable_code,.Object)?
+    emit_shape(mut b,"codeExecutionResult",v.code_execution_result,.Object)?
+    emit_shape(mut b,"toolCall",v.tool_call,.Object)?
+    emit_shape(mut b,"toolResponse",v.tool_response,.Object)?
+    emit_bool(mut b,"thought",v.thought);emit_string(mut b,"thoughtSignature",v.thought_signature)
+    emit_shape(mut b,"mediaResolution",v.media_resolution,.Object)?
+    emit_shape(mut b,"videoMetadata",v.video_metadata,.Object)?
+    emit_shape(mut b,"partMetadata",v.part_metadata,.Object)?
+    emit_shape(mut b,"audioTranscription",v.audio_transcription,.Object)?
+    emit_string(mut b,"mediaProcessing",v.media_processing)
+    emit_shape(mut b,"speechMetadata",v.speech_metadata,.Object)?
+    emit_shape(mut b,"documentMetadata",v.document_metadata,.Object)?
+    emit_shape(mut b,"spreadsheetMetadata",v.spreadsheet_metadata,.Object)?
+    emit_shape(mut b,"audioMetadata",v.audio_metadata,.Object)?
+    emit_shape(mut b,"imageMetadata",v.image_metadata,.Object)?
+    let value=v.extensions.merge(b.finish(),part_fields())?
+    check_data(value)?
+    value
+}

@@ -1,0 +1,23 @@
+namespace wood.api.anthropic.messages
+
+pub enum OversizedImage { Downsize, Error, Unknown{wire:str} }
+pub fn OversizedImage.from_wire(s:str)->OversizedImage {
+    if s=="downsize" {return .Downsize}
+    if s=="error" {return .Error}
+    .Unknown{wire:s.clone()}
+}
+pub fn OversizedImage.wire(v:OversizedImage)->str {
+    match v {.Downsize=>"downsize",.Error=>"error",.Unknown{wire}=>wire.clone()}
+}
+pub struct ImageTransformations {
+    pub oversized_image:std.FieldPatch<OversizedImage> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn ImageTransformations.new()->ImageTransformations {ImageTransformations{extensions:wood.api.wire.Extensions.empty()}}
+pub fn ImageTransformations.from_value(v:std.json.Value)->ImageTransformations fails {wood.api.wire.WireError} {
+    ImageTransformations{oversized_image:match wood.api.wire.field_string(v,"oversized_image")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:OversizedImage.from_wire(value)}},extensions:wood.api.wire.Extensions.from_object(v,["oversized_image"])?}
+}
+pub fn ImageTransformations.to_value(v:ImageTransformations)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();match v.oversized_image {.Unchanged=>{},.Clear=>{b.push("oversized_image",.Null)},.Set{value}=>{b.push("oversized_image",.Str{value:value.wire()})}}
+    v.extensions.merge(b.finish(),["oversized_image"])?
+}

@@ -1,0 +1,46 @@
+namespace wood.api.anthropic.messages
+
+test "typed input image preserves all stable sources and nested future fields" {
+    for raw in ["{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"data\":\"AA==\",\"media_type\":\"image/png\",\"future\":9007199254740993},\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"1h\",\"x\":null},\"transformations\":{\"oversized_image\":\"downsize\",\"future\":1.00e50},\"extra\":false}","{\"type\":\"image\",\"source\":{\"type\":\"url\",\"url\":\"https://example.invalid/image\"},\"cache_control\":null,\"transformations\":null}","{\"type\":\"image\",\"source\":{\"type\":\"file\",\"file_id\":\"file_demo\"},\"transformations\":{}}","{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"data\":\"\",\"media_type\":\"image/future\"},\"transformations\":{\"oversized_image\":\"future\"}}","{\"type\":\"image\",\"source\":{\"type\":\"future\",\"data\":42}}"] {
+        assert ImageBlockParam.decode(raw)?.encode()?==raw
+    }
+    let image=ImageBlockParam.decode("{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"data\":\"AA==\",\"media_type\":\"image/future\",\"x\":0},\"transformations\":{\"oversized_image\":\"future\"}}")?
+    let .Base64{data,media_type,extensions}=image.source else {assert false;return}
+    let .Set{value:t}=image.transformations else {assert false;return}
+    let .Set{value:policy}=t.oversized_image else {assert false;return}
+    assert data=="AA==" && media_type.wire()=="image/future" && policy.wire()=="future"
+    assert extensions.wire().encode()=="{\"x\":0}"
+}
+test "typed image supports direct construction with distinct request input" {
+    let image=ImageBlockParam.new(.File{file_id:"file_demo",extensions:wood.api.wire.Extensions.empty()})
+    let t=ImageTransformations.new();t.oversized_image=.Set{value:.Error};image.transformations=.Set{value:t}
+    let golden="{\"type\":\"image\",\"source\":{\"type\":\"file\",\"file_id\":\"file_demo\"},\"transformations\":{\"oversized_image\":\"error\"}}"
+    assert image.encode()?==golden
+    let old=Block.from_value(image.to_value()?)?;assert old.to_value()?.encode()==golden
+    let req=Request.new("claude",1024u64,[MessageParam.new(.User,.Blocks{items:[.Image{value:image}]})])
+    assert req.encode()?=="{\"model\":\"claude\",\"max_tokens\":1024,\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"file\",\"file_id\":\"file_demo\"},\"transformations\":{\"oversized_image\":\"error\"}}]}]}"
+    let decoded=Request.decode(req.encode()?)?
+    let .Blocks{items}=decoded.messages[0].content else {assert false;return}
+    let .Image{value:typed}=items[0] else {assert false;return}
+    let .File{file_id,..}=typed.source else {assert false;return}
+    assert file_id=="file_demo" && typed.encode()?==golden
+    let .Opaque{kind,..}=old else {assert false;return}
+    assert kind=="image"
+}
+test "typed image known malformed variants and extension collisions fail closed" {
+    for raw in ["{\"type\":\"image\"}","{\"type\":\"text\",\"source\":{\"type\":\"url\",\"url\":\"x\"}}","{\"type\":\"image\",\"source\":null}","{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"data\":[],\"media_type\":\"image/png\"}}","{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"data\":\"\"}}","{\"type\":\"image\",\"source\":{\"type\":\"url\",\"url\":null}}","{\"type\":\"image\",\"source\":{\"type\":\"file\"}}","{\"type\":\"image\",\"source\":{\"type\":\"file\",\"file_id\":\"x\",\"file_id\":\"y\"}}","{\"type\":\"image\",\"source\":{\"type\":\"file\",\"file_id\":\"x\"},\"transformations\":{\"oversized_image\":42}}"] {
+        let bad:Option<ImageBlockParam> = try ImageBlockParam.decode(raw);assert bad.is_none()
+    }
+    let opaque:ImageSource=.Opaque{kind:"url",extensions:wood.api.wire.Extensions.empty()};assert (try opaque.to_value()).is_err()
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"url\":\"other\"}")?,[])?
+    let collision:ImageSource=.Url{url:"x",extensions:move ext};assert (try collision.to_value()).is_err()
+    let image=ImageBlockParam.new(.File{file_id:"x",extensions:wood.api.wire.Extensions.empty()});image.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"transformations\":null}")?,[])?;assert (try image.encode()).is_err()
+}
+test "input image schema is enforced through Request but final Block remains open" {
+    let bad:Option<Request> = try Request.decode("{\"model\":\"m\",\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"file\"}}]}]}");assert bad.is_none()
+    let forged:InputBlock=.Opaque{kind:"image",extensions:wood.api.wire.Extensions.empty()};assert (try forged.to_value()).is_err()
+    let raw="{\"type\":\"image\",\"source\":{\"type\":\"file\"}}"
+    let response_block=Block.from_value(wood.api.wire.parse_object(raw)?)?
+    assert response_block.to_value()?.encode()==raw
+    let .Opaque{kind,..}=response_block else {assert false;return};assert kind=="image"
+}
