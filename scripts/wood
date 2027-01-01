@@ -1,0 +1,100 @@
+#!/usr/bin/env sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+version=$(sed -n 's/^[[:space:]]*toolchain: "\([0-9.]*\)"[[:space:]]*$/\1/p' workspace.blood)
+case "$(uname -s):$(uname -m)" in
+ Linux:x86_64) blood_host=linux-x86_64; wasm_host=x86_64-linux ;;
+ Linux:aarch64|Linux:arm64) blood_host=linux-arm64; wasm_host=aarch64-linux ;;
+ Darwin:arm64) blood_host=macos-arm64; wasm_host=aarch64-macos ;;
+ *) echo "Unsupported host: $(uname -sm)" >&2; exit 1 ;;
+esac
+command=${1:-help}
+[ "$#" -eq 0 ] || shift
+case "$command" in
+ bootstrap) exec "$root/scripts/bootstrap" "$@" ;;
+ clean) rm -rf "$root/target" "$root/.blood"; exit 0 ;;
+ help|-h|--help) echo "Usage: scripts/wood bootstrap|doctor|check|lint|test|build|run|bench|wasm|wasm-test|clean|ci [args]"; exit 0 ;;
+esac
+local_blood="$root/.wood/toolchains/blood-$version-$blood_host/blood"
+if [ -n "${BLOOD_BIN:-}" ]; then blood_bin=$BLOOD_BIN
+elif [ -x "$local_blood" ]; then blood_bin=$local_blood
+else blood_bin=$(command -v blood || true); fi
+[ -n "$blood_bin" ] || { echo "Run scripts/bootstrap or install Blood $version" >&2; exit 1; }
+export BLOOD_TOOLCHAIN=local
+actual=$("$blood_bin" --version)
+case "$actual" in "blood $version "*) ;; *) echo "Expected Blood $version, got: $actual" >&2; exit 1 ;; esac
+# Blood rejects package caches inside a checkout. Let the compiler manage its
+# external cache unless the caller sets BLOOD_CACHE_DIR outside the checkout.
+# Wasmtime uses an external cache as well.
+if [ -z "${XDG_CACHE_HOME:-}" ] || ! mkdir -p "$XDG_CACHE_HOME" 2>/dev/null || [ ! -w "$XDG_CACHE_HOME" ]; then
+ XDG_CACHE_HOME="${TMPDIR:-/tmp}/wood-cache-$(id -u)"
+ mkdir -p "$XDG_CACHE_HOME"
+fi
+export XDG_CACHE_HOME
+blood() { "$blood_bin" --frozen "$@"; }
+wasm_version=$(cat scripts/wasmtime.version)
+local_wasm="$root/.wood/toolchains/wasmtime-v$wasm_version-$wasm_host/wasmtime"
+if [ -n "${WASMTIME_BIN:-}" ]; then wasm_bin=$WASMTIME_BIN
+elif [ -x "$local_wasm" ]; then wasm_bin=$local_wasm
+else wasm_bin=$(command -v wasmtime || true); fi
+check_cc() {
+ cc_bin=${BLOOD_CC:-clang}
+ command -v "$cc_bin" >/dev/null 2>&1 || { echo "Install Clang 16+ (Linux arm64 18+, Apple Clang 17+), set BLOOD_CC if needed." >&2; exit 1; }
+ "$cc_bin" --version | head -n 1
+}
+build() { mkdir -p target; blood build wood.main -o target/wood; }
+wasm() { mkdir -p target; blood build wood_wasm.wood_retry_delay_ms -o target/retry.wasm --emit cdylib --target wasm32-unknown-unknown; }
+wasm_test() {
+ [ -n "$wasm_bin" ] || { echo "A compatible WASM host is required. Run scripts/bootstrap --wasmtime." >&2; exit 1; }
+ for pair in '0 250' '3 2000' '100 30000'; do
+  set -- $pair
+  got=$("$wasm_bin" run --invoke wood_retry_delay_ms target/retry.wasm "$1")
+  [ "$got" = "$2" ] || { echo "WASM retry-delay($1): expected $2, got $got" >&2; exit 1; }
+ done
+ echo "WASM host checks passed"
+}
+native_test() {
+ [ "$(target/wood retry-delay 0)" = 250 ]
+ [ "$(target/wood retry-delay 3)" = 2000 ]
+ [ "$(target/wood retry-delay 100)" = 30000 ]
+ target/wood --help >/dev/null
+ status=0
+ target/wood retry-delay invalid >/dev/null 2>&1 || status=$?
+ [ "$status" -eq 2 ]
+ status=0
+ target/wood >/dev/null 2>&1 || status=$?
+ [ "$status" -eq 2 ]
+ echo "Native CLI checks passed"
+}
+case "$command" in
+ doctor)
+  printf '%s\n' "$actual"; check_cc
+  if [ -n "$wasm_bin" ]; then "$wasm_bin" --version; else echo "Wasmtime optional; required for wasm-test/ci."; fi
+  blood pkg graph ;;
+ check) blood check --all-errors "$@" ;;
+ lint) blood lint "$@" ;;
+ test) blood test "$@" ;;
+ build) build ;;
+ run) blood run wood.main -- "$@" ;;
+ bench) blood bench "$@" ;;
+ wasm) wasm ;;
+ wasm-test) wasm; wasm_test ;;
+ ci)
+  check_cc
+  [ -f package.lock ] || { echo "Missing committed package.lock" >&2; exit 1; }
+  before=$(mktemp)
+  trap 'rm -f "$before"' EXIT HUP INT TERM
+  cp package.lock "$before"
+  blood pkg fetch
+  blood check --all-errors
+  blood lint
+  blood test
+  build
+  native_test
+  wasm
+  wasm_test
+  cmp package.lock "$before"
+  echo "Wood CI passed" ;;
+ *) echo "Unknown command: $command" >&2; exit 2 ;;
+esac

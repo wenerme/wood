@@ -1,0 +1,52 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wood-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Native + WASM (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install Linux linker
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld
+      - name: Install macOS LLVM linker
+        if: runner.os == 'macOS'
+        run: |
+          brew install llvm lld
+          printf '%s\n' "$(brew --prefix llvm)/bin" "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
+          printf 'BLOOD_CC=%s/bin/clang\n' "$(brew --prefix llvm)" >> "$GITHUB_ENV"
+      - name: Cache public release archives
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .wood/downloads
+          key: wood-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('workspace.blood', 'scripts/checksums.sha256', 'scripts/wasmtime.version') }}
+      - name: Install verified toolchains
+        run: ./scripts/bootstrap --wasmtime
+      - name: Verify clean checkout
+        run: |
+          export BLOOD_CACHE_DIR="$RUNNER_TEMP/wood-blood-cache"
+          export XDG_CACHE_HOME="$RUNNER_TEMP/wood-host-cache"
+          ./scripts/wood ci
+          git diff --exit-code
+          test -z "$(git status --porcelain)"

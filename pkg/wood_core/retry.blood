@@ -1,0 +1,44 @@
+namespace wood_core
+
+@derive(Copy)
+pub struct RetryBounds {
+    pub initial_ms: u64
+    pub maximum_ms: u64
+}
+
+@derive(Copy)
+pub enum RetryError {
+    InvalidBounds
+}
+
+// Attempt 0 uses initial_ms. Double without overflowing; cap early.
+pub fn retry_delay_ms(bounds: RetryBounds, attempt: u64) -> u64 fails { RetryError } {
+    if bounds.initial_ms == 0 || bounds.maximum_ms < bounds.initial_ms {
+        fail .InvalidBounds
+    }
+    let delay = bounds.initial_ms
+    let remaining = attempt
+    while remaining > 0 && delay < bounds.maximum_ms {
+        if delay > bounds.maximum_ms / 2 {
+            delay = bounds.maximum_ms
+        } else {
+            delay = delay * 2
+        }
+        remaining = remaining - 1
+    }
+    delay
+}
+
+pub service RetryPolicy default RetryPolicy.Standard {
+    fn bounds() -> RetryBounds;
+}
+
+pub layer RetryPolicy.Standard: RetryPolicy {
+    fn bounds() -> RetryBounds {
+        RetryBounds { initial_ms: 250, maximum_ms: 30000 }
+    }
+}
+
+pub fn scheduled_delay_ms(attempt: u64) -> u64 needs { RetryPolicy } fails { RetryError } {
+    retry_delay_ms(RetryPolicy.bounds(), attempt)?
+}

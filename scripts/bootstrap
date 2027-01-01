@@ -1,0 +1,69 @@
+#!/usr/bin/env sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+version=$(sed -n 's/^[[:space:]]*toolchain: "\([0-9.]*\)"[[:space:]]*$/\1/p' workspace.blood)
+case "$version" in ""|*[!0-9.]*) echo "Invalid or missing workspace toolchain pin" >&2; exit 1;; esac
+case "$(uname -s):$(uname -m)" in
+ Linux:x86_64) blood_host=linux-x86_64; wasm_host=x86_64-linux ;;
+ Linux:aarch64|Linux:arm64) blood_host=linux-arm64; wasm_host=aarch64-linux ;;
+ Darwin:arm64) blood_host=macos-arm64; wasm_host=aarch64-macos ;;
+ *) echo "Unsupported host: $(uname -sm)" >&2; exit 1 ;;
+esac
+with_wasm=0
+case "${1:-}" in "") ;; --wasmtime) with_wasm=1 ;; *) echo "Usage: scripts/bootstrap [--wasmtime]" >&2; exit 2 ;; esac
+[ "$#" -le 1 ] || exit 2
+mkdir -p .wood/downloads .wood/toolchains
+hash_file() {
+ if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'; else shasum -a 256 "$1" | awk '{print $1}'; fi
+}
+download() {
+ url=$1; name=$2
+ expected=$(awk -v file="$name" '$2 == file {print $1}' scripts/checksums.sha256)
+ [ "${#expected}" -eq 64 ] || { echo "No unique checksum for $name" >&2; exit 1; }
+ archive="$root/.wood/downloads/$name"
+ if [ ! -f "$archive" ] || [ "$(hash_file "$archive")" != "$expected" ]; then
+  tmp=$(mktemp "${archive}.XXXXXX")
+  trap 'rm -f "$tmp"' EXIT HUP INT TERM
+  curl --fail --location --retry 2 --output "$tmp" "$url"
+  [ "$(hash_file "$tmp")" = "$expected" ] || { echo "Checksum mismatch: $name" >&2; exit 1; }
+  mv "$tmp" "$archive"
+  trap - EXIT HUP INT TERM
+ fi
+ [ "$(hash_file "$archive")" = "$expected" ] || exit 1
+}
+install_blood() {
+ name="blood-$version-$blood_host.tar.gz"
+ download "https://github.com/anomalyco/blood/releases/download/v$version/$name" "$name"
+ dest="$root/.wood/toolchains/blood-$version-$blood_host"
+ if [ ! -x "$dest/blood" ] || [ ! -f "$dest/std-store/sysroot.k2" ]; then
+  staging=$(mktemp -d "$root/.wood/toolchains/.blood.XXXXXX")
+  trap 'rm -rf "$staging"' EXIT HUP INT TERM
+  tar -xzf "$archive" -C "$staging"
+  [ -x "$staging/blood" ] && [ -f "$staging/std-store/sysroot.k2" ]
+  [ ! -e "$dest" ] || { echo "Incomplete install exists: $dest; remove it explicitly." >&2; exit 1; }
+  mv "$staging" "$dest"
+  trap - EXIT HUP INT TERM
+ fi
+ BLOOD_TOOLCHAIN=local "$dest/blood" --version
+}
+install_wasmtime() {
+ wasm_version=$(cat scripts/wasmtime.version)
+ name="wasmtime-v$wasm_version-$wasm_host.tar.xz"
+ download "https://github.com/bytecodealliance/wasmtime/releases/download/v$wasm_version/$name" "$name"
+ dest="$root/.wood/toolchains/wasmtime-v$wasm_version-$wasm_host"
+ if [ ! -x "$dest/wasmtime" ]; then
+  staging=$(mktemp -d "$root/.wood/toolchains/.wasmtime.XXXXXX")
+  trap 'rm -rf "$staging"' EXIT HUP INT TERM
+  tar -xJf "$archive" -C "$staging"
+  [ -x "$staging/wasmtime-v$wasm_version-$wasm_host/wasmtime" ]
+  [ ! -e "$dest" ] || { echo "Incomplete install exists: $dest; remove it explicitly." >&2; exit 1; }
+  mv "$staging/wasmtime-v$wasm_version-$wasm_host" "$dest"
+  rmdir "$staging"
+  trap - EXIT HUP INT TERM
+ fi
+ "$dest/wasmtime" --version
+}
+install_blood
+[ "$with_wasm" -eq 0 ] || install_wasmtime
+echo "Toolchain ready. Run scripts/wood doctor."
