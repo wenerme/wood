@@ -9,6 +9,8 @@
 <form id="form">
   <p><label>Argv JSON array<br><textarea id="argv" rows="2" cols="60">["retry-delay","3"]</textarea></label></p>
   <p><label>Env JSON object<br><textarea id="env" rows="2" cols="60">{}</textarea></label></p>
+  <p><label>Profile JSON (optional)<br><textarea id="config" rows="4" cols="60"></textarea></label></p>
+  <p><label><input id="persist" type="checkbox"> Persist non-secret profiles on context use</label></p>
   <p><label>Stdin (UTF-8)<br><textarea id="stdin" rows="4" cols="60"></textarea></label></p>
   <button id="run" disabled>Run</button>
 </form>
@@ -17,6 +19,7 @@
 <pre id="stderr"></pre>
 <script type="module">
 import {loadWoodCli} from './host.mjs';
+import {createBrowserConfigStore} from './config-store.mjs';
 const element = id => document.getElementById(id);
 let cli;
 element('wasm').addEventListener('change', async () => {
@@ -39,14 +42,19 @@ element('form').addEventListener('submit', event => {
   element('stdout').textContent = '';
   element('stderr').textContent = '';
   try {
+    const profile = element('config').value;
+    const configStore = element('persist').checked ? createBrowserConfigStore(localStorage) : undefined;
     const result = cli.run(JSON.parse(element('argv').value), {
       env: JSON.parse(element('env').value),
+      config: profile.trim() === '' ? undefined : profile,
+      configStore,
       stdin: new TextEncoder().encode(element('stdin').value),
     });
     if (result.abiError) {
       element('status').textContent = result.abiError;
       return;
     }
+    if (result.configUpdate) element('config').value = JSON.stringify(result.configUpdate, null, 2);
     element('status').textContent = 'Exit ' + result.exitCode;
     const decoder = new TextDecoder('utf-8');
     element('stdout').textContent = decoder.decode(result.stdout);

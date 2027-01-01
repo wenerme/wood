@@ -1,0 +1,65 @@
+namespace wood.examples.woctl_browser
+
+// Opaque guest-owned handles are explicit, not coupled to buffered invocations.
+// Start accepts only commands admitted by the same parser; no host-side CLI.
+@export("wood_cli_browser_stream_start")
+pub fn stream_start(request: [u8], mut handle: u64) -> i32 {
+    handle = 0u64
+    if request.len() > 1048576u64 { return -1 }
+    let parsed: Option<Request> = try std.json.decode_bytes(request)
+    let .Some(invocation) = parsed else { return -1 }
+    let entries = invocation.env.entries()
+    let env: Option<std.sys.EnvMap> = try std.sys.EnvMap.from_in(.Exact, entries.view_of())
+    let .Some(environment) = env else { return -1 }
+    let .Some(session) = common.woctl.start_cat(invocation.argv, environment) else { return -4 }
+    match std.hot.try_box_new<common.woctl.CatSession>(move session) {
+        .Ok { value } => { handle = value; 0 },
+        .Err { .. } => -3,
+    }
+}
+
+@export("wood_cli_browser_stream_step")
+pub fn stream_step(handle: u64, input: [u8], eof: bool, mut output: [u8], mut out_len: u32) -> i32 {
+    out_len = 0u32
+    if input.len() > common.woctl.CAT_CHUNK_BYTES || output.len() > common.woctl.CAT_CHUNK_BYTES { return -1 }
+    let key = std.hot.box_key<common.woctl.CatSession>()
+    match std.hot.try_box_lease<common.woctl.CatSession>(handle,key) {
+        .Claimed { value } => {
+            let (lease,session) = move value
+            let bytes = Vec.new<u8>()
+            bytes.push_bytes(input)
+            let result = common.woctl.cat_step(mut session, move bytes, eof, output.len())
+            std.hot.box_restore(move lease, move session)
+            match result {
+                .Output { bytes, eof: done } => {
+                    assert copy_bytes(bytes.view_of(), mut output, mut out_len)
+                    if done { 1 } else { 0 }
+                },
+                .InvalidInput => -1,
+                .OutputLimit => -2,
+                .Closed => -5,
+                .Cancelled => -6,
+            }
+        },
+        .Invalid | .Busy => -5,
+    }
+}
+
+@export("wood_cli_browser_stream_cancel")
+pub fn stream_cancel(handle: u64) -> i32 {
+    let key = std.hot.box_key<common.woctl.CatSession>()
+    match std.hot.try_box_lease<common.woctl.CatSession>(handle,key) {
+        .Claimed { value } => {
+            let (lease,session) = move value
+            let cancelled = common.woctl.cat_cancel(mut session)
+            std.hot.box_restore(move lease, move session)
+            if cancelled { 0 } else { -5 }
+        },
+        .Invalid | .Busy => -5,
+    }
+}
+
+@export("wood_cli_browser_stream_close")
+pub fn stream_close(handle: u64) -> i32 {
+    if std.hot.try_box_drop<common.woctl.CatSession>(handle) { 0 } else { -5 }
+}

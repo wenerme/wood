@@ -41,8 +41,10 @@ No custom tokenizer, generic registry, reflection-based DI or Node CLI.
 The reusable packages `wood.cli.io`, `wood.cli.parse`, `wood.config`,
 `wood.service` and `wood.service.remote` all have caps: []. The application
 can compose narrow services; `cat` implements only the portable I/O effect,
-not a global Host. The native root uses [.Stdio,.Env,.Fs], and the WASM host
-uses explicit caller buffers. The existing apps/wood package name
+not a global Host. Native woctl additionally composes optional host-only HTTP
+using `wood.req.http`, `http.ClientFetch`, literal lookup, and disabled TLS.
+Only the native adapter/app declare the official HTTP capability ceiling; the
+WASM host uses explicit caller buffers and does not depend on HTTP. The existing apps/wood package name
 `wood.cli` is reserved (no namespace collision); new application is
 `wood.app.woctl`.
 
@@ -87,10 +89,16 @@ or inaccessible existing files fail closed. A native filesystem adapter
 limits reads to 1MiB, uses no-follow regular-file reads and atomic writes;
 concurrent writers are not a transactional CAS. Do not store credentials
 in profile JSON. See [configuration](config.md).
-The browser demo uses a readonly local document and intentionally rejects
-persistent context switches. The local host refuses a remote-selected
-backend rather than silently executing local; the remote runtime is
-separately verified via injected offline transport, not a live HTTP host.
+The browser demo uses readonly local unless a caller supplies an explicit
+JSON snapshot or storage layer. Context switches stage a new snapshot through
+Blood's Store; the host may commit it after successful completion. Its opt-in
+Storage adapter permits only non-secret profile metadata and local/remote
+backend identifiers, never arbitrary profile values, environment or stdin.
+The browser composition has only the local runtime, so it refuses remote
+selection rather than silently using local. Native remote profiles explicitly
+select the host transport (see below); the same selection snapshot is used for
+execution without reloading the profile. A failed selection is reported, never
+retried as local.
 
 ## Service runtime and remote contracts
 
@@ -113,10 +121,54 @@ explicit null and 204, fresh preflight for identity/principal/dryRun,
 no redirect/downgrade fallback, and local/remote Runtime equivalence.
 No discovery endpoint for a remote global service list was established;
 the host must provide its authorized service catalog. Discovered
-server-only methods need no new client code. No actual HTTP/TLS connection
-or remote production invocation was attempted. Future native and browser
-transports must refuse redirects as required, propagate cancellation,
-and never infer authorization from annotations. See ADR 0009.
+server-only methods need no new client code.
+
+The optional `wood.req.http` adapter uses the official Blood `http.Client`
+service and an unwrapped ClientFetch layer in the native root. It rejects
+invalid/framing headers, unsupported methods, non-loopback cleartext, and
+URL fragments, translates repeated headers and binary bodies, and maps
+errors without reproducing URLs or credentials. Response header bytes must
+be UTF-8 (otherwise fail rather than silently change them). The upstream
+client may supply default application/octet-stream on raw request bytes.
+Response size and positive per-phase timeout are explicit. No redirect or
+retry middleware; a returned 3xx is not followed. Arbitrary caller-supplied
+http.Client layers must honor that same contract.
+
+The **native remote vertical slice is restricted to literal IPv4 loopback**
+HTTP until a verified audited TLS provider is chosen. The adapter can accept
+HTTPS declarations with a separately supplied provider, but the CLI does
+not enable HTTPS, arbitrary DNS, or external cleartext. Official Blood
+0.0.30's TLS package warns of early pre-alpha unaudited cryptography; do not
+treat it as a production TLS implementation. No production remote invocation
+was attempted. The native app composes `tls.Disabled` for this loopback
+milestone. Host-injected authorization is removed from the portable argv/env
+snapshot and never stored in profiles; endpoint validation happens before
+using it.
+
+Example profile in the explicit `WOCTL_CONFIG` JSON document:
+
+```json
+{"name":"loopback","entries":[{"key":"backend","value":"remote"},{"key":"remote_url","value":"http://127.0.0.1:12345"},{"key":"remote_service","value":"demo"}]}
+```
+
+`target/woctl --context loopback service list` lists the configured service
+ID without a network call. `service describe demo` and `service call demo
+METHOD --input '{}'` query or invoke the server using the same CLI core.
+The host may supply `WOCTL_REMOTE_AUTHORIZATION` for the configured endpoint;
+no token is required for the public contract. Calls are limited to 1 MiB
+responses and a 5-second timeout. An unconfigured service ID fails locally.
+The deterministic offline loopback fixture generates method names **after**
+compilation, changes the server-side method, discovers and calls it without
+rebuilding (executable SHA unchanged), checks large JSON integers/null,
+authentication and secret redaction, redirects, oversized response, unknown
+services, unsupported endpoint types and no automatic retries.
+
+The pinned compiler package manager locked `html`, `http`, `schedule`,
+`tls`, and `tls.io` 0.1.0 from Blood v0.0.30 commit
+`c28f09053cb2fdabfd3bd6ee6aa8222ad3614309` by blake3 hashes. The native
+dependency grants are explicit; the package graph gate rejects these host
+HTTP dependencies in the portable CLI/schema/service/browser closure.
+See ADR 0009 and ADR 0010.
 
 ## Browser WASM host
 
@@ -132,6 +184,16 @@ stderr_ptr, stderr_cap, out_len_ptr, err_len_ptr) -> i32` consumes a UTF-8
 JSON request with argv and env strings and raw stdin. Outputs are independent
 caller-owned byte buffers, each capped at 1 MiB; the host copies bytes,
 refreshes views after memory growth and never retries automatically.
+The separate compatible export `wood_cli_browser_run_config` appends
+`config_out_ptr, config_out_cap, config_len_ptr` to those parameters
+and takes an additional `config_json` string in request JSON. That string
+contains the explicit document; raw bytes are validated before guest execution.
+Only a successful staged save emits config bytes. The host's optional
+`configStore` persists them after full output and allocator cleanup; without
+a store, the result contains an explicit `configUpdate` for the caller.
+`-2` covers config output overflow too; it never retries or persists.
+A host can report `config-not-supported`, `config-storage-failure`
+or `cancelled` in addition to guest ABI statuses.
 Nonnegative status is the command exit code, negative -1 malformed/limit
 input, -2 output budget, -3 I/O failure. Raw callers must use distinct
 valid allocations. The demo refuses imports and uses standard WebAssembly
@@ -151,22 +213,51 @@ M0 experiments with Blood 0.0.30: zero-import scalar and buffered ABI built;
 an explicit extern `Host.emit(bytes:[u8])->u32` import observed two chunks
 synchronously as borrowed bytes. Returning a JS Promise from that import
 did not suspend guest execution (guest returned before callbacks ran).
-Thus this buffered browser export is **not** interactive streaming. Future
-async Fetch, filesystem and incremental browser stdin need a bounded
-step/session/queue design or experimentally verified suspension support,
-worker isolation, cancellation and backpressure. No claim of transparent
-Asyncify/JSPI support. Native streaming and browser buffered parity are
-separate gates.
+This buffered export alone is **not** interactive streaming. The separate
+CatSession transition is shared by the native `cat` loop and four explicit
+freestanding guest-owned handle exports:
+
+- `wood_cli_browser_stream_start(request, out_handle)`: admits only Cat
+  using the same typed parser (other commands return unsupported).
+- `wood_cli_browser_stream_step(handle, input, eof, output, out_len)`: emits
+  one block, at most 16KiB, or reports a limit, terminal or cancelled state;
+  no queue and no implicit retry. EOF is a separate explicit event.
+- `wood_cli_browser_stream_cancel(handle)` and
+  `wood_cli_browser_stream_close(handle)`: stop and retire handles; stale,
+  closed, terminal and invalid handles do not produce output.
+
+`loadWoodCliStream` drives Web ReadableStream demand with one outstanding
+read, one awaited sink callback, two 16KiB guest transfer buffers and at
+most one host output copy. A fresh instance per invocation prevents
+late input from crossing runs. While the consumer is blocked the host
+does not request another chunk. It rejects oversize chunks rather than
+buffering unbounded input. The producer's own queue and a caller retaining
+outputs are outside this host-owned bound; cancellation cannot undo bytes
+a sink already received. It stops new reads/outputs immediately at an
+async boundary. The initial streaming command is binary cat (stdout only);
+other buffered commands still have independent stdout/stderr. No JS parser.
+
+Node and Chromium tests use the compiled module, withhold both B and EOF
+until exact 16KiB binary A is observed, stall sink demand, cancel while input
+or output is pending, and assert no stale output in a fresh invocation.
+The first actual GitHub Linux Chromium buffered gate passed at
+[run 53152775755](https://github.com/wenerme/wood/actions/runs/53152775755)
+on main 6c413daa; macOS passed native/WASM gates, not Chromium. The
+incremental and storage reload gates run separately; report their actual
+CI results, not only the Node host. General async Fetch and filesystem
+remain follow-up work. JSPI feature detection may be explored; an ordinary
+Promise import does not suspend a guest. No claim of transparent Asyncify
+or JSPI integration.
 
 ## Next implementation stages
 
-- Native HTTP/TLS and browser Fetch adapters for wood.req with explicit
-  no-redirect policy, auth injection, limits and cancellation; connect
-  configured contexts to the selected transport and runtime. Add real
-  offline loopback server-only method discovery and direct invocation
-  without a CLI rebuild; no real credentials required.
-- Browser persisted virtual config, async step/session and true streaming
-  before EOF in actual browser, plus native/browser cancellation semantics.
+- Audited native TLS and browser Fetch transport, with explicit redirect
+  refusal, bounded streaming body and cancellation; validate actual remote
+  schema/call via browser without rebuilding the shared command core.
+- Generalize the bounded step model beyond binary cat only when a concrete
+  streaming command needs input/host operations and two output channels;
+  improve cancellation of blocking native reads and cross-tab config CAS if
+  actual requirements justify them.
 - Richer machine-readable errors and shell completion emission using the
-  existing std/cli support; dedicated useful services and CLI commands
-  driven by real reuse, not speculative wrappers.
+  existing std/cli support; real services/commands driven by reuse, not
+  speculative wrappers.

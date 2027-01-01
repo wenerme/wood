@@ -1,0 +1,165 @@
+namespace wood.examples.woctl_browser
+
+// Explicit snapshot instead of host callbacks or a hidden process/global store.
+// Keep the original no-config export unchanged.
+@derive(std.Json)
+priv struct ConfigRequest {
+    argv: Vec<str>
+    env: std.Map<str, str>
+    config_json: str
+}
+
+priv struct ConfigState {
+    document: wood.config.Document
+    pending: Option<wood.config.Document>
+}
+
+priv service ConfigCapture {
+    fn pending() -> Option<wood.config.Document>;
+}
+
+priv fn shared_config(document: wood.config.Document) -> std.sync.Shared<std.sync.Mutex<ConfigState>> {
+    std.sync.Shared.new_mutex<ConfigState>(ConfigState {document:document.clone(),pending:.None})
+}
+priv layer wood.config.Store.BrowserStaged(document: wood.config.Document): wood.config.Store, ConfigCapture {
+    let state: std.sync.Shared<std.sync.Mutex<ConfigState>> = shared_config(document)
+    fn load() -> wood.config.Document fails { wood.config.StoreError } {
+        std.sync.Shared.with_mutex<ConfigState, wood.config.Document>(state, |mut st: ConfigState| -> wood.config.Document {
+            match st.pending {
+                .Some(next) => next.clone(),
+                .None => st.document.clone(),
+            }
+        })
+    }
+    fn save(document: wood.config.Document) fails { wood.config.StoreError } {
+        std.sync.Shared.with_mutex<ConfigState, ()>(state, |mut st: ConfigState| {
+            st.pending = .Some(document.clone())
+        })
+    }
+    fn pending() -> Option<wood.config.Document> {
+        std.sync.Shared.with_mutex<ConfigState, Option<wood.config.Document>>(state, |mut st: ConfigState| -> Option<wood.config.Document> {
+            st.pending.clone()
+        })
+    }
+}
+
+// Derived JSON codecs are intentionally permissive about unknown members.
+// The explicit profile host must not silently discard unsupported config
+// fields on a later save. Reject all members outside the current schema.
+priv fn exact_object(value: std.json.Value, allowed: Vec<str>) -> bool {
+    match value {
+        .Object {keys,values} => {
+            if keys.len() != allowed.len() || keys.len() != values.len() { return false }
+            let seen = std.Map.new<str,bool>()
+            for i in 0u64..keys.len() {
+                let key = keys.get(i)
+                if seen.contains_str(key) { return false }
+                let known = false
+                for member in allowed {
+                    if key == member { known = true }
+                }
+                if !known { return false }
+                seen.insert(key.clone(),true)
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+priv fn exact_entries(value: std.json.Value) -> bool {
+    match value {
+        .List { items } => {
+            for i in 0u64..items.len() {
+                if !exact_object(items.get(i), ["key","value"]) { return false }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+priv fn exact_profiles(value: std.json.Value) -> bool {
+    match value {
+        .List { items } => {
+            for i in 0u64..items.len() {
+                let profile = items.get(i)
+                if !exact_object(profile,["name","entries"]) { return false }
+                let entries: Option<std.FieldPatch<std.json.Value>> = try wood.json.field(profile,"entries")
+                if entries is .Some(.Set{value:entry_list}) {
+                    if !exact_entries(entry_list) { return false }
+                } else { return false }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+priv fn exact_document(value: std.json.Value) -> bool {
+    if !exact_object(value, ["current_context","defaults","profiles"]) { return false }
+    let defaults: Option<std.FieldPatch<std.json.Value>> = try wood.json.field(value,"defaults")
+    let profiles: Option<std.FieldPatch<std.json.Value>> = try wood.json.field(value,"profiles")
+    if defaults is .Some(.Set{value:entries}) {
+        if profiles is .Some(.Set{value:items}) { return exact_entries(entries) && exact_profiles(items) }
+    }
+    false
+}
+
+priv fn admit_config(request: [u8]) -> ConfigRequest fails { wood.service.Error } {
+    let value = wood.json.parse_bytes(request) catch { _ => fail .InvalidInput }
+    if !exact_object(value,["argv","env","config_json"]) { fail .InvalidInput }
+    wood.service.decode_input<ConfigRequest>(value)?
+}
+
+priv fn admit_document(text: str) -> wood.config.Document fails { wood.service.Error } {
+    let value = wood.json.parse(text) catch { _ => fail .InvalidInput }
+    if !exact_document(value) { fail .InvalidInput }
+    let document = wood.service.decode_input<wood.config.Document>(value)?
+    document.validate() catch { _ => fail .InvalidInput }
+    document
+}
+
+@export("wood_cli_browser_run_config")
+pub fn run_config(request: [u8], stdin: [u8], mut stdout: [u8], mut stderr: [u8], mut out_len: u32, mut err_len: u32, mut config_out: [u8], mut config_len: u32) -> i32 {
+    out_len = 0u32
+    err_len = 0u32
+    config_len = 0u32
+    if request.len() > 1048576u64 || stdin.len() > 1048576u64 || stdout.len() > 1048576u64 || stderr.len() > 1048576u64 || config_out.len() > 1048576u64 { return -1 }
+    let parsed: Option<ConfigRequest> = try admit_config(request)
+    let .Some(invocation) = parsed else { return -1 }
+    let admitted: Option<wood.config.Document> = try admit_document(invocation.config_json)
+    let .Some(document) = admitted else { return -1 }
+    let entries = invocation.env.entries()
+    let env: Option<std.sys.EnvMap> = try std.sys.EnvMap.from_in(.Exact, entries.view_of())
+    let .Some(environment) = env else { return -1 }
+    let input = Vec.new<u8>()
+    input.push_bytes(stdin)
+    let cfg = wood.cli.io.BufferConfig { input: move input, read_chunk_bytes: 16384u64, stdout_limit: stdout.len(), stderr_limit: stderr.len() }
+    try {
+        provide { wood.cli.io.Stdio.Buffered(cfg), wood.config.Store.BrowserStaged(document), common.woctl.Retry.Standard, wood.service.Runtime.LocalRetry } {
+            let code = common.woctl.run(invocation.argv, environment, common.woctl.local_catalog(), "local")?
+            let captured = wood.cli.io.Capture.snapshot()
+            let update = Vec.new<u8>()
+            if code == 0u8 {
+                if ConfigCapture.pending() is .Some(next) {
+                    // Serialization is explicit, only staged successful saves
+                    // are returned. No guest state survives this invocation.
+                    update.push_bytes(std.bytes.of_str(std.json.encode(next)).view_of())
+                }
+            }
+            // Preflight ALL lengths before exposing any output or staged save.
+            if captured.stdout.len() > stdout.len() || captured.stderr.len() > stderr.len() || update.len() > config_out.len() { return -2 }
+            if !copy_bytes(captured.stdout.view_of(), mut stdout, mut out_len) || !copy_bytes(captured.stderr.view_of(), mut stderr, mut err_len) || !copy_bytes(update.view_of(), mut config_out, mut config_len) {
+                out_len = 0u32
+                err_len = 0u32
+                config_len = 0u32
+                return -2
+            }
+            code.to_i32()
+        }
+    } catch {
+        wood.cli.io.Error.OutputLimit { .. } => { out_len = 0u32; err_len = 0u32; config_len = 0u32; -2 },
+        wood.cli.io.Error.InvalidChunkSize | wood.cli.io.Error.InvalidRead | wood.cli.io.Error.InputLimit { .. } | wood.cli.io.Error.Cancelled | wood.cli.io.Error.InputFailed | wood.cli.io.Error.OutputFailed { .. } => { out_len = 0u32; err_len = 0u32; config_len = 0u32; -3 },
+    }
+}
