@@ -10,7 +10,8 @@ pub fn wood_protocol_families() -> u32 {
     let count: Option<bool> = try count_smoke()
     let chat_reader: Option<bool> = try chat_reader_smoke()
     let audio_terminal: Option<bool> = try chat_audio_terminal_smoke()
-    if a.is_some() && g.is_some() && pass == .Some(true) && models == .Some(true) && count == .Some(true) && chat_reader == .Some(true) && audio_terminal == .Some(true) { 1 } else { 0 }
+    let logprobs: Option<bool> = try chat_logprobs_smoke()
+    if a.is_some() && g.is_some() && pass == .Some(true) && models == .Some(true) && count == .Some(true) && chat_reader == .Some(true) && audio_terminal == .Some(true) && logprobs == .Some(true) { 1 } else { 0 }
 }
 
 pub fn projected() -> bool fails { std.json.Bad, wood.api.wire.WireError } {
@@ -70,3 +71,14 @@ priv fn chat_audio_terminal_smoke()->bool fails {std.json.Bad,wood.api.wire.Wire
     let result=wood.api.genmsg.adapter.openai.collect_chat([move f1,move f2,move f3,.Done])?
     result.output.len()==1u64 && result.output[0].finish_reason is .Unchanged && result.output[0].raw.len()==3u64 && result.notes.len()==2u64
 }
+
+priv fn chat_logprobs_smoke()->bool fails {std.json.Bad,wood.api.wire.WireError,wood.api.genmsg.adapter.openai.ChatCollectError} {
+    let raw=r#"{"id":"fixture","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":2,"delta":{"role":"assistant","content":"雪"},"finish_reason":"stop","logprobs":{"content":[{"token":"雪","logprob":-1.00e-2,"bytes":[233,155,170],"top_logprobs":[],"future":0}],"refusal":[]}}]}"#
+    let frame:wood.api.genmsg.adapter.openai.ChatFrame = .Chunk{chunk:wood.api.openai.decode_chat_chunk(raw)?}
+    let collected=wood.api.genmsg.adapter.openai.collect_chat([move frame,.Done])?
+    let .Some(.Set{value:seq})=collected.choice_logprobs(2)? else {return false}
+    let .Set{value:tokens}=seq.content else {return false}
+    let .Set{value:refusals}=seq.refusal else {return false}
+    tokens.len()==1u64 && refusals.len()==0u64 && tokens[0].token=="雪" && tokens[0].logprob.text=="-1.00e-2" && tokens[0].bytes==.Set{value:[233u8,155u8,170u8]} && tokens[0].extensions.wire().encode()==r#"{"future":0}"#
+}
+test "external portable Chat logprob projection" {assert chat_logprobs_smoke()?}
