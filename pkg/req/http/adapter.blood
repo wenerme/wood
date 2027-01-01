@@ -1,0 +1,73 @@
+namespace wood.req.http
+
+// The public transport is deliberately independent of this optional adapter.
+// Provide only a bare official http.Client (Reactor/Live, or Stub for tests),
+// never redirect/retry middleware. Native TLS requires a separately audited
+// host provider; this module does not choose tls.Unaudited or any credentials.
+priv fn method(name:str)->http.Method fails {wood.req.TransportError} {
+    match name {
+        "GET"=>.Get, "POST"=>.Post, "PUT"=>.Put, "PATCH"=>.Patch,
+        "DELETE"=>.Delete, "HEAD"=>.Head, "OPTIONS"=>.Options,
+        _=>fail .Failed{message:"Unsupported HTTP method"},
+    }
+}
+priv fn limit(n:u64) fails {wood.req.TransportError} {
+    if n==0 || n>http.MAX_REPLY_BODY {fail .Failed{message:"Invalid HTTP response body limit"}}
+}
+priv fn validate_url(url:str) fails {wood.req.TransportError} {
+    for i in 0u64..url.len(){if url.byte(i)==35u8{fail .Failed{message:"HTTP URL cannot contain a fragment"}}}
+    let p=http.parse_url(url) catch {_=>fail .Failed{message:"Invalid HTTP URL"}}
+    // Cleartext is only allowed for explicitly configured literal loopback
+    // fixtures; never turn on arbitrary insecure remote access.
+    if p.scheme==http.Scheme.Http && p.host!="127.0.0.1" {fail .Failed{message:"Cleartext HTTP requires literal loopback"}}
+}
+priv fn forbidden_header(name:str)->bool {
+    let lower=std.text.ascii_lower_str(name)
+    match lower {
+      "host"|"content-length"|"transfer-encoding"|"connection"|"upgrade"|"trailer"|"te"|"expect"|"proxy-connection"|"proxy-authorization"=>true,
+      _=>false,
+    }
+}
+pub fn prepare(r:wood.req.Request,max_response_bytes:u64,default_timeout_ms:u64)->http.ClientRequest fails {wood.req.TransportError} {
+    if r.response_format==.Stream {fail .StreamingRequired}
+    limit(max_response_bytes)?
+    if default_timeout_ms==0{fail .Failed{message:"HTTP timeout must be positive"}}
+    let timeout=match r.timeout_ms {.Some(n)=>n,.None=>default_timeout_ms}
+    if timeout==0{fail .Failed{message:"HTTP timeout must be positive"}}
+    validate_url(r.url)?
+    let headers=http.ClientHeaders.new()
+    for h in r.headers {
+        if forbidden_header(h.name){fail .Failed{message:"HTTP framing headers are transport-owned"}}
+        headers.append(h.name,h.value) catch {_=>fail .Failed{message:"Invalid HTTP header"}}
+    }
+    let body=match r.body {.Some(data)=>http.ClientBody.Bytes{data:data.clone()},.None=>http.ClientBody.Empty}
+    http.ClientRequest{method:method(r.method)?,url:r.url.clone(),headers:move headers,body:move body,timeout:http.ClientTimeout{connect_ms:timeout,headers_ms:timeout,total_ms:timeout,idle_ms:timeout},max_response_bytes:max_response_bytes}
+}
+priv fn response(r:http.ClientResponse)->wood.req.Response fails {wood.req.TransportError} {
+    let headers=Vec.new<wood.req.Field>()
+    for h in r.headers.entries() {
+        let value=std.text.from_utf8_slice(h.value.view_of()) catch {_=>fail .Failed{message:"Non-UTF8 HTTP response header unsupported"}}
+        headers.push(wood.req.Field{name:h.name.clone(),value:move value})
+    }
+    wood.req.Response{status:r.status,headers:move headers,body:r.body.clone()}
+}
+pub fn send(r:wood.req.Request,max_response_bytes:u64,default_timeout_ms:u64)->wood.req.Response needs {http.Client} fails {wood.req.TransportError} {
+    let request=prepare(r,max_response_bytes,default_timeout_ms)?
+    let reply=http.Client.execute(request) catch {
+        http.ClientError.Request{kind,..}=>match kind {
+            http.RequestError.Timeout{..}=>fail .Timeout,
+            http.RequestError.Cancelled=>fail .Cancelled,
+            _=>fail .Failed{message:"HTTP request failed"},
+        },
+        http.ClientError.Response{kind,..}=>match kind {
+            http.ResponseError.BodyTooLarge{..}=>fail .Failed{message:"HTTP response exceeded body limit"},
+            _=>fail .Failed{message:"HTTP response failed"},
+        },
+    }
+    response(reply)?
+}
+pub layer wood.req.Transport.DirectHttp(max_response_bytes:u64,default_timeout_ms:u64): wood.req.Transport needs {http.Client} {
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError} {
+        wood.req.http.send(request,max_response_bytes,default_timeout_ms)?
+    }
+}

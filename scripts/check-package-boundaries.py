@@ -38,6 +38,27 @@ def violations(graph):
             if dep_path.parts and dep_path.parts[0] == "internal":
                 errors.append(f"public package {name} reaches internal {dep} ({dep_path})")
             stack += dep_edges
+    # Native transport dependencies stay beyond portable request, schema,
+    # command and browser boundaries, even when reached transitively.
+    host_only = {"wood.req.http", "http", "tls", "tls.io"}
+    for name in packages:
+        portable = name.startswith("wood.api.") or name.startswith("wood.cli.") or name in {
+            "wood.req", "wood.service", "wood.service.remote", "wood.config",
+            "common.woctl", "wood.examples.woctl_browser",
+        }
+        if not portable:
+            continue
+        stack = [name]
+        seen = set()
+        while stack:
+            dep = stack.pop()
+            if dep in seen:
+                continue
+            seen.add(dep)
+            if dep in host_only:
+                errors.append(f"portable package {name} reaches native HTTP dependency {dep}")
+            if dep in packages:
+                stack += packages[dep][1]
     return errors
 
 def self_test():
@@ -47,6 +68,9 @@ def self_test():
     assert violations("other (pkg/other)")
     assert not violations("wood.a (pkg/a): detail\ndetail (pkg/a/internal/detail)")
     assert violations("wood.a (pkg/a): detail\ndetail (pkg/a/internal/detail): common\ncommon (internal/common)")
+    assert violations("wood.req (pkg/req): wood.req.http\nwood.req.http (pkg/req/http): http")
+    assert violations("common.woctl (internal/common/woctl): http")
+    assert not violations("wood.req (pkg/req)\nwood.req.http (pkg/req/http): wood.req, http\nwood.app.woctl (apps/woctl): wood.req.http")
     print("Package boundary self-tests passed")
 
 if __name__ == "__main__":

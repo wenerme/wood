@@ -1,0 +1,39 @@
+namespace common.woctl
+
+pub const CAT_CHUNK_BYTES: u64 = 16384
+
+@derive(Copy, std.Eq)
+priv enum CatPhase { Open, Finished, Cancelled }
+
+// State contains no queued data: one accepted input yields one result before
+// the next demand. The native loop and browser step use this exact transition.
+pub struct CatSession {
+    priv phase: CatPhase
+}
+pub fn CatSession.new() -> CatSession { CatSession { phase: .Open } }
+
+pub enum CatStep {
+    Output { bytes: Vec<u8>, eof: bool }
+    InvalidInput
+    OutputLimit
+    Closed
+    Cancelled
+}
+
+pub fn cat_step(mut session: CatSession, move input: Vec<u8>, eof: bool, output_capacity: u64) -> CatStep {
+    match session.phase {
+        .Cancelled => { return .Cancelled },
+        .Finished => { return .Closed },
+        .Open => {},
+    }
+    if input.len() > CAT_CHUNK_BYTES || (!eof && input.len() == 0) { return .InvalidInput }
+    if input.len() > output_capacity { return .OutputLimit }
+    if eof { session.phase = .Finished }
+    .Output { bytes: move input, eof }
+}
+
+pub fn cat_cancel(mut session: CatSession) -> bool {
+    if session.phase != .Open { return false }
+    session.phase = .Cancelled
+    true
+}

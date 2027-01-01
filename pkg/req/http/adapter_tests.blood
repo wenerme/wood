@@ -1,0 +1,57 @@
+namespace wood.req.http
+
+priv fn fixture_request(method:str,path:str)->wood.req.Request {
+    wood.req.Request{operation_id:"fixture",method:method.clone(),url:"http://127.0.0.1:8080/$path",headers:[],body:.None,timeout_ms:.None,metadata:[],response_format:.Json,replay:.Unknown}
+}
+test "direct official HTTP adapter preserves 307, repeats headers, bytes and deadline; never follows or retries" {
+    let headers=http.ClientHeaders.new()
+    headers.append("Location","http://127.0.0.1:8080/wrong")?
+    headers.append("Set-Cookie","a=1")?
+    headers.append("Set-Cookie","b=2")?
+    let routes: Vec<http.StubRoute> = [http.StubRoute.ok(.Post,.Exact{path:"/call"},307,move headers,[123u8,125u8])]
+    let c=http.ClientStubConfig{routes:move routes,chunk_size:1}
+    provide {http.Client.Stub(move c),wood.req.Transport.DirectHttp(16,5000)} {
+        let r=fixture_request("POST","call")
+        r.headers=[wood.req.Field{name:"x-demo",value:"first"},wood.req.Field{name:"x-demo",value:"second"},wood.req.Field{name:"authorization",value:"Bearer fixture-only"}]
+        r.body=.Some([1u8,2u8])
+        r.timeout_ms=.Some(321)
+        let got=wood.req.execute(r)?
+        assert got.status==307 && got.body==[123u8,125u8]
+        assert got.headers.len()==3 && got.headers[1].value=="a=1" && got.headers[2].value=="b=2"
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        let sent=requests[0]
+        assert sent.method==http.Method.Post && sent.timeout.total_ms==321 && sent.max_response_bytes==16
+        assert sent.body==http.ClientBody.Bytes{data:[1u8,2u8]}
+        assert sent.headers.get_all("x-demo")==["first","second"]
+        assert sent.headers.get("authorization")==.Some("Bearer fixture-only")
+    }
+}
+test "oversize, timeout and cancellation are fail closed, body handle always closes" {
+    let c=http.ClientStubConfig{routes:[http.StubRoute.text(.Get,.Exact{path:"/large"},200,"many bytes"),http.StubRoute.err(.Get,.Exact{path:"/timeout"},.Timeout{phase:.Total}),http.StubRoute.err(.Get,.Exact{path:"/cancel"},.Cancelled)],chunk_size:2}
+    provide {http.Client.Stub(move c),wood.req.Transport.DirectHttp(4,5000)} {
+        let exceeded=false
+        let _=wood.req.execute(fixture_request("GET","large")) catch {wood.req.TransportError.Failed{message}=>{assert message=="HTTP response exceeded body limit";exceeded=true;wood.req.Response{status:0,headers:[],body:[]}},_=>?}
+        assert exceeded && http.ClientStubCtrl.open_body_count()==0
+        let timed=false
+        let _=wood.req.execute(fixture_request("GET","timeout")) catch {wood.req.TransportError.Timeout=>{timed=true;wood.req.Response{status:0,headers:[],body:[]}},_=>?}
+        assert timed
+        let cancelled=false
+        let _=wood.req.execute(fixture_request("GET","cancel")) catch {wood.req.TransportError.Cancelled=>{cancelled=true;wood.req.Response{status:0,headers:[],body:[]}},_=>?}
+        assert cancelled && http.ClientStubCtrl.request_count()==3 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "invalid request options rejected before official client is touched" {
+    provide {http.Client.Stub(http.ClientStubConfig{}),wood.req.Transport.DirectHttp(4,5000)} {
+        let r=fixture_request("GET","nothing")
+        r.timeout_ms=.Some(0)
+        assert (try wood.req.execute(r)).is_err()
+        r.timeout_ms=.None
+        r.url="http://example.test/"
+        assert (try wood.req.execute(r)).is_err()
+        r.url="http://127.0.0.1:8080/nothing"
+        r.headers=[wood.req.Field{name:"Content-Length",value:"4"}]
+        assert (try wood.req.execute(r)).is_err()
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}

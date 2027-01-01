@@ -42,13 +42,40 @@ priv layer wood.config.Store.NativeFile(path: Option<str>): wood.config.Store ne
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
-    let args = std.os.args()
-    let env = std.sys.Env.snapshot()
-    let file = env.get("WOCTL_CONFIG")
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
+    let args=std.os.args()
+    let host_env=std.sys.Env.snapshot()
+    let env=std.sys.EnvMap.unset(move host_env,"WOCTL_REMOTE_AUTHORIZATION")
+    let file=env.get("WOCTL_CONFIG")
     try {
-        provide { wood.cli.io.Stdio.Native, wood.config.Store.NativeFile(file), common.woctl.Retry.Standard, wood.service.Runtime.LocalRetry } {
-            common.woctl.run(args, env, common.woctl.local_catalog(), "local")?
+        provide { wood.cli.io.Stdio.Native, wood.config.Store.NativeFile(file) } {
+            // Do not load a profile a second time after an unsuccessful selection.
+            let selected=common.woctl.service_context(args,env) catch {
+                cli.Usage { code, message, .. } => {
+                    wood.cli.io.write_text(if code == 0u8 { .Stdout } else { .Stderr }, if message.ends_with("\n") { message } else { "$message\n" })?
+                    return code
+                },
+                wood.config.Error.InvalidName | wood.config.Error.DuplicateProfile | wood.config.Error.DuplicateKey | wood.config.Error.UnknownContext => {
+                    wood.cli.io.write_text(.Stderr, "invalid or unknown context\n")?
+                    return 2u8
+                },
+                wood.config.StoreError.Unavailable | wood.config.StoreError.Corrupt | wood.config.StoreError.Conflict => {
+                    wood.cli.io.write_text(.Stderr, "context storage failed\n")?
+                    return 1u8
+                },
+            }
+            if selected is .Some(context) {
+                let backend=context.resolve("backend",.None,env.get("WOCTL_BACKEND")) catch {
+                    wood.config.Error.InvalidName | wood.config.Error.DuplicateProfile | wood.config.Error.DuplicateKey | wood.config.Error.UnknownContext => {
+                        wood.cli.io.write_text(.Stderr, "invalid or unknown context\n")?
+                        return 2u8
+                    },
+                }
+                if backend is .Some(value) { if value.value == "remote" { return run_remote(args,env,context)? } }
+            }
+            provide { common.woctl.Retry.Standard, wood.service.Runtime.LocalRetry } {
+                common.woctl.run_selected(args,env,common.woctl.local_catalog(),"local",selected)?
+            }
         }
     } catch {
         wood.cli.io.Error.Cancelled => 130u8,

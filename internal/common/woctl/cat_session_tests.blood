@@ -1,0 +1,32 @@
+namespace common.woctl
+
+test "incremental cat validates parser and returns bytes before EOF" {
+    let env = std.sys.EnvMap.from_in(.Exact, [("WOCTL_CONTEXT","nonexistent")])?
+    assert start_cat(["cat","unexpected"],env).is_none()
+    assert start_cat(["--help"],env).is_none()
+    assert start_cat(["env","X"],env).is_none()
+    let .Some(session) = start_cat(["--context","ignored","cat"],env) else { assert false; return }
+    let first = cat_step(mut session,[0u8,255u8],false,2u64)
+    assert first is .Output { bytes, eof } && bytes == [0u8,255u8] && !eof
+    let second = cat_step(mut session,[128u8],false,1u64)
+    assert second is .Output { bytes, eof } && bytes == [128u8] && !eof
+    let third = cat_step(mut session,[],true,0u64)
+    assert third is .Output { bytes, eof } && bytes.len() == 0u64 && eof
+    assert cat_step(mut session,[1u8],true,1u64) is .Closed
+    assert !cat_cancel(mut session)
+}
+
+test "cat step bounds and cancellation never publish another chunk" {
+    let session = CatSession.new()
+    assert cat_step(mut session,[],false,CAT_CHUNK_BYTES) is .InvalidInput
+    let excess = Vec.new<u8>()
+    for _ in 0u64..CAT_CHUNK_BYTES+1u64 { excess.push(0u8) }
+    assert cat_step(mut session,move excess,false,CAT_CHUNK_BYTES+1u64) is .InvalidInput
+    assert cat_step(mut session,[1u8,2u8],true,1u64) is .OutputLimit
+    let accepted = cat_step(mut session,[1u8,2u8],false,2u64)
+    assert accepted is .Output { bytes, eof } && bytes == [1u8,2u8] && !eof
+    assert cat_cancel(mut session)
+    assert !cat_cancel(mut session)
+    assert cat_step(mut session,[3u8],false,1u64) is .Cancelled
+    assert cat_step(mut session,[],true,0u64) is .Cancelled
+}

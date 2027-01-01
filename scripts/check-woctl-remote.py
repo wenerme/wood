@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Native CLI remote profile, dynamic schema/call and transport refusal gates."""
+import hashlib
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import uuid
+
+exe = Path(sys.argv[1] if len(sys.argv) > 1 else 'target/woctl').resolve()
+binary_sha = hashlib.sha256(exe.read_bytes()).hexdigest()
+method = 'late_' + uuid.uuid4().hex
+next_method = 'changed_' + uuid.uuid4().hex
+secret = 'Bearer fixture-only-' + uuid.uuid4().hex
+current = [method]
+requests = []
+redirect_followed = []
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, status, value, headers=None):
+        raw = json.dumps(value, separators=(',', ':')).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(raw)))
+        self.send_header('Connection', 'close')
+        for key, val in (headers or {}).items():
+            self.send_header(key, val)
+        self.end_headers()
+        try:
+            self.wfile.write(raw)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        self.close_connection = True
+
+    def record(self):
+        requests.append((self.command,self.path,self.headers.get('Authorization')))
+        if self.path == '/should-not-follow':
+            redirect_followed.append(self.path)
+            self.reply(500, {'forbidden': True})
+            return False
+        if self.headers.get('Authorization') != secret:
+            self.reply(401, {'secret': secret})
+            return False
+        return True
+
+    def do_GET(self):
+        if not self.record(): return
+        if self.path == '/service/demo/schema':
+            self.reply(200, {'tools': {current[0]: {
+                'inputSchema': {'type':'object'}, 'outputSchema': {'type':'object'},
+                'description': 'Added after executable was built', 'annotations': {'readOnlyHint':True}}}})
+        else:
+            self.reply(404, {'secret':secret})
+
+    def do_POST(self):
+        if not self.record(): return
+        if self.path != '/service/demo/call':
+            self.reply(404, {'secret':secret}); return
+        raw = self.rfile.read(int(self.headers['Content-Length']))
+        payload = json.loads(raw)
+        assert set(payload) == {'toolName','input'}, payload
+        if payload['toolName'] == 'redirect':
+            self.reply(302, {'secret':secret}, {'Location':'/should-not-follow'})
+        elif payload['toolName'] == 'oversized':
+            self.reply(200, {'data':'x' * (2 * 1024 * 1024)})
+        elif payload['toolName'] != current[0]:
+            self.reply(404, {'secret':secret})
+        else:
+            self.reply(200, {'method':current[0], 'input':payload['input']})
+
+with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.TemporaryDirectory() as temp:
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        url = 'http://127.0.0.1:' + str(server.server_port)
+        config = Path(temp) / 'contexts.json'
+        def profile(name, endpoint):
+            return {'name':name,'entries':[{'key':'backend','value':'remote'},
+              {'key':'remote_url','value':endpoint},{'key':'remote_service','value':'demo'}]}
+        config.write_text(json.dumps({'current_context':'local','defaults':[], 'profiles':[
+          {'name':'local','entries':[]},profile('loopback',url),
+          profile('invalid-http','http://example.test:80'),profile('invalid-tls',url.replace('http:','https:')),
+          profile('invalid-authority',url+'@example.test')]}))
+        env = {'WOCTL_CONFIG':str(config), 'WOCTL_REMOTE_AUTHORIZATION':secret}
+        def run(*args, code=0, auth=True):
+            overrides = env if auth else {'WOCTL_CONFIG':str(config)}
+            p = subprocess.run([exe,*args], env=overrides, capture_output=True,timeout=15,check=False)
+            assert p.returncode == code, (args,p.returncode,p.stderr)
+            assert secret.encode() not in p.stdout + p.stderr
+            if code == 0: assert not p.stderr,(args,p.stderr)
+            else: assert not p.stdout and p.stderr,(args,p.stdout,p.stderr)
+            return p.stdout
+        assert json.loads(run('service','list')) == ['retry'] and not requests
+        assert json.loads(run('--context','loopback','service','list')) == ['demo'] and not requests
+        schema=json.loads(run('--context','loopback','service','describe','demo'))
+        assert [o['name'] for o in schema['operations']] == [method]
+        assert json.loads(run('--context','loopback','service','call','demo',method,'--input','{"large":9007199254740993,"empty":null}')) == {'method':method,'input':{'large':9007199254740993,'empty':None}}
+        current[0] = next_method
+        schema=json.loads(run('--context','loopback','service','describe','demo'))
+        assert [o['name'] for o in schema['operations']] == [next_method]
+        assert json.loads(run('--context','loopback','service','call','demo',next_method,'--input','null')) == {'method':next_method,'input':None}
+        run('--context','loopback','service','call','demo',method,code=1)
+        before=len(requests)
+        run('--context','loopback','service','describe','other',code=2)
+        assert len(requests)==before
+        for bad in ['invalid-http','invalid-tls','invalid-authority']:
+            run('--context',bad,'service','describe','demo',code=2)
+        assert len(requests)==before
+        run('--context','loopback','service','describe','demo',code=1,auth=False)
+        before_redirect=len(requests)
+        run('--context','loopback','service','call','demo','redirect',code=1)
+        assert not redirect_followed and len(requests)==before_redirect+1
+        before_oversized=len(requests)
+        run('--context','loopback','service','call','demo','oversized',code=1)
+        assert len(requests)==before_oversized+1
+        assert hashlib.sha256(exe.read_bytes()).hexdigest() == binary_sha
+        assert secret not in config.read_text()
+        hidden=subprocess.run([exe,'env','WOCTL_REMOTE_AUTHORIZATION'],env=env,capture_output=True,timeout=15)
+        assert hidden.returncode==1 and hidden.stdout==b'' and hidden.stderr==b''
+    finally:
+        server.shutdown()
+        worker.join(timeout=5)
+print('woctl loopback: dynamic method discovery/call, stable binary, host auth, endpoint/refusal/redirect/body limits passed')

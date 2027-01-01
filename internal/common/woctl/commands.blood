@@ -66,11 +66,32 @@ priv fn usage_error(text: str) -> u8 needs { wood.cli.io.Stdio } fails { wood.cl
     wood.cli.io.write_text(.Stderr, "$text\n")?
     2u8
 }
+/// Only the exact portable parser can admit a streaming cat session.
+pub fn start_cat(args: Vec<str>, environment: std.sys.EnvMap) -> Option<CatSession> {
+    let parsed: Option<Options> = try wood.cli.parse.parse<Options>(args.clone(), environment.clone())
+    let .Some(options) = parsed else { return .None }
+    match options.command {
+        .Cat => .Some(CatSession.new()),
+        _ => .None,
+    }
+}
+
 priv fn copy_stream() needs { wood.cli.io.Stdio } fails { wood.cli.io.Error } {
+    let session = CatSession.new()
     loop {
-        match wood.cli.io.read_chunk(16384u64)? {
-            .Eof => { return }
-            .Chunk { bytes } => { wood.cli.io.write(.Stdout, bytes.view_of())? }
+        let read = wood.cli.io.read_chunk(CAT_CHUNK_BYTES)?
+        let eof = read is .Eof
+        let bytes = match read {
+            .Eof => Vec.new<u8>(),
+            .Chunk { bytes } => move bytes,
+        }
+        match cat_step(mut session, move bytes, eof, CAT_CHUNK_BYTES) {
+            .Output { bytes, eof: done } => {
+                if bytes.len() > 0 { wood.cli.io.write(.Stdout, bytes.view_of())? }
+                if done { return }
+            },
+            .Cancelled => fail .Cancelled,
+            .InvalidInput | .OutputLimit | .Closed => fail .InvalidRead,
         }
     }
 }
@@ -163,7 +184,19 @@ priv fn backend_matches(selected: wood.config.SelectedContext, environment: std.
 
 /// All arguments, environment and configuration are caller-owned. Parsing
 /// does not touch host state. Only the composition root selects layers.
+pub fn service_context(args: Vec<str>, environment: std.sys.EnvMap) -> Option<wood.config.SelectedContext> needs {wood.config.Store} fails {cli.Usage, wood.config.Error, wood.config.StoreError} {
+    let options = wood.cli.parse.parse<Options>(args.clone(), environment.clone())?
+    match options.command {
+        .Service { .. } | .RetryDelay { .. } => .Some(wood.config.load_selected(wood.config.Selection { flag: options.context.clone(), environment: environment.get("WOCTL_CONTEXT") })?),
+        _ => .None,
+    }
+}
+
 pub fn run(args: Vec<str>, environment: std.sys.EnvMap, catalog: wood.service.Catalog, backend: str) -> u8 needs { wood.cli.io.Stdio, wood.config.Store, wood.service.Runtime } fails { wood.cli.io.Error } {
+    run_selected(args,environment,catalog,backend,.None)?
+}
+
+pub fn run_selected(args: Vec<str>, environment: std.sys.EnvMap, catalog: wood.service.Catalog, backend: str, selection: Option<wood.config.SelectedContext>) -> u8 needs { wood.cli.io.Stdio, wood.config.Store, wood.service.Runtime } fails { wood.cli.io.Error } {
     try {
         let options = wood.cli.parse.parse<Options>(args.clone(), environment.clone())?
         let flag = options.context
@@ -178,14 +211,20 @@ pub fn run(args: Vec<str>, environment: std.sys.EnvMap, catalog: wood.service.Ca
                 run_context(action, document, selected)?
             },
             .Service { action } => {
-                let selected = wood.config.load_selected(wood.config.Selection { flag: flag.clone(), environment: environment.get("WOCTL_CONTEXT") })?
+                let selected = match selection {
+                    .Some(value) => value.clone(),
+                    .None => wood.config.load_selected(wood.config.Selection { flag: flag.clone(), environment: environment.get("WOCTL_CONTEXT") })?,
+                }
                 if !backend_matches(selected, environment, backend)? {
                     return usage_error("selected service backend is not available in this host")?
                 }
                 run_service(action, catalog)?
             },
             .RetryDelay { attempt } => {
-                let selected = wood.config.load_selected(wood.config.Selection { flag: flag.clone(), environment: environment.get("WOCTL_CONTEXT") })?
+                let selected = match selection {
+                    .Some(value) => value.clone(),
+                    .None => wood.config.load_selected(wood.config.Selection { flag: flag.clone(), environment: environment.get("WOCTL_CONTEXT") })?,
+                }
                 if !backend_matches(selected, environment, backend)? {
                     return usage_error("selected service backend is not available in this host")?
                 }
