@@ -1,0 +1,18 @@
+namespace wood.examples.anthropic_editor_result_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let bash=wood.api.anthropic.messages.BashCodeToolResult{tool_use_id:"b",content:.Result{value:wood.api.anthropic.messages.BashCodeResult{content:[wood.api.anthropic.messages.BashCodeFile{file_id:"fixture"}],return_code:0,stderr:"",stdout:"offline"}}}
+    let editor=wood.api.anthropic.messages.TextEditorToolResult{tool_use_id:"e",content:.View{value:wood.api.anthropic.messages.TextEditorViewResult{content:"opaque",file_type:.Pdf,num_lines:.Set{value:0},start_line:.Clear}}}
+    let a="{\"type\":\"bash_code_execution_tool_result\",\"tool_use_id\":\"b\",\"content\":{\"type\":\"bash_code_execution_result\",\"content\":[{\"type\":\"bash_code_execution_output\",\"file_id\":\"fixture\"}],\"return_code\":0,\"stderr\":\"\",\"stdout\":\"offline\"}}"
+    let b="{\"type\":\"text_editor_code_execution_tool_result\",\"tool_use_id\":\"e\",\"content\":{\"type\":\"text_editor_code_execution_view_result\",\"content\":\"opaque\",\"file_type\":\"pdf\",\"num_lines\":0,\"start_line\":null}}"
+    if bash.encode()?!=a||editor.encode()?!=b{return false}
+    let req=wood.api.anthropic.messages.Request.new("m",16,[wood.api.anthropic.messages.MessageParam.new(.Assistant,.Blocks{items:[.BashCodeToolResult{value:bash.to_param()?},.TextEditorToolResult{value:editor.to_param()?}]})])
+    let round=wood.api.anthropic.messages.Request.decode(req.encode()?)?
+    let .Blocks{items}=round.messages[0].content else{return false}
+    let .BashCodeToolResult{value:x}=items[0] else{return false}
+    let .TextEditorToolResult{value:y}=items[1] else{return false}
+    x.encode()?==a&&y.encode()?==b
+}
+@export("wood_anthropic_editor_result_probe")
+pub fn wood_anthropic_editor_result_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external native Anthropic bash and editor replay probe"{assert probe()?}

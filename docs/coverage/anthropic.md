@@ -167,3 +167,20 @@ as a native consumer and a freestanding WebAssembly export. It constructs
 and round-trips the returned/replayed result, exact encrypted string,
 file IDs and zero return code, including a container upload Param
 reference. It does not load the referenced file or execute/decrypt anything.
+
+Stable Bash and Text Editor returned-result wire families are now typed.
+Bash preserves ordered file references, signed i64 return code, stderr,
+stdout and five documented error codes. Text Editor distinguishes create
+(boolean update flag), view (opaque string content, open text/image/pdf
+file type, optional signed line metadata), replace (optional ordered lines
+and signed counts/offsets), and five error codes with optional message.
+The result envelope shares native content with its replay Param but only
+the latter owns cache control; field-wise replay rejects reserved
+extension collisions. Unknown tags and nested fields survive, and the
+native collector retains static result blocks without interpretation.
+The pinned stable SDK source is
+`d95e7cfb36b3e0096bb969283ec6e069e849c8b1`; no beta variants or
+additional tool declaration are implied. The native and freestanding WASM
+consumer validates Bash file-reference and PDF-view wire replay only.
+There is no shell, interpreter, path resolution, file read/write,
+content decoding or editing capability in these DTOs.

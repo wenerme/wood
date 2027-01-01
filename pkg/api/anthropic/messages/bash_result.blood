@@ -1,0 +1,63 @@
+namespace wood.api.anthropic.messages
+
+/// Wire references and returned output only. Never resolve a path or run code.
+pub struct BashCodeFile {
+    pub file_id:str
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn BashCodeFile.from_value(v:std.json.Value)->BashCodeFile fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="bash_code_execution_output"{fail .WrongProtocol{expected:"bash_code_execution_output"}}
+    BashCodeFile{file_id:wood.api.wire.required_string(v,"file_id")?,extensions:wood.api.wire.Extensions.from_object(v,["type","file_id"])?}
+}
+pub fn BashCodeFile.to_value(v:BashCodeFile)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"bash_code_execution_output"});b.push("file_id",.Str{value:v.file_id.clone()});v.extensions.merge(b.finish(),["type","file_id"])?
+}
+pub struct BashCodeResult {
+    pub content:Vec<BashCodeFile>
+    pub return_code:i64
+    pub stderr:str
+    pub stdout:str
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn BashCodeResult.from_value(v:std.json.Value)->BashCodeResult fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="bash_code_execution_result"{fail .WrongProtocol{expected:"bash_code_execution_result"}}
+    let raw=wood.api.wire.required_kind(v,"content",.Array)?;let files=Vec.new<BashCodeFile>()
+    for i in 0u64..raw.len(){let .Some(item)=raw.at_view(i) else{fail .OutOfRange{field:"content"}};files.push(BashCodeFile.from_value(item.to_owned())?)}
+    BashCodeResult{content:move files,return_code:code_return_code(v)?,stderr:wood.api.wire.required_string(v,"stderr")?,stdout:wood.api.wire.required_string(v,"stdout")?,extensions:wood.api.wire.Extensions.from_object(v,["type","content","return_code","stderr","stdout"])?}
+}
+pub fn BashCodeResult.to_value(v:BashCodeResult)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"bash_code_execution_result"});let files=std.buf.new<std.json.Value>()
+    for item in v.content{files.push(item.to_value()?)};b.push("content",.List{items:move files})
+    b.push("return_code",.Number{value:std.json.Number{text:std.text.show(v.return_code)}});b.push("stderr",.Str{value:v.stderr.clone()});b.push("stdout",.Str{value:v.stdout.clone()})
+    v.extensions.merge(b.finish(),["type","content","return_code","stderr","stdout"])?
+}
+pub enum BashCodeErrorCode { InvalidToolInput, Unavailable, TooManyRequests, ExecutionTimeExceeded, OutputFileTooLarge, Unknown{wire:str} }
+pub fn BashCodeErrorCode.from_wire(v:str)->BashCodeErrorCode{
+    match v{"invalid_tool_input"=>.InvalidToolInput,"unavailable"=>.Unavailable,"too_many_requests"=>.TooManyRequests,"execution_time_exceeded"=>.ExecutionTimeExceeded,"output_file_too_large"=>.OutputFileTooLarge,_=>.Unknown{wire:v.clone()}}
+}
+pub fn BashCodeErrorCode.wire(v:BashCodeErrorCode)->str{
+    match v{.InvalidToolInput=>"invalid_tool_input",.Unavailable=>"unavailable",.TooManyRequests=>"too_many_requests",.ExecutionTimeExceeded=>"execution_time_exceeded",.OutputFileTooLarge=>"output_file_too_large",.Unknown{wire}=>wire.clone()}
+}
+pub struct BashCodeError {
+    pub error_code:BashCodeErrorCode
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn BashCodeError.from_value(v:std.json.Value)->BashCodeError fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="bash_code_execution_tool_result_error"{fail .WrongProtocol{expected:"bash_code_execution_tool_result_error"}}
+    BashCodeError{error_code:BashCodeErrorCode.from_wire(wood.api.wire.required_string(v,"error_code")?),extensions:wood.api.wire.Extensions.from_object(v,["type","error_code"])?}
+}
+pub fn BashCodeError.to_value(v:BashCodeError)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"bash_code_execution_tool_result_error"});b.push("error_code",.Str{value:v.error_code.wire()});v.extensions.merge(b.finish(),["type","error_code"])?
+}
+pub enum BashCodeContent { Result{value:BashCodeResult}, Error{value:BashCodeError}, Unknown{kind:str,extensions:wood.api.wire.Extensions} }
+pub fn BashCodeContent.from_value(v:std.json.Value)->BashCodeContent fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="bash_code_execution_result"{return .Result{value:BashCodeResult.from_value(v)?}}
+    if kind=="bash_code_execution_tool_result_error"{return .Error{value:BashCodeError.from_value(v)?}}
+    .Unknown{kind:kind.clone(),extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn BashCodeContent.to_value(v:BashCodeContent)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{.Result{value}=>value.to_value()?,.Error{value}=>value.to_value()?,
+        .Unknown{kind,extensions}=>{if kind=="bash_code_execution_result"||kind=="bash_code_execution_tool_result_error"{fail .WrongProtocol{expected:"typed bash result"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}

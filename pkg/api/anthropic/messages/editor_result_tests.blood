@@ -1,0 +1,103 @@
+namespace wood.api.anthropic.messages
+
+test "native bash result wire preserves file IDs signed return code and ordered nested extensions" {
+    let result=BashCodeToolResult{tool_use_id:"fixture",content:.Result{value:BashCodeResult{content:[BashCodeFile{file_id:"file-fixture",extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"n\":9007199254740993,\"n\":1.00e50}")?,[])?},BashCodeFile{file_id:"file-fixture"}],return_code:-1,stderr:"fixture stderr",stdout:"fixture stdout"}}}
+    let expected="{\"type\":\"bash_code_execution_tool_result\",\"tool_use_id\":\"fixture\",\"content\":{\"type\":\"bash_code_execution_result\",\"content\":[{\"type\":\"bash_code_execution_output\",\"file_id\":\"file-fixture\",\"n\":9007199254740993,\"n\":1.00e50},{\"type\":\"bash_code_execution_output\",\"file_id\":\"file-fixture\"}],\"return_code\":-1,\"stderr\":\"fixture stderr\",\"stdout\":\"fixture stdout\"}}"
+    assert result.encode()?==expected
+    let response=Response.new("r","m",[.BashCodeToolResult{value:result}],Usage.new(2,3))
+    let .BashCodeToolResult{value:returned}=Response.decode(response.encode()?)?.content[0] else {assert false;return}
+    let .Result{value:out}=returned.content else {assert false;return}
+    assert out.return_code== -1i64&&out.stderr=="fixture stderr"&&out.stdout=="fixture stdout"&&out.content.len()==2u64
+    assert out.content[0].file_id=="file-fixture"&&out.content[0].file_id==out.content[1].file_id
+    assert out.content[0].extensions.wire().encode()=="{\"n\":9007199254740993,\"n\":1.00e50}"
+    let replay=returned.to_param()?;assert replay.encode()?==expected
+    let req=Request.new("m",16,[MessageParam.new(.Assistant,.Blocks{items:[.BashCodeToolResult{value:replay}]})])
+    let .Blocks{items}=Request.decode(req.encode()?)?.messages[0].content else {assert false;return}
+    let .BashCodeToolResult{value:again}=items[0] else {assert false;return}
+    assert again.encode()?==expected
+}
+test "native text editor creates view and replacement result DTOs without interpreting content" {
+    let view=TextEditorToolResult{tool_use_id:"view",content:.View{value:TextEditorViewResult{content:"opaque supplied text",file_type:.Text,num_lines:.Set{value:0},start_line:.Clear,total_lines:.Set{value:9007199254740993},extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"vendor\":false}")?,[])?}}}
+    let view_golden="{\"type\":\"text_editor_code_execution_tool_result\",\"tool_use_id\":\"view\",\"content\":{\"type\":\"text_editor_code_execution_view_result\",\"content\":\"opaque supplied text\",\"file_type\":\"text\",\"num_lines\":0,\"start_line\":null,\"total_lines\":9007199254740993,\"vendor\":false}}"
+    assert view.encode()?==view_golden
+    let decoded=TextEditorToolResult.decode(view_golden)?
+    let .View{value:v}=decoded.content else{assert false;return}
+    assert v.file_type is .Text&&v.content=="opaque supplied text"&&v.num_lines==.Set{value:0i64}&&v.start_line is .Clear&&v.total_lines==.Set{value:9007199254740993i64}
+    let create=TextEditorToolResult{tool_use_id:"create",content:.Create{value:TextEditorCreateResult{is_file_update:false}}}
+    let replace=TextEditorToolResult{tool_use_id:"replace",content:.Replace{value:TextEditorReplaceResult{lines:.Set{value:["", "fixture line"]},new_lines:.Set{value:0},new_start:.Clear,old_lines:.Set{value:2},old_start:.Set{value:-1}}}}
+    let create_golden="{\"type\":\"text_editor_code_execution_tool_result\",\"tool_use_id\":\"create\",\"content\":{\"type\":\"text_editor_code_execution_create_result\",\"is_file_update\":false}}"
+    let replace_golden="{\"type\":\"text_editor_code_execution_tool_result\",\"tool_use_id\":\"replace\",\"content\":{\"type\":\"text_editor_code_execution_str_replace_result\",\"lines\":[\"\",\"fixture line\"],\"new_lines\":0,\"new_start\":null,\"old_lines\":2,\"old_start\":-1}}"
+    assert create.encode()?==create_golden&&replace.encode()?==replace_golden
+    let response=Response.new("r","m",[.TextEditorToolResult{value:view},.TextEditorToolResult{value:create},.TextEditorToolResult{value:replace}],Usage.new(0,0))
+    let round=Response.decode(response.encode()?)?
+    let .TextEditorToolResult{value:first}=round.content[0] else {assert false;return}
+    let .TextEditorToolResult{value:second}=round.content[1] else {assert false;return}
+    let .TextEditorToolResult{value:third}=round.content[2] else {assert false;return}
+    let .Create{value:created}=second.content else {assert false;return}
+    let .Replace{value:updated}=third.content else {assert false;return}
+    assert !created.is_file_update&&updated.new_start is .Clear&&updated.old_start==.Set{value:-1i64}
+    let .Set{value:lines}=updated.lines else {assert false;return}
+    assert lines.len()==2u64&&lines[0]==""&&updated.new_lines==.Set{value:0i64}&&updated.old_lines==.Set{value:2i64}
+    let req=Request.new("m",16,[MessageParam.new(.Assistant,.Blocks{items:[.TextEditorToolResult{value:first.to_param()?},.TextEditorToolResult{value:second.to_param()?},.TextEditorToolResult{value:third.to_param()?}]})])
+    let .Blocks{items}=Request.decode(req.encode()?)?.messages[0].content else {assert false;return}
+    assert items[0].to_value()?.encode()==view_golden&&items[1].to_value()?.encode()==create_golden&&items[2].to_value()?.encode()==replace_golden
+}
+test "native bash and editor error codes and nullable line snapshots remain distinct" {
+    for code in ["invalid_tool_input","unavailable","too_many_requests","execution_time_exceeded","output_file_too_large","future"]{
+        let raw="{\"type\":\"bash_code_execution_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"bash_code_execution_tool_result_error\",\"error_code\":\"${code}\"}}"
+        let result=BashCodeToolResult.decode(raw)?
+        let .Error{value:error}=result.content else{assert false;return}
+        assert error.error_code.wire()==code&&result.encode()?==raw&&result.to_param()?.encode()?==raw
+    }
+    for code in ["invalid_tool_input","unavailable","too_many_requests","execution_time_exceeded","file_not_found","future"]{
+        let raw="{\"type\":\"text_editor_code_execution_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"text_editor_code_execution_tool_result_error\",\"error_code\":\"${code}\",\"error_message\":null,\"vendor\":1.00e50}}"
+        let result=TextEditorToolResult.decode(raw)?
+        let .Error{value:error}=result.content else{assert false;return}
+        assert error.error_code.wire()==code&&error.error_message is .Clear&&result.encode()?==raw&&result.to_param()?.encode()?==raw
+    }
+    for kind in ["text","image","pdf","future"]{
+        let raw="{\"type\":\"text_editor_code_execution_tool_result\",\"tool_use_id\":\"v\",\"content\":{\"type\":\"text_editor_code_execution_view_result\",\"content\":\"opaque\",\"file_type\":\"${kind}\"}}"
+        let result=TextEditorToolResult.decode(raw)?
+        let .View{value:view}=result.content else{assert false;return}
+        assert view.file_type.wire()==kind&&view.num_lines is .Unchanged&&view.start_line is .Unchanged&&view.total_lines is .Unchanged&&result.encode()?==raw
+    }
+    let optional=TextEditorToolResult.decode("{\"type\":\"text_editor_code_execution_tool_result\",\"tool_use_id\":\"r\",\"content\":{\"type\":\"text_editor_code_execution_str_replace_result\",\"lines\":null,\"old_lines\":null}}")?
+    let .Replace{value:r}=optional.content else{assert false;return}
+    assert r.lines is .Clear&&r.old_lines is .Clear&&r.new_lines is .Unchanged
+    let empty=TextEditorToolResult.decode("{\"type\":\"text_editor_code_execution_tool_result\",\"tool_use_id\":\"r\",\"content\":{\"type\":\"text_editor_code_execution_tool_result_error\",\"error_code\":\"file_not_found\",\"error_message\":\"\"}}")?
+    let .Error{value:e}=empty.content else{assert false;return}
+    assert e.error_message==.Set{value:""}
+}
+test "native bash and editor malformed variants and cache-control replay collisions reject" {
+    for raw in [
+        "{\"type\":\"bash_code_execution_tool_result\",\"tool_use_id\":\"s\",\"content\":[]}",
+        "{\"type\":\"bash_code_execution_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"bash_code_execution_result\",\"content\":[],\"return_code\":0.5,\"stderr\":\"\",\"stdout\":\"\"}}",
+        "{\"type\":\"bash_code_execution_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"bash_code_execution_result\",\"content\":[{\"type\":\"bash_code_execution_output\"}],\"return_code\":0,\"stderr\":\"\",\"stdout\":\"\"}}"
+    ]{let bad:Option<BashCodeToolResult> = try BashCodeToolResult.decode(raw);assert bad.is_none()}
+    for raw in [
+        "{\"type\":\"text_editor_code_execution_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"text_editor_code_execution_create_result\",\"is_file_update\":0}}",
+        "{\"type\":\"text_editor_code_execution_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"text_editor_code_execution_view_result\",\"content\":\"x\",\"file_type\":\"text\",\"num_lines\":\"1\"}}",
+        "{\"type\":\"text_editor_code_execution_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"text_editor_code_execution_str_replace_result\",\"lines\":[null]}}",
+        "{\"type\":\"text_editor_code_execution_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"text_editor_code_execution_tool_result_error\",\"error_code\":\"file_not_found\",\"error_message\":true}}",
+        "{\"type\":\"text_editor_code_execution_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"text_editor_code_execution_create_result\",\"is_file_update\":true,\"is_file_update\":false}}"
+    ]{let bad:Option<TextEditorToolResult> = try TextEditorToolResult.decode(raw);assert bad.is_none()}
+    let bash=BashCodeToolResultParam{tool_use_id:"s",content:.Error{value:BashCodeError{error_code:.Unavailable}},cache_control:.Clear}
+    let editor=TextEditorToolResultParam{tool_use_id:"s",content:.Error{value:TextEditorError{error_code:.FileNotFound}},cache_control:.Set{value:.Ephemeral{ttl:.Unchanged,extensions:wood.api.wire.Extensions.empty()}}}
+    let bash_replay=BashCodeToolResultParam.decode(bash.encode()?)?;assert bash_replay.cache_control is .Clear
+    let editor_replay=TextEditorToolResultParam.decode(editor.encode()?)?;assert editor_replay.cache_control is .Set{..}
+    let bash_output=BashCodeToolResult.decode(bash.encode()?)?;assert (try bash_output.to_param()).is_err()
+    let editor_output=TextEditorToolResult.decode(editor.encode()?)?;assert (try editor_output.to_param()).is_err()
+}
+test "native bash and editor unknown static results survive collection without interpretation" {
+    let raw_bash="{\"type\":\"bash_code_execution_tool_result\",\"tool_use_id\":\"b\",\"content\":{\"type\":\"future_bash\",\"n\":1.00e50,\"n\":null}}"
+    let raw_editor="{\"type\":\"text_editor_code_execution_tool_result\",\"tool_use_id\":\"e\",\"content\":{\"type\":\"future_editor\",\"n\":9007199254740993}}"
+    let bash=BashCodeToolResult.decode(raw_bash)?;let editor=TextEditorToolResult.decode(raw_editor)?
+    assert bash.content is .Unknown{..}&&editor.content is .Unknown{..}&&bash.to_param()?.encode()?==raw_bash&&editor.to_param()?.encode()?==raw_editor
+    let collector=MessageCollector.new(MessageCollectorLimits{})
+    collector.push(.Start{value:MessageStartEvent{message:Response.new("m","fixture",[],Usage.new(0,0))}})?
+    collector.push(.BlockStart{value:ContentBlockStartEvent{index:0,content_block:.BashCodeToolResult{value:bash}}})?
+    collector.push(.BlockStart{value:ContentBlockStartEvent{index:1,content_block:.TextEditorToolResult{value:editor}}})?
+    collector.push(.BlockStop{value:ContentBlockStopEvent{index:0}})?;collector.push(.BlockStop{value:ContentBlockStopEvent{index:1}})?;collector.push(.Stop{value:MessageStopEvent{}})?
+    let .Completed{message}=collector.finish()?.outcome else{assert false;return}
+    assert message.content[0].to_value()?.encode()==raw_bash&&message.content[1].to_value()?.encode()==raw_editor
+}

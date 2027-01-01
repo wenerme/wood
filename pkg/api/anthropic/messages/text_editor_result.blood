@@ -1,0 +1,104 @@
+namespace wood.api.anthropic.messages
+
+/// Returned editor observations only. No path resolution, file reads/writes,
+/// decoding image/PDF content, or editing operations.
+pub enum TextEditorFileType { Text, Image, Pdf, Unknown{wire:str} }
+pub fn TextEditorFileType.from_wire(v:str)->TextEditorFileType{
+    match v{"text"=>.Text,"image"=>.Image,"pdf"=>.Pdf,_=>.Unknown{wire:v.clone()}}
+}
+pub fn TextEditorFileType.wire(v:TextEditorFileType)->str{match v{.Text=>"text",.Image=>"image",.Pdf=>"pdf",.Unknown{wire}=>wire.clone()}}
+priv fn put_editor_int(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<i64>){
+    match p{.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{b.push(key,.Number{value:std.json.Number{text:std.text.show(value)}})}}
+}
+pub struct TextEditorViewResult {
+    pub content:str
+    pub file_type:TextEditorFileType
+    pub num_lines:std.FieldPatch<i64> = .Unchanged
+    pub start_line:std.FieldPatch<i64> = .Unchanged
+    pub total_lines:std.FieldPatch<i64> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn TextEditorViewResult.from_value(v:std.json.Value)->TextEditorViewResult fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="text_editor_code_execution_view_result"{fail .WrongProtocol{expected:"text editor view result"}}
+    TextEditorViewResult{content:wood.api.wire.required_string(v,"content")?,file_type:TextEditorFileType.from_wire(wood.api.wire.required_string(v,"file_type")?),num_lines:wood.api.wire.field_i64(v,"num_lines")?,start_line:wood.api.wire.field_i64(v,"start_line")?,total_lines:wood.api.wire.field_i64(v,"total_lines")?,extensions:wood.api.wire.Extensions.from_object(v,["type","content","file_type","num_lines","start_line","total_lines"])?}
+}
+pub fn TextEditorViewResult.to_value(v:TextEditorViewResult)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"text_editor_code_execution_view_result"});b.push("content",.Str{value:v.content.clone()});b.push("file_type",.Str{value:v.file_type.wire()})
+    put_editor_int(mut b,"num_lines",v.num_lines);put_editor_int(mut b,"start_line",v.start_line);put_editor_int(mut b,"total_lines",v.total_lines)
+    v.extensions.merge(b.finish(),["type","content","file_type","num_lines","start_line","total_lines"])?
+}
+pub struct TextEditorCreateResult {
+    pub is_file_update:bool
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn TextEditorCreateResult.from_value(v:std.json.Value)->TextEditorCreateResult fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="text_editor_code_execution_create_result"{fail .WrongProtocol{expected:"text editor create result"}}
+    let .Some(flag)=wood.api.wire.required(v,"is_file_update")?.as_bool() else{fail .WrongType{field:"is_file_update",expected:"boolean"}}
+    TextEditorCreateResult{is_file_update:flag,extensions:wood.api.wire.Extensions.from_object(v,["type","is_file_update"])?}
+}
+pub fn TextEditorCreateResult.to_value(v:TextEditorCreateResult)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"text_editor_code_execution_create_result"});b.push("is_file_update",.Bool{value:v.is_file_update})
+    v.extensions.merge(b.finish(),["type","is_file_update"])?
+}
+pub struct TextEditorReplaceResult {
+    pub lines:std.FieldPatch<Vec<str>> = .Unchanged
+    pub new_lines:std.FieldPatch<i64> = .Unchanged
+    pub new_start:std.FieldPatch<i64> = .Unchanged
+    pub old_lines:std.FieldPatch<i64> = .Unchanged
+    pub old_start:std.FieldPatch<i64> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn TextEditorReplaceResult.from_value(v:std.json.Value)->TextEditorReplaceResult fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="text_editor_code_execution_str_replace_result"{fail .WrongProtocol{expected:"text editor replace result"}}
+    TextEditorReplaceResult{lines:string_list_patch(v,"lines")?,new_lines:wood.api.wire.field_i64(v,"new_lines")?,new_start:wood.api.wire.field_i64(v,"new_start")?,old_lines:wood.api.wire.field_i64(v,"old_lines")?,old_start:wood.api.wire.field_i64(v,"old_start")?,extensions:wood.api.wire.Extensions.from_object(v,["type","lines","new_lines","new_start","old_lines","old_start"])?}
+}
+pub fn TextEditorReplaceResult.to_value(v:TextEditorReplaceResult)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"text_editor_code_execution_str_replace_result"});put_strings(mut b,"lines",v.lines)
+    put_editor_int(mut b,"new_lines",v.new_lines);put_editor_int(mut b,"new_start",v.new_start);put_editor_int(mut b,"old_lines",v.old_lines);put_editor_int(mut b,"old_start",v.old_start)
+    v.extensions.merge(b.finish(),["type","lines","new_lines","new_start","old_lines","old_start"])?
+}
+pub enum TextEditorErrorCode { InvalidToolInput, Unavailable, TooManyRequests, ExecutionTimeExceeded, FileNotFound, Unknown{wire:str} }
+pub fn TextEditorErrorCode.from_wire(v:str)->TextEditorErrorCode{
+    match v{"invalid_tool_input"=>.InvalidToolInput,"unavailable"=>.Unavailable,"too_many_requests"=>.TooManyRequests,"execution_time_exceeded"=>.ExecutionTimeExceeded,"file_not_found"=>.FileNotFound,_=>.Unknown{wire:v.clone()}}
+}
+pub fn TextEditorErrorCode.wire(v:TextEditorErrorCode)->str{
+    match v{.InvalidToolInput=>"invalid_tool_input",.Unavailable=>"unavailable",.TooManyRequests=>"too_many_requests",.ExecutionTimeExceeded=>"execution_time_exceeded",.FileNotFound=>"file_not_found",.Unknown{wire}=>wire.clone()}
+}
+pub struct TextEditorError {
+    pub error_code:TextEditorErrorCode
+    pub error_message:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn TextEditorError.from_value(v:std.json.Value)->TextEditorError fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="text_editor_code_execution_tool_result_error"{fail .WrongProtocol{expected:"text editor result error"}}
+    TextEditorError{error_code:TextEditorErrorCode.from_wire(wood.api.wire.required_string(v,"error_code")?),error_message:wood.api.wire.field_string(v,"error_message")?,extensions:wood.api.wire.Extensions.from_object(v,["type","error_code","error_message"])?}
+}
+pub fn TextEditorError.to_value(v:TextEditorError)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"text_editor_code_execution_tool_result_error"});b.push("error_code",.Str{value:v.error_code.wire()});put_string(mut b,"error_message",v.error_message);v.extensions.merge(b.finish(),["type","error_code","error_message"])?
+}
+pub enum TextEditorContent {
+    View{value:TextEditorViewResult}
+    Create{value:TextEditorCreateResult}
+    Replace{value:TextEditorReplaceResult}
+    Error{value:TextEditorError}
+    Unknown{kind:str,extensions:wood.api.wire.Extensions}
+}
+priv fn known_editor_content(kind:str)->bool{
+    kind=="text_editor_code_execution_view_result"||kind=="text_editor_code_execution_create_result"||kind=="text_editor_code_execution_str_replace_result"||kind=="text_editor_code_execution_tool_result_error"
+}
+pub fn TextEditorContent.from_value(v:std.json.Value)->TextEditorContent fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    match kind{
+        "text_editor_code_execution_view_result"=>.View{value:TextEditorViewResult.from_value(v)?},
+        "text_editor_code_execution_create_result"=>.Create{value:TextEditorCreateResult.from_value(v)?},
+        "text_editor_code_execution_str_replace_result"=>.Replace{value:TextEditorReplaceResult.from_value(v)?},
+        "text_editor_code_execution_tool_result_error"=>.Error{value:TextEditorError.from_value(v)?},
+        _=>.Unknown{kind:kind.clone(),extensions:wood.api.wire.Extensions.from_object(v,["type"])?},
+    }
+}
+pub fn TextEditorContent.to_value(v:TextEditorContent)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .View{value}=>value.to_value()?,.Create{value}=>value.to_value()?,.Replace{value}=>value.to_value()?,.Error{value}=>value.to_value()?,
+        .Unknown{kind,extensions}=>{if known_editor_content(kind){fail .WrongProtocol{expected:"typed editor result"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
