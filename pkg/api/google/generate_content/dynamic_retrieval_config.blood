@@ -1,0 +1,28 @@
+namespace wood.api.google.generate_content
+
+/// Documented dynamic retrieval modes, open to future wire identifiers.
+pub enum DynamicRetrievalMode {Unspecified,Dynamic,Unknown{wire:str}}
+pub fn DynamicRetrievalMode.from_wire(s:str)->DynamicRetrievalMode{
+    match s{"MODE_UNSPECIFIED"=>.Unspecified,"MODE_DYNAMIC"=>.Dynamic,_=>.Unknown{wire:s.clone()}}
+}
+pub fn DynamicRetrievalMode.wire(v:DynamicRetrievalMode)->str{
+    match v{.Unspecified=>"MODE_UNSPECIFIED",.Dynamic=>"MODE_DYNAMIC",.Unknown{wire}=>wire.clone()}
+}
+/// Native declaration only. No locally inferred threshold default or retrieval.
+pub struct DynamicRetrievalConfig {
+    pub mode:std.FieldPatch<DynamicRetrievalMode> = .Unchanged
+    pub dynamic_threshold:std.FieldPatch<std.json.Number> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn DynamicRetrievalConfig.new()->DynamicRetrievalConfig{DynamicRetrievalConfig{}}
+pub fn DynamicRetrievalConfig.from_value(v:std.json.Value)->DynamicRetrievalConfig fails {wood.api.wire.WireError}{
+    DynamicRetrievalConfig{mode:match wood.api.wire.field_string(v,"mode")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:DynamicRetrievalMode.from_wire(value)}},dynamic_threshold:wood.api.wire.field_number(v,"dynamicThreshold")?,extensions:wood.api.wire.Extensions.from_object(v,["mode","dynamicThreshold"])?}
+}
+pub fn DynamicRetrievalConfig.to_value(v:DynamicRetrievalConfig)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.mode{.Unchanged=>{},.Clear=>{b.push("mode",.Null)},.Set{value}=>{b.push("mode",.Str{value:value.wire()})}}
+    emit_generation_number(mut b,"dynamicThreshold",v.dynamic_threshold)
+    v.extensions.merge(b.finish(),["mode","dynamicThreshold"])?
+}
+pub fn DynamicRetrievalConfig.decode(text:str)->DynamicRetrievalConfig fails {std.json.Bad,wood.api.wire.WireError}{DynamicRetrievalConfig.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn DynamicRetrievalConfig.encode(v:DynamicRetrievalConfig)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

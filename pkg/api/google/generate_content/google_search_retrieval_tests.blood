@@ -1,0 +1,50 @@
+namespace wood.api.google.generate_content
+
+test "typed retrieval declaration is independent from googleSearch and passes pinned converter modes" {
+    let config=DynamicRetrievalConfig{mode:.Set{value:.Dynamic},dynamic_threshold:.Set{value:std.json.Number{text:"4.00e-1"}}}
+    let retrieval=GoogleSearchRetrieval{dynamic_retrieval_config:.Set{value:move config}}
+    let user=Content.new([Part.new_text("fixture")]);user.role=.Set{value:.User}
+    let tool=Tool{google_search_retrieval:.Set{value:move retrieval}}
+    let request=Request{contents:[move user],tools:.Set{value:[move tool]},extensions:wood.api.wire.Extensions.empty()}
+    request.validate_mode(.Mldev)?;request.validate_mode(.Vertex)?
+    let golden=r#"{"contents":[{"role":"user","parts":[{"text":"fixture"}]}],"tools":[{"googleSearchRetrieval":{"dynamicRetrievalConfig":{"mode":"MODE_DYNAMIC","dynamicThreshold":4.00e-1}}}]}"#
+    assert request.encode()?==golden
+    let parsed=Request.decode(golden)?
+    let .Set{value:tools}=parsed.tools else {assert false;return}
+    assert tools[0].google_search is .Unchanged
+    let .Set{value:sr}=tools[0].google_search_retrieval else {assert false;return}
+    let .Set{value:dc}=sr.dynamic_retrieval_config else {assert false;return}
+    let .Set{value:mode}=dc.mode else {assert false;return}
+    let .Set{value:threshold}=dc.dynamic_threshold else {assert false;return}
+    assert mode is .Dynamic && threshold.text=="4.00e-1"
+    assert parsed.to_wire_request()?.encode()==golden
+}
+test "retrieval nested observations preserve null absent zero and open future modes" {
+    let raw=r#"{"googleSearchRetrieval":{"dynamicRetrievalConfig":{"mode":"future_mode","dynamicThreshold":0.00e0,"vendor":null,"vendor":false},"future":1.00e50}}"#
+    let tool=Tool.decode(raw)?
+    assert tool.encode()?==raw
+    tool.validate_mode(.Mldev)?;tool.validate_mode(.Vertex)?
+    let .Set{value:sr}=tool.google_search_retrieval else {assert false;return}
+    let .Set{value:conf}=sr.dynamic_retrieval_config else {assert false;return}
+    let .Set{value:mode}=conf.mode else {assert false;return}
+    let .Unknown{wire}=mode else {assert false;return}
+    assert wire=="future_mode" && conf.extensions.wire().encode()==r#"{"vendor":null,"vendor":false}"#
+    assert sr.extensions.wire().encode()==r#"{"future":1.00e50}"#
+    assert GoogleSearchRetrieval.new().encode()?=="{}"
+    assert GoogleSearchRetrieval.decode(r#"{"dynamicRetrievalConfig":null}"#)?.dynamic_retrieval_config is .Clear
+    assert DynamicRetrievalConfig.new().dynamic_threshold is .Unchanged
+    assert DynamicRetrievalConfig.decode(r#"{"mode":null,"dynamicThreshold":null}"#)?.encode()?==r#"{"mode":null,"dynamicThreshold":null}"#
+    let unspecified=DynamicRetrievalConfig.decode(r#"{"mode":"MODE_UNSPECIFIED"}"#)?
+    let .Set{value:um}=unspecified.mode else {assert false;return}
+    assert um is .Unspecified && unspecified.dynamic_threshold is .Unchanged
+}
+test "known malformed retrieval configuration and extension collisions fail" {
+    for raw in [r#"{"dynamicRetrievalConfig":[]}"#,r#"{"dynamicRetrievalConfig":{"mode":0}}"#,r#"{"dynamicRetrievalConfig":{"dynamicThreshold":"0.2"}}"#,r#"{"dynamicRetrievalConfig":{"mode":null,"mode":"MODE_DYNAMIC"}}"#] {
+        let invalid:Option<GoogleSearchRetrieval> = try GoogleSearchRetrieval.decode(raw);assert invalid is .None
+    }
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"dynamicThreshold":0}"#)?,[])?
+    let shadow=DynamicRetrievalConfig{extensions:move ext}
+    let collision:Option<str> = try shadow.encode();assert collision is .None
+    let forged=DynamicRetrievalConfig{dynamic_threshold:.Set{value:std.json.Number{text:"NaN"}}}
+    let bad:Option<str> = try forged.encode();assert bad is .None
+}

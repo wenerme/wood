@@ -253,3 +253,10 @@ content.proto blob 1e37f868c5b66594ec120f46409cb843b8cbf616 contains only
 the earlier interval member. Preserve these source differences without
 inferring model eligibility or full Vertex parity. Pair presence is a
 separate opt-in structural check, not timestamp parsing or a search action.
+
+GoogleSearchRetrieval remains distinct from GoogleSearch. Its dynamic
+retrieval config has open MODE_UNSPECIFIED/MODE_DYNAMIC and exact JSON
+threshold numbers. Pinned SDK bbd1aae3 maps it through both tool converters;
+REST and content.proto blob 1e37f868c5b66594ec120f46409cb843b8cbf616 list
+the nested mode and threshold. No local default threshold, tool invocation
+or model availability is inferred.
