@@ -122,6 +122,12 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
             "additionalProperties" => preflight(root,x,p,mut budget)?,
             "minimum" => {if !(x is .Number{..}) {fail .InvalidSchema{schema_path:p}}},
             "maximum" => {if !(x is .Number{..}) {fail .InvalidSchema{schema_path:p}}},
+            "minItems" | "maxItems" | "minProperties" | "maxProperties" | "minLength" | "maxLength" => {
+                let _=cardinality_bound(x,p,mut budget)?
+            },
+            "uniqueItems" => {
+                if !x.is_bool(){fail .InvalidSchema{schema_path:p}}
+            },
             "multipleOf" => {
                 let .Number{value}=x else {fail .InvalidSchema{schema_path:p}}
                 spend(mut budget,value.text.len())?
@@ -293,6 +299,16 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
             },
             "maximum" => {
                 if value is .Number{value:n} {if x is .Number{value:b} {spend(mut budget,n.text.len()+b.text.len())?;if compare_decimal(decimal(n.text)?,decimal(b.text)?)>0i64 {return mismatch(ip,p,k)}}}
+            },
+            "minItems" | "maxItems" | "minProperties" | "maxProperties" | "minLength" | "maxLength" => {
+                if !cardinality_matches(x,value,k,p,mut budget)? {return mismatch(ip,p,k)}
+            },
+            "uniqueItems" => {
+                if x is .Bool{value:true} {
+                    if duplicate_item(value,mut budget)? is .Some(index) {
+                        return mismatch(pointer(ip,std.text.show(index)),p,k)
+                    }
+                }
             },
             "multipleOf" => {
                 if value is .Number{value:n} {

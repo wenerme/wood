@@ -1,0 +1,63 @@
+namespace wood.jsonschema
+
+// A JSON Schema cardinality is a nonnegative mathematical integer, not a
+// u64-sized wire integer. Use the existing exact decimal comparator, so a
+// huge admitted upper bound is not truncated or mistaken for invalid schema.
+priv fn cardinality_bound(v:std.json.Value,path:str,mut budget:u64)->Decimal fails {ValidationError} {
+    let .Number{value}=v else {fail .InvalidSchema{schema_path:path.clone()}}
+    spend(mut budget,value.text.len())?
+    let bound=decimal(value.text)?
+    if bound.negative || bound.power<0i64 {fail .InvalidSchema{schema_path:path.clone()}}
+    bound
+}
+
+priv fn instance_cardinality(v:std.json.Value,keyword:str,mut budget:u64)->Option<u64> fails {ValidationError} {
+    match keyword {
+        "minItems" | "maxItems" => {
+            if v is .List{items} {return .Some(items.len())}
+            .None
+        },
+        "minProperties" | "maxProperties" => {
+            // DOM admission already rejected duplicate object names.
+            if v is .Object{keys,..} {return .Some(keys.len())}
+            .None
+        },
+        "minLength" | "maxLength" => {
+            if v is .Str{value} {
+                // The pinned std iterator yields Unicode scalar values.
+                // Not UTF-8 byte length, UTF-16 unit count or graphemes.
+                spend(mut budget,value.len())?
+                let count=0u64
+                for _scalar in value.chars(){count=count+1u64}
+                return .Some(count)
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+priv fn cardinality_matches(bound:std.json.Value,v:std.json.Value,keyword:str,path:str,mut budget:u64)->bool fails {ValidationError} {
+    let .Some(count)=instance_cardinality(v,keyword,mut budget)? else {return true}
+    let expected=cardinality_bound(bound,path,mut budget)?
+    let actual=decimal(std.text.show(count))?
+    spend(mut budget,actual.digits.len()+expected.digits.len()+1u64)?
+    let order=compare_decimal(actual,expected)
+    if keyword.starts_with("min") {order>=0i64} else {order<=0i64}
+}
+
+// No lossy hashing or JS Number comparison. Compare each later array
+// element against prior ones, using the exact semantic DOM equality already
+// shared by enum and const (recursive, with the same work budget).
+priv fn duplicate_item(v:std.json.Value,mut budget:u64)->Option<u64> fails {ValidationError} {
+    let .List{items}=v else {return .None}
+    for later in 0u64..items.len() {
+        spend(mut budget,1u64)?
+        for earlier in 0u64..later {
+            if equal_json(items.get(earlier),items.get(later),mut budget)? {
+                return .Some(later)
+            }
+        }
+    }
+    .None
+}

@@ -1,0 +1,211 @@
+namespace wood.jsonschema
+
+// Selected literal data/expectation pairs from JSON Schema Test Suite
+// revision 8f7e745, validation/tests/{minLength,maxLength,minItems,maxItems,
+// minProperties,maxProperties,uniqueItems}.json; unsupported tuple/prefixItems
+// cases excluded. See docs/jsonschema.md for source and license.
+priv fn cardinality_case(schema:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let value=wood.json.parse(input)?
+    let s=Schema.parse(schema)?
+    let actual=try {validate(s,value,1000000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    assert actual==expected
+}
+
+test "pinned official raw cardinality and uniqueItems vectors" {
+    cardinality_case(r#"{"minLength":2}"#,r#""foo""#,true)?
+    cardinality_case(r#"{"minLength":2}"#,r#""fo""#,true)?
+    cardinality_case(r#"{"minLength":2}"#,r#""f""#,false)?
+    cardinality_case(r#"{"minLength":2}"#,r#"1"#,true)?
+    cardinality_case(r#"{"minLength":2}"#,r#""\uD83D\uDCA9""#,false)?
+    cardinality_case(r#"{"minLength":2.0}"#,r#""foo""#,true)?
+    cardinality_case(r#"{"minLength":2.0}"#,r#""f""#,false)?
+    cardinality_case(r#"{"maxLength":2}"#,r#""f""#,true)?
+    cardinality_case(r#"{"maxLength":2}"#,r#""fo""#,true)?
+    cardinality_case(r#"{"maxLength":2}"#,r#""foo""#,false)?
+    cardinality_case(r#"{"maxLength":2}"#,r#"100"#,true)?
+    cardinality_case(r#"{"maxLength":2}"#,r#""\uD83D\uDCA9\uD83D\uDCA9""#,true)?
+    cardinality_case(r#"{"maxLength":2.0}"#,r#""f""#,true)?
+    cardinality_case(r#"{"maxLength":2.0}"#,r#""foo""#,false)?
+    cardinality_case(r#"{"minItems":1}"#,r#"[1,2]"#,true)?
+    cardinality_case(r#"{"minItems":1}"#,r#"[1]"#,true)?
+    cardinality_case(r#"{"minItems":1}"#,r#"[]"#,false)?
+    cardinality_case(r#"{"minItems":1}"#,r#""""#,true)?
+    cardinality_case(r#"{"minItems":1.0}"#,r#"[1,2]"#,true)?
+    cardinality_case(r#"{"minItems":1.0}"#,r#"[]"#,false)?
+    cardinality_case(r#"{"maxItems":2}"#,r#"[1]"#,true)?
+    cardinality_case(r#"{"maxItems":2}"#,r#"[1,2]"#,true)?
+    cardinality_case(r#"{"maxItems":2}"#,r#"[1,2,3]"#,false)?
+    cardinality_case(r#"{"maxItems":2}"#,r#""foobar""#,true)?
+    cardinality_case(r#"{"maxItems":2.0}"#,r#"[1]"#,true)?
+    cardinality_case(r#"{"maxItems":2.0}"#,r#"[1,2,3]"#,false)?
+    cardinality_case(r#"{"minProperties":1}"#,r#"{"foo":1,"bar":2}"#,true)?
+    cardinality_case(r#"{"minProperties":1}"#,r#"{"foo":1}"#,true)?
+    cardinality_case(r#"{"minProperties":1}"#,r#"{}"#,false)?
+    cardinality_case(r#"{"minProperties":1}"#,r#"[]"#,true)?
+    cardinality_case(r#"{"minProperties":1}"#,r#""""#,true)?
+    cardinality_case(r#"{"minProperties":1}"#,r#"12"#,true)?
+    cardinality_case(r#"{"minProperties":1}"#,r#"null"#,true)?
+    cardinality_case(r#"{"minProperties":1}"#,r#"true"#,true)?
+    cardinality_case(r#"{"minProperties":1.0}"#,r#"{"foo":1,"bar":2}"#,true)?
+    cardinality_case(r#"{"minProperties":1.0}"#,r#"{}"#,false)?
+    cardinality_case(r#"{"maxProperties":2}"#,r#"{"foo":1}"#,true)?
+    cardinality_case(r#"{"maxProperties":2}"#,r#"{"foo":1,"bar":2}"#,true)?
+    cardinality_case(r#"{"maxProperties":2}"#,r#"{"foo":1,"bar":2,"baz":3}"#,false)?
+    cardinality_case(r#"{"maxProperties":2}"#,r#"[1,2,3]"#,true)?
+    cardinality_case(r#"{"maxProperties":2}"#,r#""foobar""#,true)?
+    cardinality_case(r#"{"maxProperties":2}"#,r#"12"#,true)?
+    cardinality_case(r#"{"maxProperties":2.0}"#,r#"{"foo":1}"#,true)?
+    cardinality_case(r#"{"maxProperties":2.0}"#,r#"{"foo":1,"bar":2,"baz":3}"#,false)?
+    cardinality_case(r#"{"maxProperties":0}"#,r#"{}"#,true)?
+    cardinality_case(r#"{"maxProperties":0}"#,r#"{"foo":1}"#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[1,2]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[1,1]"#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[1,2,1]"#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[1.0,1.00,1]"#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[0,-0.0]"#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[0,-0]"#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[{"a":0},{"a":-0.0}]"#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[0,false]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[1,true]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"["foo","bar","baz"]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"["foo","bar","foo"]"#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[{"foo":"bar"},{"foo":"baz"}]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[{"foo":"bar"},{"foo":"bar"}]"#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[{"foo":"bar","bar":"foo"},{"bar":"foo","foo":"bar"}]"#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[{"foo":{"bar":{"baz":true}}},{"foo":{"bar":{"baz":false}}}]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[{"foo":{"bar":{"baz":true}}},{"foo":{"bar":{"baz":true}}}]"#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[["foo"],["bar"]]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[["foo"],["foo"]]"#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[["foo"],["bar"],["foo"]]"#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[[1],[true]]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[[0],[false]]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[[[1],"foo"],[[true],"foo"]]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[[[0],"foo"],[[false],"foo"]]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[{},[1],true,null,1,"{}"]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[{},[1],true,null,{},1]"#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[{"a":1,"b":2},{"a":2,"b":1}]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[{"a":1,"b":2},{"b":2,"a":1}]"#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[{"a":false},{"a":0}]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[{"a":true},{"a":1}]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"{"a":"x","b":"x"}"#,true)?
+    cardinality_case(r#"{"uniqueItems":false}"#,r#"[1,2]"#,true)?
+    cardinality_case(r#"{"uniqueItems":false}"#,r#"[1,1]"#,true)?
+    cardinality_case(r#"{"uniqueItems":false}"#,r#"[1.0,1.00,1]"#,true)?
+    cardinality_case(r#"{"uniqueItems":false}"#,r#"[0,-0.0]"#,true)?
+    cardinality_case(r#"{"uniqueItems":false}"#,r#"[0,-0]"#,true)?
+    cardinality_case(r#"{"uniqueItems":false}"#,r#"[{"a":0},{"a":-0.0}]"#,true)?
+    cardinality_case(r#"{"uniqueItems":false}"#,r#"[0,false]"#,true)?
+    cardinality_case(r#"{"uniqueItems":false}"#,r#"[1,true]"#,true)?
+    cardinality_case(r#"{"uniqueItems":false}"#,r#"[{"foo":"bar"},{"foo":"baz"}]"#,true)?
+    cardinality_case(r#"{"uniqueItems":false}"#,r#"[{"foo":"bar"},{"foo":"bar"}]"#,true)?
+    cardinality_case(r#"{"uniqueItems":false}"#,r#"[{"foo":{"bar":{"baz":true}}},{"foo":{"bar":{"baz":false}}}]"#,true)?
+    cardinality_case(r#"{"uniqueItems":false}"#,r#"[{"foo":{"bar":{"baz":true}}},{"foo":{"bar":{"baz":true}}}]"#,true)?
+    cardinality_case(r#"{"uniqueItems":false}"#,r#"[["foo"],["bar"]]"#,true)?
+    cardinality_case(r#"{"uniqueItems":false}"#,r#"[["foo"],["foo"]]"#,true)?
+    cardinality_case(r#"{"uniqueItems":false}"#,r#"[{},[1],true,null,1]"#,true)?
+    cardinality_case(r#"{"uniqueItems":false}"#,r#"[{},[1],true,null,{},1]"#,true)?
+    cardinality_case(r#"{"items":{"type":"string"},"uniqueItems":true}"#,r#"["__proto__","__proto__"]"#,false)?
+    cardinality_case(r#"{"items":{"type":"string"},"uniqueItems":true}"#,r#"["toString","toString"]"#,false)?
+    cardinality_case(r#"{"items":{"type":"string"},"uniqueItems":true}"#,r#"["__proto__","toString","constructor"]"#,true)?
+}
+
+test "Wood exact count and Unicode semantic uniqueness controls" {
+    cardinality_case(r#"{"maxLength":1}"#,r#""😀""#,true)?
+    cardinality_case(r#"{"minLength":2}"#,r#""😀""#,false)?
+    cardinality_case(r#"{"minLength":2,"maxLength":2}"#,r#""e\u0301""#,true)?
+    cardinality_case(r#"{"maxLength":1}"#,r#""e\u0301""#,false)?
+    cardinality_case(r#"{"maxLength":1}"#,r#""é""#,true)?
+    cardinality_case(r#"{"minLength":3,"maxLength":3}"#,r#""👩‍💻""#,true)?
+    cardinality_case(r#"{"maxLength":1}"#,r#""\u0000""#,true)?
+    cardinality_case(r#"{"minLength":2}"#,r#""\r\n""#,true)?
+    cardinality_case(r#"{"minLength":2}"#,r#""雪😀""#,true)?
+    cardinality_case(r#"{"maxLength":0}"#,r#""""#,true)?
+    cardinality_case(r#"{"minLength":0}"#,r#""""#,true)?
+    cardinality_case(r#"{"minLength":-0.0}"#,r#""""#,true)?
+    cardinality_case(r#"{"minLength":2e0}"#,r#""ab""#,true)?
+    cardinality_case(r#"{"maxItems":18446744073709551616}"#,r#"[0,1]"#,true)?
+    cardinality_case(r#"{"minItems":18446744073709551616}"#,r#"[0,1]"#,false)?
+    cardinality_case(r#"{"maxProperties":1e400}"#,r#"{"one":true}"#,true)?
+    cardinality_case(r#"{"minProperties":1e400}"#,r#"{}"#,false)?
+    cardinality_case(r#"{"maxLength":1e400}"#,r#""😀""#,true)?
+    cardinality_case(r#"{"minLength":1e400}"#,r#""😀""#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[9007199254740992,9007199254740993]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[9007199254740993,9007199254740993.0]"#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[0.123456789012345678901,0.123456789012345678902]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[1e400,10e399]"#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[1e-400,0]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[[1,2],[2,1]]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"["é","é"]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"["😀","\uD83D\uDE00"]"#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[]"#,true)?
+    cardinality_case(r#"{"uniqueItems":false}"#,r#"[null,null]"#,true)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[null,null]"#,false)?
+    cardinality_case(r#"{"uniqueItems":true}"#,r#"[1,null,"1",true]"#,true)?
+}
+
+test "cardinality and uniqueness schema values are fully preflighted" {
+    for keyword in ["minItems","maxItems","minProperties","maxProperties","minLength","maxLength"] {
+        for raw in ["-1","-1.0","0.5","1e-20","false","null","\"1\"","[]","{}"] {
+            let schema_text="{\"$keyword\":$raw}"
+            let invalid=try {validate(Schema.parse(schema_text)?,.Null,100000u64)?;false} catch {
+                ValidationError.InvalidSchema{schema_path}=>schema_path=="/$keyword",_=>?,
+            }
+            assert invalid
+        }
+    }
+    for raw in ["-1","0","null","\"true\"","[]","{}"] {
+        let schema_text="{\"uniqueItems\":$raw}"
+        let invalid=try {validate(Schema.parse(schema_text)?,.Null,100000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path=="/uniqueItems",_=>?,
+        }
+        assert invalid
+    }
+    let hidden=try {validate(Schema.parse(r#"{"anyOf":[true,{"minItems":-1}]}"#)?,.Null,100000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/anyOf/1/minItems",_=>?,
+    }
+    assert hidden
+    let unsupported=try {validate(Schema.parse(r#"{"anyOf":[true,{"uniqueItems":true,"prefixItems":[true]}]}"#)?,.Null,100000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/anyOf/1/prefixItems",_=>?,
+    }
+    assert unsupported
+}
+
+test "cardinality and duplicate paths survive schema references, Unicode and pointer escaping" {
+    let schema=Schema.parse(r#"{"$defs":{"Names":{"type":"array","minItems":2,"uniqueItems":true,"items":{"type":"string","minLength":2}}},"properties":{"a/b~":{"$ref":"\u0023/$defs/Names"}}}"#)?
+    let too_few=try {validate(schema,wood.json.parse(r#"{"a/b~":["雪😀"]}"#)?,100000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/a~1b~0"&&schema_path=="/$$defs/Names/minItems"&&keyword=="minItems",
+        _=>?,
+    }
+    assert too_few
+    let duplicate=try {validate(schema,wood.json.parse(r#"{"a/b~":["雪😀","雪😀"]}"#)?,100000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/a~1b~0/1"&&schema_path=="/$$defs/Names/uniqueItems"&&keyword=="uniqueItems",
+        _=>?,
+    }
+    assert duplicate
+    let too_short=try {validate(schema,wood.json.parse(r#"{"a/b~":["雪😀","😀"]}"#)?,100000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/a~1b~0/1"&&schema_path=="/$$defs/Names/items/minLength"&&keyword=="minLength",
+        _=>?,
+    }
+    assert too_short
+    validate(schema,wood.json.parse(r#"{"a/b~":["雪😀","é"]}"#)?,100000u64)?
+}
+
+test "pairwise uniqueness spends one shared budget and cannot be negated on exhaustion" {
+    let items=std.buf.new<std.json.Value>()
+    for i in 0u64..50u64 {items.push(std.json.Value.from_u64(i))}
+    let array=std.json.Value.List{items:move items}
+    // Admission fits this budget, but 1225 pair comparisons cannot.
+    for raw in [r#"{"uniqueItems":true}"#,r#"{"not":{"uniqueItems":true}}"#,r#"{"anyOf":[{"uniqueItems":true},true]}"#] {
+        let exhausted=try {validate(Schema.parse(raw)?,array,1000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+        assert exhausted
+    }
+    validate(Schema.parse(r#"{"uniqueItems":false}"#)?,array,1000u64)?
+    validate(Schema.parse(r#"{"uniqueItems":true}"#)?,array,100000u64)?
+    // DOM admission is still authoritative: a malformed duplicate object
+    // member is not silently normalized before uniqueness.
+    let malformed=std.json.Value.parse(r#"[{"a":1,"a":2}]"#)?
+    let invalid=try {validate(Schema.parse(r#"{"uniqueItems":false}"#)?,malformed,10000u64)?;false} catch {
+        ValidationError.InvalidInstance{instance_path}=>instance_path=="/0/a",_=>?,
+    }
+    assert invalid
+}

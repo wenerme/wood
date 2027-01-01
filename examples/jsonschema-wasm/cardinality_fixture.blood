@@ -1,0 +1,32 @@
+namespace wood.examples.jsonschema_wasm
+
+// Tool arguments contain a Unicode identifier and a unique bounded list of
+// exact numeric/JSON values. Reference paths remain the canonical target.
+priv fn cardinality_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"$defs":{"Label":{"type":"string","minLength":2,"maxLength":2}},"type":"object","minProperties":2,"maxProperties":2,"properties":{"label":{"$ref":"\u0023/$defs/Label"},"items":{"type":"array","minItems":2,"maxItems":3,"uniqueItems":true}},"required":["label","items"]}"#)?
+    wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"label":"雪😀","items":[9007199254740992,9007199254740993,{"active":false}]}"#)?,100000u64)?
+    let short=try {
+        wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"label":"😀","items":[0,false]}"#)?,100000u64)?
+        false
+    } catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/label"&&schema_path=="/$$defs/Label/minLength"&&keyword=="minLength",
+        _=>?,
+    }
+    if !short{return false}
+    let duplicate=try {
+        wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"label":"é","items":[9007199254740993,9007199254740993.0]}"#)?,100000u64)?
+        false
+    } catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/items/1"&&schema_path=="/properties/items/uniqueItems"&&keyword=="uniqueItems",
+        _=>?,
+    }
+    if !duplicate{return false}
+    let list=std.buf.new<std.json.Value>()
+    for i in 0u64..50u64 {list.push(std.json.Value.from_u64(i))}
+    let array=std.json.Value.List{items:move list}
+    let limit=wood.jsonschema.Schema.parse(r#"{"not":{"uniqueItems":true}}"#)?
+    try {wood.jsonschema.validate(limit,array,1000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Limit=>true,_=>?,
+    }
+}
+test "portable tool cardinality Unicode and exact uniqueness" {assert cardinality_fixture()?}

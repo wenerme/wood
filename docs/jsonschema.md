@@ -102,6 +102,8 @@ match or a structured `ValidationError`. The supported constraints are:
 - `properties`, `required`, `additionalProperties` (boolean or schema),
   and `items` (one schema for all array entries).
 - Inclusive `minimum` and `maximum`, exact `multipleOf`, `enum` and `const`.
+- `minItems`/`maxItems`, `minProperties`/`maxProperties`,
+  `minLength`/`maxLength`, and exact `uniqueItems`.
 - Logical applicators `allOf`, `anyOf`, `oneOf`, `not`.
 - Bounded local `$ref` to the root (`#`) or named root `$defs` entries.
 - Non-asserting `title`, `description`, `$comment`, `default`, `examples`.
@@ -174,6 +176,45 @@ remain the way to describe recursive shapes.
 
 Malformed JSON text should first be admitted using `wood.json.parse` or the
 caller's existing decoder; the validation API receives an already decoded DOM.
+
+### Count and uniqueness assertions
+
+The six count keywords require a nonnegative mathematical integer at schema
+preflight, including integral decimal/exponent forms and signed zero. Bounds
+are compared exactly even beyond u64 within the admitted decimal resource
+limits. Array counts count items, object counts count admitted unique
+member names. String counts use the standard Blood Unicode scalar iterator:
+a supplementary emoji is one character, a base plus combining mark is
+two, CRLF is two, and a multi-code-point grapheme may count as several.
+These are neither UTF-8 byte counts nor UTF-16 code-unit counts nor
+grapheme clusters. Non-applicable instance types are unaffected; the
+keyword value is still checked even on an unvisited branch. No regex,
+tuple-array or other new vocabulary is introduced.
+
+`uniqueItems` requires a Boolean schema value; false imposes no assertion.
+True compares later array items with earlier ones using the same exact JSON
+semantic equality as const/enum: object order is irrelevant, array order
+matters, 1/1.0/1e0 are equal, signed zeros equal, distinct wide numbers are
+not rounded together, booleans differ from numbers, and string normalization
+is not performed. Each comparison consumes the common work budget; this
+initial algorithm is bounded pairwise traversal rather than a speculative
+hash/canonicalization engine. Large arrays can return `Limit` rather than an
+unbounded uniqueness check. The first later duplicate item index is the
+instance pointer for a uniqueness mismatch, while a count mismatch points
+to its actual array/object/string. Full schema preflight and strict DOM
+admission still apply, so duplicate object member names are invalid input.
+
+Selected raw vectors (95 cases) from the pinned [JSON Schema Test Suite
+8f7e745 validation/tests](https://github.com/json-schema-org/JSON-Schema-Test-Suite/tree/8f7e745/validation/tests)
+cover min/max length, items and properties, and uniqueItems with Boolean
+values and item schemas. Cases requiring unsupported prefixItems/tuple
+arrays were not imported. The original MIT license is recorded in
+[fixtures/reference/jsonschema-test-suite.LICENSE](../fixtures/reference/jsonschema-test-suite.LICENSE).
+31 additional Wood cases cover code points vs graphemes, exact large
+numeric equality, >u64 bounds and related controls. The optional
+`python3 scripts/check-jsonschema-cardinality.py` independently checks
+all 126 literal cases with pinned jsonschema 4.26.0, exact Python
+integer/Decimal input; no rounded JavaScript-number oracle is used.
 
 ### Exact decimal multiples
 
