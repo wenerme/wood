@@ -1,13 +1,22 @@
 namespace wood.api.anthropic.messages
 
-/// Both stable hosted search declaration versions have the same SDK fields.
+/// Stable hosted search declaration versions share a field union; 20260318 adds response_inclusion.
 /// A declaration is merely wire data: no search, geolocation, or access grant.
 @derive(Copy,std.Eq)
-pub enum WebSearchVersion { V20250305, V20260209 }
+pub enum WebSearchVersion { V20250305, V20260209, V20260318 }
 pub fn WebSearchVersion.wire(v:WebSearchVersion)->str{
-    match v{.V20250305=>"web_search_20250305",.V20260209=>"web_search_20260209"}
+    match v{.V20250305=>"web_search_20250305",.V20260209=>"web_search_20260209",.V20260318=>"web_search_20260318"}
 }
-priv fn is_web_search_version(s:str)->bool {s=="web_search_20250305"||s=="web_search_20260209"}
+priv fn is_web_search_version(s:str)->bool {s=="web_search_20250305"||s=="web_search_20260209"||s=="web_search_20260318"}
+/// 20260318-only wire response inclusion policy, open for future values.
+/// No execution or removal of server tool results occurs here.
+pub enum WebSearchResponseInclusion { Full, Excluded, Unknown{wire:str} }
+pub fn WebSearchResponseInclusion.from_wire(s:str)->WebSearchResponseInclusion {
+    match s{"full"=>.Full,"excluded"=>.Excluded,_=>.Unknown{wire:s.clone()}}
+}
+pub fn WebSearchResponseInclusion.wire(v:WebSearchResponseInclusion)->str {
+    match v{.Full=>"full",.Excluded=>"excluded",.Unknown{wire}=>wire.clone()}
+}
 pub struct WebSearchTool {
     pub version:WebSearchVersion
     pub allowed_callers:std.FieldPatch<Vec<ToolCaller>> = .Unchanged
@@ -16,22 +25,25 @@ pub struct WebSearchTool {
     pub cache_control:std.FieldPatch<CacheControl> = .Unchanged
     pub defer_loading:std.FieldPatch<bool> = .Unchanged
     pub max_uses:std.FieldPatch<u64> = .Unchanged
+    pub response_inclusion:std.FieldPatch<WebSearchResponseInclusion> = .Unchanged
     pub strict:std.FieldPatch<bool> = .Unchanged
     pub user_location:std.FieldPatch<WebSearchLocation> = .Unchanged
     pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
 }
 pub fn WebSearchTool.new(version:WebSearchVersion)->WebSearchTool{WebSearchTool{version}}
-priv fn web_search_tool_keys()->Vec<str>{["type","name","allowed_callers","allowed_domains","blocked_domains","cache_control","defer_loading","max_uses","strict","user_location"]}
+priv fn web_search_tool_keys()->Vec<str>{["type","name","allowed_callers","allowed_domains","blocked_domains","cache_control","defer_loading","max_uses","response_inclusion","strict","user_location"]}
 pub fn WebSearchTool.from_value(v:std.json.Value)->WebSearchTool fails {wood.api.wire.WireError}{
     let kind=wood.api.wire.required_string(v,"type")?
-    let version:WebSearchVersion=if kind=="web_search_20250305"{.V20250305}else if kind=="web_search_20260209"{.V20260209}else{fail .WrongProtocol{expected:"stable web search tool version"}}
+    let version:WebSearchVersion=if kind=="web_search_20250305"{.V20250305}else if kind=="web_search_20260209"{.V20260209}else if kind=="web_search_20260318"{.V20260318}else{fail .WrongProtocol{expected:"stable web search tool version"}}
     if wood.api.wire.required_string(v,"name")?!="web_search"{fail .WrongProtocol{expected:"web_search"}}
-    WebSearchTool{version,allowed_callers:tool_callers(v)?,allowed_domains:string_list_patch(v,"allowed_domains")?,blocked_domains:string_list_patch(v,"blocked_domains")?,cache_control:server_cache_patch(v)?,defer_loading:wood.api.wire.field_bool(v,"defer_loading")?,max_uses:wood.api.wire.field_u64(v,"max_uses")?,strict:wood.api.wire.field_bool(v,"strict")?,user_location:match value_patch(v,"user_location",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:WebSearchLocation.from_value(value)?}},extensions:wood.api.wire.Extensions.from_object(v,web_search_tool_keys())?}
+    WebSearchTool{version,allowed_callers:tool_callers(v)?,allowed_domains:string_list_patch(v,"allowed_domains")?,blocked_domains:string_list_patch(v,"blocked_domains")?,cache_control:server_cache_patch(v)?,defer_loading:wood.api.wire.field_bool(v,"defer_loading")?,max_uses:wood.api.wire.field_u64(v,"max_uses")?,response_inclusion:match wood.api.wire.field_string(v,"response_inclusion")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:WebSearchResponseInclusion.from_wire(value)}},strict:wood.api.wire.field_bool(v,"strict")?,user_location:match value_patch(v,"user_location",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:WebSearchLocation.from_value(value)?}},extensions:wood.api.wire.Extensions.from_object(v,web_search_tool_keys())?}
 }
 pub fn WebSearchTool.to_value(v:WebSearchTool)->std.json.Value fails {wood.api.wire.WireError}{
     let b=std.json.object();b.push("type",.Str{value:v.version.wire()});b.push("name",.Str{value:"web_search"})
     put_tool_callers(mut b,v.allowed_callers);put_strings(mut b,"allowed_domains",v.allowed_domains);put_strings(mut b,"blocked_domains",v.blocked_domains);put_server_cache(mut b,v.cache_control)?
-    put_bool(mut b,"defer_loading",v.defer_loading);put_count(mut b,"max_uses",v.max_uses);put_bool(mut b,"strict",v.strict)
+    put_bool(mut b,"defer_loading",v.defer_loading);put_count(mut b,"max_uses",v.max_uses)
+    match v.response_inclusion{.Unchanged=>{},.Clear=>{b.push("response_inclusion",.Null)},.Set{value}=>{b.push("response_inclusion",.Str{value:value.wire()})}}
+    put_bool(mut b,"strict",v.strict)
     match v.user_location{.Unchanged=>{},.Clear=>{b.push("user_location",.Null)},.Set{value}=>{b.push("user_location",value.to_value()?)}}
     v.extensions.merge(b.finish(),web_search_tool_keys())?
 }
@@ -44,4 +56,6 @@ pub fn WebSearchTool.validate_param_shape(v:WebSearchTool) fails {wood.api.wire.
     if v.allowed_callers is .Clear{fail .WrongType{field:"allowed_callers",expected:"array or omitted"}}
     if v.defer_loading is .Clear{fail .WrongType{field:"defer_loading",expected:"bool or omitted"}}
     if v.strict is .Clear{fail .WrongType{field:"strict",expected:"bool or omitted"}}
+    if v.version!=.V20260318 && !(v.response_inclusion is .Unchanged){fail .WrongProtocol{expected:"response_inclusion requires web_search_20260318"}}
+    if v.response_inclusion is .Clear{fail .WrongType{field:"response_inclusion",expected:"string or omitted"}}
 }

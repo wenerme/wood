@@ -1,0 +1,23 @@
+namespace wood.examples.anthropic_web_search_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError} {
+    let server_use=wood.api.anthropic.messages.ServerToolUseBlock{id:"srv",name:.WebSearch,input:wood.api.wire.parse_object("{\"query\":\"fixture\"}")?,caller:.Set{value:wood.api.anthropic.messages.InvocationCaller.direct()}}
+    let hit=wood.api.anthropic.messages.WebSearchResult{encrypted_content:"opaque-fixture",title:"雪",url:"https://example.invalid",page_age:.Clear,extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"future\":1.00e99}")?,[])?}
+    let result=wood.api.anthropic.messages.WebSearchToolResult{tool_use_id:"srv",content:.Results{items:[.Result{value:move hit}]}}
+    let response=wood.api.anthropic.messages.Response.new("msg","claude",[.ServerToolUse{value:move server_use},.WebSearchToolResult{value:move result}],wood.api.anthropic.messages.Usage.new(0,1))
+    let raw="{\"type\":\"message\",\"id\":\"msg\",\"model\":\"claude\",\"role\":\"assistant\",\"content\":[{\"type\":\"server_tool_use\",\"id\":\"srv\",\"name\":\"web_search\",\"input\":{\"query\":\"fixture\"},\"caller\":{\"type\":\"direct\"}},{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srv\",\"content\":[{\"type\":\"web_search_result\",\"encrypted_content\":\"opaque-fixture\",\"title\":\"雪\",\"url\":\"https://example.invalid\",\"page_age\":null,\"future\":1.00e99}]}],\"usage\":{\"input_tokens\":0,\"output_tokens\":1}}"
+    if response.encode()?!=raw{return false}
+    let round=wood.api.anthropic.messages.Response.decode(raw)?
+    let .ServerToolUse{value:call}=round.content[0] else {return false}
+    let .WebSearchToolResult{value:returned}=round.content[1] else {return false}
+    let .Results{items}=returned.content else {return false}
+    let .Result{value:h}=items[0] else {return false}
+    let replay=wood.api.anthropic.messages.InputBlock.from_value(round.content[1].to_value()?)?
+    let .WebSearchToolResult{value:replayed}=replay else {return false}
+    let tool=wood.api.anthropic.messages.WebSearchTool.new(.V20260318)
+    tool.response_inclusion=.Set{value:.Excluded}
+    call.id==returned.tool_use_id&&h.encrypted_content=="opaque-fixture"&&h.page_age is .Clear&&h.extensions.wire().encode()=="{\"future\":1.00e99}"&&replayed.encode()?==returned.encode()?&&tool.encode()?=="{\"type\":\"web_search_20260318\",\"name\":\"web_search\",\"response_inclusion\":\"excluded\"}"
+}
+@export("wood_anthropic_web_search_probe")
+pub fn wood_anthropic_web_search_probe()->u32 {let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external typed hosted web search result replay probe" {assert probe()?}

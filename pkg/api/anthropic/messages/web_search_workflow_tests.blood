@@ -48,6 +48,9 @@ test "hosted web search result content distinguishes success array error object 
     assert e.error_code is .TooManyRequests&&err.caller is .Clear
     assert (try err.validate_param_shape()).is_err()
     assert err.encode()?=="{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"t\",\"content\":{\"type\":\"web_search_tool_result_error\",\"error_code\":\"too_many_requests\",\"retry_hint\":1.00e10},\"caller\":null}"
+    let replay=InputBlock.from_value(err.to_value()?)?
+    let .WebSearchToolResult{value:replayed}=replay else {assert false;return}
+    assert replayed.encode()?==err.encode()?
     let unknown=WebSearchToolResult.decode("{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"t\",\"content\":{\"type\":\"web_search_tool_result_error\",\"error_code\":\"future_code\"}}")?
     let .Error{value:u}=unknown.content else {assert false;return}
     let .Unknown{wire}=u.error_code else {assert false;return};assert wire=="future_code"
@@ -92,4 +95,87 @@ test "server search declarations and result codecs reject known malformed and wr
     assert legacy.version==.V20250305
     assert (try legacy.validate_param_shape()).is_err()
     assert legacy.encode()?=="{\"type\":\"web_search_20250305\",\"name\":\"web_search\",\"allowed_domains\":[],\"blocked_domains\":[],\"strict\":null}"
+}
+
+test "20260318 hosted search version preserves response inclusion and all common declaration fields" {
+    let tool=WebSearchTool.new(.V20260318)
+    tool.allowed_callers=.Set{value:[.Direct,.CodeExecution20250825,.CodeExecution20260120,.CodeExecution20260521]}
+    tool.allowed_domains=.Clear;tool.blocked_domains=.Set{value:["example.invalid"]}
+    tool.cache_control=.Set{value:.Ephemeral{ttl:.Set{value:.FiveMinutes},extensions:wood.api.wire.Extensions.empty()}}
+    tool.defer_loading=.Set{value:false};tool.max_uses=.Clear
+    tool.response_inclusion=.Set{value:.Excluded};tool.strict=.Set{value:true}
+    tool.user_location=.Set{value:.Approximate{value:ApproximateLocation{city:.Set{value:"Fixture"},country:.Set{value:"US"},r#region:.Clear,timezone:.Set{value:"Etc/UTC"}}}}
+    tool.validate_param_shape()?
+    let expected="{\"type\":\"web_search_20260318\",\"name\":\"web_search\",\"allowed_callers\":[\"direct\",\"code_execution_20250825\",\"code_execution_20260120\",\"code_execution_20260521\"],\"allowed_domains\":null,\"blocked_domains\":[\"example.invalid\"],\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"5m\"},\"defer_loading\":false,\"max_uses\":null,\"response_inclusion\":\"excluded\",\"strict\":true,\"user_location\":{\"type\":\"approximate\",\"city\":\"Fixture\",\"country\":\"US\",\"region\":null,\"timezone\":\"Etc/UTC\"}}"
+    assert tool.encode()?==expected
+    let .WebSearch{tool:r}=ToolDeclaration.decode(expected)? else {assert false;return}
+    assert r.version==.V20260318&&r.response_inclusion is .Set{value:.Excluded}
+    assert r.encode()?==expected
+    let full=WebSearchTool.decode("{\"type\":\"web_search_20260318\",\"name\":\"web_search\",\"response_inclusion\":\"full\"}")?
+    assert full.response_inclusion is .Set{value:.Full};full.validate_param_shape()?
+    let future=WebSearchTool.decode("{\"type\":\"web_search_20260318\",\"name\":\"web_search\",\"response_inclusion\":\"future\"}")?
+    let .Set{value:.Unknown{wire}}=future.response_inclusion else {assert false;return};assert wire=="future"
+    let incompatible=WebSearchTool.decode("{\"type\":\"web_search_20260209\",\"name\":\"web_search\",\"response_inclusion\":\"excluded\"}")?
+    assert (try incompatible.validate_param_shape()).is_err()
+}
+
+test "stable caller names and hosted search error codes all map to typed open enum variants" {
+    let names:Vec<ServerToolName>=[.WebSearch,.WebFetch,.CodeExecution,.BashCodeExecution,.TextEditorCodeExecution,.ToolSearchRegex,.ToolSearchBm25]
+    let name_wires=["web_search","web_fetch","code_execution","bash_code_execution","text_editor_code_execution","tool_search_tool_regex","tool_search_tool_bm25"]
+    for i in 0u64..names.len(){assert names[i].wire()==name_wires[i]&&ServerToolName.from_wire(name_wires[i]).wire()==name_wires[i]}
+    let codes:Vec<WebSearchErrorCode>=[.InvalidToolInput,.Unavailable,.MaxUsesExceeded,.TooManyRequests,.QueryTooLong,.RequestTooLarge]
+    let code_wires=["invalid_tool_input","unavailable","max_uses_exceeded","too_many_requests","query_too_long","request_too_large"]
+    for i in 0u64..codes.len(){
+        let e=WebSearchError{error_code:codes[i].clone()}
+        assert e.error_code.wire()==code_wires[i]
+        assert WebSearchError.decode(e.encode()?)?.error_code.wire()==code_wires[i]
+    }
+    let caller:InvocationCaller=.CodeExecution20250825{tool_id:"old",extensions:wood.api.wire.Extensions.empty()}
+    assert caller.encode()?=="{\"type\":\"code_execution_20250825\",\"tool_id\":\"old\"}"
+    let caller2:InvocationCaller=.CodeExecution20260120{tool_id:"new",extensions:wood.api.wire.Extensions.empty()}
+    assert caller2.encode()?=="{\"type\":\"code_execution_20260120\",\"tool_id\":\"new\"}"
+}
+test "all five citation Param variants replay with required nullable titles and no output-only id" {
+    let text=TextBlock.new("previous")
+    text.citations=.Set{value:[
+        .Char{value:CitationChar{cited_text:"a",document_index:0,document_title:.Clear,start_char_index:0,end_char_index:1}},
+        .Page{value:CitationPage{cited_text:"b",document_index:1,document_title:.Clear,start_page_number:1,end_page_number:2}},
+        .Blocks{value:CitationBlocks{cited_text:"c",document_index:2,document_title:.Clear,start_block_index:0,end_block_index:1}},
+        .WebSearch{value:CitationWebSearch{cited_text:"d",encrypted_index:"opaque",title:.Clear,url:"https://example.invalid"}},
+        .SearchResult{value:CitationSearchResult{cited_text:"e",search_result_index:0,source:"urn:fixture",title:.Clear,start_block_index:1,end_block_index:2}}
+    ]}
+    let request=Request.new("m",1,[MessageParam.new(.Assistant,.Blocks{items:[.Text{value:move text}]})])
+    let raw="{\"model\":\"m\",\"max_tokens\":1,\"messages\":[{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"previous\",\"citations\":[{\"type\":\"char_location\",\"cited_text\":\"a\",\"document_index\":0,\"document_title\":null,\"start_char_index\":0,\"end_char_index\":1},{\"type\":\"page_location\",\"cited_text\":\"b\",\"document_index\":1,\"document_title\":null,\"start_page_number\":1,\"end_page_number\":2},{\"type\":\"content_block_location\",\"cited_text\":\"c\",\"document_index\":2,\"document_title\":null,\"start_block_index\":0,\"end_block_index\":1},{\"type\":\"web_search_result_location\",\"cited_text\":\"d\",\"encrypted_index\":\"opaque\",\"title\":null,\"url\":\"https://example.invalid\"},{\"type\":\"search_result_location\",\"cited_text\":\"e\",\"search_result_index\":0,\"source\":\"urn:fixture\",\"title\":null,\"start_block_index\":1,\"end_block_index\":2}]}]}]}"
+    assert request.encode()?==raw
+    let round=Request.decode(raw)?
+    let .Blocks{items}=round.messages[0].content else {assert false;return}
+    let .Text{value:t}=items[0] else {assert false;return}
+    let .Set{value:citations}=t.citations else {assert false;return}
+    assert citations.len()==5u64
+    for c in citations{
+        c.validate_param_shape()?
+        let event=ContentBlockDeltaEvent.new(0,.Citations{citation:c.clone(),extensions:wood.api.wire.Extensions.empty()})
+        let decoded=ContentBlockDeltaEvent.decode(event.encode()?)?
+        let .Citations{citation:result,..}=decoded.delta else {assert false;return}
+        assert result.encode()?==c.encode()?
+    }
+    assert round.encode()?==raw
+}
+
+test "each stable declaration version reads the same common typed fields" {
+    for version in [WebSearchVersion.V20250305,WebSearchVersion.V20260209,WebSearchVersion.V20260318]{
+        let common=WebSearchTool.new(version)
+        common.allowed_callers=.Set{value:[.Direct,.CodeExecution20250825,.CodeExecution20260120,.CodeExecution20260521]}
+        common.allowed_domains=.Set{value:[]};common.blocked_domains=.Clear
+        common.cache_control=.Set{value:.Ephemeral{ttl:.Set{value:.OneHour},extensions:wood.api.wire.Extensions.empty()}}
+        common.defer_loading=.Set{value:false};common.max_uses=.Set{value:0};common.strict=.Set{value:true}
+        common.user_location=.Set{value:.Approximate{value:ApproximateLocation{city:.Clear,country:.Set{value:"US"},r#region:.Set{value:"fixture"},timezone:.Set{value:"Etc/UTC"}}}}
+        common.validate_param_shape()?
+        let expected="{\"type\":\""
+        expected.push(version.wire());expected.push("\",\"name\":\"web_search\",\"allowed_callers\":[\"direct\",\"code_execution_20250825\",\"code_execution_20260120\",\"code_execution_20260521\"],\"allowed_domains\":[],\"blocked_domains\":null,\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"1h\"},\"defer_loading\":false,\"max_uses\":0,\"strict\":true,\"user_location\":{\"type\":\"approximate\",\"city\":null,\"country\":\"US\",\"region\":\"fixture\",\"timezone\":\"Etc/UTC\"}}")
+        let golden=expected
+        assert common.encode()?==golden
+        let .WebSearch{tool:r}=ToolDeclaration.decode(golden)? else {assert false;return}
+        assert r.version==version&&r.max_uses==.Set{value:0}&&r.encode()?==golden
+    }
 }

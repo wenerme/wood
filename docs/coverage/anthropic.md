@@ -2,11 +2,11 @@
 
 Sources reviewed 2027-01-02: pinned [official Python SDK d95e7cf](https://github.com/anthropics/anthropic-sdk-python/tree/d95e7cfb36b3e0096bb969283ec6e069e849c8b1), [official TypeScript SDK 36669d1](https://github.com/anthropics/anthropic-sdk-typescript/tree/36669d1d1fb1e2fc17c687b97b3cf6291d5ee919), [Messages REST](https://platform.claude.com/docs/en/api/http/messages/create), [streaming](https://platform.claude.com/docs/en/build-with-claude/streaming), [Count Tokens](https://platform.claude.com/docs/en/api/http/messages/count_tokens). See the scoped stable [machine inventory](../../fixtures/schema-inventory/README.md) and [overview](README.md). SDK header parameters `user_profile_id` and `workspace_id` are not request-body controls.
 
-Stable SDK Create includes 17 body names including stream (model, messages, max_tokens required); `temperature`, `top_p`, `top_k` historical/other compatible fields are preserved as opaque extensions rather than interpreted as current stable body fields. The final Message has 11 names including discriminator; Usage 10. The new typed request/response explicitly own those top-level names and selected strongly typed scalar/presence/role/stop/count and message/content fields. Complex named options and usage detail DOM are partial, not full nested DTOs. Text and ToolUse block typed; known other and future variants opaque. Input and output block families will diverge as direction-specific shapes are completed; final Usage does not substitute for partial stream usage.
+Stable SDK Create includes 17 body names including stream (model, messages, max_tokens required); `temperature`, `top_p`, `top_k` historical/other compatible fields are preserved as opaque extensions rather than interpreted as current stable body fields. The final Message has 11 names including discriminator; Usage 10. The new typed request/response explicitly own those top-level names and selected strongly typed scalar/presence/role/stop/count and message/content fields. Complex named options and usage detail DOM are partial, not full nested DTOs. Text, ToolUse, Thinking, RedactedThinking, ServerToolUse and WebSearchToolResult blocks are typed; unsupported known and future variants remain opaque. Input and output block families retain distinct unions, sharing explicitly compatible replay DTOs; final Usage does not substitute for partial stream usage.
 
-Official stable input block variants include text, image, document, search_result, thinking/redacted_thinking, tool_use/tool_result/server_tool_use, web search/fetch and code/bash/editor/tool search results, container upload. Output differs. Current 22 versioned tool declaration types and four tool-choice tags (auto/any/tool/none), six raw stream event types and five current delta variants (including citations) require separate typed DTOs: MessageDeltaEvent and ContentBlockDeltaEvent now model two envelopes; text/input_json/thinking/signature delta variants are typed, citation subtype is now a typed open union and unknown tags remain opaque. MessageDeltaUsage requires cumulative output_tokens and uses presence-aware optional counters, with stream-only partial server-tool counters; ping/error are transport events, not all included in SDK RawMessageStreamEvent. Open stop reasons and unknown events must remain preserved. Refusal final response is not an HTTP error.
+Official stable input block variants include text, image, document, search_result, thinking/redacted_thinking, tool_use/tool_result/server_tool_use, web search/fetch and code/bash/editor/tool search results, container upload. Output differs. Current 22 versioned tool declaration types and four tool-choice tags (auto/any/tool/none), six raw stream event types and five current delta variants (including citations) require separate typed DTOs: MessageDeltaEvent and ContentBlockDeltaEvent now model two envelopes; text/input_json/thinking/signature/citations delta variants are typed, including all five stable citation subtypes; future tags remain opaque. MessageDeltaUsage requires cumulative output_tokens and uses presence-aware optional counters, with stream-only partial server-tool counters; ping/error are transport events, not all included in SDK RawMessageStreamEvent. Open stop reasons and unknown events must remain preserved. Refusal final response is not an HTTP error.
 
-P0 next: InputBlock vs OutputBlock, image/document sources, ToolResult, server tools, typed Tool declarations, thinking/signature/redacted content blocks, cache/output/citations, exact streaming events/deltas/partial usage and error. Existing count-token native wire definitions stay separate; migrate to public request and input estimate response DTO, not final usage. Beta SDK additions (billing, compaction/context_management, fallback/resumption, MCP, thread, input transformations, tool changes and new stop/delta events) need their own reviewed inventory and not a stable claim.
+P0 next: remaining server-tool result families (web fetch, code execution/bash/editor/tool search, container upload), remaining hosted tool declarations, cache/output refinements, exact stream-start/stop/error events and stream collection. Existing count-token native wire definitions stay separate; migrate to public request and input estimate response DTO, not final usage. Beta SDK additions (billing, compaction/context_management, fallback/resumption, MCP, thread, input transformations, tool changes and new stop/delta events) need their own reviewed inventory and not a stable claim.
 
 P1: Messages Batches routes (create/list/retrieve/delete/cancel/results); results use returned `results_url` and JSONL, not SSE. Distinguish processing state, item outcome and native Message/error. Then Models, Files, Skills and other beta families. Endpoint inventory does not imply clients or implementation. No network, credentials or paid inference was needed.
 
@@ -23,8 +23,8 @@ tags remain open extension bags.
 The stable custom tool declaration now has typed name, input JSON Schema
 object, optional custom discriminator (including omitted or null), open typed
 caller identifiers, cache control, defer_loading, description,
-eager_input_streaming, arbitrary object examples and strict. Hosted web search declaration variants are now typed; other hosted tags
-remain opaque, not validated or executed. The input schema reuses the portable
+eager_input_streaming, arbitrary object examples and strict. Hosted web-search declaration versions are typed as described below; other
+hosted tags remain opaque, not validated or executed. The input schema reuses the portable
 wood.jsonschema package without host dependencies. No provider-specific
 schema validation or tool authorization is implied.
 
@@ -45,7 +45,7 @@ supports Base64, text, URL, file and nested text/image forms with citation
 configuration. Native final Block is still independent. The offline workflow
 constructs an assistant ToolUse and matching user ToolResult, preserves explicit
 false/null and unknown nested fields, and rejects malformed known content.
-No actual provider requests or server-tool execution. Other server tool result families and full stream collection remain priorities.
+No actual provider requests or server-tool execution. Remaining server-tool result families and full stream collection remain priorities.
 
 Thinking and RedactedThinking completed block contracts are identical for the
 pinned input and final output models, and share a DTO while remaining separate
@@ -54,18 +54,36 @@ as strings and in original order; stream fragments remain distinct. No
 cryptographic signature validation, decryption or content generation.
 
 
-The five stable citation shapes (character, page, content-block, web-search,
-and search-result) now have individual DTOs with nested extension preservation
-and an open Citation union reused by final text blocks and streaming
-citations_delta. Replay remains tolerant; explicit input Param-shape validation
-distinguishes required nullable document titles and output-only file IDs.
-Offline typed tests cover construction, final/stream golden JSON, large ranges,
-malformed known fields and unknown tags.
+### Stable citations and hosted web search
 
-Native hosted web-search declaration versions 20250305 and 20260209,
-approximate user location, server_tool_use caller and object input, and
-web_search_tool_result success-array/error-object shapes now support the
-offline declaration → server use → result/citation → follow-up replay workflow.
-Server tool name and caller discriminators are open. No live search, URL fetch,
-execution, provider authorization or decision policy is implemented.
-Other hosted tools and their result/delta families remain partial.
+The five stable citation variants `char_location`, `page_location`,
+`content_block_location`, `web_search_result_location` and
+`search_result_location` now have public typed DTOs, shared by final text
+and `citations_delta`. Decode and encode preserve omitted/null titles,
+exact indices, opaque encrypted index strings and unknown fields. The
+shared input replay representation preserves output-only document `file_id`;
+`Citation.validate_param_shape` is an optional check of the pinned SDK
+Param contract (title is required nullable, document file_id is output-only).
+It does not discard data or verify citation ranges, document ownership,
+content authenticity or URLs.
+
+Hosted web search is a complete offline wire workflow: typed declarations
+for `web_search_20250305`, `web_search_20260209` and
+`web_search_20260318` (the last adds `response_inclusion`), typed
+`server_tool_use` (required object input, distinct from client ToolUse),
+and `web_search_tool_result` (success array or error object). The actual
+caller object union is distinct from allowed-caller IDs in declarations.
+Result content preserves encrypted content, page age, URLs, failure codes
+and future variants; a hosted failure is message content, not an HTTP
+error. Input and final-output block unions support replay of both server
+blocks, with explicit input cache-control and tolerant output-null caller
+policy. The native fixtures construct a declaration, server call, result
+and citation, replay all three blocks in a subsequent request and verify
+exact IDs and opaque content.
+
+The machine ledger marks only typed-read and typed-construct claims for
+the reviewed wire declarations, fields and variants. It does not assert
+complete protocol coverage, provider-side validation, live search,
+encrypted content processing, code execution, or full stream collection.
+In particular, typed web-search results do not make every server tool
+result family or lifecycle event typed.
