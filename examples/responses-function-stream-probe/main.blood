@@ -1,0 +1,23 @@
+namespace wood.examples.responses_function_stream_probe
+pub fn probe()->bool fails {wood.api.openai.responses.FunctionCollectError}{
+    let c=wood.api.openai.responses.FunctionCollector.new(wood.api.openai.responses.FunctionCollectorLimits{max_events:8,max_bytes:8192,max_items:4,max_argument_bytes:1024})
+    let call=wood.api.openai.responses.FunctionCall.new("call","lookup","")
+    call.id=.Set{value:"item"}
+    c.push(.OutputItem{value:wood.api.openai.responses.OutputItemEvent.new(.Added,0,20,.FunctionCall{value:call.clone()})})?
+    c.push(.Arguments{value:wood.api.openai.responses.FunctionArgumentsEvent{kind:.Delta,item_id:"item",output_index:20,sequence_number:1,text:"{"}})?
+    c.push_json("{\"type\":\"future\",\"sequence_number\":2,\"n\":9007199254740993}")?
+    c.push(.Arguments{value:wood.api.openai.responses.FunctionArgumentsEvent{kind:.Delta,item_id:"item",output_index:20,sequence_number:3,text:"}"}})?
+    c.push_json("{\"type\":\"response.function_call_arguments.done\",\"item_id\":\"item\",\"output_index\":20,\"sequence_number\":4,\"arguments\":\"{}\"}")?
+    call.arguments="{}"
+    call.status=.Set{value:.Completed}
+    let response=wood.api.openai.responses.Response.new("r",[.FunctionCall{value:call}])
+    c.push(.Lifecycle{value:wood.api.openai.responses.LifecycleEvent.new(.Completed,5,response)})?
+    let result=c.finish()?
+    let .Response{kind,response:final}=result.terminal else {return false}
+    let .Opaque{value}=result.events[2] else {return false}
+    let track=result.calls[0]
+    kind is .Completed&&final.id=="r"&&track.call_id=="call"&&track.output_index==20u64&&track.arguments=="{}"&&track.arguments_done&&!track.item_done&&track.final_reconciled&&value.encode()=="{\"type\":\"future\",\"sequence_number\":2,\"n\":9007199254740993}"
+}
+@export("wood_responses_function_stream_probe")
+pub fn wood_responses_function_stream_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external native Responses function stream probe"{assert probe()?}

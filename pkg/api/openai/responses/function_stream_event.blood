@@ -1,0 +1,32 @@
+namespace wood.api.openai.responses
+
+/// Function collection scope only. Other native or future events remain
+/// authoritative opaque JSON documents; this is not a full SSE event union.
+pub enum FunctionStreamEvent {
+    Lifecycle{value:LifecycleEvent}
+    OutputItem{value:OutputItemEvent}
+    Arguments{value:FunctionArgumentsEvent}
+    Error{value:StreamErrorEvent}
+    Opaque{value:std.json.Value}
+}
+priv fn collection_event_tags()->Vec<str>{["response.created","response.queued","response.in_progress","response.completed","response.failed","response.incomplete","response.output_item.added","response.output_item.done","response.function_call_arguments.delta","response.function_call_arguments.done","error"]}
+pub fn FunctionStreamEvent.from_value(v:std.json.Value)->FunctionStreamEvent fails {wood.api.wire.WireError}{
+    match wood.api.wire.required_string(v,"type")?{
+        "response.created"|"response.queued"|"response.in_progress"|"response.completed"|"response.failed"|"response.incomplete"=>.Lifecycle{value:LifecycleEvent.from_value(v)?},
+        "response.output_item.added"|"response.output_item.done"=>.OutputItem{value:OutputItemEvent.from_value(v)?},
+        "response.function_call_arguments.delta"|"response.function_call_arguments.done"=>.Arguments{value:FunctionArgumentsEvent.from_value(v)?},
+        "error"=>.Error{value:StreamErrorEvent.from_value(v)?},
+        _=>.Opaque{value:opaque_item(v)?},
+    }
+}
+pub fn FunctionStreamEvent.to_value(v:FunctionStreamEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{.Lifecycle{value}=>value.to_value()?,.OutputItem{value}=>value.to_value()?,.Arguments{value}=>value.to_value()?,.Error{value}=>value.to_value()?,.Opaque{value}=>opaque_untyped(value,collection_event_tags())?}
+}
+pub fn FunctionStreamEvent.decode(text:str)->FunctionStreamEvent fails {std.json.Bad,wood.api.wire.WireError}{FunctionStreamEvent.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn FunctionStreamEvent.encode(v:FunctionStreamEvent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+pub fn FunctionStreamEvent.sequence(v:FunctionStreamEvent)->Option<u64> fails {wood.api.wire.WireError}{
+    match v{
+        .Lifecycle{value}=>.Some(value.sequence_number),.OutputItem{value}=>.Some(value.sequence_number),.Arguments{value}=>.Some(value.sequence_number),.Error{value}=>.Some(value.sequence_number),
+        .Opaque{value}=>match wood.api.wire.field_u64(value,"sequence_number")?{.Set{value:n}=>.Some(n),_=>.None},
+    }
+}

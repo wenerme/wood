@@ -137,3 +137,23 @@ compatibility reader and prior optional role validator are unchanged.
 The pinned SDK `3b72e6a13e23e746405fd3fe0b30746cda2c5532` declarations
 are the contract reference. This is wire schema shape, not validation
 of conversational ordering, tool execution or provider eligibility.
+
+Responses native function streaming has a focused `FunctionStreamEvent` and
+bounded `FunctionCollector`: typed argument delta/done and error frames
+are combined with existing typed lifecycle and output-item frames. Accept
+one already-framed JSON event or a typed event; do not treat this as an
+SSE decoder or a GenMsg projection. All accepted frames are retained in
+order, including opaque unknown or other native tags. Positive terminal
+response is authoritative; track arguments by exact output index and match
+its final calls by call ID and compatible item identity, not terminal array
+position. The pinned SDK `3b72e6a13e23e746405fd3fe0b30746cda2c5532`
+`lib/streaming/responses/_responses.py` accepts final snapshots for unfinished
+items; this collector allows a compatible authoritative final argument
+suffix when no done frame was observed, but reports original completion
+flags rather than inventing events. Explicit done and observed arguments
+must agree; conflicting IDs, sequences, arguments, duplicate calls or
+missing tracked final calls reject. Failed/incomplete responses and explicit
+error events have distinct terminal outcomes and never synthesize a final
+response. Non-function events are retained but not reconstructed.
+Caller budgets bound admitted frame bytes/count, output slots, and argument
+size; failure poisons the collector and no retries or execution occur.

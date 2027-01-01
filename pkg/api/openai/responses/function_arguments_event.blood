@@ -1,0 +1,45 @@
+namespace wood.api.openai.responses
+
+@derive(Copy)
+pub enum FunctionArgumentsEventKind { Delta, Done }
+pub fn FunctionArgumentsEventKind.wire(v:FunctionArgumentsEventKind)->str{match v{.Delta=>"response.function_call_arguments.delta",.Done=>"response.function_call_arguments.done"}}
+/// A delta is arbitrary partial text, not a JSON object or executable tool request.
+pub struct FunctionArgumentsEvent {
+    pub kind:FunctionArgumentsEventKind
+    pub item_id:str
+    pub output_index:u64
+    pub sequence_number:u64
+    pub text:str
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+priv fn args_event_key(v:FunctionArgumentsEventKind)->str{match v{.Delta=>"delta",.Done=>"arguments"}}
+pub fn FunctionArgumentsEvent.from_value(v:std.json.Value)->FunctionArgumentsEvent fails {wood.api.wire.WireError}{
+    let kind:FunctionArgumentsEventKind=match wood.api.wire.required_string(v,"type")?{"response.function_call_arguments.delta"=>.Delta,"response.function_call_arguments.done"=>.Done,_=>fail .WrongProtocol{expected:"function arguments event"}}
+    let key=args_event_key(kind)
+    FunctionArgumentsEvent{kind,item_id:wood.api.wire.required_string(v,"item_id")?,output_index:wood.api.wire.required_u64(v,"output_index")?,sequence_number:wood.api.wire.required_u64(v,"sequence_number")?,text:wood.api.wire.required_string(v,key)?,extensions:wood.api.wire.Extensions.from_object(v,["type","item_id","output_index","sequence_number",key])?}
+}
+pub fn FunctionArgumentsEvent.to_value(v:FunctionArgumentsEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();let key=args_event_key(v.kind)
+    b.push("type",.Str{value:v.kind.wire()});b.push("item_id",.Str{value:v.item_id.clone()});b.push("output_index",count_json(v.output_index));b.push("sequence_number",count_json(v.sequence_number));b.push(key,.Str{value:v.text.clone()})
+    v.extensions.merge(b.finish(),["type","item_id","output_index","sequence_number",key])?
+}
+pub fn FunctionArgumentsEvent.decode(text:str)->FunctionArgumentsEvent fails {std.json.Bad,wood.api.wire.WireError}{FunctionArgumentsEvent.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn FunctionArgumentsEvent.encode(v:FunctionArgumentsEvent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+pub struct StreamErrorEvent {
+    pub sequence_number:u64
+    pub message:str
+    pub code:std.FieldPatch<str> = .Unchanged
+    pub param:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn StreamErrorEvent.from_value(v:std.json.Value)->StreamErrorEvent fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="error"{fail .WrongProtocol{expected:"error"}}
+    StreamErrorEvent{sequence_number:wood.api.wire.required_u64(v,"sequence_number")?,message:wood.api.wire.required_string(v,"message")?,code:wood.api.wire.field_string(v,"code")?,param:wood.api.wire.field_string(v,"param")?,extensions:wood.api.wire.Extensions.from_object(v,["type","sequence_number","message","code","param"])?}
+}
+pub fn StreamErrorEvent.to_value(v:StreamErrorEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"error"});b.push("sequence_number",count_json(v.sequence_number));b.push("message",.Str{value:v.message.clone()});emit_str(mut b,"code",v.code);emit_str(mut b,"param",v.param)
+    v.extensions.merge(b.finish(),["type","sequence_number","message","code","param"])?
+}
+pub fn StreamErrorEvent.decode(text:str)->StreamErrorEvent fails {std.json.Bad,wood.api.wire.WireError}{StreamErrorEvent.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn StreamErrorEvent.encode(v:StreamErrorEvent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

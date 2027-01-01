@@ -1,0 +1,120 @@
+namespace wood.api.openai.responses
+
+test "native function stream collector interleaves indices and reconciles authoritative terminal by call id" {
+    let c=FunctionCollector.new(FunctionCollectorLimits{})
+    let frames=[
+        "{\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"r\",\"object\":\"response\",\"output\":[]}}",
+        "{\"type\":\"response.output_item.added\",\"sequence_number\":1,\"output_index\":9,\"item\":{\"type\":\"function_call\",\"call_id\":\"a\",\"name\":\"first\",\"arguments\":\"{\",\"id\":\"fa\"}}",
+        "{\"type\":\"response.output_item.added\",\"sequence_number\":2,\"output_index\":2,\"item\":{\"type\":\"function_call\",\"call_id\":\"b\",\"name\":\"second\",\"arguments\":\"\"}}",
+        "{\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fa\",\"output_index\":9,\"sequence_number\":3,\"delta\":\"\\\"x\\\":\"}",
+        "{\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fb\",\"output_index\":2,\"sequence_number\":4,\"delta\":\"[\"}",
+        "{\"type\":\"response.future_event\",\"sequence_number\":5,\"n\":9007199254740993,\"n\":1.00e50}",
+        "{\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fa\",\"output_index\":9,\"sequence_number\":6,\"delta\":\"0}\"}",
+        "{\"type\":\"response.function_call_arguments.done\",\"item_id\":\"fa\",\"output_index\":9,\"sequence_number\":7,\"arguments\":\"{\\\"x\\\":0}\",\"vendor\":false}",
+        "{\"type\":\"response.output_item.done\",\"sequence_number\":8,\"output_index\":9,\"item\":{\"type\":\"function_call\",\"call_id\":\"a\",\"name\":\"first\",\"arguments\":\"{\\\"x\\\":0}\",\"id\":\"fa\",\"status\":\"completed\"}}",
+        "{\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fb\",\"output_index\":2,\"sequence_number\":9,\"delta\":\"\"}",
+        "{\"type\":\"response.completed\",\"sequence_number\":10,\"response\":{\"id\":\"r\",\"object\":\"response\",\"output\":[{\"type\":\"function_call\",\"call_id\":\"b\",\"name\":\"second\",\"arguments\":\"[]\",\"id\":\"fb\",\"status\":\"completed\"},{\"type\":\"function_call\",\"call_id\":\"a\",\"name\":\"first\",\"arguments\":\"{\\\"x\\\":0}\",\"id\":\"fa\",\"status\":\"completed\"}],\"status\":\"completed\",\"vendor\":false}}",
+    ]
+    for raw in frames{c.push_json(raw)?}
+    let result=c.finish()?
+    let .Response{kind,response}=result.terminal else {assert false;return}
+    assert kind is .Completed&&response.id=="r"&&response.output.len()==2u64
+    assert result.calls.len()==2u64&&result.events.len()==11u64
+    let a=result.calls[0];let b=result.calls[1]
+    assert a.output_index==9u64&&a.call_id=="a"&&a.arguments=="{\"x\":0}"&&a.arguments_done&&a.item_done&&a.saw_delta
+    assert b.output_index==2u64&&b.call_id=="b"&&b.arguments=="[]"&&b.item_id==.Some("fb")&&!b.arguments_done&&!b.item_done&&b.saw_delta&&b.final_reconciled
+    let .Opaque{value}=result.events[5] else {assert false;return}
+    assert value.encode()==frames[5]
+    assert result.events[7].encode()?==frames[7]
+    assert response.extensions.wire().encode()=="{\"vendor\":false}"
+}
+test "native function collection preserves partial failed and incomplete and separate stream error" {
+    for tag in ["response.incomplete","response.failed"]{
+        let c=FunctionCollector.new(FunctionCollectorLimits{})
+        c.push_json("{\"type\":\"response.output_item.added\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"a\",\"name\":\"f\",\"arguments\":\"\",\"id\":\"fa\"}}")?
+        c.push_json("{\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":2,\"output_index\":0,\"item_id\":\"fa\",\"delta\":\"{\"}")?
+        c.push_json("{\"type\":\"${tag}\",\"sequence_number\":3,\"response\":{\"id\":\"r\",\"object\":\"response\",\"output\":[]}}")?
+        let result=c.finish()?
+        let .Response{kind,response}=result.terminal else {assert false;return}
+        assert kind.wire()==tag&&response.output.len()==0u64&&result.calls[0].arguments=="{"&&!result.calls[0].arguments_done
+    }
+    let c=FunctionCollector.new(FunctionCollectorLimits{})
+    let event=StreamErrorEvent{sequence_number:9007199254740993,message:"offline",code:.Clear,param:.Set{value:"input"}}
+    c.push(.Error{value:event})?
+    let result=c.finish()?
+    let .Error{value}=result.terminal else {assert false;return}
+    assert value.code is .Clear&&value.param==.Set{value:"input"}
+    assert value.encode()?=="{\"type\":\"error\",\"sequence_number\":9007199254740993,\"message\":\"offline\",\"code\":null,\"param\":\"input\"}"
+    let from_wire=StreamErrorEvent.decode(value.encode()?)?
+    assert from_wire.message=="offline"&&from_wire.code is .Clear&&from_wire.param==.Set{value:"input"}
+    let missing=StreamErrorEvent.decode("{\"type\":\"error\",\"sequence_number\":0,\"message\":\"fixture\",\"vendor\":false}")?
+    assert missing.code is .Unchanged&&missing.param is .Unchanged&&missing.extensions.wire().encode()=="{\"vendor\":false}"
+    let raw=FunctionCollector.new(FunctionCollectorLimits{})
+    raw.push_json(missing.encode()?)?
+    let .Error{value:terminal}=raw.finish()?.terminal else {assert false;return}
+    assert terminal.message=="fixture"
+    assert (try c.push_json("{\"type\":\"future\"}")).is_err()
+    assert (try c.finish()).is_err()
+}
+test "native function collector conflicts fail closed and never synthesize terminal" {
+    let start="{\"type\":\"response.output_item.added\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"a\",\"name\":\"f\",\"arguments\":\"\",\"id\":\"fa\"}}"
+    let delta="{\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":2,\"output_index\":0,\"item_id\":\"fa\",\"delta\":\"{\"}"
+    let c=FunctionCollector.new(FunctionCollectorLimits{})
+    assert (try c.finish()).is_err()
+    c.push_json(start)?;c.push_json(delta)?
+    assert (try c.finish()).is_err()
+    for bad in [
+        "{\"type\":\"response.function_call_arguments.done\",\"sequence_number\":3,\"output_index\":0,\"item_id\":\"fa\",\"arguments\":\"[]\"}",
+        "{\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":3,\"output_index\":0,\"item_id\":\"wrong\",\"delta\":\"}\"}",
+        "{\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":2,\"output_index\":0,\"item_id\":\"fa\",\"delta\":\"}\"}",
+        "{\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":3,\"output_index\":1,\"item_id\":\"fa\",\"delta\":\"}\"}",
+        "{\"type\":\"response.completed\",\"sequence_number\":3,\"response\":{\"id\":\"r\",\"object\":\"response\",\"output\":[]}}",
+        "{\"type\":\"response.completed\",\"sequence_number\":3,\"response\":{\"id\":\"r\",\"object\":\"response\",\"output\":[{\"type\":\"function_call\",\"call_id\":\"a\",\"name\":\"f\",\"arguments\":\"[]\",\"id\":\"fa\"}]}}",
+        "{\"type\":\"response.output_item.added\",\"sequence_number\":3,\"output_index\":7,\"item\":{\"type\":\"function_call\",\"call_id\":\"a\",\"name\":\"f\",\"arguments\":\"\",\"id\":\"other\"}}",
+    ]{
+        let check=FunctionCollector.new(FunctionCollectorLimits{});check.push_json(start)?;check.push_json(delta)?
+        assert (try check.push_json(bad)).is_err()
+        assert (try check.finish()).is_err()
+    }
+    let identity=FunctionCollector.new(FunctionCollectorLimits{})
+    identity.push_json("{\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"r\",\"object\":\"response\",\"output\":[]}}")?
+    assert (try identity.push_json("{\"type\":\"response.completed\",\"sequence_number\":1,\"response\":{\"id\":\"other\",\"object\":\"response\",\"output\":[]}}")).is_err()
+}
+test "native function bounded event item and byte budgets and typed malformed input" {
+    let c=FunctionCollector.new(FunctionCollectorLimits{max_events:1})
+    c.push_json("{\"type\":\"future\"}")?
+    assert (try c.push_json("{\"type\":\"future\"}")).is_err()
+    let bytes=FunctionCollector.new(FunctionCollectorLimits{max_bytes:2})
+    assert (try bytes.push_json("{\"type\":\"future\"}")).is_err()
+    let items=FunctionCollector.new(FunctionCollectorLimits{max_items:0})
+    let item=OutputItemEvent.new(.Added,0,0,.FunctionCall{value:FunctionCall.new("c","f","")})
+    assert (try items.push(.OutputItem{value:item})).is_err()
+    let args=FunctionCollector.new(FunctionCollectorLimits{max_argument_bytes:1})
+    let call=FunctionCall.new("c","f","{");call.id=.Set{value:"i"}
+    args.push(.OutputItem{value:OutputItemEvent.new(.Added,0,0,.FunctionCall{value:call})})?
+    assert (try args.push(.Arguments{value:FunctionArgumentsEvent{kind:.Delta,item_id:"i",output_index:0,sequence_number:1,text:"}"}})).is_err()
+    for raw in [
+        "{\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"i\",\"output_index\":0,\"sequence_number\":0,\"delta\":4}",
+        "{\"type\":\"response.function_call_arguments.done\",\"item_id\":\"i\",\"output_index\":-1,\"sequence_number\":0,\"arguments\":\"\"}",
+        "{\"type\":\"error\",\"sequence_number\":0,\"message\":null}"
+    ]{let invalid:Option<FunctionStreamEvent> = try FunctionStreamEvent.decode(raw);assert invalid.is_none()}
+}
+test "native function collector admits authoritative done-only items and rejects wrong kind and late arguments" {
+    let c=FunctionCollector.new(FunctionCollectorLimits{})
+    let final_call=FunctionCall.new("a","lookup","{}")
+    final_call.id=.Set{value:"i"}
+    c.push(.OutputItem{value:OutputItemEvent.new(.Done,0,7,.FunctionCall{value:final_call.clone()})})?
+    c.push(.Lifecycle{value:LifecycleEvent.new(.Completed,1,Response.new("r",[.FunctionCall{value:final_call}]))})?
+    let result=c.finish()?
+    assert result.calls[0].item_done&&!result.calls[0].saw_delta&&!result.calls[0].arguments_done&&result.calls[0].final_reconciled
+    let wrong=FunctionCollector.new(FunctionCollectorLimits{})
+    let msg=OutputMessage.new("assistant",[])
+    wrong.push(.OutputItem{value:OutputItemEvent.new(.Added,0,1,.Message{value:msg})})?
+    assert (try wrong.push(.Arguments{value:FunctionArgumentsEvent{kind:.Delta,item_id:"i",output_index:1,sequence_number:1,text:"x"}})).is_err()
+    let late=FunctionCollector.new(FunctionCollectorLimits{})
+    let call=FunctionCall.new("a","f","")
+    call.id=.Set{value:"i"}
+    late.push(.OutputItem{value:OutputItemEvent.new(.Added,0,1,.FunctionCall{value:call})})?
+    late.push(.Arguments{value:FunctionArgumentsEvent{kind:.Done,item_id:"i",output_index:1,sequence_number:1,text:"{}"}})?
+    assert (try late.push(.Arguments{value:FunctionArgumentsEvent{kind:.Delta,item_id:"i",output_index:1,sequence_number:2,text:"x"}})).is_err()
+}

@@ -1,0 +1,199 @@
+namespace wood.api.openai.responses
+
+@derive(Copy,std.Eq)
+pub enum FunctionCollectError {
+    InvalidEvent, Poisoned, EventAfterTerminal, MissingTerminal, NonmonotonicSequence,
+    ResponseIdentityChanged, DuplicateOutputIndex, DuplicateCall, UnknownOutputIndex,
+    WrongOutputKind, ItemIdentityChanged, FragmentAfterDone, ConflictingArguments,
+    MissingFinalCall, EventLimit, ByteLimit, ItemLimit, ArgumentLimit
+}
+@derive(Copy)
+pub struct FunctionCollectorLimits {
+    pub max_events:u64 = 4096
+    pub max_bytes:u64 = 16777216
+    pub max_items:u64 = 512
+    pub max_argument_bytes:u64 = 1048576
+}
+pub struct FunctionEvidence {
+    pub output_index:u64
+    pub call_id:str
+    pub item_id:Option<str>
+    pub name:str
+    pub arguments:str
+    pub saw_delta:bool
+    pub arguments_done:bool
+    pub item_done:bool
+    pub final_reconciled:bool
+}
+priv struct FunctionSlot {
+    pub output_index:u64
+    pub kind:str
+    pub id:Option<str>
+    pub done:bool
+    pub call:Option<FunctionEvidence>
+}
+pub enum FunctionStreamTerminal {
+    Response{kind:LifecycleEventKind,response:Response}
+    Error{value:StreamErrorEvent}
+}
+pub struct FunctionCollection {
+    pub terminal:FunctionStreamTerminal
+    pub calls:Vec<FunctionEvidence>
+    pub events:Vec<FunctionStreamEvent>
+}
+pub struct FunctionCollector {
+    priv limits:FunctionCollectorLimits
+    priv used_bytes:u64
+    priv events:Vec<FunctionStreamEvent>
+    priv slots:Vec<FunctionSlot>
+    priv response_id:Option<str>
+    priv last_sequence:Option<u64>
+    priv terminal:Option<FunctionStreamTerminal>
+    priv poisoned:bool
+}
+pub fn FunctionCollector.new(limits:FunctionCollectorLimits)->FunctionCollector{
+    FunctionCollector{limits:limits,used_bytes:0,events:[],slots:[],response_id:.None,last_sequence:.None,terminal:.None,poisoned:false}
+}
+priv fn item_id_option(p:std.FieldPatch<str>)->Option<str>{match p{.Set{value}=>.Some(value.clone()),_=>.None}}
+priv fn find_slot(slots:Vec<FunctionSlot>,index:u64)->Option<u64>{for i in 0u64..slots.len(){if slots[i].output_index==index{return .Some(i)}};.None}
+priv fn compatible_id(previous:Option<str>,next:Option<str>)->bool{previous.is_none()||previous==next}
+priv fn unique_call(slots:Vec<FunctionSlot>,call:FunctionEvidence,index:u64) fails {FunctionCollectError}{
+    for slot in slots{
+        if slot.output_index!=index{
+            if slot.call is .Some(c){if c.call_id==call.call_id{fail .DuplicateCall}}
+            if call.item_id.is_some()&&slot.id==call.item_id{fail .DuplicateCall}
+        }
+    }
+}
+priv fn make_slot(v:OutputItemEvent,limit:u64)->FunctionSlot fails {FunctionCollectError}{
+    if v.item is .FunctionCall{value:f}{
+        if f.arguments.len()>limit{fail .ArgumentLimit}
+        let id=item_id_option(f.id)
+        return FunctionSlot{output_index:v.output_index,kind:"function_call",id:id.clone(),done:false,call:.Some(FunctionEvidence{output_index:v.output_index,call_id:f.call_id.clone(),item_id:id.clone(),name:f.name.clone(),arguments:f.arguments.clone(),saw_delta:false,arguments_done:false,item_done:false,final_reconciled:false})}
+    }
+    let raw=v.item.wire() catch{_=>fail .InvalidEvent}
+    let kind=wood.api.wire.required_string(raw,"type") catch{_=>fail .InvalidEvent}
+    let id=wood.api.wire.field_string(raw,"id") catch{_=>fail .InvalidEvent}
+    FunctionSlot{output_index:v.output_index,kind:move kind,id:item_id_option(id),done:false,call:.None}
+}
+priv fn update_item(mut c:FunctionCollector,e:OutputItemEvent) fails {FunctionCollectError}{
+    let position=find_slot(c.slots,e.output_index)
+    let slot=make_slot(e,c.limits.max_argument_bytes)?
+    if slot.id.is_some(){for previous in c.slots{if previous.output_index!=e.output_index&&previous.id==slot.id{fail .DuplicateCall}}}
+    if e.kind is .Added{
+        if position.is_some(){fail .DuplicateOutputIndex}
+        if c.slots.len()>=c.limits.max_items{fail .ItemLimit}
+        if slot.call is .Some(call){unique_call(c.slots,call,e.output_index)?}
+        c.slots.push(slot);return
+    }
+    // The pinned SDK accepts a done item without a preceding added event.
+    if position is .None{
+        if c.slots.len()>=c.limits.max_items{fail .ItemLimit}
+        if slot.call is .Some(bound){let call=bound.clone();unique_call(c.slots,call,e.output_index)?;call.item_done=true;slot.call=.Some(move call)}
+        slot.done=true;c.slots.push(slot);return
+    }
+    let .Some(i)=position else {fail .UnknownOutputIndex}
+    let old=c.slots[i].clone()
+    if old.done{fail .FragmentAfterDone}
+    if old.kind!=slot.kind||!compatible_id(old.id,slot.id){fail .ItemIdentityChanged}
+    if old.call is .Some(track){
+        let .Some(final_call)=slot.call else {fail .WrongOutputKind}
+        if track.call_id!=final_call.call_id||track.name!=final_call.name{fail .ItemIdentityChanged}
+        if (track.arguments_done||track.saw_delta)&&track.arguments!=final_call.arguments{fail .ConflictingArguments}
+        final_call.saw_delta=track.saw_delta;final_call.arguments_done=track.arguments_done;final_call.item_done=true
+        unique_call(c.slots,final_call,e.output_index)?
+        slot.call=.Some(move final_call)
+    }
+    slot.done=true;c.slots[i]=move slot
+}
+priv fn update_arguments(mut c:FunctionCollector,e:FunctionArgumentsEvent) fails {FunctionCollectError}{
+    let .Some(i)=find_slot(c.slots,e.output_index) else {fail .UnknownOutputIndex}
+    let slot=c.slots[i].clone()
+    if slot.done{fail .FragmentAfterDone}
+    let .Some(track)=slot.call else {fail .WrongOutputKind}
+    if track.arguments_done{fail .FragmentAfterDone}
+    if !compatible_id(track.item_id,.Some(e.item_id.clone())){fail .ItemIdentityChanged}
+    track.item_id=.Some(e.item_id.clone());slot.id=track.item_id.clone()
+    unique_call(c.slots,track,e.output_index)?
+    if e.kind is .Delta {
+        if e.text.len()>c.limits.max_argument_bytes-track.arguments.len(){fail .ArgumentLimit}
+        track.arguments.push(e.text);track.saw_delta=true
+    }else{
+        if e.text.len()>c.limits.max_argument_bytes{fail .ArgumentLimit}
+        if track.saw_delta&&track.arguments!=e.text{fail .ConflictingArguments}
+        track.arguments=e.text.clone();track.arguments_done=true
+    }
+    slot.call=.Some(move track);c.slots[i]=move slot
+}
+/// Final terminal output is authoritative; match tracked calls by call_id,
+/// not array position. The SDK permits a compatible final snapshot to
+/// finish items without output_item.done. No missing output is reconstructed.
+priv fn reconcile_calls(mut c:FunctionCollector,r:Response) fails {FunctionCollectError}{
+    let final_calls=Vec.new<FunctionCall>()
+    for item in r.output{
+        if item is .FunctionCall{value:f}{
+            if f.arguments.len()>c.limits.max_argument_bytes{fail .ArgumentLimit}
+            for previous in final_calls{if previous.call_id==f.call_id{fail .DuplicateCall};let id=item_id_option(f.id);if id.is_some()&&id==item_id_option(previous.id){fail .DuplicateCall}}
+            if final_calls.len()>=c.limits.max_items{fail .ItemLimit}
+            final_calls.push(f.clone())
+        }
+    }
+    for i in 0u64..c.slots.len(){
+        let slot=c.slots[i].clone()
+        if slot.call is .Some(bound){
+            let track=bound.clone()
+            let match_call:Option<FunctionCall> = .None
+            for f in final_calls{if f.call_id==track.call_id{match_call=.Some(f.clone())}}
+            let .Some(f)=match_call else {fail .MissingFinalCall}
+            let id=item_id_option(f.id)
+            if !compatible_id(track.item_id,id)||track.name!=f.name{fail .ItemIdentityChanged}
+            if (track.arguments_done||track.item_done)&&track.arguments!=f.arguments{fail .ConflictingArguments}
+            if !track.arguments_done&&!track.item_done&&!f.arguments.starts_with(track.arguments){fail .ConflictingArguments}
+            track.arguments=f.arguments.clone();track.item_id=id.clone();slot.id=id;track.final_reconciled=true
+            // flags report actual observed events, not invented done frames.
+            slot.call=.Some(move track);c.slots[i]=move slot
+        }
+    }
+}
+priv fn check_room(c:FunctionCollector,bytes:u64) fails {FunctionCollectError}{
+    if c.poisoned{fail .Poisoned}
+    if c.terminal.is_some(){fail .EventAfterTerminal}
+    if c.events.len()>=c.limits.max_events{fail .EventLimit}
+    if bytes>c.limits.max_bytes-c.used_bytes{fail .ByteLimit}
+}
+priv fn accept_event(mut c:FunctionCollector,e:FunctionStreamEvent,bytes:u64) fails {FunctionCollectError}{
+    check_room(c,bytes)?
+    let sequence=e.sequence() catch{_=>fail .InvalidEvent}
+    if sequence is .Some(n){if c.last_sequence is .Some(last){if n<=last{fail .NonmonotonicSequence}};c.last_sequence=.Some(n)}
+    match e{
+        .Lifecycle{value:v}=>{
+            if c.response_id is .Some(id){if id!=v.response.id{fail .ResponseIdentityChanged}}else{c.response_id=.Some(v.response.id.clone())}
+            if v.kind is .Completed{reconcile_calls(mut c,v.response)?}
+            if v.kind is .Completed||v.kind is .Incomplete||v.kind is .Failed{c.terminal=.Some(.Response{kind:v.kind,response:v.response.clone()})}
+        },
+        .OutputItem{value:v}=>update_item(mut c,v)?,
+        .Arguments{value:v}=>update_arguments(mut c,v)?,
+        .Error{value:v}=>{c.terminal=.Some(.Error{value:v.clone()})},
+        .Opaque{..}=>{},
+    }
+    c.used_bytes=c.used_bytes+bytes;c.events.push(e.clone())
+}
+/// Caller supplies one complete JSON event *after* SSE framing.
+pub fn FunctionCollector.push_json(mut c:FunctionCollector,text:str) fails {FunctionCollectError}{
+    check_room(c,text.len()) catch{e=>{c.poisoned=true;fail e}}
+    let event=FunctionStreamEvent.decode(text) catch{_=>{c.poisoned=true;fail .InvalidEvent}}
+    accept_event(mut c,event,text.len()) catch{e=>{c.poisoned=true;fail e}}
+}
+/// Direct typed entry shares the same validation and budget. Encode only to
+/// validate constructed DTO and size it; no encode/decode cycle.
+pub fn FunctionCollector.push(mut c:FunctionCollector,event:FunctionStreamEvent) fails {FunctionCollectError}{
+    check_room(c,0u64) catch{e=>{c.poisoned=true;fail e}}
+    let raw=event.encode() catch{_=>{c.poisoned=true;fail .InvalidEvent}}
+    accept_event(mut c,event,raw.len()) catch{e=>{c.poisoned=true;fail e}}
+}
+pub fn FunctionCollector.finish(c:FunctionCollector)->FunctionCollection fails {FunctionCollectError}{
+    if c.poisoned{fail .Poisoned}
+    let .Some(terminal)=c.terminal else {fail .MissingTerminal}
+    let calls=Vec.new<FunctionEvidence>();for slot in c.slots{if slot.call is .Some(call){calls.push(call.clone())}}
+    FunctionCollection{terminal:terminal.clone(),calls:move calls,events:c.events.clone()}
+}
