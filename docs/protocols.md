@@ -7,7 +7,9 @@ Wood intentionally invests in established, externally specified contracts before
 - `wood.api.schema` (pkg/api/schema): open API type, family and capability identifiers; endpoint metadata; immutable-by-API registry and provider endpoint bindings. It has no provider-specific dependencies. An API family is a wire convention, not a provider or model identity. A provider may support several API types. Model capabilities do not imply that any particular provider offers an endpoint. A service describes a capability contract, not a transport.
 - `wood.ai` (pkg/ai): model and service metadata, narrow typed text-generation capability. No provider/client dependency.
 - `wood.api.openai` (pkg/api/openai): capability-free OpenAI protocol metadata, native wire documents, typed views and codecs for Chat Completions and Responses. No HTTP, credentials, routing, provider dispatch, network or host dependency.
-- `wood.api.anthropic`, `wood.api.google`, `wood.api.jina`: concrete protocol metadata and distinct official-provider identities under the corresponding nested directories. Their wire schemas are not implemented yet. Gemini belongs to the Google protocol family.
+- `wood.api.anthropic` and `wood.api.google`: representative native Messages and GenerateContent request/response and streaming wire views, independently reusable; see [coverage](native-anthropic-gemini.md). Gemini belongs to the Google protocol family. `wood.api.jina` is currently metadata only.
+- `wood.api.openai.operations`: direct typed operation bindings and response codecs over wood.req, no mandatory provider client; see [operations](openai-operations.md).
+- `wood.api.wecom` and `wood.api.wecom.operations`: native WeCom token/user contracts and direct operations; optional `wood.client.wecom` owns token lifetime and provider error handling; see [WeCom](wecom.md). This demonstrates a non-AI external service on the same req contract.
 - `wood.api.openrouter`: a distinct provider with compatible Chat and Responses endpoint bindings to existing protocol IDs, not a new alias or a new native protocol. Its [documented Responses API](https://www.openrouter.ai/docs/api_reference/responses/overview) is stateless; the metadata deliberately does not imply server-side conversation persistence, full OpenAI parity, or all OpenRouter endpoints.
 - `wood.api.catalog`: explicit composition of six native protocol definitions and five provider identities; provider modules depend only on shared `wood.api.schema` (and wire schema helpers where used), not the composition package or each other.
 - `wood.json` is shared strict JSON and field access; `wood.api.wire` builds wire diagnostics and shape helpers atop it; `wood.sse` is pure byte framing. `wood.api.genmsg` owns the normalized capability schema and semantic events, with provider projections in `wood.api.genmsg.adapter.openai` and a pure collector in `wood.api.genmsg.collect`. See [genmsg architecture](genmsg.md).
@@ -16,7 +18,7 @@ Wood intentionally invests in established, externally specified contracts before
 
 The actual `GenerateText` service is deliberately text-only, with an explicit ModelRef, optional usage, typed failures, needs/provide and a replaceable test layer. It is not the complete normalized message API. There is no implicit provider, global container or default transport.
 
-## Coverage matrix (milestone 1)
+## Coverage matrix (representative)
 
 Registry entries are metadata, not a promise of codecs or provider support. Provider bindings are separate from protocol definitions; the OpenRouter profile presently records Chat and Responses only. Endpoint paths are version/model templates, not a URL matcher.
 
@@ -24,12 +26,12 @@ Registry entries are metadata, not a promise of codecs or provider support. Prov
 |---|---|---|---|---|
 | openai-chat-completions | typed native wrappers, message/content parts, choices | chunks, deltas, tool fragments, usage-only chunk | error envelope, typed token counts | representative structure implemented |
 | openai-responses | typed native wrappers, mixed input/output items, reasoning and tools | typed known event views, open unknown events | error envelope, response usage, terminal events | representative structure implemented |
-| anthropic-messages | — | — | — | next native schema |
-| google-generative-ai | — | — | — | next native schema; generateContent / streamGenerateContent |
+| anthropic-messages | ordered role/content/blocks and tools | Messages start/delta/stop/error/open event | error envelope, partial/final usage | representative native implemented |
+| google-generative-ai | Contents/Parts, Candidates and prompt feedback | GenerateContent response chunks, blocked and usage-only | Google error envelope, usage metadata | representative native implemented |
 | openai-embeddings | — | n/a | — | planned |
 | jina-rerank | — | n/a | — | planned |
 
-The first two implemented wire schemas are structural, forward-compatible wire schemas with selected known-field validation, not exhaustive official API request validators. Unknown extensions are intentionally not validated against speculative constraints. No live provider, tool execution, token estimation, retry or credential behavior is implemented. Shared SSE framing and Responses stream collection are implemented separately, not as part of native schemas. Transport termination markers such as Chat's `[DONE]` are not JSON documents. No provider-side validity is implied by a successful decode.
+The implemented wire schemas are structural, forward-compatible wire schemas with selected known-field validation, not exhaustive official API request validators. Unknown extensions are intentionally not validated against speculative constraints. No live provider, tool execution, token estimation or automatic retry is implemented. Direct operation bindings and the WeCom optional stateful client use injected transport and fake credentials only. Shared SSE framing and Responses stream collection are implemented separately, not as part of native schemas. Transport termination markers such as Chat's `[DONE]` are not JSON documents. No provider-side validity is implied by a successful decode.
 
 ## Wire fidelity
 

@@ -1,0 +1,77 @@
+namespace wood.api.google
+
+
+test "GenerateContent request has path-bound model and ordered parts with opaque input" {
+    let text = "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"你好\",\"thought\":false},{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"YQ==\"}},{\"functionCall\":{\"name\":\"lookup\",\"id\":\"a\",\"args\":{\"n\":9007199254740993}}},{\"functionResponse\":{\"name\":\"lookup\",\"id\":\"a\",\"response\":{\"flag\":false}}},{\"thoughtSignature\":\"opaque\",\"futureData\":{\"n\":1e50}}]}],\"generationConfig\":{\"candidateCount\":0,\"maxOutputTokens\":null,\"future\":false}}"
+    let request = decode_generate_content_request(text)?
+    assert request.model()? == .Unchanged
+    let content = request.content(0)?
+    let .Set { value: role } = content.role()? else { assert false; return }
+    let .User = role else { assert false; return }
+    let .Text = content.part(0)?.kind()? else { assert false; return }
+    assert content.part(0)?.thought()? == .Set { value: false }
+    let .InlineData = content.part(1)?.kind()? else { assert false; return }
+    let .FunctionCall = content.part(2)?.kind()? else { assert false; return }
+    let .FunctionResponse = content.part(3)?.kind()? else { assert false; return }
+    let .Unknown = content.part(4)?.kind()? else { assert false; return }
+    assert content.part(4)?.thought_signature()? == .Set { value: "opaque" }
+    assert request.encode() == text
+}
+test "GenerateContent response and stream share shape, keep thought signatures and usage" {
+    let text = "{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"思考\",\"thought\":true,\"thoughtSignature\":\"sig\"},{\"text\":\"answer\"}]},\"finishReason\":\"FUTURE_STOP\",\"groundingMetadata\":{\"future\":0}}],\"usageMetadata\":{\"promptTokenCount\":0,\"cachedContentTokenCount\":null,\"thoughtsTokenCount\":3,\"totalTokenCount\":9},\"responseId\":\"r\"}"
+    let response = decode_generate_content_response(text)?
+    let candidate = response.candidate(0)?
+    assert candidate.index()? == .Set { value: 0 }
+    assert candidate.finish_reason()? == .Set { value: "FUTURE_STOP" }
+    let .Set { value: content } = candidate.content()? else { assert false; return }
+    assert content.part(0)?.thought_signature()? == .Set { value: "sig" }
+    assert content.part(1)?.text()? == .Set { value: "answer" }
+    let .Set { value: usage } = response.usage()? else { assert false; return }
+    assert usage.prompt_tokens()? == .Set { value: 0 }
+    assert usage.cached_tokens()? == .Clear
+    assert usage.thoughts_tokens()? == .Set { value: 3 }
+    assert usage.candidate_tokens()? == .Unchanged
+    assert response.encode() == text
+    let chunk = decode_generate_content_response("{\"usageMetadata\":{\"candidatesTokenCount\":0}}")?
+    let .Unchanged = chunk.candidates()? else { assert false; return }
+    let .Set { value: partialUsage } = chunk.usage()? else { assert false; return }
+    assert partialUsage.candidate_tokens()? == .Set { value: 0 }
+}
+test "GenerateContent blocked prompt and opaque future part are not treated as invalid" {
+    let text = "{\"promptFeedback\":{\"blockReason\":\"SAFETY\",\"future\":true}}"
+    let blocked = decode_generate_content_response(text)?
+    let .Unchanged = blocked.candidates()? else { assert false; return }
+    let .Set { .. } = blocked.prompt_feedback()? else { assert false; return }
+    assert blocked.encode() == text
+    let unknown = "{\"contents\":[{\"role\":\"future_role\",\"parts\":[{\"futureData\":{\"x\":0},\"text\":null}]}]}"
+    let request = decode_generate_content_request(unknown)?
+    let .Set { value: role } = request.content(0)?.role()? else { assert false; return }
+    let .Unknown { wire } = role else { assert false; return }
+    assert wire == "future_role"
+    let part = request.content(0)?.part(0)?
+    let .Unknown = part.kind()? else { assert false; return }
+    assert part.text()? == .Clear
+    assert request.encode() == unknown
+}
+test "GenerateContent error envelope preserves details and rejects response decoding" {
+    let text = "{\"error\":{\"code\":429,\"message\":\"rate limit\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"future\",\"n\":9007199254740993}]}}"
+    let err = decode_generate_content_error(text)?
+    assert err.code()? == 429
+    assert err.message()? == "rate limit"
+    assert err.encode() == text
+    let not_response: Option<GenerateContentResponse> = try decode_generate_content_response(text)
+    assert not_response.is_none()
+}
+test "GenerateContent known part collision, duplicate, wrong type and fractional counts rejected" {
+    let bad0: Option<GenerateContentRequest> = try decode_generate_content_request("{\"contents\":[{\"parts\":[{\"text\":\"a\",\"functionCall\":{\"name\":\"b\"}}]}]}")
+    assert bad0.is_none()
+    let bad1: Option<GenerateContentRequest> = try decode_generate_content_request("{\"contents\":[{\"parts\":[{\"text\":\"a\",\"text\":\"b\"}]}]}")
+    assert bad1.is_none()
+    let bad2: Option<GenerateContentRequest> = try decode_generate_content_request("{\"contents\":[{\"parts\":[{\"text\":false}]}]}")
+    assert bad2.is_none()
+    let bad3: Option<GenerateContentRequest> = try decode_generate_content_request("{\"contents\":[],\"generationConfig\":{\"maxOutputTokens\":0.5}}")
+    assert bad3.is_none()
+    let empty = decode_generate_content_response("{}")?
+    let out = try empty.candidate(0)
+    assert out.is_err()
+}

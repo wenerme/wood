@@ -1,0 +1,49 @@
+namespace wood.api.wecom
+
+pub struct TokenRequest { pub corpid: str, pub corpsecret: str }
+pub struct UserRequest { pub userid: str }
+pub struct TokenResponse { priv value: std.json.Value }
+pub struct UserResponse { priv value: std.json.Value }
+
+pub enum BusinessError { Rejected { code: i64, message: std.FieldPatch<str> } }
+
+// WeCom declares signed integer errcode values (including -1). Do not
+// interpret a missing status as success, or coerce string/fractional values.
+pub fn errcode(v: std.json.Value) -> i64 fails { wood.api.wire.WireError } {
+    let code = wood.api.wire.required(v, "errcode")?
+    let .Some(n) = code.as_i64() else { fail .WrongType {field:"errcode", expected:"signed integer"} }
+    n
+}
+
+pub fn business_status(v: std.json.Value) fails { wood.api.wire.WireError, BusinessError } {
+    let code = errcode(v)?
+    let message = wood.api.wire.field_string(v, "errmsg")?
+    if code != 0 { fail .Rejected {code:code, message:message} }
+}
+
+pub fn TokenResponse.from_value(v: std.json.Value) -> TokenResponse fails { wood.api.wire.WireError, BusinessError } {
+    business_status(v)?
+    if wood.api.wire.required_string(v, "access_token")?.len() == 0 { fail .WrongType {field:"access_token", expected:"nonempty string"} }
+    if wood.api.wire.required_u64(v, "expires_in")? == 0 { fail .OutOfRange {field:"expires_in"} }
+    TokenResponse {value:v.clone()}
+}
+
+pub fn UserResponse.from_value(v: std.json.Value) -> UserResponse fails { wood.api.wire.WireError, BusinessError } {
+    business_status(v)?
+    let userid = wood.api.wire.required_string(v, "userid")?
+    if userid.len() == 0 || userid.len() > 64 { fail .OutOfRange {field:"userid"} }
+    let _ = wood.api.wire.field_string(v, "name")?
+    let _ = wood.api.wire.field_string(v, "mobile")?
+    let _ = wood.api.wire.field_u64(v, "status")?
+    wood.api.wire.optional_kind(v, "department", .Array)?
+    UserResponse {value:v.clone()}
+}
+
+pub fn TokenResponse.access_token(r: TokenResponse) -> str fails {wood.api.wire.WireError} { wood.api.wire.required_string(r.value,"access_token")? }
+pub fn TokenResponse.expires_in(r: TokenResponse) -> u64 fails {wood.api.wire.WireError} { wood.api.wire.required_u64(r.value,"expires_in")? }
+pub fn TokenResponse.encode(r: TokenResponse) -> str {r.value.encode()}
+pub fn UserResponse.userid(r: UserResponse) -> str fails {wood.api.wire.WireError} {wood.api.wire.required_string(r.value,"userid")?}
+pub fn UserResponse.name(r: UserResponse) -> std.FieldPatch<str> fails {wood.api.wire.WireError} {wood.api.wire.field_string(r.value,"name")?}
+pub fn UserResponse.status(r: UserResponse) -> std.FieldPatch<u64> fails {wood.api.wire.WireError} {wood.api.wire.field_u64(r.value,"status")?}
+pub fn UserResponse.field(r: UserResponse, key: str) -> std.FieldPatch<std.json.Value> fails {wood.api.wire.WireError} {wood.api.wire.wire_field(r.value,key)?}
+pub fn UserResponse.encode(r: UserResponse) -> str {r.value.encode()}

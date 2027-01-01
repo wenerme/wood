@@ -15,14 +15,19 @@ Wood's extended standard-library and application infrastructure use a semantic `
 | wood.api.wire | pkg/api/wire | protocol shape helpers and wire diagnostics; json |
 | wood.sse | pkg/sse | bounded incremental SSE framing; none |
 | wood.api.openai | pkg/api/openai | OpenAI metadata and native Chat/Responses; schema, wire |
-| wood.api.anthropic, wood.api.google, wood.api.jina, wood.api.openrouter | pkg/api/<family> | concrete metadata/bindings; schema |
+| wood.api.anthropic, wood.api.google | pkg/api/<family> | native Messages/GenerateContent views and metadata; schema, wire |
+| wood.api.jina, wood.api.openrouter | pkg/api/<family> | concrete metadata/bindings; schema |
+| wood.api.openai.operations | pkg/api/openai/operations | direct request/response operation bindings; req, wire, OpenAI |
+| wood.api.wecom | pkg/api/wecom | native token/user schema and signed business errors; wire |
+| wood.api.wecom.operations | pkg/api/wecom/operations | direct GetToken/GetUser operations; req, wire, WeCom |
+| wood.client.wecom | pkg/client/wecom | optional token cache and provider handling; req, wire, WeCom and operations |
 | wood.api.catalog | pkg/api/catalog | optional composition of metadata; schema and all five providers |
 | wood.api.genmsg | pkg/api/genmsg | normalized capability schema; schema |
 | wood.api.genmsg.collect | pkg/api/genmsg/collect | pure event collection; genmsg |
 | wood.api.genmsg.adapter.openai | pkg/api/genmsg/adapter/openai | native-to-IR adapters; schema, wire, SSE, native OpenAI, IR; collector for tests |
 | common | internal/common | internal shared protocol smoke, no public contract; schema, catalog, native OpenAI, wire, genmsg, SSE, adapter and collector |
 | wood.cli | apps/wood | native composition root; common, schema, catalog, OpenAI, wire, retry |
-| wood.examples.retry_wasm, wood.examples.protocol_wasm, wood.examples.jsonschema_wasm, wood.examples.req_wasm | examples/* | explicit host/FFI boundaries around reusable portable packages; protocol example consumes internal common |
+| wood.examples.retry_wasm, wood.examples.protocol_wasm, wood.examples.jsonschema_wasm, wood.examples.req_wasm, wood.examples.protocol_families_wasm, wood.examples.wecom_wasm | examples/* | explicit host/FFI boundaries around reusable portable packages; protocol example consumes internal common |
 
 All reusable members here declare caps: []; CLI alone declares Stdio/Env; the freestanding retry example declares its explicit FFI export and the WASI protocol example grants Stdio. Read the current verified graph with `just doctor`. Existing external wire identifiers/fixtures and executable name `wood` are unchanged.
 

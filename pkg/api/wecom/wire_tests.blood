@@ -1,0 +1,46 @@
+namespace wood.api.wecom
+
+test "signed business errors in success HTTP envelopes are not success" {
+    let v = wood.api.wire.parse_object("{\"errcode\":-1,\"errmsg\":\"system busy\",\"extension\":true}")?
+    assert errcode(v)? == -1
+    let result: Option<TokenResponse> = try TokenResponse.from_value(v)
+    assert result.is_none()
+    business_status(v) catch {
+        BusinessError.Rejected {code,message} => {
+            assert code == -1
+            assert message == .Set{value:"system busy"}
+        },
+        _ => ?
+    }
+    for json in ["{}","{\"errcode\":null}","{\"errcode\":false}","{\"errcode\":\"0\"}","{\"errcode\":1.5}","{\"errcode\":0,\"errcode\":0}"] {
+        let value = wood.api.wire.parse_object(json)?
+        let r: Option<TokenResponse> = try TokenResponse.from_value(value)
+        assert r.is_none()
+    }
+}
+
+test "token and user wire retain unknown fields and optional presence" {
+    let token_text = "{\"errcode\":0,\"errmsg\":\"ok\",\"access_token\":\"fake\",\"expires_in\":7200,\"future\":184467440737095516160}"
+    let token = TokenResponse.from_value(wood.api.wire.parse_object(token_text)?)?
+    assert token.access_token()? == "fake"
+    assert token.expires_in()? == 7200
+    assert token.encode() == token_text
+    let user_text = "{\"errcode\":0,\"userid\":\"alice\",\"name\":null,\"status\":0,\"department\":[],\"extension\":{\"number\":9007199254740993}}"
+    let user = UserResponse.from_value(wood.api.wire.parse_object(user_text)?)?
+    assert user.name()? == .Clear
+    assert user.status()? == .Set{value:0}
+    assert user.field("mobile")? == .Unchanged
+    assert user.encode() == user_text
+    let minimal = UserResponse.from_value(wood.api.wire.parse_object("{\"errcode\":0,\"userid\":\"alice\"}")?)?
+    assert minimal.userid()? == "alice"
+    assert minimal.name()? == .Unchanged
+}
+
+test "success payloads reject absent, duplicate or invalid required information" {
+    for text in ["{\"errcode\":0}","{\"errcode\":0,\"access_token\":\"\",\"expires_in\":1}","{\"errcode\":0,\"access_token\":\"fake\",\"expires_in\":0}","{\"errcode\":0,\"access_token\":\"fake\",\"access_token\":\"other\",\"expires_in\":7200}"] {
+        let result: Option<TokenResponse> = try TokenResponse.from_value(wood.api.wire.parse_object(text)?)
+        assert result.is_none()
+    }
+    let no_user: Option<UserResponse> = try UserResponse.from_value(wood.api.wire.parse_object("{\"errcode\":0,\"userid\":null}")?)
+    assert no_user.is_none()
+}

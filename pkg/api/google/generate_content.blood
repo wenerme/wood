@@ -1,0 +1,271 @@
+namespace wood.api.google
+
+// Gemini REST generateContent and streamGenerateContent share the response
+// schema. Streaming boundaries and collection belong outside this package.
+pub struct GenerateContentRequest { priv value: std.json.Value }
+pub struct GenerateContentResponse { priv value: std.json.Value }
+pub struct Content { priv value: std.json.Value }
+pub struct Part { priv value: std.json.Value }
+pub struct Candidate { priv value: std.json.Value }
+pub struct UsageMetadata { priv value: std.json.Value }
+pub struct GenerateContentError { priv value: std.json.Value }
+
+pub enum ContentRole {
+    User
+    Model
+    Unknown { wire: str }
+}
+
+@derive(Copy)
+pub enum PartKind {
+    Text
+    InlineData
+    FileData
+    FunctionCall
+    FunctionResponse
+    ExecutableCode
+    CodeExecutionResult
+    ToolCall
+    ToolResponse
+    Unknown
+}
+
+priv fn validate_data(v: std.json.Value, key: str) fails { wood.api.wire.WireError } {
+    if key == "text" { let _ = wood.api.wire.required_string(v, key)?; return }
+    let data = wood.api.wire.required_kind(v, key, .Object)?
+    if key == "inlineData" {
+        let _ = wood.api.wire.field_string(data, "mimeType")?
+        let _ = wood.api.wire.field_string(data, "data")?
+    }
+    if key == "fileData" {
+        let _ = wood.api.wire.required_string(data, "fileUri")?
+        let _ = wood.api.wire.field_string(data, "mimeType")?
+    }
+    if key == "functionCall" || key == "functionResponse" {
+        let _ = wood.api.wire.required_string(data, "name")?
+        let _ = wood.api.wire.field_string(data, "id")?
+    }
+    if key == "functionCall" { wood.api.wire.optional_kind(data, "args", .Object)? }
+    if key == "functionResponse" { let _ = wood.api.wire.required_kind(data, "response", .Object)? }
+    if key == "executableCode" {
+        let _ = wood.api.wire.required_string(data, "language")?
+        let _ = wood.api.wire.required_string(data, "code")?
+    }
+    if key == "codeExecutionResult" {
+        let _ = wood.api.wire.required_string(data, "outcome")?
+        let _ = wood.api.wire.field_string(data, "output")?
+    }
+    if key == "toolCall" || key == "toolResponse" {
+        let _ = wood.api.wire.required_string(data, "toolType")?
+        let _ = wood.api.wire.field_string(data, "id")?
+    }
+    if key == "toolCall" { wood.api.wire.optional_kind(data, "args", .Object)? }
+    if key == "toolResponse" { wood.api.wire.optional_kind(data, "response", .Object)? }
+}
+
+priv fn classify(key: str) -> PartKind {
+    if key == "text" { return .Text }
+    if key == "inlineData" { return .InlineData }
+    if key == "fileData" { return .FileData }
+    if key == "functionCall" { return .FunctionCall }
+    if key == "functionResponse" { return .FunctionResponse }
+    if key == "executableCode" { return .ExecutableCode }
+    if key == "codeExecutionResult" { return .CodeExecutionResult }
+    if key == "toolCall" { return .ToolCall }
+    if key == "toolResponse" { return .ToolResponse }
+    .Unknown
+}
+
+priv fn part_kind(v: std.json.Value) -> PartKind fails { wood.api.wire.WireError } {
+    wood.api.wire.require_object(v)?
+    let found = false
+    let kind: PartKind = .Unknown
+    for key in ["text", "inlineData", "fileData", "functionCall", "functionResponse", "executableCode", "codeExecutionResult", "toolCall", "toolResponse"] {
+        match wood.api.wire.wire_field(v, key)? {
+            .Set { .. } => {
+                if found { fail .WrongType { field: "part", expected: "at most one supported non-null data member" } }
+                validate_data(v, key)?
+                found = true
+                kind = classify(key)
+            },
+            _ => {},
+        }
+    }
+    // Metadata is orthogonal to the Part data union. Unknown data members
+    // remain opaque; known null members remain present in the raw document.
+    let _ = wood.api.wire.field_bool(v, "thought")?
+    let _ = wood.api.wire.field_string(v, "thoughtSignature")?
+    kind
+}
+
+priv fn validate_parts(parts: std.json.Value) fails { wood.api.wire.WireError } {
+    for i in 0u64..parts.len() {
+        let .Some(p) = parts.at_view(i) else { fail .OutOfRange { field: "parts" } }
+        let _ = part_kind(p.to_owned())?
+    }
+}
+
+priv fn validate_content(v: std.json.Value, required_parts: bool) fails { wood.api.wire.WireError } {
+    let _ = wood.api.wire.field_string(v, "role")?
+    if required_parts { validate_parts(wood.api.wire.required_kind(v, "parts", .Array)?)? }
+    else {
+        wood.api.wire.optional_kind(v, "parts", .Array)?
+        match wood.api.wire.wire_field(v, "parts")? {
+            .Set { value } => validate_parts(value)?,
+            _ => {},
+        }
+    }
+}
+
+priv fn validate_usage(v: std.json.Value) fails { wood.api.wire.WireError } {
+    for key in ["promptTokenCount", "cachedContentTokenCount", "candidatesTokenCount", "toolUsePromptTokenCount", "thoughtsTokenCount", "totalTokenCount"] {
+        let _ = wood.api.wire.field_u64(v, key)?
+    }
+}
+
+priv fn validate_candidate(v: std.json.Value) fails { wood.api.wire.WireError } {
+    let _ = wood.api.wire.field_u64(v, "index")?
+    let _ = wood.api.wire.field_string(v, "finishReason")?
+    wood.api.wire.optional_kind(v, "content", .Object)?
+    wood.api.wire.optional_kind(v, "groundingMetadata", .Object)?
+    wood.api.wire.optional_kind(v, "safetyRatings", .Array)?
+    match wood.api.wire.wire_field(v, "content")? {
+        .Set { value } => validate_content(value, false)?,
+        _ => {},
+    }
+}
+
+pub fn decode_generate_content_request(text: str) -> GenerateContentRequest fails { std.json.Bad, wood.api.wire.WireError } {
+    let v = wood.api.wire.parse_object(text)?
+    let contents = wood.api.wire.required_kind(v, "contents", .Array)?
+    for i in 0u64..contents.len() {
+        let .Some(c) = contents.at_view(i) else { fail .OutOfRange { field: "contents" } }
+        validate_content(c.to_owned(), true)?
+    }
+    // REST binds model in the resource path. Do not invent a body field if
+    // absent, but retain it for representations which supply one.
+    let _ = wood.api.wire.field_string(v, "model")?
+    let _ = wood.api.wire.field_string(v, "cachedContent")?
+    wood.api.wire.optional_kind(v, "systemInstruction", .Object)?
+    wood.api.wire.optional_kind(v, "generationConfig", .Object)?
+    wood.api.wire.optional_kind(v, "toolConfig", .Object)?
+    wood.api.wire.optional_kind(v, "tools", .Array)?
+    wood.api.wire.optional_kind(v, "safetySettings", .Array)?
+    match wood.api.wire.wire_field(v, "systemInstruction")? {
+        .Set { value } => validate_content(value, true)?,
+        _ => {},
+    }
+    match wood.api.wire.wire_field(v, "generationConfig")? {
+        .Set { value } => {
+            let _ = wood.api.wire.field_u64(value, "candidateCount")?
+            let _ = wood.api.wire.field_u64(value, "maxOutputTokens")?
+            let _ = wood.api.wire.field_u64(value, "topK")?
+        },
+        _ => {},
+    }
+    GenerateContentRequest { value: v }
+}
+
+pub fn decode_generate_content_response(text: str) -> GenerateContentResponse fails { std.json.Bad, wood.api.wire.WireError } {
+    let v = wood.api.wire.parse_object(text)?
+    match wood.api.wire.wire_field(v, "error")? {
+        .Set { .. } => fail .WrongProtocol { expected: "generateContent response (not API error)" },
+        _ => {},
+    }
+    wood.api.wire.optional_kind(v, "candidates", .Array)?
+    match wood.api.wire.wire_field(v, "candidates")? {
+        .Set { value } => {
+            for i in 0u64..value.len() {
+                let .Some(c) = value.at_view(i) else { fail .OutOfRange { field: "candidates" } }
+                validate_candidate(c.to_owned())?
+            }
+        },
+        _ => {},
+    }
+    wood.api.wire.optional_kind(v, "promptFeedback", .Object)?
+    match wood.api.wire.wire_field(v, "promptFeedback")? {
+        .Set { value } => { let _ = wood.api.wire.field_string(value, "blockReason")? },
+        _ => {},
+    }
+    wood.api.wire.optional_kind(v, "usageMetadata", .Object)?
+    match wood.api.wire.wire_field(v, "usageMetadata")? {
+        .Set { value } => validate_usage(value)?,
+        _ => {},
+    }
+    let _ = wood.api.wire.field_string(v, "modelVersion")?
+    let _ = wood.api.wire.field_string(v, "responseId")?
+    GenerateContentResponse { value: v }
+}
+
+pub fn decode_generate_content_error(text: str) -> GenerateContentError fails { std.json.Bad, wood.api.wire.WireError } {
+    let v = wood.api.wire.parse_object(text)?
+    let e = wood.api.wire.required_kind(v, "error", .Object)?
+    let _ = wood.api.wire.required_u64(e, "code")?
+    let _ = wood.api.wire.required_string(e, "message")?
+    let _ = wood.api.wire.field_string(e, "status")?
+    wood.api.wire.optional_kind(e, "details", .Array)?
+    GenerateContentError { value: v }
+}
+
+pub fn GenerateContentRequest.encode(v: GenerateContentRequest) -> str { v.value.encode() }
+pub fn GenerateContentRequest.wire(v: GenerateContentRequest) -> std.json.Value { v.value.clone() }
+pub fn GenerateContentRequest.model(v: GenerateContentRequest) -> std.FieldPatch<str> fails { wood.api.wire.WireError } { wood.api.wire.field_string(v.value, "model")? }
+pub fn GenerateContentRequest.content(v: GenerateContentRequest, index: u64) -> Content fails { wood.api.wire.WireError } { Content { value: wood.api.wire.array_at(v.value, "contents", index)? } }
+pub fn GenerateContentRequest.generation_config(v: GenerateContentRequest) -> std.FieldPatch<std.json.Value> fails { wood.api.wire.WireError } { wood.api.wire.wire_field(v.value, "generationConfig")? }
+
+pub fn Content.wire(v: Content) -> std.json.Value { v.value.clone() }
+pub fn Content.role(v: Content) -> std.FieldPatch<ContentRole> fails { wood.api.wire.WireError } {
+    match wood.api.wire.field_string(v.value, "role")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set { value } => {
+            if value == "user" { return .Set { value: .User } }
+            if value == "model" { return .Set { value: .Model } }
+            .Set { value: .Unknown { wire: value } }
+        },
+    }
+}
+pub fn Content.part(v: Content, index: u64) -> Part fails { wood.api.wire.WireError } { Part { value: wood.api.wire.array_at(v.value, "parts", index)? } }
+pub fn Content.parts(v: Content) -> std.FieldPatch<std.json.Value> fails { wood.api.wire.WireError } { wood.api.wire.wire_field(v.value, "parts")? }
+
+pub fn Part.wire(v: Part) -> std.json.Value { v.value.clone() }
+pub fn Part.kind(v: Part) -> PartKind fails { wood.api.wire.WireError } { part_kind(v.value)? }
+pub fn Part.text(v: Part) -> std.FieldPatch<str> fails { wood.api.wire.WireError } { wood.api.wire.field_string(v.value, "text")? }
+pub fn Part.thought(v: Part) -> std.FieldPatch<bool> fails { wood.api.wire.WireError } { wood.api.wire.field_bool(v.value, "thought")? }
+pub fn Part.thought_signature(v: Part) -> std.FieldPatch<str> fails { wood.api.wire.WireError } { wood.api.wire.field_string(v.value, "thoughtSignature")? }
+
+pub fn Candidate.wire(v: Candidate) -> std.json.Value { v.value.clone() }
+pub fn Candidate.index(v: Candidate) -> std.FieldPatch<u64> fails { wood.api.wire.WireError } { wood.api.wire.field_u64(v.value, "index")? }
+pub fn Candidate.finish_reason(v: Candidate) -> std.FieldPatch<str> fails { wood.api.wire.WireError } { wood.api.wire.field_string(v.value, "finishReason")? }
+pub fn Candidate.content(v: Candidate) -> std.FieldPatch<Content> fails { wood.api.wire.WireError } {
+    match wood.api.wire.wire_field(v.value, "content")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set { value } => .Set { value: Content { value } },
+    }
+}
+
+pub fn GenerateContentResponse.encode(v: GenerateContentResponse) -> str { v.value.encode() }
+pub fn GenerateContentResponse.wire(v: GenerateContentResponse) -> std.json.Value { v.value.clone() }
+pub fn GenerateContentResponse.candidate(v: GenerateContentResponse, index: u64) -> Candidate fails { wood.api.wire.WireError } { Candidate { value: wood.api.wire.array_at(v.value, "candidates", index)? } }
+pub fn GenerateContentResponse.prompt_feedback(v: GenerateContentResponse) -> std.FieldPatch<std.json.Value> fails { wood.api.wire.WireError } { wood.api.wire.wire_field(v.value, "promptFeedback")? }
+pub fn GenerateContentResponse.candidates(v: GenerateContentResponse) -> std.FieldPatch<std.json.Value> fails { wood.api.wire.WireError } { wood.api.wire.wire_field(v.value, "candidates")? }
+pub fn GenerateContentResponse.usage(v: GenerateContentResponse) -> std.FieldPatch<UsageMetadata> fails { wood.api.wire.WireError } {
+    match wood.api.wire.wire_field(v.value, "usageMetadata")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set { value } => .Set { value: UsageMetadata { value } },
+    }
+}
+pub fn UsageMetadata.wire(v: UsageMetadata) -> std.json.Value { v.value.clone() }
+pub fn UsageMetadata.prompt_tokens(v: UsageMetadata) -> std.FieldPatch<u64> fails { wood.api.wire.WireError } { wood.api.wire.field_u64(v.value, "promptTokenCount")? }
+pub fn UsageMetadata.cached_tokens(v: UsageMetadata) -> std.FieldPatch<u64> fails { wood.api.wire.WireError } { wood.api.wire.field_u64(v.value, "cachedContentTokenCount")? }
+pub fn UsageMetadata.candidate_tokens(v: UsageMetadata) -> std.FieldPatch<u64> fails { wood.api.wire.WireError } { wood.api.wire.field_u64(v.value, "candidatesTokenCount")? }
+pub fn UsageMetadata.tool_prompt_tokens(v: UsageMetadata) -> std.FieldPatch<u64> fails { wood.api.wire.WireError } { wood.api.wire.field_u64(v.value, "toolUsePromptTokenCount")? }
+pub fn UsageMetadata.thoughts_tokens(v: UsageMetadata) -> std.FieldPatch<u64> fails { wood.api.wire.WireError } { wood.api.wire.field_u64(v.value, "thoughtsTokenCount")? }
+pub fn UsageMetadata.total_tokens(v: UsageMetadata) -> std.FieldPatch<u64> fails { wood.api.wire.WireError } { wood.api.wire.field_u64(v.value, "totalTokenCount")? }
+
+pub fn GenerateContentError.encode(v: GenerateContentError) -> str { v.value.encode() }
+pub fn GenerateContentError.wire(v: GenerateContentError) -> std.json.Value { v.value.clone() }
+pub fn GenerateContentError.code(v: GenerateContentError) -> u64 fails { wood.api.wire.WireError } { wood.api.wire.required_u64(wood.api.wire.required_kind(v.value, "error", .Object)?, "code")? }
+pub fn GenerateContentError.message(v: GenerateContentError) -> str fails { wood.api.wire.WireError } { wood.api.wire.required_string(wood.api.wire.required_kind(v.value, "error", .Object)?, "message")? }

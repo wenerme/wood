@@ -1,0 +1,64 @@
+namespace wood.client.wecom
+
+// A monotonic seconds clock, with a consistent origin per composed client.
+pub service Clock { fn now_seconds() -> u64; }
+
+priv struct CachedToken { token: str, valid_until: u64 }
+
+pub struct Client {
+    priv credentials: wood.api.wecom.TokenRequest
+    priv cached: Option<CachedToken>
+    priv last_now: Option<u64>
+    priv refresh_skew_seconds: u64
+}
+
+@derive(Copy)
+pub enum CacheError { ClockMovedBackward, TokenTooShort }
+
+pub fn Client.new(credentials: wood.api.wecom.TokenRequest, refresh_skew_seconds: u64) -> Client {
+    Client {credentials:credentials.clone(),cached:.None,last_now:.None,refresh_skew_seconds:refresh_skew_seconds}
+}
+
+pub fn Client.invalidate(mut c: Client) { c.cached = .None }
+
+priv fn read_clock(mut c: Client) -> u64 needs {Clock} fails {CacheError} {
+    let now = Clock.now_seconds()
+    if c.last_now is .Some(last) {
+        if now < last {
+            c.cached = .None
+            fail .ClockMovedBackward
+        }
+    }
+    c.last_now = .Some(now)
+    now
+}
+
+pub fn Client.token(mut c: Client) -> str needs {Clock, wood.req.Transport} fails {CacheError, wood.api.wecom.operations.InputError, wood.req.RequestError, wood.req.TransportError, wood.req.ResponseError, wood.api.wire.WireError, wood.api.wecom.BusinessError} {
+    let start = read_clock(mut c)?
+    if c.cached is .Some(t) { if start < t.valid_until { return t.token.clone() } }
+    c.cached = .None
+    let reply = wood.api.wecom.operations.fetch_token(c.credentials)?
+    let token = reply.access_token()?
+    let lifetime = reply.expires_in()?
+    // Count network latency against the usable lifetime. Overflow is clamped
+    // conservatively at the maximum representable clock tick.
+    if lifetime <= c.refresh_skew_seconds { fail .TokenTooShort }
+    let window = lifetime - c.refresh_skew_seconds
+    let end = if window > std.u64.MAX - start {std.u64.MAX} else {start + window}
+    if read_clock(mut c)? >= end {fail .TokenTooShort}
+    c.cached = .Some(CachedToken{token:token.clone(),valid_until:end})
+    token
+}
+
+pub fn Client.get_user(mut c: Client, input: wood.api.wecom.UserRequest) -> wood.api.wecom.UserResponse needs {Clock, wood.req.Transport} fails {CacheError, wood.api.wecom.operations.InputError, wood.req.RequestError, wood.req.TransportError, wood.req.ResponseError, wood.api.wire.WireError, wood.api.wecom.BusinessError} {
+    // Reject invalid user IDs before acquiring a token.
+    if input.userid.len() == 0 || input.userid.len() > 64 { fail wood.api.wecom.operations.InputError.InvalidUser }
+    let token = c.token()?
+    wood.api.wecom.operations.fetch_user(input,token) catch {
+        wood.api.wecom.BusinessError.Rejected {code,message} => {
+            if code == 40014 || code == 42001 { c.cached = .None }
+            fail wood.api.wecom.BusinessError.Rejected{code:code,message:message}
+        },
+        _ => ?
+    }
+}

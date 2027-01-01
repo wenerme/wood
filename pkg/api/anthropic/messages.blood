@@ -1,0 +1,334 @@
+namespace wood.api.anthropic
+
+// Native Messages REST objects and JSON SSE event payloads. The authoritative
+// JSON is never normalized. Interpret only the documented subset below.
+pub struct MessagesRequest { priv value: std.json.Value }
+pub struct MessagesResponse { priv value: std.json.Value }
+pub struct MessageParam { priv value: std.json.Value }
+pub struct ContentBlock { priv value: std.json.Value }
+pub struct MessagesUsage { priv value: std.json.Value }
+pub struct MessagesEvent { priv value: std.json.Value }
+pub struct ContentDelta { priv value: std.json.Value }
+pub struct MessagesError { priv value: std.json.Value }
+
+pub enum MessageRole {
+    User
+    Assistant
+    System
+    Unknown { wire: str }
+}
+
+pub enum ContentBlockKind {
+    Text
+    Image
+    Document
+    ToolUse
+    ToolResult
+    ServerToolUse
+    Thinking
+    RedactedThinking
+    Unknown { wire: str }
+}
+
+pub enum MessagesEventKind {
+    MessageStart
+    MessageDelta
+    MessageStop
+    ContentBlockStart
+    ContentBlockDelta
+    ContentBlockStop
+    Ping
+    Error
+    Unknown { wire: str }
+}
+
+pub enum ContentDeltaKind {
+    Text
+    InputJson
+    Thinking
+    Signature
+    Unknown { wire: str }
+}
+
+priv fn message_role(role: str) -> MessageRole {
+    if role == "user" { return .User }
+    if role == "assistant" { return .Assistant }
+    if role == "system" { return .System }
+    .Unknown { wire: role.clone() }
+}
+
+priv fn block_kind(kind: str) -> ContentBlockKind {
+    if kind == "text" { return .Text }
+    if kind == "image" { return .Image }
+    if kind == "document" { return .Document }
+    if kind == "tool_use" { return .ToolUse }
+    if kind == "tool_result" { return .ToolResult }
+    if kind == "server_tool_use" { return .ServerToolUse }
+    if kind == "thinking" { return .Thinking }
+    if kind == "redacted_thinking" { return .RedactedThinking }
+    .Unknown { wire: kind.clone() }
+}
+
+priv fn event_kind(kind: str) -> MessagesEventKind {
+    if kind == "message_start" { return .MessageStart }
+    if kind == "message_delta" { return .MessageDelta }
+    if kind == "message_stop" { return .MessageStop }
+    if kind == "content_block_start" { return .ContentBlockStart }
+    if kind == "content_block_delta" { return .ContentBlockDelta }
+    if kind == "content_block_stop" { return .ContentBlockStop }
+    if kind == "ping" { return .Ping }
+    if kind == "error" { return .Error }
+    .Unknown { wire: kind.clone() }
+}
+
+priv fn delta_kind(kind: str) -> ContentDeltaKind {
+    if kind == "text_delta" { return .Text }
+    if kind == "input_json_delta" { return .InputJson }
+    if kind == "thinking_delta" { return .Thinking }
+    if kind == "signature_delta" { return .Signature }
+    .Unknown { wire: kind.clone() }
+}
+
+priv fn validate_block(v: std.json.Value) fails { wood.api.wire.WireError } {
+    let kind = block_kind(wood.api.wire.required_string(v, "type")?)
+    match kind {
+        .Text => { let _ = wood.api.wire.required_string(v, "text")? },
+        .Image | .Document => { let _ = wood.api.wire.required_kind(v, "source", .Object)? },
+        .ToolUse | .ServerToolUse => {
+            let _ = wood.api.wire.required_string(v, "id")?
+            let _ = wood.api.wire.required_string(v, "name")?
+            let _ = wood.api.wire.required_kind(v, "input", .Object)?
+        },
+        .ToolResult => {
+            let _ = wood.api.wire.required_string(v, "tool_use_id")?
+            // A result may use the string shorthand or an ordered block list.
+            // Nested result data stays opaque here, rather than guessing its
+            // provider-specific subtypes or recursing without a depth budget.
+            wood.api.wire.optional_content(v, "content")?
+            let _ = wood.api.wire.field_bool(v, "is_error")?
+        },
+        .Thinking => {
+            let _ = wood.api.wire.required_string(v, "thinking")?
+            let _ = wood.api.wire.field_string(v, "signature")?
+        },
+        .RedactedThinking => { let _ = wood.api.wire.required_string(v, "data")? },
+        .Unknown { .. } => {},
+    }
+}
+
+priv fn validate_blocks(v: std.json.Value, field: str) fails { wood.api.wire.WireError } {
+    for i in 0u64..v.len() {
+        let .Some(part) = v.at_view(i) else { fail .OutOfRange { field: field.clone() } }
+        validate_block(part.to_owned())?
+    }
+}
+
+priv fn validate_message_param(v: std.json.Value) fails { wood.api.wire.WireError } {
+    let _ = wood.api.wire.required_string(v, "role")?
+    let content = wood.api.wire.required(v, "content")?
+    if content.is_array() { validate_blocks(content, "content")? }
+    else if !content.is_str() { fail .WrongType { field: "content", expected: "string or array" } }
+}
+
+priv fn optional_blocks(v: std.json.Value, field: str) fails { wood.api.wire.WireError } {
+    wood.api.wire.optional_content(v, field)?
+    match wood.api.wire.wire_field(v, field)? {
+        .Set { value } => { if value.is_array() { validate_blocks(value, field)? } },
+        _ => {},
+    }
+}
+
+priv fn validate_usage(v: std.json.Value, required_counts: bool) fails { wood.api.wire.WireError } {
+    if required_counts { wood.api.wire.require_counts(v, ["input_tokens", "output_tokens"])? }
+    else {
+        let _ = wood.api.wire.field_u64(v, "input_tokens")?
+        let _ = wood.api.wire.field_u64(v, "output_tokens")?
+    }
+    let _ = wood.api.wire.field_u64(v, "cache_creation_input_tokens")?
+    let _ = wood.api.wire.field_u64(v, "cache_read_input_tokens")?
+    wood.api.wire.optional_kind(v, "server_tool_use", .Object)?
+}
+
+priv fn optional_usage(v: std.json.Value) fails { wood.api.wire.WireError } {
+    match wood.api.wire.wire_field(v, "usage")? {
+        .Set { value } => validate_usage(value, false)?,
+        _ => {},
+    }
+}
+
+priv fn check_message_type(v: std.json.Value, expected: str) fails { wood.api.wire.WireError } {
+    if wood.api.wire.required_string(v, "type")? != expected {
+        fail .WrongProtocol { expected: expected.clone() }
+    }
+}
+
+priv fn validate_response(v: std.json.Value, final_message: bool) fails { wood.api.wire.WireError } {
+    check_message_type(v, "message")?
+    let _ = wood.api.wire.required_string(v, "id")?
+    let _ = wood.api.wire.required_string(v, "model")?
+    let _ = wood.api.wire.required_string(v, "role")?
+    validate_blocks(wood.api.wire.required_kind(v, "content", .Array)?, "content")?
+    let _ = wood.api.wire.field_string(v, "stop_reason")?
+    let _ = wood.api.wire.field_string(v, "stop_sequence")?
+    // A final response has usage. The initial streamed message is not a
+    // final response, and documented versions may omit usage/start counts.
+    if final_message { validate_usage(wood.api.wire.required_kind(v, "usage", .Object)?, true)? }
+    else { optional_usage(v)? }
+}
+
+priv fn validate_delta(v: std.json.Value) fails { wood.api.wire.WireError } {
+    match delta_kind(wood.api.wire.required_string(v, "type")?) {
+        .Text => { let _ = wood.api.wire.required_string(v, "text")? },
+        .InputJson => { let _ = wood.api.wire.required_string(v, "partial_json")? },
+        .Thinking => { let _ = wood.api.wire.required_string(v, "thinking")? },
+        .Signature => { let _ = wood.api.wire.required_string(v, "signature")? },
+        .Unknown { .. } => {},
+    }
+}
+
+priv fn validate_error(v: std.json.Value) fails { wood.api.wire.WireError } {
+    let e = wood.api.wire.required_kind(v, "error", .Object)?
+    let _ = wood.api.wire.required_string(e, "type")?
+    let _ = wood.api.wire.required_string(e, "message")?
+    let _ = wood.api.wire.field_string(v, "request_id")?
+}
+
+pub fn decode_messages_request(text: str) -> MessagesRequest fails { std.json.Bad, wood.api.wire.WireError } {
+    let v = wood.api.wire.parse_object(text)?
+    let _ = wood.api.wire.required_string(v, "model")?
+    // Zero is deliberate and allowed for cache-only requests; don't coerce
+    // absent, null or zero into a default.
+    let _ = wood.api.wire.required_u64(v, "max_tokens")?
+    let messages = wood.api.wire.required_kind(v, "messages", .Array)?
+    for i in 0u64..messages.len() {
+        let .Some(m) = messages.at_view(i) else { fail .OutOfRange { field: "messages" } }
+        validate_message_param(m.to_owned())?
+    }
+    optional_blocks(v, "system")?
+    wood.api.wire.optional_kind(v, "tools", .Array)?
+    wood.api.wire.optional_kind(v, "tool_choice", .Object)?
+    wood.api.wire.optional_kind(v, "thinking", .Object)?
+    wood.api.wire.optional_kind(v, "metadata", .Object)?
+    wood.api.wire.optional_kind(v, "stop_sequences", .Array)?
+    wood.api.wire.optional_kind(v, "temperature", .Number)?
+    wood.api.wire.optional_kind(v, "top_p", .Number)?
+    let _ = wood.api.wire.field_u64(v, "top_k")?
+    let _ = wood.api.wire.field_bool(v, "stream")?
+    MessagesRequest { value: move v }
+}
+
+pub fn decode_messages_response(text: str) -> MessagesResponse fails { std.json.Bad, wood.api.wire.WireError } {
+    let v = wood.api.wire.parse_object(text)?
+    validate_response(v, true)?
+    MessagesResponse { value: move v }
+}
+
+pub fn decode_messages_event(text: str) -> MessagesEvent fails { std.json.Bad, wood.api.wire.WireError } {
+    let v = wood.api.wire.parse_object(text)?
+    match event_kind(wood.api.wire.required_string(v, "type")?) {
+        .MessageStart => validate_response(wood.api.wire.required_kind(v, "message", .Object)?, false)?,
+        .ContentBlockStart => {
+            let _ = wood.api.wire.required_u64(v, "index")?
+            validate_block(wood.api.wire.required_kind(v, "content_block", .Object)?)?
+        },
+        .ContentBlockDelta => {
+            let _ = wood.api.wire.required_u64(v, "index")?
+            validate_delta(wood.api.wire.required_kind(v, "delta", .Object)?)?
+        },
+        .ContentBlockStop => { let _ = wood.api.wire.required_u64(v, "index")? },
+        .MessageDelta => {
+            let d = wood.api.wire.required_kind(v, "delta", .Object)?
+            let _ = wood.api.wire.field_string(d, "stop_reason")?
+            let _ = wood.api.wire.field_string(d, "stop_sequence")?
+            optional_usage(v)?
+        },
+        .Error => validate_error(v)?,
+        .MessageStop | .Ping | .Unknown { .. } => {},
+    }
+    MessagesEvent { value: move v }
+}
+
+pub fn decode_messages_error(text: str) -> MessagesError fails { std.json.Bad, wood.api.wire.WireError } {
+    let v = wood.api.wire.parse_object(text)?
+    check_message_type(v, "error")?
+    validate_error(v)?
+    MessagesError { value: move v }
+}
+
+pub fn MessagesRequest.encode(v: MessagesRequest) -> str { v.value.encode() }
+pub fn MessagesRequest.wire(v: MessagesRequest) -> std.json.Value { v.value.clone() }
+pub fn MessagesRequest.model(v: MessagesRequest) -> str fails { wood.api.wire.WireError } { wood.api.wire.required_string(v.value, "model")? }
+pub fn MessagesRequest.max_tokens(v: MessagesRequest) -> u64 fails { wood.api.wire.WireError } { wood.api.wire.required_u64(v.value, "max_tokens")? }
+pub fn MessagesRequest.stream(v: MessagesRequest) -> std.FieldPatch<bool> fails { wood.api.wire.WireError } { wood.api.wire.field_bool(v.value, "stream")? }
+pub fn MessagesRequest.message(v: MessagesRequest, i: u64) -> MessageParam fails { wood.api.wire.WireError } {
+    MessageParam { value: wood.api.wire.array_at(v.value, "messages", i)? }
+}
+
+pub fn MessageParam.wire(v: MessageParam) -> std.json.Value { v.value.clone() }
+pub fn MessageParam.role(v: MessageParam) -> MessageRole fails { wood.api.wire.WireError } { message_role(wood.api.wire.required_string(v.value, "role")?) }
+pub fn MessageParam.content(v: MessageParam) -> std.json.Value fails { wood.api.wire.WireError } { wood.api.wire.required(v.value, "content")? }
+pub fn MessageParam.block(v: MessageParam, i: u64) -> ContentBlock fails { wood.api.wire.WireError } {
+    ContentBlock { value: wood.api.wire.array_at(v.value, "content", i)? }
+}
+
+pub fn ContentBlock.wire(v: ContentBlock) -> std.json.Value { v.value.clone() }
+pub fn ContentBlock.kind(v: ContentBlock) -> ContentBlockKind fails { wood.api.wire.WireError } { block_kind(wood.api.wire.required_string(v.value, "type")?) }
+pub fn ContentBlock.text(v: ContentBlock) -> std.FieldPatch<str> fails { wood.api.wire.WireError } { wood.api.wire.field_string(v.value, "text")? }
+pub fn ContentBlock.id(v: ContentBlock) -> std.FieldPatch<str> fails { wood.api.wire.WireError } { wood.api.wire.field_string(v.value, "id")? }
+pub fn ContentBlock.signature(v: ContentBlock) -> std.FieldPatch<str> fails { wood.api.wire.WireError } { wood.api.wire.field_string(v.value, "signature")? }
+pub fn ContentBlock.input(v: ContentBlock) -> std.FieldPatch<std.json.Value> fails { wood.api.wire.WireError } { wood.api.wire.wire_field(v.value, "input")? }
+
+pub fn MessagesResponse.encode(v: MessagesResponse) -> str { v.value.encode() }
+pub fn MessagesResponse.wire(v: MessagesResponse) -> std.json.Value { v.value.clone() }
+pub fn MessagesResponse.id(v: MessagesResponse) -> str fails { wood.api.wire.WireError } { wood.api.wire.required_string(v.value, "id")? }
+pub fn MessagesResponse.model(v: MessagesResponse) -> str fails { wood.api.wire.WireError } { wood.api.wire.required_string(v.value, "model")? }
+pub fn MessagesResponse.role(v: MessagesResponse) -> MessageRole fails { wood.api.wire.WireError } { message_role(wood.api.wire.required_string(v.value, "role")?) }
+pub fn MessagesResponse.stop_reason(v: MessagesResponse) -> std.FieldPatch<str> fails { wood.api.wire.WireError } { wood.api.wire.field_string(v.value, "stop_reason")? }
+pub fn MessagesResponse.stop_sequence(v: MessagesResponse) -> std.FieldPatch<str> fails { wood.api.wire.WireError } { wood.api.wire.field_string(v.value, "stop_sequence")? }
+pub fn MessagesResponse.block(v: MessagesResponse, i: u64) -> ContentBlock fails { wood.api.wire.WireError } {
+    ContentBlock { value: wood.api.wire.array_at(v.value, "content", i)? }
+}
+
+priv fn usage_patch(v: std.json.Value) -> std.FieldPatch<MessagesUsage> fails { wood.api.wire.WireError } {
+    match wood.api.wire.wire_field(v, "usage")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set { value } => .Set { value: MessagesUsage { value: move value } },
+    }
+}
+
+pub fn MessagesResponse.usage(v: MessagesResponse) -> std.FieldPatch<MessagesUsage> fails { wood.api.wire.WireError } { usage_patch(v.value)? }
+pub fn MessagesUsage.wire(v: MessagesUsage) -> std.json.Value { v.value.clone() }
+pub fn MessagesUsage.input_tokens(v: MessagesUsage) -> std.FieldPatch<u64> fails { wood.api.wire.WireError } { wood.api.wire.field_u64(v.value, "input_tokens")? }
+pub fn MessagesUsage.output_tokens(v: MessagesUsage) -> std.FieldPatch<u64> fails { wood.api.wire.WireError } { wood.api.wire.field_u64(v.value, "output_tokens")? }
+pub fn MessagesUsage.cache_creation_input_tokens(v: MessagesUsage) -> std.FieldPatch<u64> fails { wood.api.wire.WireError } { wood.api.wire.field_u64(v.value, "cache_creation_input_tokens")? }
+pub fn MessagesUsage.cache_read_input_tokens(v: MessagesUsage) -> std.FieldPatch<u64> fails { wood.api.wire.WireError } { wood.api.wire.field_u64(v.value, "cache_read_input_tokens")? }
+
+pub fn MessagesEvent.encode(v: MessagesEvent) -> str { v.value.encode() }
+pub fn MessagesEvent.wire(v: MessagesEvent) -> std.json.Value { v.value.clone() }
+pub fn MessagesEvent.kind(v: MessagesEvent) -> MessagesEventKind fails { wood.api.wire.WireError } { event_kind(wood.api.wire.required_string(v.value, "type")?) }
+pub fn MessagesEvent.index(v: MessagesEvent) -> std.FieldPatch<u64> fails { wood.api.wire.WireError } { wood.api.wire.field_u64(v.value, "index")? }
+pub fn MessagesEvent.message(v: MessagesEvent) -> MessagesResponse fails { wood.api.wire.WireError } {
+    check_message_type(v.value, "message_start")?
+    MessagesResponse { value: wood.api.wire.required_kind(v.value, "message", .Object)? }
+}
+pub fn MessagesEvent.block(v: MessagesEvent) -> ContentBlock fails { wood.api.wire.WireError } {
+    check_message_type(v.value, "content_block_start")?
+    ContentBlock { value: wood.api.wire.required_kind(v.value, "content_block", .Object)? }
+}
+pub fn MessagesEvent.content_delta(v: MessagesEvent) -> ContentDelta fails { wood.api.wire.WireError } {
+    check_message_type(v.value, "content_block_delta")?
+    ContentDelta { value: wood.api.wire.required_kind(v.value, "delta", .Object)? }
+}
+pub fn MessagesEvent.usage(v: MessagesEvent) -> std.FieldPatch<MessagesUsage> fails { wood.api.wire.WireError } { usage_patch(v.value)? }
+pub fn ContentDelta.wire(v: ContentDelta) -> std.json.Value { v.value.clone() }
+pub fn ContentDelta.kind(v: ContentDelta) -> ContentDeltaKind fails { wood.api.wire.WireError } { delta_kind(wood.api.wire.required_string(v.value, "type")?) }
+pub fn ContentDelta.partial_json(v: ContentDelta) -> std.FieldPatch<str> fails { wood.api.wire.WireError } { wood.api.wire.field_string(v.value, "partial_json")? }
+pub fn ContentDelta.text(v: ContentDelta) -> std.FieldPatch<str> fails { wood.api.wire.WireError } { wood.api.wire.field_string(v.value, "text")? }
+pub fn ContentDelta.thinking(v: ContentDelta) -> std.FieldPatch<str> fails { wood.api.wire.WireError } { wood.api.wire.field_string(v.value, "thinking")? }
+pub fn ContentDelta.signature(v: ContentDelta) -> std.FieldPatch<str> fails { wood.api.wire.WireError } { wood.api.wire.field_string(v.value, "signature")? }
+
+pub fn MessagesError.encode(v: MessagesError) -> str { v.value.encode() }
+pub fn MessagesError.wire(v: MessagesError) -> std.json.Value { v.value.clone() }
+pub fn MessagesError.kind(v: MessagesError) -> str fails { wood.api.wire.WireError } { wood.api.wire.required_string(wood.api.wire.required_kind(v.value, "error", .Object)?, "type")? }
+pub fn MessagesError.message(v: MessagesError) -> str fails { wood.api.wire.WireError } { wood.api.wire.required_string(wood.api.wire.required_kind(v.value, "error", .Object)?, "message")? }

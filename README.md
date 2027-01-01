@@ -25,7 +25,10 @@ Bootstrap downloads the pinned released compiler and optional Wasmtime host, val
 | pkg/api/schema | Transport-independent API type/registry, provider metadata and endpoint bindings. |
 | pkg/ai | Model identity and small replaceable model capability contract. |
 | pkg/api/openai | OpenAI protocol metadata, Chat and Responses wire schemas and fixtures. |
-| pkg/api/anthropic, pkg/api/google, pkg/api/jina | Concrete native protocol and provider metadata; schemas are planned. |
+| pkg/api/anthropic, pkg/api/google | Native Messages / GenerateContent views and metadata. |
+| pkg/api/jina | Concrete rerank metadata; codec planned. |
+| pkg/api/openai/operations | Direct Chat/Responses operation binding and typed outcomes over req. |
+| pkg/api/wecom, pkg/api/wecom/operations, pkg/client/wecom | Native token/user operations and optional stateful token lifecycle client. |
 | pkg/api/openrouter | Provider bindings to compatible existing wire protocols and explicit Responses state policy. |
 | pkg/api/catalog | Composition of protocol definitions and a separate provider catalog. |
 | pkg/json | Strict JSON, field presence, ordered edits and exact integers. |

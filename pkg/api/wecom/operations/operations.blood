@@ -1,0 +1,42 @@
+namespace wood.api.wecom.operations
+
+@derive(Copy)
+pub enum InputError { InvalidCredentials, InvalidUser, InvalidToken }
+
+pub fn endpoint() -> wood.req.Client { wood.req.Client.new("https://qyapi.weixin.qq.com") }
+
+pub fn get_token() -> wood.req.Operation {
+    // Acquiring credentials is not automatically replayed.
+    wood.req.Operation {id:"wecom.gettoken",method:.Some("GET"),path:[.Literal{value:"cgi-bin"},.Literal{value:"gettoken"}],response_format:.Json,replay:.Unknown}
+}
+
+pub fn get_user() -> wood.req.Operation {
+    wood.req.Operation {id:"wecom.user.get",method:.Some("GET"),path:[.Literal{value:"cgi-bin"},.Literal{value:"user"},.Literal{value:"get"}],response_format:.Json,replay:.Idempotent}
+}
+
+pub fn token_request(input: wood.api.wecom.TokenRequest) -> wood.req.Request fails {InputError, wood.req.RequestError} {
+    if input.corpid.len() == 0 || input.corpsecret.len() == 0 { fail .InvalidCredentials }
+    let options = wood.req.Options.new()
+    options.query = [.Set{name:"corpid",value:input.corpid.clone()},.Set{name:"corpsecret",value:input.corpsecret.clone()}]
+    wood.req.resolve(endpoint(),get_token(),options,[])?
+}
+
+pub fn user_request(input: wood.api.wecom.UserRequest, token: str) -> wood.req.Request fails {InputError, wood.req.RequestError} {
+    if input.userid.len() == 0 || input.userid.len() > 64 { fail .InvalidUser }
+    if token.len() == 0 { fail .InvalidToken }
+    let options = wood.req.Options.new()
+    options.query = [.Set{name:"access_token",value:token.clone()},.Set{name:"userid",value:input.userid.clone()}]
+    wood.req.resolve(endpoint(),get_user(),options,[])?
+}
+
+pub fn fetch_token(input: wood.api.wecom.TokenRequest) -> wood.api.wecom.TokenResponse needs {wood.req.Transport} fails { InputError, wood.req.RequestError, wood.req.TransportError, wood.req.ResponseError, wood.api.wire.WireError, wood.api.wecom.BusinessError } {
+    let response = wood.req.execute(token_request(input)?)?
+    wood.req.require_success(response)?
+    wood.api.wecom.TokenResponse.from_value(wood.req.decode_json(response)?)?
+}
+
+pub fn fetch_user(input: wood.api.wecom.UserRequest, token: str) -> wood.api.wecom.UserResponse needs {wood.req.Transport} fails { InputError, wood.req.RequestError, wood.req.TransportError, wood.req.ResponseError, wood.api.wire.WireError, wood.api.wecom.BusinessError } {
+    let response = wood.req.execute(user_request(input,token)?)?
+    wood.req.require_success(response)?
+    wood.api.wecom.UserResponse.from_value(wood.req.decode_json(response)?)?
+}

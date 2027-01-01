@@ -1,0 +1,88 @@
+namespace wood.api.openai.operations
+
+// The client base URL includes the version/path prefix (e.g. /v1).
+pub fn default_client() -> wood.req.Client { wood.req.Client.new("https://api.openai.com/v1") }
+
+pub fn chat_operation(stream: bool) -> wood.req.Operation {
+    wood.req.Operation {
+        id: "chat/completions",
+        method: .Some("POST"),
+        path: [.Literal { value:"chat" }, .Literal { value:"completions" }],
+        response_format: if stream { .Stream } else { .Json },
+        replay: .NonIdempotent,
+    }
+}
+
+pub fn responses_operation(stream: bool) -> wood.req.Operation {
+    wood.req.Operation {
+        id: "responses",
+        method: .Some("POST"),
+        path: [.Literal { value:"responses" }],
+        response_format: if stream { .Stream } else { .Json },
+        replay: .NonIdempotent,
+    }
+}
+
+priv fn is_stream(value: std.json.Value) -> bool fails { wood.api.wire.WireError } {
+    match wood.api.wire.field_bool(value,"stream")? { .Set {value:b} => b, _ => false }
+}
+
+// The validated native request owns the body; operation owns the method.
+// Caller options supply endpoint settings, headers/authentication, metadata,
+// and timeout, but cannot change the typed request into an unrelated method/body.
+pub fn prepare_chat(client: wood.req.Client, options: wood.req.Options, value: wood.api.openai.ChatRequest) -> wood.req.Request fails { wood.req.RequestError, wood.api.wire.WireError } {
+    let body = value.wire()
+    let operation = chat_operation(is_stream(body)?)
+    let configured = options.clone()
+    configured.method = .Set { value:"POST" }
+    configured.body = .Set { value:.Json { value:move body } }
+    wood.req.resolve(client, operation, configured, [])?
+}
+
+pub fn prepare_responses(client: wood.req.Client, options: wood.req.Options, value: wood.api.openai.ResponsesRequest) -> wood.req.Request fails { wood.req.RequestError, wood.api.wire.WireError } {
+    let body = value.wire()
+    let operation = responses_operation(is_stream(body)?)
+    let configured = options.clone()
+    configured.method = .Set { value:"POST" }
+    configured.body = .Set { value:.Json { value:move body } }
+    wood.req.resolve(client, operation, configured, [])?
+}
+
+@derive(Copy, std.Eq)
+pub enum InvalidResponse { InvalidUtf8, InvalidNativeBody }
+
+// Raw response and metadata remain owned by every outcome, including when a
+// proxy emits HTML/non-JSON, or native JSON validation fails. HTTP status takes
+// precedence over body shape. Transport errors are separate typed effects.
+pub enum Outcome<T> {
+    Success { raw: wood.req.Response, value: T }
+    HttpError { raw: wood.req.Response, native: Option<wood.api.openai.OpenAIError> }
+    InvalidBody { raw: wood.req.Response, reason: InvalidResponse }
+}
+
+priv fn http_error<T>(raw: wood.req.Response) -> Outcome<T> {
+    let text: Option<str> = try raw.body.clone().into_str()
+    let native: Option<wood.api.openai.OpenAIError> = match text {
+        .Some(s) => try wood.api.openai.decode_openai_error(s),
+        .None => .None,
+    }
+    .HttpError { raw:raw.clone(), native:move native }
+}
+
+pub fn decode_chat(raw: wood.req.Response) -> Outcome<wood.api.openai.ChatResponse> {
+    if raw.status < 200u16 || raw.status > 299u16 { return http_error(raw) }
+    let text: Option<str> = try raw.body.clone().into_str()
+    let .Some(s) = text else { return .InvalidBody { raw:raw.clone(), reason:.InvalidUtf8 } }
+    let result: Option<wood.api.openai.ChatResponse> = try wood.api.openai.decode_chat_response(s)
+    let .Some(value) = result else { return .InvalidBody { raw:raw.clone(), reason:.InvalidNativeBody } }
+    .Success { raw:raw.clone(), value:move value }
+}
+
+pub fn decode_responses(raw: wood.req.Response) -> Outcome<wood.api.openai.ResponsesResponse> {
+    if raw.status < 200u16 || raw.status > 299u16 { return http_error(raw) }
+    let text: Option<str> = try raw.body.clone().into_str()
+    let .Some(s) = text else { return .InvalidBody { raw:raw.clone(), reason:.InvalidUtf8 } }
+    let result: Option<wood.api.openai.ResponsesResponse> = try wood.api.openai.decode_responses_response(s)
+    let .Some(value) = result else { return .InvalidBody { raw:raw.clone(), reason:.InvalidNativeBody } }
+    .Success { raw:raw.clone(), value:move value }
+}

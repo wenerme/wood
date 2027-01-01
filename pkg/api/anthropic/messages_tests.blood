@@ -1,0 +1,76 @@
+namespace wood.api.anthropic
+
+
+test "Messages request has open roles and blocks, exact zero and false, opaque extensions" {
+    let text = "{\"model\":\"claude-test\",\"max_tokens\":0,\"stream\":false,\"messages\":[{\"role\":\"user\",\"content\":\"hello\"},{\"role\":\"future_role\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"lookup\",\"input\":{\"n\":9007199254740993}},{\"type\":\"future_block\",\"x\":0,\"x\":1}]}],\"future\":{\"n\":1e50}}"
+    let req = decode_messages_request(text)?
+    assert req.model()? == "claude-test"
+    assert req.max_tokens()? == 0
+    assert req.stream()? == .Set { value: false }
+    let .User = req.message(0)?.role()? else { assert false; return }
+    let .Unknown { wire } = req.message(1)?.role()? else { assert false; return }
+    assert wire == "future_role"
+    let .ToolUse = req.message(1)?.block(0)?.kind()? else { assert false; return }
+    let .Unknown { wire: block } = req.message(1)?.block(1)?.kind()? else { assert false; return }
+    assert block == "future_block"
+    assert req.encode() == text
+}
+test "Messages response retains reasoning signatures and separate optional usage" {
+    let text = "{\"type\":\"message\",\"id\":\"m\",\"model\":\"claude-test\",\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"思考\",\"signature\":\"opaque\"},{\"type\":\"redacted_thinking\",\"data\":\"opaque2\"},{\"type\":\"text\",\"text\":\"ok\"}],\"stop_reason\":\"future_stop\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":7,\"cache_creation_input_tokens\":null,\"server_tool_use\":{\"web_search_requests\":0}}}"
+    let response = decode_messages_response(text)?
+    assert response.stop_reason()? == .Set { value: "future_stop" }
+    assert response.stop_sequence()? == .Clear
+    assert response.block(0)?.signature()? == .Set { value: "opaque" }
+    let .RedactedThinking = response.block(1)?.kind()? else { assert false; return }
+    let .Set { value: usage } = response.usage()? else { assert false; return }
+    assert usage.input_tokens()? == .Set { value: 0 }
+    assert usage.output_tokens()? == .Set { value: 7 }
+    assert usage.cache_creation_input_tokens()? == .Clear
+    assert usage.cache_read_input_tokens()? == .Unchanged
+    assert response.encode() == text
+}
+test "Messages stream allows partial JSON and partial usage and future events" {
+    let fragment = "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\",\"extension\":false}}"
+    let event = decode_messages_event(fragment)?
+    let .ContentBlockDelta = event.kind()? else { assert false; return }
+    assert event.index()? == .Set { value: 0 }
+    let delta = event.content_delta()?
+    let .InputJson = delta.kind()? else { assert false; return }
+    assert delta.partial_json()? == .Set { value: "{" }
+    assert event.encode() == fragment
+    let start = decode_messages_event("{\"type\":\"message_start\",\"message\":{\"type\":\"message\",\"id\":\"m\",\"model\":\"claude-test\",\"role\":\"assistant\",\"content\":[]}}")?
+    let .Unchanged = start.message()?.usage()? else { assert false; return }
+    let progress = decode_messages_event("{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":0}}")?
+    let .Set { value: usage } = progress.usage()? else { assert false; return }
+    assert usage.input_tokens()? == .Unchanged
+    assert usage.output_tokens()? == .Set { value: 0 }
+    let unknown = "{\"type\":\"future_event\",\"x\":9007199254740993}"
+    let future = decode_messages_event(unknown)?
+    let .Unknown { wire } = future.kind()? else { assert false; return }
+    assert wire == "future_event"
+    assert future.encode() == unknown
+}
+test "Messages wire error envelope and stream error are separate from final messages" {
+    let text = "{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"busy\",\"field_future\":0}}"
+    let e = decode_messages_error(text)?
+    assert e.kind()? == "overloaded_error"
+    assert e.message()? == "busy"
+    assert e.encode() == text
+    let .Error = decode_messages_event(text)?.kind()? else { assert false; return }
+    let not_message: Option<MessagesResponse> = try decode_messages_response(text)
+    assert not_message.is_none()
+}
+test "Messages known invalid fields rejected and optional stream distinguishes null from absence" {
+    let missing = decode_messages_request("{\"model\":\"m\",\"max_tokens\":1,\"messages\":[]}")?
+    assert missing.stream()? == .Unchanged
+    let clear = decode_messages_request("{\"model\":\"m\",\"max_tokens\":1,\"messages\":[],\"stream\":null}")?
+    assert clear.stream()? == .Clear
+    let bad0: Option<MessagesRequest> = try decode_messages_request("{\"model\":\"m\",\"model\":\"other\",\"max_tokens\":1,\"messages\":[]}")
+    assert bad0.is_none()
+    let bad1: Option<MessagesRequest> = try decode_messages_request("{\"model\":\"m\",\"max_tokens\":0.5,\"messages\":[]}")
+    assert bad1.is_none()
+    let bad2: Option<MessagesRequest> = try decode_messages_request("{\"model\":\"m\",\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"n\",\"input\":null}]}]}")
+    assert bad2.is_none()
+    let out = try missing.message(0)
+    assert out.is_err()
+}
