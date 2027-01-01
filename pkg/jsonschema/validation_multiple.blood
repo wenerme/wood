@@ -1,0 +1,102 @@
+namespace wood.jsonschema
+
+// All coefficients here are positive, normalized ASCII decimal digits
+// (zero is an empty vector). No arbitrary exponent is expanded into digits.
+priv fn compare_coefficients(a:[u8], b:[u8], mut budget:u64)->i64 fails {ValidationError} {
+    spend(mut budget,1u64)?
+    if a.len()<b.len(){return -1i64}
+    if a.len()>b.len(){return 1i64}
+    spend(mut budget,a.len())?
+    for i in 0u64..a.len() {
+        if a[i]<b[i]{return -1i64}
+        if a[i]>b[i]{return 1i64}
+    }
+    0i64
+}
+
+// Divide by 2 or 5 only after the last digit proves exact divisibility.
+priv fn divide_factor(digits:[u8],factor:u8,mut budget:u64)->Vec<u8> fails {ValidationError} {
+    spend(mut budget,digits.len()+1u64)?
+    let result=Vec.new<u8>()
+    let remainder=0u8
+    for digit in digits {
+        let value=remainder*10u8+(digit-48u8)
+        let quotient=value/factor
+        remainder=value%factor
+        if quotient!=0u8 || !result.is_empty(){result.push(quotient+48u8)}
+    }
+    assert remainder==0u8 && !result.is_empty()
+    move result
+}
+
+priv fn subtract_coefficient(move a:Vec<u8>,b:[u8],mut budget:u64)->Vec<u8> fails {ValidationError} {
+    // Caller has established a >= b. Account for subtraction and the
+    // possible copy/trim pass before allocating a replacement.
+    spend(mut budget,2u64*a.len()+1u64)?
+    let i=a.len()
+    let j=b.len()
+    let borrow=0i64
+    while i>0u64 {
+        i=i-1u64
+        let right=0i64
+        if j>0u64 {
+            j=j-1u64
+            right=(b[j]-48u8).to_i64()
+        }
+        let digit=(a[i]-48u8).to_i64()-right-borrow
+        if digit<0i64 {
+            digit=digit+10i64
+            borrow=1i64
+        } else {borrow=0i64}
+        a[i]=digit.to_u8()+48u8
+    }
+    assert j==0u64 && borrow==0i64
+    let first=0u64
+    while first<a.len() && a[first]==48u8 {first=first+1u64}
+    if first==0u64 {return move a}
+    let result=Vec.new<u8>()
+    for index in first..a.len(){result.push(a[index])}
+    move result
+}
+
+// Base-10 long division retains only the remainder. At each appended digit
+// 0 <= remainder < 10*divisor, so at most nine subtractions are needed.
+priv fn coefficient_divisible(a:[u8],b:[u8],mut budget:u64)->bool fails {ValidationError} {
+    if b.len()==1u64 && b[0]==49u8 {return true}
+    if a.len()<b.len(){return false}
+    let remainder=Vec.new<u8>()
+    for digit in a {
+        spend(mut budget,1u64)?
+        if !remainder.is_empty() || digit!=48u8 {remainder.push(digit)}
+        while compare_coefficients(remainder.view_of(),b,mut budget)?>=0i64 {
+            remainder=subtract_coefficient(move remainder,b,mut budget)?
+        }
+    }
+    remainder.is_empty()
+}
+
+/// Exact integer-quotient test on normalized decimals. Let a=A*10^p and
+/// divisor=B*10^q (positive B). A!=0 has no trailing decimal zero, so p<q
+/// cannot yield an integer. For p>=q, cancel gcd(B,10^(p-q)) by removing
+/// at most p-q factors of 2 and at most p-q factors of 5 from B. The reduced
+/// denominator must divide A. Its digits never exceed the admitted divisor.
+priv fn decimal_multiple(a:Decimal,divisor:Decimal,mut budget:u64)->bool fails {ValidationError} {
+    // Positivity is checked at schema preflight, not inferred from instance.
+    assert !divisor.negative && !divisor.digits.is_empty()
+    spend(mut budget,1u64)?
+    if a.digits.is_empty(){return true}
+    if a.power<divisor.power{return false}
+    let difference=(a.power-divisor.power).to_u64()
+    spend(mut budget,divisor.digits.len())?
+    let reduced=divisor.digits.clone()
+    for factor in [2u8,5u8] {
+        let removed=0u64
+        while removed<difference {
+            spend(mut budget,1u64)?
+            if (reduced[reduced.len()-1u64]-48u8)%factor!=0u8 {break}
+            reduced=divide_factor(reduced.view_of(),factor,mut budget)?
+            removed=removed+1u64
+        }
+    }
+    coefficient_divisible(a.digits.view_of(),reduced.view_of(),mut budget)?
+}

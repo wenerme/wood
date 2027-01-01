@@ -101,7 +101,7 @@ match or a structured `ValidationError`. The supported constraints are:
 - Boolean schemas and `type` (all seven kinds, or a nonempty union).
 - `properties`, `required`, `additionalProperties` (boolean or schema),
   and `items` (one schema for all array entries).
-- Inclusive `minimum` and `maximum`, `enum` and `const`.
+- Inclusive `minimum` and `maximum`, exact `multipleOf`, `enum` and `const`.
 - Logical applicators `allOf`, `anyOf`, `oneOf`, `not`.
 - Bounded local `$ref` to the root (`#`) or named root `$defs` entries.
 - Non-asserting `title`, `description`, `$comment`, `default`, `examples`.
@@ -174,6 +174,34 @@ remain the way to describe recursive shapes.
 
 Malformed JSON text should first be admitted using `wood.json.parse` or the
 caller's existing decoder; the validation API receives an already decoded DOM.
+
+### Exact decimal multiples
+
+`multipleOf` follows [Draft 2020-12 Validation §6.2.1](https://json-schema.org/draft/2020-12/json-schema-validation#section-6.2.1).
+Admission requires a strictly positive number, rejecting all zero and
+negative spellings and nonnumeric values even in unvisited branches.
+Nonnumeric instances are unaffected; signed zero is a multiple of every
+positive divisor. No f64 quotient or approximate tolerance is used.
+
+The existing normalized decimal representation stores coefficient digits and
+a power of ten. For nonzero `A*10^p` and positive `B*10^q` without trailing
+coefficient zeroes, `p < q` means the ratio cannot be integral. Otherwise
+cancel factors of 2 and 5 from B up to the exponent difference (the GCD
+with the available power of ten), then check A modulo the reduced
+coefficient with decimal long division. Each digit needs at most nine
+subtractions; intermediate coefficient/remainder storage is bounded by
+the admitted digits, never by the exponent magnitude. Each scan, division
+and subtraction consumes the shared work budget. Resource exhaustion
+remains `Limit`, including under `not`; it is never treated as an
+ordinary mismatch. The existing 4096-byte number and absolute exponent
+1,000,000 admission bounds remain unchanged.
+
+The optional dev check `python3 scripts/check-jsonschema-multipleof.py`
+compares 101 literal goldens using Python Fraction from raw decimal tokens,
+including the official bignum 3e20/1e20 multiple-of-3 control, exact decimals,
+large coefficients and extreme exponents. It needs no third-party
+dependency. The portable tool fixture checks exact increments, bignum
+multiples and a limit error through the same validator.
 
 Numerical equality, integer classification and bounds compare exact decimal
 coefficient/exponent forms (including negative zero and integral exponents),

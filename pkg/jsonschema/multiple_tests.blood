@@ -1,0 +1,176 @@
+namespace wood.jsonschema
+
+// Raw decimal literals checked independently by scripts/check-jsonschema-multipleof.py.
+priv fn multiple_case(divisor:str,instance:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema_text="{\"multipleOf\":$divisor}"
+    let schema=Schema.parse(schema_text)?
+    let value=wood.json.parse(instance)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    assert actual==expected
+}
+
+test "exact multipleOf rational oracle goldens" {
+    multiple_case("3","3e20",true)?
+    multiple_case("3","1e20",false)?
+    multiple_case("0.1","0.3",true)?
+    multiple_case("0.1","0.31",false)?
+    multiple_case("0.1","-0.3",true)?
+    multiple_case("0.01","1.00e-2",true)?
+    multiple_case("1e-2","0.010",true)?
+    multiple_case("0.0100","1e-2",true)?
+    multiple_case("0.1","0.1000000000000000000000000001",false)?
+    multiple_case("0.01","0.001",false)?
+    multiple_case("0.0001","1e-3",true)?
+    multiple_case("2.5","12.5",true)?
+    multiple_case("2.5","12",false)?
+    multiple_case("2.5","10",true)?
+    multiple_case("12.5","100",true)?
+    multiple_case("12.5","25",true)?
+    multiple_case("12.5","2.5",false)?
+    multiple_case("75","3e2",true)?
+    multiple_case("75","1e2",false)?
+    multiple_case("75","75.0",true)?
+    multiple_case("16","4e2",true)?
+    multiple_case("16","2e1",false)?
+    multiple_case("16","8e1",true)?
+    multiple_case("125","1e3",true)?
+    multiple_case("125","1e2",false)?
+    multiple_case("125","5e2",true)?
+    multiple_case("13","39",true)?
+    multiple_case("13","38",false)?
+    multiple_case("99991","99991",true)?
+    multiple_case("99991","9999100000",true)?
+    multiple_case("99991","9999100001",false)?
+    multiple_case("1e-400","3e-400",true)?
+    multiple_case("3e-400","1e-400",false)?
+    multiple_case("3e-400","-9e-400",true)?
+    multiple_case("1e400","1e399",false)?
+    multiple_case("1e-400","1e400",true)?
+    multiple_case("3e-400","1e400",false)?
+    multiple_case("9007199254740993","18014398509481986",true)?
+    multiple_case("9007199254740993","18014398509481985",false)?
+    multiple_case("18446744073709551615","36893488147419103230",true)?
+    multiple_case("18446744073709551615","36893488147419103231",false)?
+    multiple_case("0.123456789012345678901","0.246913578024691357802",true)?
+    multiple_case("0.123456789012345678901","0.246913578024691357803",false)?
+    multiple_case("0.3","0",true)?
+    multiple_case("0.3","-0.0",true)?
+    multiple_case("0.3","-0e100",true)?
+    multiple_case("1e100","0.0",true)?
+    multiple_case("3200057770056513767385441741739000e-18","-276382265844227856488286235635701360061230817338861000e-18",true)?
+    multiple_case("3200057770056513767385441741739000e-18","276382265844227856488286235635701360061230817338861001e-18",false)?
+    multiple_case("92191749085469695829134297307897995e15","-5249718499116498772197846280763467966711454862648020025e24",true)?
+    multiple_case("92191749085469695829134297307897995e15","5249718499116498772197846280763467966711454862648020026e24",false)?
+    multiple_case("81888689064411853160682651852850854e18","-1166545835833138882047878058754206801656981597434670778e20",true)?
+    multiple_case("81888689064411853160682651852850854e18","1166545835833138882047878058754206801656981597434670779e20",false)?
+    multiple_case("97919596024564654094823388398059914e-10","-1468651237425596827610230557939502363495395987166666852e-1",true)?
+    multiple_case("97919596024564654094823388398059914e-10","1468651237425596827610230557939502363495395987166666853e-1",false)?
+    multiple_case("49531479062959173584946308091714146e-22","-168346733181392934086028617544906415692594489138494110e-22",true)?
+    multiple_case("49531479062959173584946308091714146e-22","168346733181392934086028617544906415692594489138494111e-22",false)?
+    multiple_case("84145179819167639668735478296850378e-2","-7659605941270267320581609173447884047353913885741365644e-2",true)?
+    multiple_case("84145179819167639668735478296850378e-2","7659605941270267320581609173447884047353913885741365645e-2",false)?
+    multiple_case("23830576612504001648449088657657720e-6","-311795285269793630852244518813703313811896540237452000e-6",true)?
+    multiple_case("23830576612504001648449088657657720e-6","311795285269793630852244518813703313811896540237452001e-6",false)?
+    multiple_case("71209057120254608528662435553672393e22","-5168887601253342245652292766717796072068533054708845888e28",true)?
+    multiple_case("71209057120254608528662435553672393e22","5168887601253342245652292766717796072068533054708845889e28",false)?
+    multiple_case("11534475230479889594468287286271336e-9","-498677745006062027478185086343229426339758274279744432e-1",true)?
+    multiple_case("11534475230479889594468287286271336e-9","498677745006062027478185086343229426339758274279744433e-1",false)?
+    multiple_case("3268791385769616439813218410826771e1","-119903872168544430860297085252248320784795846055453744e9",true)?
+    multiple_case("3268791385769616439813218410826771e1","119903872168544430860297085252248320784795846055453745e9",false)?
+    multiple_case("9732716453463022711976035569919674e1","-112939115278344657560485586609376886392854109126291732e10",true)?
+    multiple_case("9732716453463022711976035569919674e1","112939115278344657560485586609376886392854109126291733e10",false)?
+    multiple_case("66092642743664378171275201590270358e12","-2168245993055946453654104821669881702438924110731619544e18",true)?
+    multiple_case("66092642743664378171275201590270358e12","2168245993055946453654104821669881702438924110731619545e18",false)?
+    multiple_case("96725648880151873051058692821830826e-9","-3935458464182208059271803470775853902241676017758178288e-9",true)?
+    multiple_case("96725648880151873051058692821830826e-9","3935458464182208059271803470775853902241676017758178289e-9",false)?
+    multiple_case("61452593594354935801964647560599854e4","-5026195759768299775369420770087907431358569800505266504e4",true)?
+    multiple_case("61452593594354935801964647560599854e4","5026195759768299775369420770087907431358569800505266505e4",false)?
+    multiple_case("75614171139385057829562046779661013e18","-1588881743450770961687857095462614223069889348637844593e20",true)?
+    multiple_case("75614171139385057829562046779661013e18","1588881743450770961687857095462614223069889348637844594e20",false)?
+    multiple_case("64175468450332575343845648698458593e-16","-4450352445352226735791775751633231519643622729845532115e-7",true)?
+    multiple_case("64175468450332575343845648698458593e-16","4450352445352226735791775751633231519643622729845532116e-7",false)?
+    multiple_case("48493806345364562250545839764924488e23","-3411089176785264464484338365167230129028629214194984704e26",true)?
+    multiple_case("48493806345364562250545839764924488e23","3411089176785264464484338365167230129028629214194984705e26",false)?
+    multiple_case("4587701456750005638391926435850425e-24","-142410808496126798598720633398373990829776616219346100e-18",true)?
+    multiple_case("4587701456750005638391926435850425e-24","142410808496126798598720633398373990829776616219346101e-18",false)?
+    multiple_case("5794483155302216813377677724290545e-23","-237430680580737050455241440170771119656968675984032500e-19",true)?
+    multiple_case("5794483155302216813377677724290545e-23","237430680580737050455241440170771119656968675984032501e-19",false)?
+    multiple_case("36466017581133238166942999944672349e-17","-2129247849017397853554873112320868016977411658706487920e-13",true)?
+    multiple_case("36466017581133238166942999944672349e-17","2129247849017397853554873112320868016977411658706487921e-13",false)?
+    multiple_case("91033208239079473927148838865873802e-8","-2825592777129352637948456999345738683207291208655857418e-1",true)?
+    multiple_case("91033208239079473927148838865873802e-8","2825592777129352637948456999345738683207291208655857419e-1",false)?
+    multiple_case("47632889444462410662139740968522120e-25","-4106528161132242197226885965801050505873508165194796040e-23",true)?
+    multiple_case("47632889444462410662139740968522120e-25","4106528161132242197226885965801050505873508165194796041e-23",false)?
+    multiple_case("13767355905818209421299835888316471e11","-280733351605556565744708097266578382573244117393153983e15",true)?
+    multiple_case("13767355905818209421299835888316471e11","280733351605556565744708097266578382573244117393153984e15",false)?
+    multiple_case("90427040558284139989305439735579477e-1","-7685199031508371189899082352633810318529608992525546628e6",true)?
+    multiple_case("90427040558284139989305439735579477e-1","7685199031508371189899082352633810318529608992525546629e6",false)?
+}
+
+test "multipleOf applies only to numbers and preflights strictly positive schema values" {
+    let valid=Schema.parse(r#"{"multipleOf":0.25}"#)?
+    for input in ["null","true","false","[]","{}","\"0.1\""] {
+        validate(valid,wood.json.parse(input)?,10000u64)?
+    }
+    for schema in [
+        r#"{"multipleOf":0}"#,r#"{"multipleOf":-0.0}"#,r#"{"multipleOf":-1e-400}"#,
+        r#"{"multipleOf":false}"#,r#"{"multipleOf":null}"#,r#"{"multipleOf":"2"}"#,
+        r#"{"multipleOf":[]}"#,r#"{"multipleOf":{}}"#,
+    ] {
+        let rejected=try {validate(Schema.parse(schema)?,.Null,10000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path=="/multipleOf",_=>?,
+        }
+        assert rejected
+    }
+    let hidden=try {validate(Schema.parse(r#"{"anyOf":[true,{"multipleOf":0}]}"#)?,.Null,10000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/anyOf/1/multipleOf",_=>?,
+    }
+    assert hidden
+}
+
+test "multipleOf preserves precise instance and referenced schema paths" {
+    let s=Schema.parse(r#"{"$defs":{"Amount":{"multipleOf":0.05}},"properties":{"amount/x":{"$ref":"\u0023/$defs/Amount"}}}"#)?
+    validate(s,wood.json.parse(r#"{"amount/x":1.05}"#)?,100000u64)?
+    let invalid=try {validate(s,wood.json.parse(r#"{"amount/x":1.051}"#)?,100000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/amount~1x"&&schema_path=="/$$defs/Amount/multipleOf"&&keyword=="multipleOf",
+        _=>?,
+    }
+    assert invalid
+}
+
+test "large exponents need no expanded coefficient and work bounds fail closed" {
+    multiple_case("0.125","1e1000000",true)?
+    multiple_case("3","1e1000000",false)?
+    multiple_case("3","3e1000000",true)?
+    multiple_case("3","-0e1000000",true)?
+    multiple_case("1e1000000","1e999999",false)?
+    multiple_case("1e-1000000","1e1000000",true)?
+    // Exact 2^256 is an admitted coefficient. Cancelling its factors within
+    // a large exponent consumes real bounded work, not unbounded allocations.
+    let divisor="115792089237316195423570985008687907853269984665640564039457584007913129639936"
+    let a=decimal("1e1000")?
+    let b=decimal(divisor)?
+    let budget=1000u64
+    let capped=try {let _=decimal_multiple(a,b,mut budget)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert capped
+    multiple_case(divisor,"1e1000",true)?
+    // Force multi-digit remainder subtraction with coefficients > native u64.
+    let b="1"
+    let a="7"
+    let almost="7"
+    for _i in 0u64..198u64 {b.push("0");a.push("0");almost.push("0")}
+    b.push("03")
+    a.push("21")
+    almost.push("22")
+    multiple_case(b,a,true)?
+    multiple_case(b,almost,false)?
+    let b=decimal(b)?
+    let a=decimal(a)?
+    let budget=1u64
+    let capped=try {let _=decimal_multiple(a,b,mut budget)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert capped
+    // A resource failure under not must not become an accepted mismatch.
+    let s=Schema.parse("{\"not\":{\"multipleOf\":$divisor}}")?
+    let limited=try {validate(s,wood.json.parse("1e1000")?,1000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limited
+}

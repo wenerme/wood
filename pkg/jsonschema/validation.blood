@@ -122,6 +122,12 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
             "additionalProperties" => preflight(root,x,p,mut budget)?,
             "minimum" => {if !(x is .Number{..}) {fail .InvalidSchema{schema_path:p}}},
             "maximum" => {if !(x is .Number{..}) {fail .InvalidSchema{schema_path:p}}},
+            "multipleOf" => {
+                let .Number{value}=x else {fail .InvalidSchema{schema_path:p}}
+                spend(mut budget,value.text.len())?
+                let divisor=decimal(value.text)?
+                if divisor.negative || divisor.digits.is_empty(){fail .InvalidSchema{schema_path:p}}
+            },
             "enum" => {if x is .List{items} {if items.len()==0u64 {fail .InvalidSchema{schema_path:p}}} else {fail .InvalidSchema{schema_path:p}}},
             "const" => {},
             "allOf" => preflight_choices(root,x,p,mut budget)?,
@@ -287,6 +293,16 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
             },
             "maximum" => {
                 if value is .Number{value:n} {if x is .Number{value:b} {spend(mut budget,n.text.len()+b.text.len())?;if compare_decimal(decimal(n.text)?,decimal(b.text)?)>0i64 {return mismatch(ip,p,k)}}}
+            },
+            "multipleOf" => {
+                if value is .Number{value:n} {
+                    if x is .Number{value:b} {
+                        spend(mut budget,n.text.len()+b.text.len())?
+                        if !decimal_multiple(decimal(n.text)?,decimal(b.text)?,mut budget)? {
+                            return mismatch(ip,p,k)
+                        }
+                    }
+                }
             },
             "enum" => {
                 let matched=false

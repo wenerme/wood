@@ -1,0 +1,26 @@
+namespace wood.examples.jsonschema_wasm
+
+// Independent tool-style numeric constraint: exact decimal increments and
+// arbitrary exponent values, not native floating-point quotients.
+priv fn multiple_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"type":"object","properties":{"amount":{"multipleOf":0.05},"count":{"multipleOf":3}},"required":["amount","count"],"additionalProperties":false}"#)?
+    wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"amount":-1.05,"count":3e20}"#)?,100000u64)?
+    let mismatch=try {
+        wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"amount":1.051,"count":3e20}"#)?,100000u64)?
+        false
+    } catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/amount"&&schema_path=="/properties/amount/multipleOf"&&keyword=="multipleOf",
+        _=>?,
+    }
+    if !mismatch{return false}
+    let huge=wood.jsonschema.Schema.parse(r#"{"multipleOf":0.125}"#)?
+    wood.jsonschema.validate(huge,std.json.Value.parse("1e1000000")?,10000u64)?
+    let limit_schema=wood.jsonschema.Schema.parse(r#"{"not":{"multipleOf":115792089237316195423570985008687907853269984665640564039457584007913129639936}}"#)?
+    try {
+        wood.jsonschema.validate(limit_schema,std.json.Value.parse("1e1000")?,1000u64)?
+        false
+    } catch {
+        wood.jsonschema.ValidationError.Limit=>true,_=>?,
+    }
+}
+test "portable tool schema exact multipleOf and bounded arithmetic" {assert multiple_fixture()?}
