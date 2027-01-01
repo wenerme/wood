@@ -1,0 +1,65 @@
+namespace wood.req
+
+pub struct Response {
+    pub status: u16
+    pub headers: Vec<Field>
+    pub body: Vec<u8>
+}
+
+pub struct ResponseHead {
+    pub status: u16
+    pub headers: Vec<Field>
+}
+
+@derive(std.Show)
+pub enum TransportError {
+    Unavailable
+    Timeout
+    Cancelled
+    StreamingRequired
+    Failed { message: str }
+}
+
+@derive(Copy, std.Eq)
+pub enum ResponseError {
+    InvalidUtf8
+    InvalidJson
+    HttpStatus { status: u16 }
+}
+
+// Transport failure is distinct from HTTP status. Execution makes ONE call;
+// no automatic retries, decoding, logging, credential injection or redirects.
+pub service Transport {
+    fn send(request: Request) -> Response fails { TransportError };
+}
+
+pub fn execute(request: Request) -> Response needs { Transport } fails { TransportError } {
+    if request.response_format == .Stream { fail .StreamingRequired }
+    Transport.send(request)?
+}
+
+pub fn require_success(response: Response) fails { ResponseError } {
+    if response.status < 200u16 || response.status > 299u16 { fail .HttpStatus { status: response.status } }
+}
+
+pub fn decode_json(response: Response) -> std.json.Value fails { ResponseError } {
+    let text = response.body.clone().into_str() catch { std.Malformed { .. } => fail .InvalidUtf8 }
+    wood.json.parse(text) catch { std.json.Bad { .. } => fail .InvalidJson }
+}
+
+// Synchronous sink contract establishes backpressure: no next chunk until
+// the consumer returns. A false return requests cancellation; implementations
+// must release the owned response resource before reporting Cancelled. The
+// stream adapter owns transport-specific handles, not the portable request.
+pub service StreamSink {
+    fn head(head: ResponseHead) -> bool;
+    fn chunk(bytes: Vec<u8>) -> bool;
+}
+
+pub service StreamTransport {
+    fn stream(request: Request) fails { TransportError };
+}
+
+pub fn stream(request: Request) needs { StreamTransport } fails { TransportError } {
+    StreamTransport.stream(request)?
+}

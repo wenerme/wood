@@ -29,6 +29,7 @@ Bootstrap downloads the pinned released compiler and optional Wasmtime host, val
 | pkg/api/openrouter | Provider bindings to compatible existing wire protocols and explicit Responses state policy. |
 | pkg/api/catalog | Composition of protocol definitions and a separate provider catalog. |
 | pkg/json | Strict JSON, field presence, ordered edits and exact integers. |
+| pkg/req | Declarative operations/requests, deterministic merges, injected transport and streaming sink. |
 | pkg/jsonschema | Portable JSON Schema authoring and representation. |
 | pkg/api/wire | Shared protocol shape helpers and wire diagnostics on top of JSON. |
 | pkg/sse | Incremental bounded SSE framing, independent of HTTP. |
@@ -81,7 +82,7 @@ See [protocol architecture, coverage and compatibility](docs/protocols.md). Wire
 
 ## Engineering
 
-Blood-native workspace/package manifests and the generated lock are the source of truth. Reusable public namespaces are wood.<domain>; the root wood is project identity, not a miscellaneous namespace. See [packages](docs/packages.md), [JSON](docs/json.md), and [JSON Schema](docs/jsonschema.md). Use full qualified names, cohesive reusable libraries, explicit APIs and capabilities. Read [engineering conventions](docs/architecture.md), [compatibility](docs/compatibility.md), and [roadmap](docs/roadmap.md). Upstream references are pinned in [.agents/docs/blood-upstream.md](.agents/docs/blood-upstream.md). Significant decisions are tracked in [.agents/adr](.agents/adr).
+Blood-native workspace/package manifests and the generated lock are the source of truth. Reusable public namespaces are wood.<domain>; the root wood is project identity, not a miscellaneous namespace. See [packages](docs/packages.md), [JSON](docs/json.md), [JSON Schema](docs/jsonschema.md), and [req](docs/req.md). Use full qualified names, cohesive reusable libraries, explicit APIs and capabilities. Read [engineering conventions](docs/architecture.md), [compatibility](docs/compatibility.md), and [roadmap](docs/roadmap.md). Upstream references are pinned in [.agents/docs/blood-upstream.md](.agents/docs/blood-upstream.md). Significant decisions are tracked in [.agents/adr](.agents/adr).
 
 CI builds from a clean checkout and exercises native and WASM execution (initial Linux and macOS jobs both passed in [run 53126655624](https://github.com/wenerme/wood/actions/runs/53126655624)). Local validation and hosted CI status are intentionally distinguished.
 

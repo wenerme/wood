@@ -1,0 +1,13 @@
+namespace wood.examples.req_wasm
+
+@export("wood_req_smoke")
+pub fn wood_req_smoke() -> u32 {
+    let operation = wood.req.Operation { id:"fixture", method:.Some("GET"), path:[.Parameter { name:"id" }], response_format:.Json, replay:.Idempotent }
+    let client = wood.req.Client.new("https://example.test/v1")
+    client.defaults.query = [.Append {name:"q",value:"old"},.Append {name:"q",value:"two"}]
+    let options = wood.req.Options.new()
+    options.query = [.Remove {name:"q"},.Append {name:"q",value:"中 &"}]
+    let result: Option<wood.req.Request> = try wood.req.resolve(client,operation,options,[wood.req.Field{name:"id",value:"a/b"}])
+    let .Some(request) = result else { return 0 }
+    if request.url == "https://example.test/v1/a%2Fb?q=%E4%B8%AD%20%26" && request.body.is_none() { 1 } else { 0 }
+}

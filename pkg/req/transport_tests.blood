@@ -1,0 +1,75 @@
+namespace wood.req
+
+priv layer Transport.OfflineFixture: Transport {
+    fn send(request: Request) -> Response fails {TransportError} {
+        if request.url == "https://example.test/never" { fail .Unavailable }
+        assert request.url == "https://example.test/v1?name=a%20b"
+        assert request.method == "POST"
+        let text = "{\"ok\":true,\"counter\":9007199254740993}"
+        Response {status:201,headers:[Field{name:"content-type",value:"application/json"}],body:text_bytes(text)}
+    }
+}
+
+priv layer StreamSink.CancelOnChunk: StreamSink {
+    fn head(head: ResponseHead) -> bool {
+        assert head.status == 200
+        true
+    }
+    fn chunk(bytes: Vec<u8>) -> bool {
+        assert bytes.len() == 2
+        assert bytes[0] == 123u8
+        false
+    }
+}
+
+priv layer StreamTransport.OfflineFixture: StreamTransport needs { StreamSink } {
+    fn stream(request: Request) fails {TransportError} {
+        assert request.response_format == .Stream
+        if !StreamSink.head(ResponseHead {status:200,headers:[]}) { fail .Cancelled }
+        if !StreamSink.chunk([123u8,125u8]) { fail .Cancelled }
+        // This path must not run after this consumer requests cancellation.
+        assert false
+    }
+}
+
+test "portable mock transport returns metadata and decoded JSON" {
+    let operation = Operation {id:"fixture",method:.Some("POST"),path:[.Literal{value:"v1"}],response_format:.Json,replay:.NonIdempotent}
+    let options = Options.new()
+    options.query = [.Append{name:"name",value:"a b"}]
+    let r = resolve(Client.new("https://example.test"),operation,options,[])?
+    provide { Transport.OfflineFixture } {
+        let result = execute(r)?
+        assert result.status == 201
+        require_success(result)?
+        assert decode_json(result)?.encode() == "{\"ok\":true,\"counter\":9007199254740993}"
+        let unavailable = resolve(Client.new("https://example.test"),Operation{id:"fail",method:.Some("GET"),path:[.Literal{value:"never"}],response_format:.Bytes,replay:.Unknown},Options.new(),[])?
+        let failed = try execute(unavailable)
+        assert failed.is_err()
+        let streaming = resolve(Client.new("https://example.test"),Operation{id:"stream",method:.Some("GET"),path:[],response_format:.Stream,replay:.Unknown},Options.new(),[])?
+        let rejected = try execute(streaming)
+        assert rejected.is_err()
+    }
+}
+
+test "consumer cancellation is propagated through the separate stream transport" {
+    let operation = Operation{id:"stream",method:.Some("GET"),path:[],response_format:.Stream,replay:.Unknown}
+    let request = resolve(Client.new("https://example.test"),operation,Options.new(),[])?
+    provide { StreamSink.CancelOnChunk, StreamTransport.OfflineFixture } {
+        let result = try stream(request)
+        assert result.is_err()
+    }
+}
+
+test "response status and decode failures remain distinct" {
+    let error = Response{status:429,headers:[Field{name:"retry-after",value:"2"}],body:text_bytes("{}")}
+    let failure = try require_success(error)
+    assert failure.is_err()
+    assert error.headers[0].value == "2"
+    assert decode_json(error)?.encode() == "{}"
+    let invalid = Response{status:200,headers:[],body:[255u8]}
+    let bad_utf8 = try decode_json(invalid)
+    assert bad_utf8.is_err()
+    let not_json = Response{status:200,headers:[],body:text_bytes("null trailing")}
+    let bad_json = try decode_json(not_json)
+    assert bad_json.is_err()
+}

@@ -10,6 +10,7 @@ Wood's extended standard-library and application infrastructure use a semantic `
 | wood.api.schema | pkg/api/schema | protocol Type, Family, Capability, Definition, Endpoint, Registry, Provider, ProviderEndpoint; none |
 | wood.ai | pkg/ai | model/service metadata and typed GenerateText; schema |
 | wood.json | pkg/json | strict Unicode JSON, field presence/edits and exact integral views; none |
+| wood.req | pkg/req | portable request declarations, deterministic resolution and explicit replaceable transport/stream sink; json |
 | wood.jsonschema | pkg/jsonschema | schema representation/builders + std derivation bridge; json |
 | wood.api.wire | pkg/api/wire | protocol shape helpers and wire diagnostics; json |
 | wood.sse | pkg/sse | bounded incremental SSE framing; none |
@@ -21,7 +22,7 @@ Wood's extended standard-library and application infrastructure use a semantic `
 | wood.api.genmsg.adapter.openai | pkg/api/genmsg/adapter/openai | native-to-IR adapters; schema, wire, SSE, native OpenAI, IR; collector for tests |
 | common | internal/common | internal shared protocol smoke, no public contract; schema, catalog, native OpenAI, wire, genmsg, SSE, adapter and collector |
 | wood.cli | apps/wood | native composition root; common, schema, catalog, OpenAI, wire, retry |
-| wood.examples.retry_wasm, wood.examples.protocol_wasm, wood.examples.jsonschema_wasm | examples/* | explicit host/FFI boundaries around reusable portable packages; protocol example consumes internal common |
+| wood.examples.retry_wasm, wood.examples.protocol_wasm, wood.examples.jsonschema_wasm, wood.examples.req_wasm | examples/* | explicit host/FFI boundaries around reusable portable packages; protocol example consumes internal common |
 
 All reusable members here declare caps: []; CLI alone declares Stdio/Env; the freestanding retry example declares its explicit FFI export and the WASI protocol example grants Stdio. Read the current verified graph with `just doctor`. Existing external wire identifiers/fixtures and executable name `wood` are unchanged.
 

@@ -1,0 +1,340 @@
+namespace wood.req
+
+@derive(std.Eq)
+pub struct Field {
+    pub name: str
+    pub value: str
+}
+
+pub enum Edit {
+    Set { name: str, value: str }
+    Append { name: str, value: str }
+    Remove { name: str }
+}
+
+pub enum PathSegment {
+    Literal { value: str }
+    Parameter { name: str }
+}
+
+@derive(Copy, std.Eq)
+pub enum Replay {
+    Unknown
+    Idempotent
+    NonIdempotent
+}
+
+@derive(Copy, std.Eq)
+pub enum ResponseFormat {
+    Bytes
+    Json
+    Stream
+}
+
+pub struct Operation {
+    pub id: str
+    pub method: Option<str>
+    pub path: Vec<PathSegment>
+    pub response_format: ResponseFormat
+    pub replay: Replay
+}
+
+pub enum Body {
+    Json { value: std.json.Value }
+    Raw { bytes: Vec<u8> }
+    Form { fields: Vec<Field> }
+}
+
+// FieldPatch is used for declaration presence, not JSON serialization.
+// Clear removes an inherited value; Set preserves even a zero/empty value.
+pub struct Options {
+    pub base_url: std.FieldPatch<str>
+    pub method: std.FieldPatch<str>
+    pub timeout_ms: std.FieldPatch<u64>
+    pub body: std.FieldPatch<Body>
+    pub query: Vec<Edit>
+    pub headers: Vec<Edit>
+    pub metadata: Vec<Edit>
+}
+
+pub fn Options.new() -> Options {
+    Options { base_url: .Unchanged, method: .Unchanged, timeout_ms: .Unchanged, body: .Unchanged, query: [], headers: [], metadata: [] }
+}
+
+pub struct Client { pub defaults: Options }
+
+pub fn Client.new(base_url: str) -> Client {
+    let defaults = Options.new()
+    defaults.base_url = .Set { value: base_url.clone() }
+    Client { defaults: move defaults }
+}
+
+// A resolved request contains owned encoded bytes, never an open stream or an
+// ambient credential. Some(empty) is distinct from None.
+pub struct Request {
+    pub operation_id: str
+    pub method: str
+    pub url: str
+    pub headers: Vec<Field>
+    pub body: Option<Vec<u8>>
+    pub timeout_ms: Option<u64>
+    pub metadata: Vec<Field>
+    pub response_format: ResponseFormat
+    pub replay: Replay
+}
+
+@derive(std.Show)
+pub enum RequestError {
+    MissingBaseUrl
+    InvalidBaseUrl
+    InvalidOperation
+    InvalidJsonBody
+    InvalidMethod
+    InvalidHeaderName
+    InvalidHeaderValue
+    InvalidPathSegment
+    MissingParameter { name: str }
+    DuplicateParameter { name: str }
+    UnexpectedParameter { name: str }
+}
+
+priv fn patched<T: std.Clone>(defaults: Option<T>, patch: std.FieldPatch<T>) -> Option<T> {
+    match patch {
+        .Unchanged => defaults.clone(),
+        .Clear => .None,
+        .Set { value } => .Some(value.clone()),
+    }
+}
+
+priv fn is_alnum(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+priv fn is_unreserved(b: u8) -> bool {
+    is_alnum(b) || b == 45u8 || b == 46u8 || b == 95u8 || b == 126u8
+}
+
+priv fn is_token(s: str) -> bool {
+    if s.len() == 0 { return false }
+    let punctuation = "!#$%&'*+-.^_`|~"
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if is_alnum(b) { continue }
+        let allowed = false
+        for j in 0u64..punctuation.len() { if punctuation.byte(j) == b { allowed = true } }
+        if !allowed { return false }
+    }
+    true
+}
+
+priv fn validate_value(s: str) fails { RequestError } {
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if (b < 32u8 && b != 9u8) || b == 127u8 { fail .InvalidHeaderValue }
+    }
+}
+
+// UTF-8 byte encoding with uppercase RFC 3986 hex. Query space is %20;
+// form space uses '+'. Each path parameter is exactly one encoded segment.
+priv fn escape(value: str, form: bool) -> str {
+    let b = std.text.Builder.new()
+    let hex = "0123456789ABCDEF"
+    for i in 0u64..value.len() {
+        let c = value.byte(i)
+        if (!form && is_unreserved(c)) || (form && (is_alnum(c) || c == 45u8 || c == 46u8 || c == 95u8 || c == 42u8)) { b.push_byte(c) }
+        else if form && c == 32u8 { b.push_byte(43u8) }
+        else {
+            b.push_byte(37u8)
+            b.push_byte(hex.byte((c / 16u8).to_u64()))
+            b.push_byte(hex.byte((c % 16u8).to_u64()))
+        }
+    }
+    b.finish()
+}
+
+pub fn encode_component(value: str) -> str { escape(value, false) }
+
+priv fn encode_fields(fields: Vec<Field>, form: bool) -> str {
+    let out = std.text.Builder.new()
+    let first = true
+    for field in fields {
+        if !first { out.push_byte(38u8) }
+        first = false
+        out.push_str(escape(field.name, form))
+        out.push_byte(61u8)
+        out.push_str(escape(field.value, form))
+    }
+    out.finish()
+}
+
+pub fn encode_query(fields: Vec<Field>) -> str { encode_fields(fields, false) }
+
+// Scope deliberately narrower than a general URL parser: canonical http(s)
+// DNS/IPv4 authority (optional port), optional unreserved static base path,
+// no userinfo, query, fragment, encoded path, IPv6 or dot segments.
+priv fn base_url(value: str) -> str fails { RequestError } {
+    let supplied: Option<str> = try std.text.strip_prefix(value, "https://")
+    let rest = match supplied {
+        .Some(s) => s,
+        .None => {
+            let http: Option<str> = try std.text.strip_prefix(value, "http://")
+            let .Some(s) = http else { fail .InvalidBaseUrl }
+            s
+        },
+    }
+    let authority_and_path: Option<std.text.Pair> = try std.text.split_once(rest, "/")
+    let authority = match authority_and_path { .Some(p) => p.before.clone(), .None => rest.clone() }
+    let host_port: Option<std.text.Pair> = try std.text.split_once(authority, ":")
+    let host = match host_port {
+        .Some(p) => {
+            let port: Option<u64> = try std.text.parse_u64(p.after)
+            let .Some(n) = port else { fail .InvalidBaseUrl }
+            if n == 0 || n > 65535 { fail .InvalidBaseUrl }
+            for i in 0u64..p.after.len() {
+                let b = p.after.byte(i)
+                if b < 48u8 || b > 57u8 { fail .InvalidBaseUrl }
+            }
+            p.before.clone()
+        },
+        .None => authority.clone(),
+    }
+    if host.len() == 0 || host == "." || host == ".." { fail .InvalidBaseUrl }
+    for i in 0u64..host.len() {
+        let b = host.byte(i)
+        if !is_alnum(b) && b != 45u8 && b != 46u8 { fail .InvalidBaseUrl }
+    }
+    if authority_and_path is .Some(p) {
+        let parts = std.text.split(p.after, "/")
+        let index = 0u64
+        for part in parts {
+            if part == "." || part == ".." { fail .InvalidBaseUrl }
+            if part.len() == 0 && index + 1 != parts.len() { fail .InvalidBaseUrl }
+            for i in 0u64..part.len() { if !is_unreserved(part.byte(i)) { fail .InvalidBaseUrl } }
+            index = index + 1
+        }
+    }
+    let no_trailing: Option<str> = try std.text.strip_suffix(value, "/")
+    match no_trailing { .Some(s) => s, .None => value.clone() }
+}
+
+priv fn normalized(name: str, headers: bool) -> str fails { RequestError } {
+    if !headers { return name.clone() }
+    if !is_token(name) { fail .InvalidHeaderName }
+    std.text.ascii_lower_str(name)
+}
+
+priv fn without(fields: Vec<Field>, key: str) -> Vec<Field> {
+    let remaining = Vec.new<Field>()
+    for field in fields { if field.name != key { remaining.push(field.clone()) } }
+    remaining
+}
+
+// Ordered edits: Set removes all equal names then appends one, Append adds a
+// value, Remove drops all. Header keys lowercased; query and metadata exact.
+pub fn apply_edits(initial: Vec<Field>, edits: Vec<Edit>, headers: bool) -> Vec<Field> fails { RequestError } {
+    let fields = Vec.new<Field>()
+    for field in initial {
+        if headers { validate_value(field.value)? }
+        fields.push(Field { name: normalized(field.name, headers)?, value: field.value.clone() })
+    }
+    for edit in edits {
+        match edit {
+            .Set { name, value } => {
+                let key = normalized(name, headers)?
+                if headers { validate_value(value)? }
+                fields = without(fields, key)
+                fields.push(Field { name: move key, value: value.clone() })
+            },
+            .Append { name, value } => {
+                let key = normalized(name, headers)?
+                if headers { validate_value(value)? }
+                fields.push(Field { name: move key, value: value.clone() })
+            },
+            .Remove { name } => { fields = without(fields, normalized(name, headers)?) },
+        }
+    }
+    fields
+}
+
+priv fn text_bytes(text: str) -> Vec<u8> {
+    let data = Vec.new<u8>()
+    for i in 0u64..text.len() { data.push(text.byte(i)) }
+    data
+}
+
+priv fn path_value(segment: PathSegment, parameters: Vec<Field>) -> str fails { RequestError } {
+    let value = match segment {
+        .Literal { value } => value.clone(),
+        .Parameter { name } => {
+            let found: Option<str> = .None
+            for p in parameters {
+                if p.name == name {
+                    if found.is_some() { fail .DuplicateParameter { name: name.clone() } }
+                    found = .Some(p.value.clone())
+                }
+            }
+            let .Some(s) = found else { fail .MissingParameter { name: name.clone() } }
+            s
+        },
+    }
+    if value.len() == 0 || value == "." || value == ".." { fail .InvalidPathSegment }
+    for i in 0u64..value.len() {
+        let c = value.byte(i)
+        if c < 32u8 || c == 127u8 { fail .InvalidPathSegment }
+    }
+    value
+}
+
+pub fn resolve(client: Client, operation: Operation, options: Options, parameters: Vec<Field>) -> Request fails { RequestError } {
+    if operation.id.len() == 0 { fail .InvalidOperation }
+    let defaults = client.defaults
+    let .Some(base) = patched(patched(.None, defaults.base_url), options.base_url) else { fail .MissingBaseUrl }
+    let url = std.text.Builder.from_str(base_url(base)?)
+    let declared_method = patched(patched(.Some("GET"), defaults.method),
+        match operation.method { .Some(m) => .Set { value: m.clone() }, .None => .Unchanged })
+    let method = match patched(declared_method, options.method) {
+        .Some(m) => m,
+        .None => "GET",
+    }
+    if !is_token(method) { fail .InvalidMethod }
+    for p in parameters {
+        let used = false
+        for segment in operation.path { if segment is .Parameter { name } { if name == p.name { used = true } } }
+        if !used { fail .UnexpectedParameter { name: p.name.clone() } }
+    }
+    for segment in operation.path {
+        url.push_byte(47u8)
+        url.push_str(escape(path_value(segment, parameters)?, false))
+    }
+    let query = apply_edits(apply_edits([], defaults.query, false)?, options.query, false)?
+    if query.len() > 0 { url.push_byte(63u8); url.push_str(encode_query(query)) }
+    let derived = Vec.new<Field>()
+    let body: Option<Vec<u8>> = match patched(patched(.None, defaults.body), options.body) {
+        .None => .None,
+        .Some(spec) => match spec {
+            .Json { value } => {
+                wood.json.validate_dom(value) catch {
+                    wood.json.DomError.MalformedObject | wood.json.DomError.InvalidNumber | wood.json.DomError.TooDeep => fail .InvalidJsonBody
+                }
+                derived.push(Field { name: "content-type", value: "application/json" })
+                .Some(text_bytes(value.encode()))
+            },
+            .Form { fields } => {
+                derived.push(Field { name: "content-type", value: "application/x-www-form-urlencoded" })
+                .Some(text_bytes(encode_fields(fields, true)))
+            },
+            .Raw { bytes } => .Some(bytes.clone()),
+        },
+    }
+    Request {
+        operation_id: operation.id.clone(),
+        method: method.clone(),
+        url: url.finish(),
+        headers: apply_edits(apply_edits(derived, defaults.headers, true)?, options.headers, true)?,
+        body: move body,
+        timeout_ms: patched(patched(.None, defaults.timeout_ms), options.timeout_ms),
+        metadata: apply_edits(apply_edits([], defaults.metadata, false)?, options.metadata, false)?,
+        response_format: operation.response_format,
+        replay: if operation.method == .Some(method.clone()) { operation.replay } else { .Unknown },
+    }
+}

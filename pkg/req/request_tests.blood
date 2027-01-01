@@ -1,0 +1,117 @@
+namespace wood.req
+
+priv fn user_operation() -> Operation {
+    Operation {
+        id: "users.get",
+        method: .Some("GET"),
+        path: [.Literal { value:"v1" }, .Literal { value:"users" }, .Parameter { name:"id" }],
+        response_format: .Json,
+        replay: .Idempotent,
+    }
+}
+
+test "deterministic ordered composition and UTF8 percent encoding" {
+    let client = Client.new("https://example.test/base/")
+    client.defaults.query = [.Append { name:"lang",value:"old" }, .Append { name:"repeat",value:"one" }, .Append { name:"repeat",value:"two" }, .Append { name:"removed",value:"x" }]
+    client.defaults.headers = [.Set { name:"X-Trace",value:"default" }, .Append { name:"X-Trace",value:"another" }, .Set { name:"X-Omit",value:"x" }]
+    client.defaults.timeout_ms = .Set { value:2500 }
+    let options = Options.new()
+    options.query = [.Set { name:"lang",value:"中文 +&" }, .Append { name:"repeat",value:"3" }, .Remove { name:"removed" }, .Append { name:"empty",value:"" }]
+    options.headers = [.Set { name:"x-TRACE",value:"" }, .Append { name:"X-TRACE",value:"second" }, .Remove { name:"x-omit" }]
+    options.timeout_ms = .Set { value:0 }
+    let r = resolve(client,user_operation(),options,[Field { name:"id",value:"a/b? #%" }])?
+    assert r.url == "https://example.test/base/v1/users/a%2Fb%3F%20%23%25?repeat=one&repeat=two&lang=%E4%B8%AD%E6%96%87%20%2B%26&repeat=3&empty="
+    assert r.method == "GET"
+    assert r.headers.len() == 2
+    assert r.headers[0] == Field {name:"x-trace",value:""}
+    assert r.headers[1] == Field {name:"x-trace",value:"second"}
+    assert r.timeout_ms == .Some(0u64)
+    assert r.body.is_none()
+    assert r.replay == .Idempotent
+    // Resolving must not mutate or drain the reusable defaults.
+    let second = resolve(client,user_operation(),Options.new(),[Field {name:"id",value:"b"}])?
+    assert second.url == "https://example.test/base/v1/users/b?lang=old&repeat=one&repeat=two&removed=x"
+    assert second.timeout_ms == .Some(2500u64)
+}
+
+test "body presence encoding and removal semantics" {
+    let client = Client.new("http://localhost:80")
+    client.defaults.body = .Set { value: .Json { value: std.json.Value.parse("{\"n\":9007199254740993,\"false\":false}")? } }
+    client.defaults.headers = [.Set { name:"Content-Type",value:"example/type" }]
+    let operation = user_operation()
+    let path: Vec<Field> = [Field {name:"id",value:"x"}]
+    let raw = resolve(client,operation,Options.new(),path)?
+    let .Some(body) = raw.body else { assert false; return }
+    assert body.clone().into_str()? == "{\"n\":9007199254740993,\"false\":false}"
+    assert raw.headers[0].value == "example/type"
+    let remove = Options.new()
+    remove.body = .Clear
+    remove.headers = [.Remove {name:"CONTENT-TYPE"}]
+    let removed = resolve(client,operation,remove,path)?
+    assert removed.body.is_none()
+    assert removed.headers.len() == 0
+    let empty = Options.new()
+    empty.body = .Set {value:.Raw {bytes:[]}}
+    empty.headers = [.Remove {name:"Content-Type"}]
+    empty.method = .Set {value:"POST"}
+    let explicit = resolve(client,operation,empty,path)?
+    let .Some(bytes) = explicit.body else { assert false; return }
+    assert bytes.len() == 0
+    assert explicit.replay == .Unknown
+    let form = Options.new()
+    form.body = .Set {value:.Form {fields:[Field{name:"a b",value:"~* +"}]}}
+    let encoded = resolve(Client.new("https://example.test"),operation,form,path)?
+    let .Some(form_body) = encoded.body else { assert false; return }
+    assert form_body.clone().into_str()? == "a+b=%7E*+%2B"
+    assert encoded.headers[0].value == "application/x-www-form-urlencoded"
+}
+
+test "invalid path or header input fails before transport" {
+    let op = user_operation()
+    let path: Vec<Field> = [Field{name:"id",value:"x"}]
+    for base in ["", "ftp://example.test", "https://", "https://a@b", "https://a?x=1", "https://a/p/../q", "https://a//p", "https://x:0", "https://x:65536"] {
+        let rejected = try resolve(Client.new(base),op,Options.new(),path)
+        assert rejected.is_err()
+    }
+    for value in ["", ".", "..", "a\n"] {
+        let rejected = try resolve(Client.new("https://example.test"),op,Options.new(),[Field{name:"id",value:value.clone()}])
+        assert rejected.is_err()
+    }
+    let client = Client.new("https://example.test")
+    let absent = try resolve(client,op,Options.new(),[])
+    assert absent.is_err()
+    let duplicate = try resolve(client,op,Options.new(),[Field{name:"id",value:"a"},Field{name:"id",value:"b"}])
+    assert duplicate.is_err()
+    let unexpected = try resolve(client,op,Options.new(),[Field{name:"id",value:"a"}, Field{name:"type",value:"b"}])
+    assert unexpected.is_err()
+    let injection = Options.new()
+    injection.headers = [.Set {name:"x-test",value:"a\r\nb"}]
+    let rejected = try resolve(client,op,injection,path)
+    assert rejected.is_err()
+    let name = Options.new()
+    name.headers = [.Set {name:"x test",value:"a"}]
+    let bad_name = try resolve(client,op,name,path)
+    assert bad_name.is_err()
+    let method = Options.new()
+    method.method = .Set {value:"GET\r\n"}
+    let bad_method = try resolve(client,op,method,path)
+    assert bad_method.is_err()
+}
+
+test "apply edits normalizes existing header fields but not query names" {
+    let initial: Vec<Field> = [Field{name:"X-Key",value:"a"},Field{name:"x-key",value:"b"}]
+    let edits: Vec<Edit> = [.Remove {name:"X-KEY"}]
+    assert apply_edits(initial,edits,true)?.len() == 0
+    let query = apply_edits(initial,[.Set {name:"X-Key",value:"c"}],false)?
+    assert query.len() == 2
+    assert query[0] == Field{name:"x-key",value:"b"}
+}
+
+test "JSON body rejects forged invalid number instead of silently encoding null" {
+    let client = Client.new("https://example.test")
+    let operation = Operation { id: "fixture", method: .Some("POST"), path: [.Literal { value: "x" }], response_format: .Json, replay: .NonIdempotent }
+    let options = Options.new()
+    options.body = .Set { value: .Json { value: .Number { value: std.json.Number { text: "1e" } } } }
+    let result = try resolve(client, operation, options, [])
+    assert result.is_err()
+}
