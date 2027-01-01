@@ -18,3 +18,12 @@ specific admission minima/maxima and tool invocation policy are separate.
 Explicit null on optional parallel-tool-use booleans is retained for tolerant
 wire compatibility despite the SDK's non-null optional typing. Other and future
 tags remain open extension bags.
+
+
+The stable custom tool declaration now has typed name, input JSON Schema
+object, optional custom discriminator (including omitted or null), open typed
+caller identifiers, cache control, defer_loading, description,
+eager_input_streaming, arbitrary object examples and strict. Hosted tool tags
+remain opaque, not validated or executed. The input schema reuses the portable
+wood.jsonschema package without host dependencies. No provider-specific
+schema validation or tool authorization is implied.

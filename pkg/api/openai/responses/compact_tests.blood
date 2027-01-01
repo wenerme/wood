@@ -1,0 +1,55 @@
+namespace wood.api.openai.responses
+
+test "compact request owns route-specific required nullable model and typed nested settings" {
+    let req=CompactRequest.new(.Some("future-model"))
+    req.input=.Set{value:.Text{text:"summarize"}}
+    req.previous_response_id=.Set{value:"resp_1"}
+    req.instructions=.Clear
+    let image=CompactImageOptions.new();image.context_compression=.Set{value:.Auto};req.image=.Set{value:image}
+    let cache=CompactPromptCacheOptions.new();cache.mode=.Set{value:.Explicit};cache.ttl=.Set{value:.ThirtyMinutes};req.prompt_cache_options=.Set{value:cache}
+    let reasoning=ReasoningConfig.new();reasoning.effort=.Set{value:.Low};req.reasoning=.Set{value:reasoning}
+    req.tools=.Set{value:[.Function{value:FunctionTool.new("lookup")}]}
+    let expected="{\"model\":\"future-model\",\"image\":{\"context_compression\":\"auto\"},\"input\":\"summarize\",\"instructions\":null,\"previous_response_id\":\"resp_1\",\"prompt_cache_options\":{\"mode\":\"explicit\",\"ttl\":\"30m\"},\"reasoning\":{\"effort\":\"low\"},\"tools\":[{\"type\":\"function\",\"name\":\"lookup\",\"parameters\":null,\"strict\":null}]}"
+    assert req.encode()?==expected
+    let r=decode_compact_request(expected)?
+    assert r.model==.Some("future-model")&&r.instructions is .Clear
+    let .Set{value:.Text{text}}=r.input else {assert false;return}
+    assert text=="summarize"
+    let .Set{value:pc}=r.prompt_cache_options else {assert false;return}
+    let .Set{value:.ThirtyMinutes}=pc.ttl else {assert false;return}
+    assert r.encode()?==expected
+    assert CompactRequest.new(.None).encode()?=="{\"model\":null}"
+    let nulls=decode_compact_request("{\"model\":null,\"input\":null}")?
+    assert nulls.model.is_none()&&nulls.input is .Clear
+    assert nulls.encode()?=="{\"model\":null,\"input\":null}"
+}
+test "compacted response keeps retained history order opaque encrypted token and typed exact usage" {
+    let raw="{\"id\":\"cmp_1\",\"created_at\":9007199254740993,\"object\":\"response.compaction\",\"output\":[{\"type\":\"function_call\",\"call_id\":\"call_1\",\"name\":\"lookup\",\"arguments\":\"{}\"},{\"type\":\"compaction\",\"id\":\"item_1\",\"encrypted_content\":\"opaque-token\",\"created_by\":null,\"vendor\":1.00e50,\"vendor\":false},{\"type\":\"future\",\"n\":9007199254740993}],\"usage\":{\"input_tokens\":8,\"output_tokens\":0,\"total_tokens\":8},\"safety_identifier\":null,\"image\":{\"context_compression\":\"enabled\",\"vendor\":false},\"service_tier\":\"future-tier\",\"future\":null}"
+    let r=decode_compacted_response(raw)?
+    assert r.created_at==9007199254740993u64&&r.usage.output_tokens==0u64
+    let .Item{value:.FunctionCall{value:f}}=r.output[0] else {assert false;return}
+    assert f.call_id=="call_1"
+    let .Compaction{value:c}=r.output[1] else {assert false;return}
+    assert c.id=="item_1"&&c.encrypted_content=="opaque-token"
+    assert c.created_by is .Clear
+    assert c.extensions.wire().encode()=="{\"vendor\":1.00e50,\"vendor\":false}"
+    let .Item{value:.Opaque{value:o}}=r.output[2] else {assert false;return}
+    assert o.encode()=="{\"type\":\"future\",\"n\":9007199254740993}"
+    let .Set{value:image}=r.image else {assert false;return}
+    let .Enabled=image.context_compression else {assert false;return}
+    assert image.extensions.wire().encode()=="{\"vendor\":false}"
+    assert r.encode()?==raw
+    let input=decode_compact_request("{\"model\":null,\"input\":[{\"type\":\"compaction\",\"encrypted_content\":\"opaque-token\"}]}")?
+    assert input.encode()?=="{\"model\":null,\"input\":[{\"type\":\"compaction\",\"encrypted_content\":\"opaque-token\"}]}"
+}
+test "compact request and response reject malformed route-specific required fields" {
+    for bad in ["{}","{\"model\":false}","{\"model\":null,\"model\":\"m\"}","{\"model\":null,\"input\":{}}","{\"model\":null,\"image\":{\"context_compression\":false}}","{\"model\":null,\"prompt_cache_options\":{\"ttl\":1}}"]{
+        let invalid:Option<CompactRequest> = try decode_compact_request(bad);assert invalid.is_none()
+    }
+    for bad in ["{\"id\":\"r\",\"created_at\":0,\"object\":\"response\",\"output\":[],\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"total_tokens\":0}}","{\"id\":\"r\",\"created_at\":0,\"object\":\"response.compaction\",\"output\":[]}","{\"id\":\"r\",\"created_at\":1.5,\"object\":\"response.compaction\",\"output\":[],\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"total_tokens\":0}}","{\"id\":\"r\",\"created_at\":0,\"object\":\"response.compaction\",\"output\":[{\"type\":\"compaction\",\"encrypted_content\":\"x\"}],\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"total_tokens\":0}}"]{
+        let invalid:Option<CompactedResponse> = try decode_compacted_response(bad);assert invalid.is_none()
+    }
+    let forged:CompactionOutputItem=.Item{value:.Opaque{value:wood.api.wire.parse_object("{\"type\":\"compaction\",\"encrypted_content\":\"x\"}")?}}
+    assert (try forged.wire()).is_err()
+    let req=CompactRequest.new(.None);req.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"model\":\"collision\"}")?,[])?;assert (try req.encode()).is_err()
+}

@@ -18,7 +18,7 @@ pub struct Request {
     pub system:std.FieldPatch<Content>
     pub thinking:std.FieldPatch<ThinkingConfig>
     pub tool_choice:std.FieldPatch<ToolChoice>
-    pub tools:std.FieldPatch<std.json.Value>
+    pub tools:std.FieldPatch<Vec<ToolDeclaration>>
     pub extensions:wood.api.wire.Extensions
 }
 priv fn request_keys()->Vec<str> { ["model","max_tokens","messages","cache_control","container","diagnostics","inference_geo","metadata","output_config","service_tier","speed","stop_sequences","stream","system","thinking","tool_choice","tools"] }
@@ -33,7 +33,7 @@ pub fn Request.from_value(v:std.json.Value)->Request fails {wood.api.wire.WireEr
     let keys=request_keys()
     Request{
         model:wood.api.wire.required_string(v,"model")?,max_tokens:wood.api.wire.required_u64(v,"max_tokens")?,messages:move messages,
-        cache_control:value_patch(v,"cache_control",.Object)?,container:container_patch(v)?,diagnostics:value_patch(v,"diagnostics",.Object)?,inference_geo:wood.api.wire.field_string(v,"inference_geo")?,metadata:value_patch(v,"metadata",.Object)?,output_config:value_patch(v,"output_config",.Object)?,service_tier:wood.api.wire.field_string(v,"service_tier")?,speed:wood.api.wire.field_string(v,"speed")?,stop_sequences:string_list_patch(v,"stop_sequences")?,stream:wood.api.wire.field_bool(v,"stream")?,system:move system,thinking:match value_patch(v,"thinking",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ThinkingConfig.from_value(value)?}},tool_choice:match value_patch(v,"tool_choice",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ToolChoice.from_value(value)?}},tools:value_patch(v,"tools",.Array)?,extensions:wood.api.wire.Extensions.from_object(v,keys)?,
+        cache_control:value_patch(v,"cache_control",.Object)?,container:container_patch(v)?,diagnostics:value_patch(v,"diagnostics",.Object)?,inference_geo:wood.api.wire.field_string(v,"inference_geo")?,metadata:value_patch(v,"metadata",.Object)?,output_config:value_patch(v,"output_config",.Object)?,service_tier:wood.api.wire.field_string(v,"service_tier")?,speed:wood.api.wire.field_string(v,"speed")?,stop_sequences:string_list_patch(v,"stop_sequences")?,stream:wood.api.wire.field_bool(v,"stream")?,system:move system,thinking:match value_patch(v,"thinking",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ThinkingConfig.from_value(value)?}},tool_choice:match value_patch(v,"tool_choice",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ToolChoice.from_value(value)?}},tools:tool_list_patch(v)?,extensions:wood.api.wire.Extensions.from_object(v,keys)?,
     }
 }
 pub fn Request.decode(text:str)->Request fails {std.json.Bad,wood.api.wire.WireError} {Request.from_value(wood.api.wire.parse_object(text)?)?}
@@ -48,7 +48,7 @@ pub fn Request.to_value(v:Request)->std.json.Value fails {wood.api.wire.WireErro
     match v.system {.Unchanged=>{},.Clear=>{b.push("system",.Null)},.Set{value}=>{b.push("system",value.to_value()?)}}
     match v.thinking {.Unchanged=>{},.Clear=>{b.push("thinking",.Null)},.Set{value}=>{b.push("thinking",value.to_value()?)}}
     match v.tool_choice {.Unchanged=>{},.Clear=>{b.push("tool_choice",.Null)},.Set{value}=>{b.push("tool_choice",value.to_value()?)}}
-    put_kind(mut b,"tools",v.tools,.Array)?
+    put_tool_list(mut b,v.tools)?
     let keys=request_keys();v.extensions.merge(b.finish(),keys)?
 }
 pub fn Request.encode(v:Request)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}

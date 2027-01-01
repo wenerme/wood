@@ -1,0 +1,31 @@
+namespace wood.api.anthropic.messages
+
+/// Stable custom tool and opaque hosted/future declarations.
+pub enum ToolDeclaration {
+    Custom {tool:CustomTool}
+    Opaque {kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn ToolDeclaration.from_value(v:std.json.Value)->ToolDeclaration fails {wood.api.wire.WireError} {
+    match wood.api.wire.field_string(v,"type")? {
+        .Unchanged=>.Custom{tool:CustomTool.from_value(v)?},
+        .Clear=>.Custom{tool:CustomTool.from_value(v)?},
+        .Set{value}=>{if value=="custom" {return .Custom{tool:CustomTool.from_value(v)?}};.Opaque{kind:value.clone(),extensions:wood.api.wire.Extensions.from_object(v,["type"])?}},
+    }
+}
+pub fn ToolDeclaration.to_value(v:ToolDeclaration)->std.json.Value fails {wood.api.wire.WireError} {
+    match v {
+        .Custom{tool}=>tool.to_value()?,
+        .Opaque{kind,extensions}=>{if kind=="custom" {fail .WrongProtocol{expected:"typed custom tool"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+pub fn ToolDeclaration.decode(text:str)->ToolDeclaration fails {std.json.Bad,wood.api.wire.WireError} {ToolDeclaration.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ToolDeclaration.encode(v:ToolDeclaration)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}
+priv fn tool_list_patch(v:std.json.Value)->std.FieldPatch<Vec<ToolDeclaration>> fails {wood.api.wire.WireError} {
+    match value_patch(v,"tools",.Array)? {
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{let tools=Vec.new<ToolDeclaration>();for i in 0u64..value.len(){let .Some(item)=value.at_view(i) else {fail .OutOfRange{field:"tools"}};tools.push(ToolDeclaration.from_value(item.to_owned())?)};.Set{value:move tools}},
+    }
+}
+priv fn put_tool_list(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<ToolDeclaration>>) fails {wood.api.wire.WireError} {
+    match p {.Unchanged=>{},.Clear=>{b.push("tools",.Null)},.Set{value}=>{let items=std.buf.new<std.json.Value>();for tool in value {items.push(tool.to_value()?)};b.push("tools",.List{items:move items})}}
+}

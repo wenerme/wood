@@ -1,0 +1,68 @@
+namespace wood.api.openai.chat
+
+test "typed Chat streaming prediction and output audio compose a native request" {
+    let req=Request{model:"m",messages:[Message{role:.User,content:.Set{value:.Text{text:"x"}},extensions:wood.api.wire.Extensions.empty()}],extensions:wood.api.wire.Extensions.empty()}
+    req.stream=.Set{value:true}
+    let options=StreamOptions.new();options.include_usage=.Set{value:true};options.include_obfuscation=.Set{value:false}
+    req.stream_options=.Set{value:move options}
+    req.audio=.Set{value:OutputAudioOptions.new(.Aac,.Custom{id:"voice_1",extensions:wood.api.wire.Extensions.empty()})}
+    req.modalities=.Set{value:["text","audio"]}
+    let parts:Vec<PredictionPart>=[.Text{text:"雪",prompt_cache_breakpoint:.Set{value:PromptCacheBreakpoint.new()},extensions:wood.api.wire.Extensions.empty()}]
+    req.prediction=.Set{value:.Content{content:.Parts{parts:move parts},extensions:wood.api.wire.Extensions.empty()}}
+    let expected="{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"stream\":true,\"audio\":{\"format\":\"aac\",\"voice\":{\"id\":\"voice_1\"}},\"modalities\":[\"text\",\"audio\"],\"prediction\":{\"type\":\"content\",\"content\":[{\"type\":\"text\",\"text\":\"雪\",\"prompt_cache_breakpoint\":{\"mode\":\"explicit\"}}]},\"stream_options\":{\"include_obfuscation\":false,\"include_usage\":true}}"
+    assert encode_request(req)?==expected
+    let parsed=decode_request(expected)?
+    let .Set{value:audio}=parsed.audio else {assert false;return}
+    let .Custom{id,..}=audio.voice else {assert false;return}
+    assert audio.format is .Aac && id=="voice_1"
+    let .Set{value:stream}=parsed.stream_options else {assert false;return}
+    assert stream.include_obfuscation==.Set{value:false} && stream.include_usage==.Set{value:true}
+    let .Set{value:.Content{content:.Parts{parts:predicted},..}}=parsed.prediction else {assert false;return}
+    let .Text{text,prompt_cache_breakpoint:.Set{value:cache},..}=predicted[0] else {assert false;return}
+    assert text=="雪" && cache.mode is .Explicit && cache.ttl is .Unchanged
+    assert encode_request(parsed)?==expected
+}
+
+test "Chat request configuration distinguishes missing null empty and unknown extensions" {
+    let req=decode_request("{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}]}")?
+    assert req.audio is .Unchanged && req.prediction is .Unchanged && req.stream_options is .Unchanged
+    req.audio=.Clear;req.prediction=.Clear;req.stream_options=.Clear
+    let round=decode_request(encode_request(req)?)?
+    assert round.audio is .Clear && round.prediction is .Clear && round.stream_options is .Clear
+    let input="{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"audio\":{\"format\":\"future-codec\",\"voice\":{\"id\":\"voice_2\",\"vendor\":1.00e50},\"opaque\":0},\"prediction\":{\"type\":\"content\",\"content\":[{\"type\":\"text\",\"text\":\"\",\"prompt_cache_breakpoint\":null,\"opaque\":false},{\"type\":\"future-prediction-part\",\"payload\":9007199254740993}],\"vendor\":true},\"stream_options\":{\"include_usage\":null,\"vendor\":0}}"
+    let parsed=decode_request(input)?
+    assert encode_request(parsed)?==input
+    let .Set{value:a}=parsed.audio else {assert false;return}
+    let .Unknown{wire:format}=a.format else {assert false;return}
+    let .Custom{id,extensions:voice_ext}=a.voice else {assert false;return}
+    assert format=="future-codec" && id=="voice_2"
+    assert voice_ext.wire().encode()=="{\"vendor\":1.00e50}"
+    let .Set{value:s}=parsed.stream_options else {assert false;return}
+    assert s.include_usage is .Clear && s.include_obfuscation is .Unchanged
+    let .Set{value:.Content{content:.Parts{parts},extensions:pred_ext}}=parsed.prediction else {assert false;return}
+    let .Text{text,prompt_cache_breakpoint,..}=parts[0] else {assert false;return}
+    assert text=="" && prompt_cache_breakpoint is .Clear
+    assert pred_ext.wire().encode()=="{\"vendor\":true}"
+    let .Unknown{kind,extensions:part_ext}=parts[1] else {assert false;return}
+    assert kind=="future-prediction-part" && part_ext.wire().encode()=="{\"payload\":9007199254740993}"
+    let unknown=Prediction.from_value(wood.api.wire.parse_object("{\"type\":\"future\",\"content\":false}")?)?
+    assert unknown.wire()?.encode()=="{\"type\":\"future\",\"content\":false}"
+    let text_prediction=Prediction.from_value(wood.api.wire.parse_object("{\"type\":\"content\",\"content\":\"\"}")?)?
+    assert text_prediction.wire()?.encode()=="{\"type\":\"content\",\"content\":\"\"}"
+    let voice=OutputVoice.from_value(.Str{value:"future-voice"})?
+    assert voice.wire()?.encode()=="\"future-voice\""
+}
+
+test "typed configuration rejects malformed known payloads and reserved collisions" {
+    let bad_stream:Option<StreamOptions> = try StreamOptions.from_value(wood.api.wire.parse_object("{\"include_usage\":0}")?);assert bad_stream.is_none()
+    for raw in ["{}","{\"format\":\"wav\"}","{\"format\":false,\"voice\":\"a\"}","{\"format\":\"wav\",\"voice\":{}}","{\"format\":\"wav\",\"voice\":false}"]{
+        let bad:Option<OutputAudioOptions> = try OutputAudioOptions.from_value(wood.api.wire.parse_object(raw)?);assert bad.is_none()
+    }
+    for raw in ["{}","{\"type\":\"content\"}","{\"type\":\"content\",\"content\":null}","{\"type\":\"content\",\"content\":[{\"type\":\"text\"}]}","{\"type\":\"content\",\"content\":[{\"type\":\"image_url\",\"image_url\":{\"url\":\"u\"}}]}"]{
+        let invalid:Option<Prediction> = try Prediction.from_value(wood.api.wire.parse_object(raw)?);assert invalid.is_none()
+    }
+    let stream=StreamOptions.new();stream.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"include_usage\":false}")?,[])?
+    let collision:Option<std.json.Value> = try stream.wire();assert collision.is_none()
+    let bypass:Prediction=.Unknown{kind:"content",extensions:wood.api.wire.Extensions.empty()}
+    let denied:Option<std.json.Value> = try bypass.wire();assert denied.is_none()
+}

@@ -1,0 +1,70 @@
+namespace wood.api.openai.chat
+
+/// Prediction arrays carry text parts, not arbitrary message media.
+pub enum PredictionPart {
+    Text{text:str,prompt_cache_breakpoint:std.FieldPatch<PromptCacheBreakpoint>,extensions:wood.api.wire.Extensions}
+    Unknown{kind:str,extensions:wood.api.wire.Extensions}
+}
+priv fn known_nontext_prediction_part(kind:str)->bool {kind=="refusal"||kind=="image_url"||kind=="input_audio"||kind=="file"}
+pub fn PredictionPart.from_value(v:std.json.Value)->PredictionPart fails {wood.api.wire.WireError} {
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="text"{return .Text{text:wood.api.wire.required_string(v,"text")?,prompt_cache_breakpoint:read_cache_breakpoint(v)?,extensions:wood.api.wire.Extensions.from_object(v,["type","text","prompt_cache_breakpoint"])?}}
+    if known_nontext_prediction_part(kind){fail .WrongProtocol{expected:"text prediction content part"}}
+    .Unknown{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn PredictionPart.wire(v:PredictionPart)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v{
+        .Text{text,prompt_cache_breakpoint,extensions}=>{
+            b.push("type",.Str{value:"text"});b.push("text",.Str{value:text.clone()});emit_cache_breakpoint(mut b,prompt_cache_breakpoint)?
+            extensions.merge(b.finish(),["type","text","prompt_cache_breakpoint"])?
+        },
+        .Unknown{kind,extensions}=>{
+            if kind=="text"||known_nontext_prediction_part(kind){fail .WrongProtocol{expected:"typed prediction content part"}}
+            b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?
+        },
+    }
+}
+pub enum PredictionContent { Text{text:str}, Parts{parts:Vec<PredictionPart>} }
+pub fn PredictionContent.from_value(v:std.json.Value)->PredictionContent fails {wood.api.wire.WireError} {
+    if v.as_str() is .Some(text){return .Text{text:move text}}
+    if !v.is_array(){fail .WrongType{field:"content",expected:"string or array of text parts"}}
+    let parts=Vec.new<PredictionPart>()
+    for i in 0u64..v.len(){let .Some(part)=v.at_view(i) else {fail .OutOfRange{field:"content"}};parts.push(PredictionPart.from_value(part.to_owned())?)}
+    .Parts{parts:move parts}
+}
+pub fn PredictionContent.wire(v:PredictionContent)->std.json.Value fails {wood.api.wire.WireError} {
+    match v{
+        .Text{text}=>.Str{value:text.clone()},
+        .Parts{parts}=>{
+            let values=std.buf.new<std.json.Value>()
+            for part in parts{values.push(part.wire()?)}
+            .List{items:move values}
+        },
+    }
+}
+pub enum Prediction {
+    Content{content:PredictionContent,extensions:wood.api.wire.Extensions}
+    Unknown{kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn Prediction.from_value(v:std.json.Value)->Prediction fails {wood.api.wire.WireError} {
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="content"{
+        let content:PredictionContent = match wood.api.wire.wire_field(v,"content")?{.Set{value}=>PredictionContent.from_value(value)?,_=>fail .WrongType{field:"content",expected:"string or array of text parts"}}
+        return .Content{content:move content,extensions:wood.api.wire.Extensions.from_object(v,["type","content"])?}
+    }
+    .Unknown{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn Prediction.wire(v:Prediction)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v{
+        .Content{content,extensions}=>{b.push("type",.Str{value:"content"});b.push("content",content.wire()?);extensions.merge(b.finish(),["type","content"])?},
+        .Unknown{kind,extensions}=>{if kind=="content"{fail .WrongProtocol{expected:"typed prediction"}};b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+priv fn read_prediction(v:std.json.Value)->std.FieldPatch<Prediction> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v,"prediction")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:Prediction.from_value(value)?}}
+}
+priv fn emit_prediction(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Prediction>) fails {wood.api.wire.WireError} {
+    match p{.Unchanged=>{},.Clear=>{b.push("prediction",.Null)},.Set{value}=>{b.push("prediction",value.wire()?)}}
+}

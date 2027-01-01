@@ -29,3 +29,17 @@ declarations. The pinned Python request tool inherits the wire key `async`
 from a private functional TypedDict, which the current AST declaration-site
 inventory does not flatten; the DTO and golden fixture include it but it is not
 counted as an invented request field site.
+
+
+Typed Chat stream options, text prediction (string or typed text parts, not
+message media) and requested output audio configuration preserve presence and
+unknown values. Audio voice can be an open string or custom voice ID object;
+codec validation does not test model or voice availability.
+
+The distinct Responses compact request requires a nullable model key and
+reuses input, reasoning, cache and flat tool contracts. CompactedResponse
+requires its own response.compaction discriminator, exact integer timestamp,
+ordered output and usage; compaction output id is required and encrypted
+content stays opaque. Other output/item branches are retained under their
+existing typed/opaque policy. This is portable schema support, not an
+implemented compact operation or automatic context-management behavior.

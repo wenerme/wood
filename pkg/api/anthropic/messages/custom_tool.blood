@@ -1,0 +1,73 @@
+namespace wood.api.anthropic.messages
+
+@derive(Copy)
+pub enum CustomToolTag { Custom }
+/// Wire identifiers only; this schema does not execute tools.
+pub enum ToolCaller { Direct, CodeExecution20250825, CodeExecution20260120, CodeExecution20260521, Unknown{wire:str} }
+pub fn ToolCaller.from_wire(s:str)->ToolCaller {
+    if s=="direct" {return .Direct}
+    if s=="code_execution_20250825" {return .CodeExecution20250825}
+    if s=="code_execution_20260120" {return .CodeExecution20260120}
+    if s=="code_execution_20260521" {return .CodeExecution20260521}
+    .Unknown{wire:s.clone()}
+}
+pub fn ToolCaller.wire(v:ToolCaller)->str {
+    match v {.Direct=>"direct",.CodeExecution20250825=>"code_execution_20250825",.CodeExecution20260120=>"code_execution_20260120",.CodeExecution20260521=>"code_execution_20260521",.Unknown{wire}=>wire.clone()}
+}
+priv fn tool_callers(v:std.json.Value)->std.FieldPatch<Vec<ToolCaller>> fails {wood.api.wire.WireError} {
+    match string_list_patch(v,"allowed_callers")? {
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{let out=Vec.new<ToolCaller>();for caller in value{out.push(ToolCaller.from_wire(caller))};.Set{value:move out}},
+    }
+}
+priv fn put_tool_callers(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<ToolCaller>>) {
+    match p {
+        .Unchanged=>{},.Clear=>{b.push("allowed_callers",.Null)},
+        .Set{value}=>{let out=std.buf.new<std.json.Value>();for caller in value{out.push(.Str{value:caller.wire()})};b.push("allowed_callers",.List{items:move out})},
+    }
+}
+/// Client-declared tool. JSON Schema object representation, not execution or validation.
+pub struct CustomTool {
+    pub name:str
+    pub input_schema:wood.jsonschema.Schema
+    pub tag:std.FieldPatch<CustomToolTag> = .Unchanged
+    pub allowed_callers:std.FieldPatch<Vec<ToolCaller>> = .Unchanged
+    pub cache_control:std.FieldPatch<CacheControl> = .Unchanged
+    pub defer_loading:std.FieldPatch<bool> = .Unchanged
+    pub description:std.FieldPatch<str> = .Unchanged
+    pub eager_input_streaming:std.FieldPatch<bool> = .Unchanged
+    pub input_examples:std.FieldPatch<Vec<std.json.Value>> = .Unchanged
+    pub strict:std.FieldPatch<bool> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+priv fn custom_tool_keys()->Vec<str> {["name","input_schema","type","allowed_callers","cache_control","defer_loading","description","eager_input_streaming","input_examples","strict"]}
+pub fn CustomTool.new(name:str,input_schema:wood.jsonschema.Schema)->CustomTool {CustomTool{name:name.clone(),input_schema:input_schema.clone(),extensions:wood.api.wire.Extensions.empty()}}
+priv fn custom_tag(v:std.json.Value)->std.FieldPatch<CustomToolTag> fails {wood.api.wire.WireError} {
+    match wood.api.wire.field_string(v,"type")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{if value!="custom" {fail .WrongProtocol{expected:"custom"}};.Set{value:.Custom}}}
+}
+priv fn tool_examples(v:std.json.Value)->std.FieldPatch<Vec<std.json.Value>> fails {wood.api.wire.WireError} {
+    match value_patch(v,"input_examples",.Array)? {
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{
+            let items=Vec.new<std.json.Value>()
+            for i in 0u64..value.len(){let .Some(item)=value.at_view(i) else {fail .OutOfRange{field:"input_examples"}};let obj=item.to_owned();if !obj.is_object(){fail .WrongType{field:"input_examples",expected:"array of objects"}};items.push(move obj)}
+            .Set{value:move items}
+        },
+    }
+}
+pub fn CustomTool.from_value(v:std.json.Value)->CustomTool fails {wood.api.wire.WireError} {
+    let raw=wood.api.wire.required_kind(v,"input_schema",.Object)?
+    let schema=wood.jsonschema.Schema.from_value(raw.clone()) catch {_=>fail .WrongType{field:"input_schema",expected:"valid JSON Schema object"}}
+    let keys=custom_tool_keys()
+    CustomTool{name:wood.api.wire.required_string(v,"name")?,input_schema:move schema,tag:custom_tag(v)?,allowed_callers:tool_callers(v)?,cache_control:match value_patch(v,"cache_control",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CacheControl.from_value(value)?}},defer_loading:wood.api.wire.field_bool(v,"defer_loading")?,description:wood.api.wire.field_string(v,"description")?,eager_input_streaming:wood.api.wire.field_bool(v,"eager_input_streaming")?,input_examples:tool_examples(v)?,strict:wood.api.wire.field_bool(v,"strict")?,extensions:wood.api.wire.Extensions.from_object(v,keys)?}
+}
+pub fn CustomTool.to_value(v:CustomTool)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("name",.Str{value:v.name.clone()})
+    let schema=v.input_schema.as_value().to_owned();if !schema.is_object(){fail .WrongType{field:"input_schema",expected:"JSON Schema object"}};b.push("input_schema",schema)
+    match v.tag {.Unchanged=>{},.Clear=>{b.push("type",.Null)},.Set{value:_}=>{b.push("type",.Str{value:"custom"})}}
+    put_tool_callers(mut b,v.allowed_callers)
+    match v.cache_control {.Unchanged=>{},.Clear=>{b.push("cache_control",.Null)},.Set{value}=>{b.push("cache_control",value.to_value()?)}}
+    put_bool(mut b,"defer_loading",v.defer_loading);put_string(mut b,"description",v.description);put_bool(mut b,"eager_input_streaming",v.eager_input_streaming)
+    match v.input_examples {.Unchanged=>{},.Clear=>{b.push("input_examples",.Null)},.Set{value}=>{let items=std.buf.new<std.json.Value>();for item in value {if !item.is_object(){fail .WrongType{field:"input_examples",expected:"array of objects"}};items.push(item.clone())};b.push("input_examples",.List{items:move items})}}
+    put_bool(mut b,"strict",v.strict);let keys=custom_tool_keys();v.extensions.merge(b.finish(),keys)?
+}

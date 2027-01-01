@@ -1,0 +1,49 @@
+namespace wood.api.anthropic.messages
+
+test "typed custom tool preserves omitted explicit null and future extensions" {
+    for raw in ["{\"name\":\"lookup\",\"input_schema\":{}}","{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"},\"type\":null}","{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\",\"future\":9007199254740993},\"type\":\"custom\",\"allowed_callers\":[\"direct\",\"future\"],\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"1h\",\"x\":null},\"defer_loading\":false,\"description\":\"\",\"eager_input_streaming\":null,\"input_examples\":[{\"n\":1.00e50}],\"strict\":false,\"future\":1}","{\"type\":\"web_search_20250305\",\"name\":\"web_search\",\"max_uses\":0}","{\"type\":\"future\",\"input_schema\":false,\"x\":null}"] {
+        assert ToolDeclaration.decode(raw)?.encode()?==raw
+    }
+    let t=ToolDeclaration.decode("{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"},\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"later\"},\"defer_loading\":false}")?
+    let .Custom{tool}=t else {assert false;return}
+    let .Set{value:.Ephemeral{ttl,extensions}}=tool.cache_control else {assert false;return}
+    let .Set{value:.Unknown{wire}}=ttl else {assert false;return}
+    assert wire=="later" && tool.defer_loading==.Set{value:false}
+    assert extensions.wire().encode()=="{}"
+    assert tool.tag is .Unchanged
+}
+test "typed custom tool and request construct actual reusable schema" {
+    let schema=wood.jsonschema.Schema.typed(.Object)
+    let tool=CustomTool.new("lookup",schema)
+    tool.tag=.Set{value:.Custom};tool.description=.Set{value:"find a record"};tool.cache_control=.Set{value:.Ephemeral{ttl:.Set{value:.FiveMinutes},extensions:wood.api.wire.Extensions.empty()}};tool.strict=.Set{value:false}
+    let req=Request.new("claude",2048u64,[])
+    req.tools=.Set{value:[.Custom{tool}]}
+    let golden="{\"model\":\"claude\",\"max_tokens\":2048,\"messages\":[],\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"},\"type\":\"custom\",\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"5m\"},\"description\":\"find a record\",\"strict\":false}]}"
+    assert req.encode()?==golden
+    assert Request.decode(golden)?.encode()?==golden
+    let empty="{\"model\":\"claude\",\"max_tokens\":2048,\"messages\":[],\"tools\":[]}"
+    assert Request.decode(empty)?.encode()?==empty
+    let nulls="{\"model\":\"claude\",\"max_tokens\":2048,\"messages\":[],\"tools\":null}"
+    assert Request.decode(nulls)?.encode()?==nulls
+}
+test "typed custom tool rejects malformed fields and duplicate reserved keys" {
+    for raw in ["{}","{\"name\":\"a\"}","{\"name\":\"a\",\"input_schema\":true}","{\"name\":\"a\",\"input_schema\":{\"type\":\"object\",\"type\":\"string\"}}","{\"name\":\"a\",\"input_schema\":{},\"type\":1}","{\"name\":\"a\",\"input_schema\":{},\"allowed_callers\":[0]}","{\"name\":\"a\",\"input_schema\":{},\"input_examples\":[0]}","{\"name\":\"a\",\"input_schema\":{},\"strict\":0}","{\"name\":\"a\",\"input_schema\":{},\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":0}}","{\"name\":\"a\",\"input_schema\":{},\"name\":\"b\"}"] {
+        let bad:Option<ToolDeclaration> = try ToolDeclaration.decode(raw);assert bad.is_none()
+    }
+    let forged:ToolDeclaration=.Opaque{kind:"custom",extensions:wood.api.wire.Extensions.empty()}
+    assert (try forged.to_value()).is_err()
+    let t=CustomTool.new("bad",wood.jsonschema.Schema.boolean(false));assert (try t.to_value()).is_err()
+    let t2=CustomTool.new("bad",wood.jsonschema.Schema.typed(.Object));t2.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"strict\":false}")?,[])?;assert (try t2.to_value()).is_err()
+    let bad:Option<Request> = try Request.decode("{\"model\":\"m\",\"max_tokens\":1,\"messages\":[],\"tools\":false}");assert bad.is_none()
+}
+
+
+test "typed custom tool caller list preserves known wire identities and future variants" {
+    let raw="{\"name\":\"lookup\",\"input_schema\":{},\"allowed_callers\":[\"direct\",\"code_execution_20250825\",\"code_execution_20260120\",\"code_execution_20260521\",\"future\"]}"
+    let .Custom{tool}=ToolDeclaration.decode(raw)? else {assert false;return}
+    let .Set{value:callers}=tool.allowed_callers else {assert false;return}
+    assert callers[0] is .Direct && callers[1] is .CodeExecution20250825 && callers[2] is .CodeExecution20260120 && callers[3] is .CodeExecution20260521
+    let .Unknown{wire}=callers[4] else {assert false;return}
+    assert wire=="future"
+    assert tool.to_value()?.encode()==raw
+}

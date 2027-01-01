@@ -1,0 +1,48 @@
+namespace wood.api.openai.chat
+
+/// Requested response audio, distinct from input audio encoding.
+pub enum OutputAudioFormat { Wav, Aac, Mp3, Flac, Opus, Pcm16, Unknown{wire:str} }
+priv fn OutputAudioFormat.from_wire(v:str)->OutputAudioFormat {
+    if v=="wav"{return .Wav}
+    if v=="aac"{return .Aac}
+    if v=="mp3"{return .Mp3}
+    if v=="flac"{return .Flac}
+    if v=="opus"{return .Opus}
+    if v=="pcm16"{return .Pcm16}
+    .Unknown{wire:v.clone()}
+}
+priv fn OutputAudioFormat.wire(v:OutputAudioFormat)->str {
+    match v{.Wav=>"wav",.Aac=>"aac",.Mp3=>"mp3",.Flac=>"flac",.Opus=>"opus",.Pcm16=>"pcm16",.Unknown{wire}=>wire.clone()}
+}
+/// SDK permits arbitrary string voice names, not a closed built-in list.
+pub enum OutputVoice { Name{name:str}, Custom{id:str,extensions:wood.api.wire.Extensions} }
+pub fn OutputVoice.from_value(v:std.json.Value)->OutputVoice fails {wood.api.wire.WireError} {
+    if v.as_str() is .Some(name){return .Name{name:move name}}
+    if !v.is_object(){fail .WrongType{field:"voice",expected:"string or custom voice object"}}
+    .Custom{id:wood.api.wire.required_string(v,"id")?,extensions:wood.api.wire.Extensions.from_object(v,["id"])?}
+}
+pub fn OutputVoice.wire(v:OutputVoice)->std.json.Value fails {wood.api.wire.WireError} {
+    match v{.Name{name}=>.Str{value:name.clone()},.Custom{id,extensions}=>{let b=std.json.object();b.push("id",.Str{value:id.clone()});extensions.merge(b.finish(),["id"])?}}
+}
+pub struct OutputAudioOptions {
+    pub format:OutputAudioFormat
+    pub voice:OutputVoice
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn OutputAudioOptions.new(format:OutputAudioFormat,voice:OutputVoice)->OutputAudioOptions {OutputAudioOptions{format:format.clone(),voice:voice.clone(),extensions:wood.api.wire.Extensions.empty()}}
+pub fn OutputAudioOptions.from_value(v:std.json.Value)->OutputAudioOptions fails {wood.api.wire.WireError} {
+    let voice:OutputVoice = match wood.api.wire.wire_field(v,"voice")? {
+        .Set{value}=>OutputVoice.from_value(value)?,_=>fail .WrongType{field:"voice",expected:"string or custom voice object"},
+    }
+    OutputAudioOptions{format:OutputAudioFormat.from_wire(wood.api.wire.required_string(v,"format")?),voice:move voice,extensions:wood.api.wire.Extensions.from_object(v,["format","voice"])?}
+}
+pub fn OutputAudioOptions.wire(v:OutputAudioOptions)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object();b.push("format",.Str{value:v.format.wire()});b.push("voice",v.voice.wire()?)
+    v.extensions.merge(b.finish(),["format","voice"])?
+}
+priv fn read_output_audio(v:std.json.Value)->std.FieldPatch<OutputAudioOptions> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v,"audio")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:OutputAudioOptions.from_value(value)?}}
+}
+priv fn emit_output_audio(mut b:std.json.ObjectBuilder,p:std.FieldPatch<OutputAudioOptions>) fails {wood.api.wire.WireError} {
+    match p{.Unchanged=>{},.Clear=>{b.push("audio",.Null)},.Set{value}=>{b.push("audio",value.wire()?)}}
+}

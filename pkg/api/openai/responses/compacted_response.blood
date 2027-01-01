@@ -1,0 +1,55 @@
+namespace wood.api.openai.responses
+
+/// Server-produced compaction item; unlike replay InputItem it requires id.
+pub struct CompactionItem {
+    pub id:str
+    pub encrypted_content:str
+    pub created_by:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn CompactionItem.new(id:str,encrypted_content:str)->CompactionItem{CompactionItem{id:id.clone(),encrypted_content:encrypted_content.clone(),extensions:wood.api.wire.Extensions.empty()}}
+pub fn CompactionItem.from_value(v:std.json.Value)->CompactionItem fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?;if kind!="compaction"{fail .WrongProtocol{expected:"compaction"}}
+    CompactionItem{id:wood.api.wire.required_string(v,"id")?,encrypted_content:wood.api.wire.required_string(v,"encrypted_content")?,created_by:wood.api.wire.field_string(v,"created_by")?,extensions:wood.api.wire.Extensions.from_object(v,["type","id","encrypted_content","created_by"])?}
+}
+pub fn CompactionItem.wire(v:CompactionItem)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"compaction"});b.push("id",.Str{value:v.id.clone()});b.push("encrypted_content",.Str{value:v.encrypted_content.clone()});emit_str(mut b,"created_by",v.created_by);v.extensions.merge(b.finish(),["type","id","encrypted_content","created_by"])?
+}
+pub enum CompactionOutputItem { Compaction{value:CompactionItem}, Item{value:OutputItem} }
+pub fn CompactionOutputItem.from_value(v:std.json.Value)->CompactionOutputItem fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?;if kind=="compaction"{return .Compaction{value:CompactionItem.from_value(v)?}}
+    .Item{value:decode_output_item_value(v)?}
+}
+pub fn CompactionOutputItem.wire(v:CompactionOutputItem)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{.Compaction{value}=>value.wire()?,.Item{value}=>{let raw=value.wire()?;let kind=wood.api.wire.required_string(raw,"type")?;if kind=="compaction"{fail .WrongProtocol{expected:"typed compaction item"}};raw}}
+}
+/// Distinct response.compaction envelope, not a generation Response.
+pub struct CompactedResponse {
+    pub id:str
+    pub created_at:u64
+    pub output:Vec<CompactionOutputItem>
+    pub usage:Usage
+    pub safety_identifier:std.FieldPatch<str> = .Unchanged
+    pub image:std.FieldPatch<CompactEffectiveImage> = .Unchanged
+    pub service_tier:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions
+}
+pub fn CompactedResponse.new(id:str,created_at:u64,output:Vec<CompactionOutputItem>,usage:Usage)->CompactedResponse{
+    CompactedResponse{id:id.clone(),created_at,output:output.clone(),usage:usage.clone(),extensions:wood.api.wire.Extensions.empty()}
+}
+priv fn compacted_response_keys()->Vec<str>{["id","created_at","object","output","usage","safety_identifier","image","service_tier"]}
+pub fn decode_compacted_response_value(v:std.json.Value)->CompactedResponse fails {wood.api.wire.WireError}{
+    wood.api.wire.check_protocol(v,"response.compaction")?
+    let raw=wood.api.wire.required_kind(v,"output",.Array)?;let output=Vec.new<CompactionOutputItem>()
+    for i in 0u64..raw.len(){let .Some(item)=raw.at_view(i) else {fail .OutOfRange{field:"output"}};output.push(CompactionOutputItem.from_value(item.to_owned())?)}
+    CompactedResponse{id:wood.api.wire.required_string(v,"id")?,created_at:wood.api.wire.required_u64(v,"created_at")?,output:move output,
+        usage:decode_usage_value(wood.api.wire.required_kind(v,"usage",.Object)?)?,safety_identifier:wood.api.wire.field_string(v,"safety_identifier")?,
+        image:match wood.api.wire.wire_field(v,"image")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CompactEffectiveImage.from_value(value)?}},service_tier:wood.api.wire.field_string(v,"service_tier")?,extensions:wood.api.wire.Extensions.from_object(v,compacted_response_keys().view_of())?}
+}
+pub fn decode_compacted_response(text:str)->CompactedResponse fails {std.json.Bad,wood.api.wire.WireError}{decode_compacted_response_value(wood.api.wire.parse_object(text)?)?}
+pub fn CompactedResponse.wire(v:CompactedResponse)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("id",.Str{value:v.id.clone()});b.push("created_at",count_json(v.created_at));b.push("object",.Str{value:"response.compaction"})
+    let output=std.buf.new<std.json.Value>();for item in v.output{output.push(item.wire()?)};b.push("output",.List{items:move output});b.push("usage",v.usage.wire()?)
+    emit_str(mut b,"safety_identifier",v.safety_identifier);match v.image{.Unchanged=>{},.Clear=>{b.push("image",.Null)},.Set{value}=>{b.push("image",value.wire()?)}};emit_str(mut b,"service_tier",v.service_tier);v.extensions.merge(b.finish(),compacted_response_keys().view_of())?
+}
+pub fn CompactedResponse.encode(v:CompactedResponse)->str fails {wood.api.wire.WireError}{v.wire()?.encode()}

@@ -1,0 +1,31 @@
+namespace wood.api.anthropic.messages
+
+/// Prompt-cache breakpoint; TTL values are open for future extensions.
+pub enum CacheTtl { FiveMinutes, OneHour, Unknown{wire:str} }
+pub fn CacheTtl.from_wire(s:str)->CacheTtl {
+    if s=="5m" {return .FiveMinutes}
+    if s=="1h" {return .OneHour}
+    .Unknown{wire:s.clone()}
+}
+pub fn CacheTtl.wire(v:CacheTtl)->str {
+    match v {.FiveMinutes=>"5m",.OneHour=>"1h",.Unknown{wire}=>wire.clone()}
+}
+pub enum CacheControl {
+    Ephemeral {ttl:std.FieldPatch<CacheTtl>,extensions:wood.api.wire.Extensions}
+    Opaque {kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn CacheControl.from_value(v:std.json.Value)->CacheControl fails {wood.api.wire.WireError} {
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="ephemeral" {
+        let ttl:std.FieldPatch<CacheTtl> = match wood.api.wire.field_string(v,"ttl")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CacheTtl.from_wire(value)}}
+        return .Ephemeral{ttl:move ttl,extensions:wood.api.wire.Extensions.from_object(v,["type","ttl"])?}
+    }
+    .Opaque{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn CacheControl.to_value(v:CacheControl)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v {
+        .Ephemeral{ttl,extensions}=>{b.push("type",.Str{value:"ephemeral"});match ttl {.Unchanged=>{},.Clear=>{b.push("ttl",.Null)},.Set{value}=>{b.push("ttl",.Str{value:value.wire()})}};extensions.merge(b.finish(),["type","ttl"])?},
+        .Opaque{kind,extensions}=>{if kind=="ephemeral" {fail .WrongProtocol{expected:"typed ephemeral cache control"}};b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
