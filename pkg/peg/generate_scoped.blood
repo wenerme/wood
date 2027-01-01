@@ -23,7 +23,11 @@ priv fn scoped_label(g:Grammar,id:ExprId)->Option<LocatedName> fails {GenerateEr
         if pick{generator_invalid("direct pluck cannot be used with an action block",label_span)?}
         let .Some(name)=label else {fail .Unsupported{feature:"anonymous scoped label",span:e.span}}
         if name.units.len()==0u64||name.units.len()>256u64{generator_unsupported("scoped label length",name.span)?}
-        if peggy_reserved_label(name.units.view_of()).is_some(){generator_invalid("reserved scoped label",name.span)?}
+        // The shared grammar checker handles reserved names. Keep exact
+        // default Peggy policy here too for standalone compiler subsets.
+        for reserved in ["break","case","catch","class","const","continue","debugger","default","delete","do","else","export","extends","finally","for","function","if","import","in","instanceof","new","return","super","switch","this","throw","try","typeof","var","void","while","with","null","true","false","enum","implements","interface","let","package","private","protected","public","static","yield","await","arguments","eval"]{
+            if name.units==utf16_units(reserved){generator_invalid("reserved scoped label",name.span)?}
+        }
         return .Some(move name)
     }
     .None
@@ -45,33 +49,46 @@ priv fn scoped_no_nested_actions(g:Grammar,body:ExprId) fails {GenerateError}{
     }
 }
 @derive(Copy)
-priv struct LocalPluckFrame { id:ExprId, isolated:bool, shared:bool }
+priv struct LocalCaptureFrame { id:ExprId, isolated:bool, action_isolated:bool, shared:bool }
 
 /// Peggy's reportIncorrectPlucking resets active action context at a
 /// labeled node's child. Admit only anonymous local picks below a direct
 /// named label and an isolating group/repetition. Their value behavior
 /// stays in the existing action-free capture path, never the label map.
-priv fn scoped_local_plucks(g:Grammar,label_id:ExprId,parents:Vec<u64>,mut owned:Vec<bool>) fails {GenerateError}{
+/// Nested actions are independently validated only when their inherited
+/// outer prefix is provably empty and their capture path is isolated.
+priv fn scoped_local_capture(g:Grammar,label_id:ExprId,parents:Vec<u64>,prefix:Vec<Vec<u16>>,mut owned:Vec<bool>) fails {GenerateError}{
     let label=generator_expr(g,label_id.index())?
     let .Labeled{expression,..}=label.kind else {generator_invalid("expected scoped label",label.span)?;return}
-    let pending:Vec<LocalPluckFrame>=[LocalPluckFrame{id:expression,isolated:false,shared:false}]
+    let pending:Vec<LocalCaptureFrame>=[LocalCaptureFrame{id:expression,isolated:false,action_isolated:false,shared:false}]
     let seen=Vec.filled<bool>(g.arena.len(),false)
     while pending.len()>0u64{
-        let frame=pending.pop() catch {_=>fail .Invalid{message:"invalid local pluck traversal",span:label.span}}
+        let frame=pending.pop() catch {_=>fail .Invalid{message:"invalid local capture traversal",span:label.span}}
         let id=frame.id
         if seen[id.index()]{continue}
         seen[id.index()]=true
         let node=generator_expr(g,id.index())?
         let shared=frame.shared||parents[id.index()]!=1u64
         let isolated=frame.isolated||node.kind is .Group{..}||node.kind is .ZeroOrMore{..}||node.kind is .OneOrMore{..}||node.kind is .Optional{..}||node.kind is .Repeated{..}
+        let action_isolated=frame.action_isolated||isolated||node.kind is .Choice{..}
         if node.kind is .Labeled{label:local_name,pick,..}{
             if !pick||local_name.is_some(){generator_unsupported("named or ordinary nested label in scoped capture",node.span)?}
             if !isolated{generator_unsupported("local pluck requires grouped or repeated capture",node.span)?}
             if shared{generator_unsupported("shared local pluck scope",node.span)?}
             scoped_owned(mut owned,parents,id,node.span)?
         }
-        if node.kind is .Action{..}||node.kind is .SemanticAnd{..}||node.kind is .SemanticNot{..}{generator_unsupported("semantic code in local capture scope",node.span)?}
-        for child in semantic_children(node.kind){pending.push(LocalPluckFrame{id:child,isolated,shared})}
+        if node.kind is .Action{..}{
+            // A direct named label is not visible to its own child; with
+            // no preceding outer labels the nested action has exactly
+            // the empty initial lexical environment of an ordinary action.
+            // Validate its own locals when the action arena node is visited.
+            if prefix.len()!=0u64{generator_unsupported("nested action inherits a nonempty lexical prefix",node.span)?}
+            if !action_isolated{generator_unsupported("nested action requires grouped, alternative or repeated capture",node.span)?}
+            if shared{generator_unsupported("shared nested action scope",node.span)?}
+            continue
+        }
+        if node.kind is .SemanticAnd{..}||node.kind is .SemanticNot{..}{generator_unsupported("semantic code in local capture scope",node.span)?}
+        for child in semantic_children(node.kind){pending.push(LocalCaptureFrame{id:child,isolated,action_isolated,shared})}
     }
 }
 priv fn scoped_validate(g:Grammar,bindings:Vec<ScopedHookBinding>)->Vec<bool> fails {GenerateError}{
@@ -91,10 +108,14 @@ priv fn scoped_validate(g:Grammar,bindings:Vec<ScopedHookBinding>)->Vec<bool> fa
         let e=generator_expr(g,i)?
         for child in semantic_children(e.kind){let index=child.index();parents[index]=parents[index]+1u64}
     }
-    for i in 0u64..g.arena.len(){
-        let e=generator_expr(g,i)?
+    // Parent expressions are appended after children. Validate outer
+    // scope restrictions first so an actual nonempty inherited manifest
+    // reports the precise unsupported lexical context, not a local mismatch.
+    let remaining=g.arena.len()
+    while remaining>0u64{
+        remaining=remaining-1u64
+        let e=generator_expr(g,remaining)?
         if e.kind is .Action{expression,code}{
-            scoped_no_nested_actions(g,expression)?
             scoped_owned(mut owned,parents,expression,e.span)?
             let labels=Vec.new<Vec<u16>>()
             let total=0u64
@@ -102,7 +123,7 @@ priv fn scoped_validate(g:Grammar,bindings:Vec<ScopedHookBinding>)->Vec<bool> fa
                 let node=generator_expr(g,child.index())?
                 if scoped_label(g,child)? is .Some(name){
                     if child!=expression{scoped_owned(mut owned,parents,child,node.span)?}
-                    scoped_local_plucks(g,child,parents,mut owned)?
+                    scoped_local_capture(g,child,parents,labels,mut owned)?
                     if labels.len()>=128u64||name.units.len()>4096u64-total{generator_unsupported("scoped label count or unit limit",name.span)?}
                     for prior in labels{if prior==name.units{generator_invalid("duplicate scoped label",name.span)?}}
                     total=total+name.units.len();labels.push(name.units.clone())
@@ -111,7 +132,10 @@ priv fn scoped_validate(g:Grammar,bindings:Vec<ScopedHookBinding>)->Vec<bool> fa
                     if child!=expression{scoped_owned(mut owned,parents,child,node.span)?}
                     let _=scoped_lookup(bindings,site,labels)?
                 }else if candidates[child.index()]{
+                    scoped_no_nested_actions(g,child)?
                     scoped_inherited_path(g,child,parents,candidates,bindings,labels,mut owned,mut inherited)?
+                }else{
+                    scoped_no_nested_actions(g,child)?
                 }
             }
             let _=scoped_lookup(bindings,HookSite{kind:.Action,code},labels)?

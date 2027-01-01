@@ -251,3 +251,12 @@ ambiguous singleton-literal optimizer merges rather than approximating
 recognition. The fixture reuses exact pinned Wode keyword rule slices and
 compares 782 independent Peggy tagged results; it does not implement a
 complete SQLite grammar.
+
+The [Wode PostgreSQL quoted-rule proof](../tools/peg-wode-nested/README.md)
+admits nested actions only on uniquely owned captured alternatives, groups
+or repetitions whose inherited visible label prefix is provably empty.
+The inner action's own direct local labels and predicates are independently
+validated. Nonempty preceding lexical labels, ambiguous ownership and
+unbound actions remain explicitly rejected. Exact PostgreSQL quoted
+identifier and string rule slices and synthetic fault controls are checked
+against 383 independent Peggy cases; none implies a complete SQL grammar.

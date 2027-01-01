@@ -1,0 +1,34 @@
+namespace wood.peg
+priv fn nested_fixture_bindings(g:Grammar,outer_labels:Vec<Vec<u16>>,inner_labels:Vec<Vec<u16>>)->Vec<ScopedHookBinding> fails {GenerateError}{
+    let sites=semantic_sites(g)?
+    assert sites.len()==2u64
+    [ScopedHookBinding{binding:HookBinding{kind:.Action,code_span:sites[0].code.span,expected_body:" inner(); ",function_name:"hook_inner"},labels:inner_labels.clone()},ScopedHookBinding{binding:HookBinding{kind:.Action,code_span:sites[1].code.span,expected_body:" outer(); ",function_name:"hook_outer"},labels:outer_labels.clone()}]
+}
+test "nested action in first named repetition with empty inherited prefix" {
+    let g=parse("start=items:('(' x:'a' ')' { inner(); })+ { outer(); }")?
+    let b=nested_fixture_bindings(g,[utf16_units("items")],[utf16_units("x")])?
+    let generated=generate_scoped_bound_parser(g,"example.nested",[],b)?
+    assert generated.contains("hook_inner(input,pos,p,move labels)")&&generated.contains("hook_outer(input,pos,p,move labels)")
+    assert !generated.contains("inner();")&&!generated.contains("outer();")
+    let grouped=parse("start=item:('a' { inner(); } / 'b') { outer(); }")?
+    assert (try generate_scoped_bound_parser(grouped,"example.nested",[],nested_fixture_bindings(grouped,[utf16_units("item")],[])?)).is_ok()
+}
+test "nested action with preceding outer lexical labels rejected explicitly" {
+    let g=parse("start=before:'x' items:('a' { inner(); })* { outer(); }")?
+    let b=nested_fixture_bindings(g,[utf16_units("before"),utf16_units("items")],[utf16_units("before")])?
+    let result:Result<str,GenerateError> = try generate_scoped_bound_parser(g,"example.nested",[],b)
+    match result{.Err{error:.Unsupported{feature,..}}=>assert feature=="nested action inherits a nonempty lexical prefix",_=>assert false}
+}
+test "nested action under unlabeled or shared path rejected" {
+    let g=parse("start=('a' { inner(); })* { outer(); }")?
+    assert (try generate_scoped_bound_parser(g,"example.nested",[],nested_fixture_bindings(g,[],[])?)).is_err()
+    let shared=parse("start=items:('a' { inner(); })* { outer(); }")?
+    let root=generator_expr(shared,shared.rules[0].expression.index())?
+    let .Action{expression,..}=root.kind else {assert false;return}
+    let label=generator_expr(shared,expression.index())?
+    let .Labeled{expression:body,..}=label.kind else {assert false;return}
+    let layout=shared.rules[0].layout.clone()
+    shared.rules.push(Rule{name:LocatedName.new("other",shared.span),expression:body,span:shared.span,layout:layout})
+    let result:Result<str,GenerateError> = try generate_scoped_bound_parser(shared,"example.nested",[],nested_fixture_bindings(shared,[utf16_units("items")],[])?)
+    match result{.Err{error:.Unsupported{feature,..}}=>assert feature=="shared nested action scope",_=>assert false}
+}
