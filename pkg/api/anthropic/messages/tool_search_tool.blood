@@ -1,0 +1,42 @@
+namespace wood.api.anthropic.messages
+
+/// Exact stable version tags and documented unversioned wire aliases.
+@derive(Copy,std.Eq)
+pub enum ToolSearchVariant { Regex20251119, Regex, Bm2520251119, Bm25 }
+pub fn ToolSearchVariant.wire(v:ToolSearchVariant)->str{
+    match v{.Regex20251119=>"tool_search_tool_regex_20251119",.Regex=>"tool_search_tool_regex",.Bm2520251119=>"tool_search_tool_bm25_20251119",.Bm25=>"tool_search_tool_bm25"}
+}
+pub fn ToolSearchVariant.tool_name(v:ToolSearchVariant)->str{
+    match v{.Regex20251119|.Regex=>"tool_search_tool_regex",.Bm2520251119|.Bm25=>"tool_search_tool_bm25"}
+}
+priv fn tool_search_variant(v:str)->Option<ToolSearchVariant>{
+    match v{"tool_search_tool_regex_20251119"=>.Some(.Regex20251119),"tool_search_tool_regex"=>.Some(.Regex),"tool_search_tool_bm25_20251119"=>.Some(.Bm2520251119),"tool_search_tool_bm25"=>.Some(.Bm25),_=>.None}
+}
+/// Hosted discovery declaration only. Does not implement regex/BM25
+/// retrieval, tool resolution, permissions or any invocation.
+pub struct ToolSearchTool {
+    pub variant:ToolSearchVariant
+    pub allowed_callers:std.FieldPatch<Vec<ToolCaller>> = .Unchanged
+    pub cache_control:std.FieldPatch<CacheControl> = .Unchanged
+    pub defer_loading:std.FieldPatch<bool> = .Unchanged
+    pub strict:std.FieldPatch<bool> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ToolSearchTool.new(variant:ToolSearchVariant)->ToolSearchTool{ToolSearchTool{variant}}
+pub fn ToolSearchTool.from_value(v:std.json.Value)->ToolSearchTool fails {wood.api.wire.WireError}{
+    let .Some(variant)=tool_search_variant(wood.api.wire.required_string(v,"type")?) else {fail .WrongProtocol{expected:"stable tool search declaration"}}
+    if wood.api.wire.required_string(v,"name")?!=variant.tool_name(){fail .WrongProtocol{expected:variant.tool_name()}}
+    ToolSearchTool{variant,allowed_callers:tool_callers(v)?,cache_control:server_cache_patch(v)?,defer_loading:wood.api.wire.field_bool(v,"defer_loading")?,strict:wood.api.wire.field_bool(v,"strict")?,extensions:wood.api.wire.Extensions.from_object(v,["type","name","allowed_callers","cache_control","defer_loading","strict"])?}
+}
+pub fn ToolSearchTool.to_value(v:ToolSearchTool)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:v.variant.wire()});b.push("name",.Str{value:v.variant.tool_name()})
+    put_tool_callers(mut b,v.allowed_callers);put_server_cache(mut b,v.cache_control)?;put_bool(mut b,"defer_loading",v.defer_loading);put_bool(mut b,"strict",v.strict)
+    v.extensions.merge(b.finish(),["type","name","allowed_callers","cache_control","defer_loading","strict"])?
+}
+pub fn ToolSearchTool.decode(text:str)->ToolSearchTool fails {std.json.Bad,wood.api.wire.WireError}{ToolSearchTool.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ToolSearchTool.encode(v:ToolSearchTool)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+pub fn ToolSearchTool.validate_param_shape(v:ToolSearchTool) fails {wood.api.wire.WireError}{
+    if v.allowed_callers is .Clear{fail .WrongType{field:"allowed_callers",expected:"array or omitted"}}
+    if v.defer_loading is .Clear{fail .WrongType{field:"defer_loading",expected:"bool or omitted"}}
+    if v.strict is .Clear{fail .WrongType{field:"strict",expected:"bool or omitted"}}
+}

@@ -1,0 +1,37 @@
+namespace wood.api.anthropic.messages
+
+/// Stable declaration wire tags only. No interpreter or execution surface.
+@derive(Copy,std.Eq)
+pub enum CodeExecutionVersion { V20250522, V20250825, V20260120, V20260521 }
+pub fn CodeExecutionVersion.wire(v:CodeExecutionVersion)->str{
+    match v{.V20250522=>"code_execution_20250522",.V20250825=>"code_execution_20250825",.V20260120=>"code_execution_20260120",.V20260521=>"code_execution_20260521"}
+}
+priv fn code_execution_version(v:str)->Option<CodeExecutionVersion>{
+    match v{"code_execution_20250522"=>.Some(.V20250522),"code_execution_20250825"=>.Some(.V20250825),"code_execution_20260120"=>.Some(.V20260120),"code_execution_20260521"=>.Some(.V20260521),_=>.None}
+}
+pub struct CodeExecutionTool {
+    pub version:CodeExecutionVersion
+    pub allowed_callers:std.FieldPatch<Vec<ToolCaller>> = .Unchanged
+    pub cache_control:std.FieldPatch<CacheControl> = .Unchanged
+    pub defer_loading:std.FieldPatch<bool> = .Unchanged
+    pub strict:std.FieldPatch<bool> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CodeExecutionTool.new(version:CodeExecutionVersion)->CodeExecutionTool{CodeExecutionTool{version}}
+pub fn CodeExecutionTool.from_value(v:std.json.Value)->CodeExecutionTool fails {wood.api.wire.WireError}{
+    let .Some(version)=code_execution_version(wood.api.wire.required_string(v,"type")?) else{fail .WrongProtocol{expected:"stable code execution version"}}
+    if wood.api.wire.required_string(v,"name")?!="code_execution"{fail .WrongProtocol{expected:"code_execution"}}
+    CodeExecutionTool{version,allowed_callers:tool_callers(v)?,cache_control:server_cache_patch(v)?,defer_loading:wood.api.wire.field_bool(v,"defer_loading")?,strict:wood.api.wire.field_bool(v,"strict")?,extensions:wood.api.wire.Extensions.from_object(v,["type","name","allowed_callers","cache_control","defer_loading","strict"])?}
+}
+pub fn CodeExecutionTool.to_value(v:CodeExecutionTool)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:v.version.wire()});b.push("name",.Str{value:"code_execution"})
+    put_tool_callers(mut b,v.allowed_callers);put_server_cache(mut b,v.cache_control)?;put_bool(mut b,"defer_loading",v.defer_loading);put_bool(mut b,"strict",v.strict)
+    v.extensions.merge(b.finish(),["type","name","allowed_callers","cache_control","defer_loading","strict"])?
+}
+pub fn CodeExecutionTool.decode(text:str)->CodeExecutionTool fails {std.json.Bad,wood.api.wire.WireError}{CodeExecutionTool.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CodeExecutionTool.encode(v:CodeExecutionTool)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+pub fn CodeExecutionTool.validate_param_shape(v:CodeExecutionTool) fails {wood.api.wire.WireError}{
+    if v.allowed_callers is .Clear{fail .WrongType{field:"allowed_callers",expected:"array or omitted"}}
+    if v.defer_loading is .Clear{fail .WrongType{field:"defer_loading",expected:"bool or omitted"}}
+    if v.strict is .Clear{fail .WrongType{field:"strict",expected:"bool or omitted"}}
+}

@@ -1,0 +1,22 @@
+namespace wood.api.anthropic.messages
+
+pub enum ToolSearchErrorCode { InvalidToolInput, Unavailable, TooManyRequests, ExecutionTimeExceeded, Unknown{wire:str} }
+pub fn ToolSearchErrorCode.from_wire(v:str)->ToolSearchErrorCode{
+    match v{"invalid_tool_input"=>.InvalidToolInput,"unavailable"=>.Unavailable,"too_many_requests"=>.TooManyRequests,"execution_time_exceeded"=>.ExecutionTimeExceeded,_=>.Unknown{wire:v.clone()}}
+}
+pub fn ToolSearchErrorCode.wire(v:ToolSearchErrorCode)->str{
+    match v{.InvalidToolInput=>"invalid_tool_input",.Unavailable=>"unavailable",.TooManyRequests=>"too_many_requests",.ExecutionTimeExceeded=>"execution_time_exceeded",.Unknown{wire}=>wire.clone()}
+}
+pub struct ToolSearchError {
+    pub error_code:ToolSearchErrorCode
+    pub error_message:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ToolSearchError.from_value(v:std.json.Value)->ToolSearchError fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="tool_search_tool_result_error"{fail .WrongProtocol{expected:"tool_search_tool_result_error"}}
+    ToolSearchError{error_code:ToolSearchErrorCode.from_wire(wood.api.wire.required_string(v,"error_code")?),error_message:wood.api.wire.field_string(v,"error_message")?,extensions:wood.api.wire.Extensions.from_object(v,["type","error_code","error_message"])?}
+}
+pub fn ToolSearchError.to_value(v:ToolSearchError)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"tool_search_tool_result_error"});b.push("error_code",.Str{value:v.error_code.wire()});put_string(mut b,"error_message",v.error_message)
+    v.extensions.merge(b.finish(),["type","error_code","error_message"])?
+}

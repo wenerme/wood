@@ -128,3 +128,42 @@ static content block. SDK source pin
 `d95e7cfb36b3e0096bb969283ec6e069e849c8b1`. These are wire
 contracts: no URL fetch, permission enforcement, MIME/body decoding,
 cache access, or model/tool execution is performed.
+
+Hosted Tool Search now represents both stable regex/BM25 tool declarations,
+including the 20251119 version tag and documented unversioned aliases.
+The declaration owns allowed callers, cache control, defer loading and
+strict flags, with optional Param nullability checks. Returned
+`ToolSearchToolResult` distinguishes ordered reference results and four
+documented error codes with optional error message; unknown future result
+tags and nested extensions survive. The output `ToolReferenceBlock`
+has a tool name, while the replay `ToolReferenceBlockParam` and
+`ToolSearchToolResultParam` additionally permit input cache control.
+Field-wise `to_param` rejects reserved extension collisions across
+directions. The offline workflow declares a deferred custom tool,
+replays the returned tool references, and preserves arrival order
+(including duplicate reference names). Native collection treats a
+static result as a content block. Source: Anthropic SDK
+`d95e7cfb36b3e0096bb969283ec6e069e849c8b1`. No discovery query,
+regex/BM25 engine, runtime tool lookup, permissions or execution.
+
+The stable Code Execution wire family now covers four declaration versions
+(20250522, 20250825, 20260120, 20260521), plain and encrypted result
+branches, ordered output file references, signed i64 return codes,
+stderr/stdout strings and four known error codes with open fallback.
+Opaque encrypted stdout is never interpreted. The output
+`CodeExecutionToolResult` and replay `CodeExecutionToolResultParam`
+share native content but differ in input-only cache control. Stable
+`ContainerUploadBlock` and its Param similarly preserve an opaque
+file ID and input cache control; the field-wise replay conversion
+rejects extension collisions. A native collector can retain static
+results as typed blocks. SDK source pin
+`d95e7cfb36b3e0096bb969283ec6e069e849c8b1`. Native fixtures
+are wire-data examples only: no code interpreter, decryption, upload,
+file access, provider calls or tool execution. Bash/text-editor-specific
+result families remain outside this slice.
+
+The independent encrypted-result/file-reference replay probe also executes
+as a native consumer and a freestanding WebAssembly export. It constructs
+and round-trips the returned/replayed result, exact encrypted string,
+file IDs and zero return code, including a container upload Param
+reference. It does not load the referenced file or execute/decrypt anything.

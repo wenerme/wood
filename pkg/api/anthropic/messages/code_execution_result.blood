@@ -1,0 +1,47 @@
+namespace wood.api.anthropic.messages
+
+/// Shared output/replay file-reference shape. Never resolves or reads file IDs.
+pub struct CodeExecutionFile {
+    pub file_id:str
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CodeExecutionFile.from_value(v:std.json.Value)->CodeExecutionFile fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="code_execution_output"{fail .WrongProtocol{expected:"code_execution_output"}}
+    CodeExecutionFile{file_id:wood.api.wire.required_string(v,"file_id")?,extensions:wood.api.wire.Extensions.from_object(v,["type","file_id"])?}
+}
+pub fn CodeExecutionFile.to_value(v:CodeExecutionFile)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"code_execution_output"});b.push("file_id",.Str{value:v.file_id.clone()})
+    v.extensions.merge(b.finish(),["type","file_id"])?
+}
+/// Separate stdout variants: encrypted provider content stays opaque.
+pub enum CodeExecutionStdout { Plain{stdout:str}, Encrypted{encrypted_stdout:str} }
+pub struct CodeExecutionResult {
+    pub content:Vec<CodeExecutionFile>
+    pub return_code:i64
+    pub stderr:str
+    pub stdout:CodeExecutionStdout
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+priv fn code_return_code(v:std.json.Value)->i64 fails {wood.api.wire.WireError}{
+    match wood.api.wire.field_i64(v,"return_code")?{.Set{value}=>value,.Unchanged=>fail .Missing{field:"return_code"},.Clear=>fail .WrongType{field:"return_code",expected:"signed integer"}}
+}
+pub fn CodeExecutionResult.from_value(v:std.json.Value)->CodeExecutionResult fails {wood.api.wire.WireError}{
+    let tag=wood.api.wire.required_string(v,"type")?
+    let field=if tag=="code_execution_result"{"stdout"}else if tag=="encrypted_code_execution_result"{"encrypted_stdout"}else{fail .WrongProtocol{expected:"code execution result"}}
+    let text=wood.api.wire.required_string(v,field)?
+    let stdout:CodeExecutionStdout=if tag=="code_execution_result"{.Plain{stdout:text.clone()}}else{.Encrypted{encrypted_stdout:text.clone()}}
+    let raw=wood.api.wire.required_kind(v,"content",.Array)?;let files=Vec.new<CodeExecutionFile>()
+    for i in 0u64..raw.len(){let .Some(item)=raw.at_view(i) else{fail .OutOfRange{field:"content"}};files.push(CodeExecutionFile.from_value(item.to_owned())?)}
+    CodeExecutionResult{content:move files,return_code:code_return_code(v)?,stderr:wood.api.wire.required_string(v,"stderr")?,stdout:move stdout,extensions:wood.api.wire.Extensions.from_object(v,["type","content","return_code","stderr",field])?}
+}
+pub fn CodeExecutionResult.to_value(v:CodeExecutionResult)->std.json.Value fails {wood.api.wire.WireError}{
+    let tag=if v.stdout is .Plain{..}{"code_execution_result"}else{"encrypted_code_execution_result"}
+    let b=std.json.object();b.push("type",.Str{value:tag.clone()});let list=std.buf.new<std.json.Value>()
+    for item in v.content{list.push(item.to_value()?)};b.push("content",.List{items:move list})
+    b.push("return_code",.Number{value:std.json.Number{text:std.text.show(v.return_code)}});b.push("stderr",.Str{value:v.stderr.clone()})
+    let field=match v.stdout{
+        .Plain{stdout}=>{b.push("stdout",.Str{value:stdout.clone()});"stdout"},
+        .Encrypted{encrypted_stdout}=>{b.push("encrypted_stdout",.Str{value:encrypted_stdout.clone()});"encrypted_stdout"},
+    }
+    v.extensions.merge(b.finish(),["type","content","return_code","stderr",field])?
+}

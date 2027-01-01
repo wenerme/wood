@@ -1,0 +1,58 @@
+namespace wood.api.anthropic.messages
+
+/// Stable output and replay content have identical native branches.
+pub enum CodeExecutionContent {
+    Result{value:CodeExecutionResult}
+    Error{value:CodeExecutionError}
+    Unknown{kind:str,extensions:wood.api.wire.Extensions}
+}
+priv fn known_code_content(kind:str)->bool{
+    kind=="code_execution_result"||kind=="encrypted_code_execution_result"||kind=="code_execution_tool_result_error"
+}
+pub fn CodeExecutionContent.from_value(v:std.json.Value)->CodeExecutionContent fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="code_execution_result"||kind=="encrypted_code_execution_result"{return .Result{value:CodeExecutionResult.from_value(v)?}}
+    if kind=="code_execution_tool_result_error"{return .Error{value:CodeExecutionError.from_value(v)?}}
+    .Unknown{kind:kind.clone(),extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn CodeExecutionContent.to_value(v:CodeExecutionContent)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Result{value}=>value.to_value()?,.Error{value}=>value.to_value()?,
+        .Unknown{kind,extensions}=>{if known_code_content(kind){fail .WrongProtocol{expected:"typed code execution content"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+pub struct CodeExecutionToolResult {
+    pub tool_use_id:str
+    pub content:CodeExecutionContent
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CodeExecutionToolResult.from_value(v:std.json.Value)->CodeExecutionToolResult fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="code_execution_tool_result"{fail .WrongProtocol{expected:"code_execution_tool_result"}}
+    CodeExecutionToolResult{tool_use_id:wood.api.wire.required_string(v,"tool_use_id")?,content:CodeExecutionContent.from_value(wood.api.wire.required_kind(v,"content",.Object)?)?,extensions:wood.api.wire.Extensions.from_object(v,["type","tool_use_id","content"])?}
+}
+pub fn CodeExecutionToolResult.to_value(v:CodeExecutionToolResult)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"code_execution_tool_result"});b.push("tool_use_id",.Str{value:v.tool_use_id.clone()});b.push("content",v.content.to_value()?)
+    v.extensions.merge(b.finish(),["type","tool_use_id","content"])?
+}
+pub fn CodeExecutionToolResult.decode(text:str)->CodeExecutionToolResult fails {std.json.Bad,wood.api.wire.WireError}{CodeExecutionToolResult.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CodeExecutionToolResult.encode(v:CodeExecutionToolResult)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+pub struct CodeExecutionToolResultParam {
+    pub tool_use_id:str
+    pub content:CodeExecutionContent
+    pub cache_control:std.FieldPatch<CacheControl> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CodeExecutionToolResultParam.from_value(v:std.json.Value)->CodeExecutionToolResultParam fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="code_execution_tool_result"{fail .WrongProtocol{expected:"code_execution_tool_result"}}
+    CodeExecutionToolResultParam{tool_use_id:wood.api.wire.required_string(v,"tool_use_id")?,content:CodeExecutionContent.from_value(wood.api.wire.required_kind(v,"content",.Object)?)?,cache_control:server_cache_patch(v)?,extensions:wood.api.wire.Extensions.from_object(v,["type","tool_use_id","content","cache_control"])?}
+}
+pub fn CodeExecutionToolResultParam.to_value(v:CodeExecutionToolResultParam)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"code_execution_tool_result"});b.push("tool_use_id",.Str{value:v.tool_use_id.clone()});b.push("content",v.content.to_value()?);put_server_cache(mut b,v.cache_control)?
+    v.extensions.merge(b.finish(),["type","tool_use_id","content","cache_control"])?
+}
+pub fn CodeExecutionToolResultParam.decode(text:str)->CodeExecutionToolResultParam fails {std.json.Bad,wood.api.wire.WireError}{CodeExecutionToolResultParam.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CodeExecutionToolResultParam.encode(v:CodeExecutionToolResultParam)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+pub fn CodeExecutionToolResult.to_param(v:CodeExecutionToolResult)->CodeExecutionToolResultParam fails {wood.api.wire.WireError}{
+    let result=CodeExecutionToolResultParam{tool_use_id:v.tool_use_id.clone(),content:v.content.clone(),extensions:v.extensions.clone()}
+    let _=result.to_value()?;result
+}

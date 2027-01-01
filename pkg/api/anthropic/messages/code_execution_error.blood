@@ -1,0 +1,20 @@
+namespace wood.api.anthropic.messages
+
+pub enum CodeExecutionErrorCode { InvalidToolInput, Unavailable, TooManyRequests, ExecutionTimeExceeded, Unknown{wire:str} }
+pub fn CodeExecutionErrorCode.from_wire(v:str)->CodeExecutionErrorCode{
+    match v{"invalid_tool_input"=>.InvalidToolInput,"unavailable"=>.Unavailable,"too_many_requests"=>.TooManyRequests,"execution_time_exceeded"=>.ExecutionTimeExceeded,_=>.Unknown{wire:v.clone()}}
+}
+pub fn CodeExecutionErrorCode.wire(v:CodeExecutionErrorCode)->str{
+    match v{.InvalidToolInput=>"invalid_tool_input",.Unavailable=>"unavailable",.TooManyRequests=>"too_many_requests",.ExecutionTimeExceeded=>"execution_time_exceeded",.Unknown{wire}=>wire.clone()}
+}
+pub struct CodeExecutionError {
+    pub error_code:CodeExecutionErrorCode
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CodeExecutionError.from_value(v:std.json.Value)->CodeExecutionError fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="code_execution_tool_result_error"{fail .WrongProtocol{expected:"code_execution_tool_result_error"}}
+    CodeExecutionError{error_code:CodeExecutionErrorCode.from_wire(wood.api.wire.required_string(v,"error_code")?),extensions:wood.api.wire.Extensions.from_object(v,["type","error_code"])?}
+}
+pub fn CodeExecutionError.to_value(v:CodeExecutionError)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"code_execution_tool_result_error"});b.push("error_code",.Str{value:v.error_code.wire()});v.extensions.merge(b.finish(),["type","error_code"])?
+}

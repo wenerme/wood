@@ -1,0 +1,88 @@
+namespace wood.api.anthropic.messages
+
+test "native stable code result wire preserves file references and signed return code" {
+    let tool=CodeExecutionTool.new(.V20260521)
+    tool.allowed_callers=.Set{value:[.Direct,.CodeExecution20250825,.CodeExecution20260120,.CodeExecution20260521]}
+    tool.cache_control=.Set{value:.Ephemeral{ttl:.Set{value:.FiveMinutes},extensions:wood.api.wire.Extensions.empty()}}
+    tool.defer_loading=.Set{value:false};tool.strict=.Set{value:true};tool.validate_param_shape()?
+    let declaration="{\"type\":\"code_execution_20260521\",\"name\":\"code_execution\",\"allowed_callers\":[\"direct\",\"code_execution_20250825\",\"code_execution_20260120\",\"code_execution_20260521\"],\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"5m\"},\"defer_loading\":false,\"strict\":true}"
+    assert tool.encode()?==declaration
+    let upload=ContainerUploadBlockParam{file_id:"input-fixture",cache_control:.Clear}
+    let user=MessageParam.new(.User,.Blocks{items:[.ContainerUpload{value:upload}]})
+    let request=Request.new("m",16,[user.clone()]);request.tools=.Set{value:[.CodeExecution{tool:tool.clone()}]}
+    let .Set{value:tools}=Request.decode(request.encode()?)?.tools else{assert false;return}
+    let .CodeExecution{tool:decl}=tools[0] else{assert false;return}
+    assert decl.encode()?==declaration
+    let call=ServerToolUseBlock{id:"srv",name:.CodeExecution,input:wood.api.wire.parse_object("{\"fixture\":true}")?}
+    let result=CodeExecutionToolResult{tool_use_id:"srv",content:.Result{value:CodeExecutionResult{content:[CodeExecutionFile{file_id:"file-fixture",extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"n\":9007199254740993,\"n\":1.00e50}")?,[])?},CodeExecutionFile{file_id:"file-fixture"}],return_code:-1,stderr:"fixture error",stdout:.Plain{stdout:"fixture output"}}}}
+    let golden="{\"type\":\"code_execution_tool_result\",\"tool_use_id\":\"srv\",\"content\":{\"type\":\"code_execution_result\",\"content\":[{\"type\":\"code_execution_output\",\"file_id\":\"file-fixture\",\"n\":9007199254740993,\"n\":1.00e50},{\"type\":\"code_execution_output\",\"file_id\":\"file-fixture\"}],\"return_code\":-1,\"stderr\":\"fixture error\",\"stdout\":\"fixture output\"}}"
+    assert result.encode()?==golden
+    let response=Response.new("r","m",[.ServerToolUse{value:call.clone()},.CodeExecutionToolResult{value:result},.ContainerUpload{value:ContainerUploadBlock{file_id:"file-fixture"}}],Usage.new(2,3))
+    let round=Response.decode(response.encode()?)?
+    let .CodeExecutionToolResult{value:returned}=round.content[1] else {assert false;return}
+    let .Result{value:r}=returned.content else {assert false;return}
+    assert returned.tool_use_id==call.id&&r.return_code== -1i64&&r.stderr=="fixture error"&&r.content.len()==2u64
+    let .Plain{stdout}=r.stdout else {assert false;return}
+    assert stdout=="fixture output"&&r.content[0].file_id==r.content[1].file_id&&r.content[0].extensions.wire().encode()=="{\"n\":9007199254740993,\"n\":1.00e50}"
+    let replay=returned.to_param()?;assert replay.encode()?==golden
+    let .ContainerUpload{value:file}=round.content[2] else {assert false;return}
+    let param=file.to_param()?;assert param.file_id=="file-fixture"&&param.cache_control is .Unchanged
+    let follow=Request.new("m",16,[user,MessageParam.new(.Assistant,.Blocks{items:[.ServerToolUse{value:call},.CodeExecutionToolResult{value:replay},.ContainerUpload{value:param}]}),MessageParam.new(.User,.Text{value:"follow up"})])
+    let .Blocks{items}=Request.decode(follow.encode()?)?.messages[1].content else{assert false;return}
+    let .CodeExecutionToolResult{value:again}=items[1] else{assert false;return}
+    assert again.encode()?==golden
+}
+test "native code execution stable versions and encrypted result remain opaque data" {
+    let versions:Vec<CodeExecutionVersion> = [.V20250522,.V20250825,.V20260120,.V20260521]
+    for version in versions{
+        let tag=version.wire()
+        let raw="{\"type\":\"${tag}\",\"name\":\"code_execution\",\"allowed_callers\":[\"direct\",\"code_execution_20250825\",\"code_execution_20260120\",\"code_execution_20260521\"],\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"1h\"},\"defer_loading\":true,\"strict\":false,\"vendor\":1.00e50}"
+        let tool=CodeExecutionTool.decode(raw)?;assert tool.version==version&&tool.encode()?==raw;tool.validate_param_shape()?
+    }
+    let raw="{\"type\":\"code_execution_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"encrypted_code_execution_result\",\"content\":[],\"return_code\":0,\"stderr\":\"\",\"encrypted_stdout\":\"opaque-fixture-ciphertext\",\"vendor\":null}}"
+    let result=CodeExecutionToolResult.decode(raw)?
+    let .Result{value:encrypted}=result.content else{assert false;return}
+    assert encrypted.return_code==0i64&&encrypted.stderr==""&&encrypted.content.len()==0u64
+    let .Encrypted{encrypted_stdout}=encrypted.stdout else{assert false;return}
+    assert encrypted_stdout=="opaque-fixture-ciphertext"&&result.encode()?==raw&&result.to_param()?.encode()?==raw
+    let nullable=CodeExecutionTool.decode("{\"type\":\"code_execution_20250522\",\"name\":\"code_execution\",\"strict\":null}")?
+    assert nullable.strict is .Clear&&(try nullable.validate_param_shape()).is_err()
+}
+test "native code result error codes and input-only cache controls are explicit" {
+    for code in ["invalid_tool_input","unavailable","too_many_requests","execution_time_exceeded","future"]{
+        let raw="{\"type\":\"code_execution_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"code_execution_tool_result_error\",\"error_code\":\"${code}\",\"vendor\":false}}"
+        let result=CodeExecutionToolResult.decode(raw)?
+        let .Error{value:error}=result.content else{assert false;return}
+        assert error.error_code.wire()==code&&result.encode()?==raw&&result.to_param()?.encode()?==raw
+    }
+    let result=CodeExecutionToolResultParam{tool_use_id:"s",content:.Error{value:CodeExecutionError{error_code:.Unavailable}},cache_control:.Set{value:.Ephemeral{ttl:.Unchanged,extensions:wood.api.wire.Extensions.empty()}}}
+    let expected="{\"type\":\"code_execution_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"code_execution_tool_result_error\",\"error_code\":\"unavailable\"},\"cache_control\":{\"type\":\"ephemeral\"}}"
+    assert result.encode()?==expected&&CodeExecutionToolResultParam.decode(expected)?.encode()?==expected
+    let output_result=CodeExecutionToolResult.decode(expected)?
+    assert (try output_result.to_param()).is_err()
+    let upload=InputBlock.from_value(wood.api.wire.parse_object("{\"type\":\"container_upload\",\"file_id\":\"f\",\"cache_control\":null,\"vendor\":1.00e50}")?)?
+    let .ContainerUpload{value:file}=upload else{assert false;return}
+    assert file.cache_control is .Clear&&file.file_id=="f"
+    let output=Block.from_value(wood.api.wire.parse_object("{\"type\":\"container_upload\",\"file_id\":\"f\",\"cache_control\":null}")?)?
+    let .ContainerUpload{value:returned}=output else{assert false;return}
+    assert (try returned.to_param()).is_err()
+}
+test "native code result malformed variants and static collector unknown content" {
+    for raw in [
+        "{\"type\":\"code_execution_tool_result\",\"tool_use_id\":\"s\",\"content\":[]}",
+        "{\"type\":\"code_execution_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"code_execution_result\",\"content\":[],\"return_code\":0.5,\"stderr\":\"\",\"stdout\":\"\"}}",
+        "{\"type\":\"code_execution_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"encrypted_code_execution_result\",\"content\":[],\"return_code\":0,\"stderr\":\"\"}}",
+        "{\"type\":\"code_execution_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"code_execution_result\",\"content\":[{\"type\":\"code_execution_output\"}],\"return_code\":0,\"stderr\":\"\",\"stdout\":\"\"}}",
+        "{\"type\":\"code_execution_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"code_execution_tool_result_error\",\"error_code\":4}}"
+    ]{let bad:Option<CodeExecutionToolResult> = try CodeExecutionToolResult.decode(raw);assert bad.is_none()}
+    let raw="{\"type\":\"code_execution_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"future_result\",\"x\":1.00e50,\"x\":null}}"
+    let result=CodeExecutionToolResult.decode(raw)?
+    assert result.content is .Unknown{..}&&result.encode()?==raw&&result.to_param()?.encode()?==raw
+    let collector=MessageCollector.new(MessageCollectorLimits{})
+    collector.push(.Start{value:MessageStartEvent{message:Response.new("m","fixture",[],Usage.new(0,0))}})?
+    collector.push(.BlockStart{value:ContentBlockStartEvent{index:0,content_block:.CodeExecutionToolResult{value:result}}})?
+    collector.push(.BlockStop{value:ContentBlockStopEvent{index:0}})?;collector.push(.Stop{value:MessageStopEvent{}})?
+    let .Completed{message}=collector.finish()?.outcome else{assert false;return}
+    let .CodeExecutionToolResult{value:returned}=message.content[0] else{assert false;return}
+    assert returned.encode()?==raw
+}

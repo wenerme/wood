@@ -1,0 +1,90 @@
+namespace wood.api.anthropic.messages
+
+test "native tool search declaration discovers ordered references and replays result" {
+    let discover=ToolSearchTool.new(.Regex20251119)
+    discover.allowed_callers=.Set{value:[.Direct,.CodeExecution20250825,.CodeExecution20260120,.CodeExecution20260521]}
+    discover.cache_control=.Set{value:.Ephemeral{ttl:.Set{value:.FiveMinutes},extensions:wood.api.wire.Extensions.empty()}}
+    discover.defer_loading=.Set{value:false};discover.strict=.Set{value:true};discover.validate_param_shape()?
+    let declaration="{\"type\":\"tool_search_tool_regex_20251119\",\"name\":\"tool_search_tool_regex\",\"allowed_callers\":[\"direct\",\"code_execution_20250825\",\"code_execution_20260120\",\"code_execution_20260521\"],\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"5m\"},\"defer_loading\":false,\"strict\":true}"
+    assert discover.encode()?==declaration
+    let lookup=CustomTool.new("lookup",wood.jsonschema.Schema.typed(.Object));lookup.defer_loading=.Set{value:true}
+    let user=MessageParam.new(.User,.Text{value:"fixture"})
+    let request=Request.new("m",32,[user.clone()]);request.tools=.Set{value:[.ToolSearch{tool:discover.clone()},.Custom{tool:lookup.clone()}]}
+    let .Set{value:tools}=Request.decode(request.encode()?)?.tools else{assert false;return}
+    let .ToolSearch{tool}=tools[0] else{assert false;return}
+    assert tool.encode()?==declaration
+    let call=ServerToolUseBlock{id:"srv",name:.ToolSearchRegex,input:wood.api.wire.parse_object("{\"query\":\"fixture\"}")?}
+    let result=ToolSearchToolResult{tool_use_id:"srv",content:.Result{value:ToolSearchResult{tool_references:[ToolReferenceBlock{tool_name:"lookup",extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"n\":9007199254740993,\"n\":1.00e50}")?,[])?},ToolReferenceBlock.new("lookup")],extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"vendor\":false}")?,[])?}}}
+    let golden="{\"type\":\"tool_search_tool_result\",\"tool_use_id\":\"srv\",\"content\":{\"type\":\"tool_search_tool_search_result\",\"tool_references\":[{\"type\":\"tool_reference\",\"tool_name\":\"lookup\",\"n\":9007199254740993,\"n\":1.00e50},{\"type\":\"tool_reference\",\"tool_name\":\"lookup\"}],\"vendor\":false}}"
+    assert result.encode()?==golden
+    let response=Response.new("r","m",[.ServerToolUse{value:call.clone()},.ToolSearchToolResult{value:result}],Usage.new(2,3))
+    let .ToolSearchToolResult{value:returned}=Response.decode(response.encode()?)?.content[1] else {assert false;return}
+    let .Result{value:refs}=returned.content else {assert false;return}
+    assert returned.tool_use_id==call.id&&refs.tool_references.len()==2u64
+    assert refs.tool_references[0].tool_name=="lookup"&&refs.tool_references[1].tool_name=="lookup"
+    assert refs.tool_references[0].extensions.wire().encode()=="{\"n\":9007199254740993,\"n\":1.00e50}"
+    let param=returned.to_param()?;assert param.encode()?==golden
+    let follow=Request.new("m",32,[user,MessageParam.new(.Assistant,.Blocks{items:[.ServerToolUse{value:call},.ToolSearchToolResult{value:param}]}),MessageParam.new(.User,.Text{value:"follow up"})])
+    follow.tools=.Set{value:[.ToolSearch{tool:discover},.Custom{tool:lookup}]}
+    let .Blocks{items}=Request.decode(follow.encode()?)?.messages[1].content else {assert false;return}
+    let .ToolSearchToolResult{value:replay}=items[1] else {assert false;return}
+    assert replay.encode()?==golden
+}
+test "native tool search version aliases and strict optional fields roundtrip" {
+    let variants:Vec<ToolSearchVariant> = [.Regex20251119,.Regex,.Bm2520251119,.Bm25]
+    for variant in variants{
+        let tag=variant.wire();let name=variant.tool_name()
+        let raw="{\"type\":\"${tag}\",\"name\":\"${name}\",\"allowed_callers\":[\"direct\",\"code_execution_20250825\",\"code_execution_20260120\",\"code_execution_20260521\"],\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"1h\"},\"defer_loading\":true,\"strict\":false,\"vendor\":1.00e50}"
+        let tool=ToolSearchTool.decode(raw)?
+        assert tool.variant==variant&&tool.encode()?==raw
+        tool.validate_param_shape()?
+    }
+    let nullable=ToolSearchTool.decode("{\"type\":\"tool_search_tool_bm25\",\"name\":\"tool_search_tool_bm25\",\"allowed_callers\":null,\"cache_control\":null,\"defer_loading\":null,\"strict\":false}")?
+    assert nullable.cache_control is .Clear&&nullable.allowed_callers is .Clear&&nullable.defer_loading is .Clear
+    assert (try nullable.validate_param_shape()).is_err()
+    let future=ToolDeclaration.decode("{\"type\":\"tool_search_tool_future\",\"name\":\"tool_search_tool_future\"}")?
+    assert future is .Opaque{..}
+}
+test "native tool search result errors optional message and input-only cache control" {
+    for code in ["invalid_tool_input","unavailable","too_many_requests","execution_time_exceeded","future"]{
+        let raw="{\"type\":\"tool_search_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"tool_search_tool_result_error\",\"error_code\":\"${code}\",\"error_message\":null,\"vendor\":false}}"
+        let result=ToolSearchToolResult.decode(raw)?
+        let .Error{value:error}=result.content else {assert false;return}
+        assert error.error_code.wire()==code&&error.error_message is .Clear&&result.encode()?==raw&&result.to_param()?.encode()?==raw
+    }
+    let raw="{\"type\":\"tool_search_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"tool_search_tool_result_error\",\"error_code\":\"unavailable\",\"error_message\":\"\"}}"
+    let .Error{value:error}=ToolSearchToolResult.decode(raw)?.content else {assert false;return}
+    assert error.error_message==.Set{value:""}
+    let missing=ToolSearchToolResult.decode("{\"type\":\"tool_search_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"tool_search_tool_result_error\",\"error_code\":\"unavailable\"}}")?
+    let .Error{value:u}=missing.content else {assert false;return}
+    assert u.error_message is .Unchanged
+    let replay=ToolSearchToolResultParam{tool_use_id:"s",content:.Result{value:ToolSearchResultParam{tool_references:[ToolReferenceBlockParam{tool_name:"lookup",cache_control:.Clear}]}},cache_control:.Set{value:.Ephemeral{ttl:.Unchanged,extensions:wood.api.wire.Extensions.empty()}}}
+    let expected="{\"type\":\"tool_search_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"tool_search_tool_search_result\",\"tool_references\":[{\"type\":\"tool_reference\",\"tool_name\":\"lookup\",\"cache_control\":null}]},\"cache_control\":{\"type\":\"ephemeral\"}}"
+    assert replay.encode()?==expected&&ToolSearchToolResultParam.decode(expected)?.encode()?==expected
+    // Returned extension names that become input-only fields cannot be lost.
+    let collision=ToolSearchToolResult.decode(expected)?
+    assert (try collision.to_param()).is_err()
+}
+test "native tool search rejects malformed known tags and retains future content in collector" {
+    for raw in [
+        "{\"type\":\"tool_search_tool_regex\",\"name\":\"tool_search_tool_bm25\"}",
+        "{\"type\":\"tool_search_tool_bm25\",\"name\":\"tool_search_tool_bm25\",\"strict\":0}",
+        "{\"type\":\"tool_search_tool_regex\",\"name\":\"tool_search_tool_regex\",\"name\":\"other\"}"
+    ]{let invalid:Option<ToolSearchTool> = try ToolSearchTool.decode(raw);assert invalid.is_none()}
+    for raw in [
+        "{\"type\":\"tool_search_tool_result\",\"tool_use_id\":\"s\",\"content\":[]}",
+        "{\"type\":\"tool_search_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"tool_search_tool_search_result\",\"tool_references\":[{\"type\":\"tool_reference\"}]}}",
+        "{\"type\":\"tool_search_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"tool_search_tool_search_result\",\"tool_references\":[{\"type\":\"wrong\",\"tool_name\":\"lookup\"}]}}",
+        "{\"type\":\"tool_search_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"tool_search_tool_result_error\",\"error_code\":4}}"
+    ]{let invalid:Option<ToolSearchToolResult> = try ToolSearchToolResult.decode(raw);assert invalid.is_none()}
+    let raw="{\"type\":\"tool_search_tool_result\",\"tool_use_id\":\"s\",\"content\":{\"type\":\"future_result\",\"n\":1.00e50,\"n\":false}}"
+    let result=ToolSearchToolResult.decode(raw)?
+    assert result.content is .Unknown{..}&&result.encode()?==raw&&result.to_param()?.encode()?==raw
+    let collector=MessageCollector.new(MessageCollectorLimits{})
+    collector.push(.Start{value:MessageStartEvent{message:Response.new("m","fixture",[],Usage.new(0,0))}})?
+    collector.push(.BlockStart{value:ContentBlockStartEvent{index:0,content_block:.ToolSearchToolResult{value:result}}})?
+    collector.push(.BlockStop{value:ContentBlockStopEvent{index:0}})?;collector.push(.Stop{value:MessageStopEvent{}})?
+    let .Completed{message}=collector.finish()?.outcome else {assert false;return}
+    let .ToolSearchToolResult{value:replayed}=message.content[0] else {assert false;return}
+    assert replayed.encode()?==raw
+}

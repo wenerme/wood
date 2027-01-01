@@ -1,0 +1,20 @@
+namespace wood.examples.anthropic_code_result_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let declaration=wood.api.anthropic.messages.CodeExecutionTool.new(.V20260120)
+    declaration.defer_loading=.Set{value:false};declaration.strict=.Set{value:true}
+    let result=wood.api.anthropic.messages.CodeExecutionToolResult{tool_use_id:"fixture",content:.Result{value:wood.api.anthropic.messages.CodeExecutionResult{content:[wood.api.anthropic.messages.CodeExecutionFile{file_id:"file-fixture"}],return_code:0,stderr:"",stdout:.Encrypted{encrypted_stdout:"opaque-fixture"}}}}
+    let expected="{\"type\":\"code_execution_tool_result\",\"tool_use_id\":\"fixture\",\"content\":{\"type\":\"encrypted_code_execution_result\",\"content\":[{\"type\":\"code_execution_output\",\"file_id\":\"file-fixture\"}],\"return_code\":0,\"stderr\":\"\",\"encrypted_stdout\":\"opaque-fixture\"}}"
+    if result.encode()?!=expected{return false}
+    let replay=wood.api.anthropic.messages.CodeExecutionToolResult.decode(expected)?.to_param()?
+    let req=wood.api.anthropic.messages.Request.new("m",16,[wood.api.anthropic.messages.MessageParam.new(.Assistant,.Blocks{items:[.CodeExecutionToolResult{value:replay},.ContainerUpload{value:wood.api.anthropic.messages.ContainerUploadBlockParam{file_id:"file-fixture"}}]})])
+    req.tools=.Set{value:[.CodeExecution{tool:declaration}]}
+    let round=wood.api.anthropic.messages.Request.decode(req.encode()?)?
+    let .Blocks{items}=round.messages[0].content else{return false}
+    let .CodeExecutionToolResult{value:returned}=items[0] else{return false}
+    let .ContainerUpload{value:file}=items[1] else{return false}
+    returned.encode()?==expected&&file.file_id=="file-fixture"
+}
+@export("wood_anthropic_code_result_probe")
+pub fn wood_anthropic_code_result_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external native Anthropic code result replay probe"{assert probe()?}

@@ -1,0 +1,21 @@
+namespace wood.examples.anthropic_tool_search_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let tool=wood.api.anthropic.messages.ToolSearchTool.new(.Bm25)
+    tool.defer_loading=.Set{value:false};tool.strict=.Set{value:true}
+    let result=wood.api.anthropic.messages.ToolSearchToolResult{tool_use_id:"fixture",content:.Result{value:wood.api.anthropic.messages.ToolSearchResult{tool_references:[wood.api.anthropic.messages.ToolReferenceBlock.new("lookup")]}}}
+    let expected="{\"type\":\"tool_search_tool_result\",\"tool_use_id\":\"fixture\",\"content\":{\"type\":\"tool_search_tool_search_result\",\"tool_references\":[{\"type\":\"tool_reference\",\"tool_name\":\"lookup\"}]}}"
+    if result.encode()?!=expected{return false}
+    let replay=wood.api.anthropic.messages.ToolSearchToolResult.decode(expected)?.to_param()?
+    let req=wood.api.anthropic.messages.Request.new("m",16,[wood.api.anthropic.messages.MessageParam.new(.Assistant,.Blocks{items:[.ToolSearchToolResult{value:replay}]})])
+    req.tools=.Set{value:[.ToolSearch{tool:tool}]}
+    let round=wood.api.anthropic.messages.Request.decode(req.encode()?)?
+    let .Blocks{items}=round.messages[0].content else {return false}
+    let .ToolSearchToolResult{value:returned}=items[0] else {return false}
+    let .Set{value:tools}=round.tools else {return false}
+    let .ToolSearch{tool:decl}=tools[0] else {return false}
+    returned.encode()?==expected&&decl.encode()?=="{\"type\":\"tool_search_tool_bm25\",\"name\":\"tool_search_tool_bm25\",\"defer_loading\":false,\"strict\":true}"
+}
+@export("wood_anthropic_tool_search_probe")
+pub fn wood_anthropic_tool_search_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external native Anthropic tool search replay probe"{assert probe()?}
