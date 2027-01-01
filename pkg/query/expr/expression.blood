@@ -1,0 +1,43 @@
+namespace wood.query.expr
+
+/// Portable scalar query data, independent of the parser and JSON DOM.
+/// Numbers use the finite IEEE-754 binary64 model of Wode MiniQuery.
+pub enum Scalar {
+    Null
+    Bool { value: bool }
+    Number { value: f64 }
+    Text { value: str }
+}
+
+/// A prepared sequence of own-property names, not a string expression.
+pub struct Path { pub segments: Vec<str> }
+pub fn Path.new(segments: Vec<str>) -> Path { Path {segments: segments.clone()} }
+
+pub enum Operand {
+    Field { path: Path }
+    Literal { value: Scalar }
+}
+@derive(Copy, Eq, Show)
+pub enum CompareOp { Eq, Ne, Lt, Le, Gt, Ge }
+
+/// Shared expression slice for both document and text query frontends.
+/// Membership is raw SQL-style (NULL yields unknown); document query lowers
+/// null-inclusive membership to an explicit combination with IsNull.
+pub enum Expr {
+    Constant { value: bool }
+    Compare { op: CompareOp, left: Operand, right: Operand }
+    IsNull { operand: Operand, negate: bool }
+    In { operand: Operand, values: Vec<Scalar>, negate: bool }
+    All { items: Vec<Expr> }
+    Any { items: Vec<Expr> }
+    Not { operand: Box<Expr> }
+}
+/// A three-valued comparison result; a filter keeps only True.
+@derive(Copy, Eq, Show)
+pub enum Truth { True, False, Unknown }
+pub fn Truth.not(value: Truth) -> Truth {
+    match value {
+        .True => .False, .False => .True, .Unknown => .Unknown,
+    }
+}
+pub fn Truth.of(value: bool) -> Truth { if value {.True} else {.False} }

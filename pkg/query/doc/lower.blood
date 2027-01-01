@@ -1,0 +1,237 @@
+namespace wood.query.doc
+
+@derive(Show)
+pub enum Error {
+    ExpectedObject { path: str }
+    ExpectedList { operator: str }
+    ExpectedGroup { operator: str }
+    ExpectedScalar { path: str }
+    InvalidField { path: str }
+    InvalidValue { operator: str }
+    UnsupportedOperator { operator: str, path: str }
+    DuplicateKey { key: str }
+    InvalidDocument
+    TooDeep
+}
+
+/// The internal distinction matters to OR/NOR: an active empty condition
+/// matches every row; a disabled branch is absent from its parent.
+priv enum Lowered {
+    Empty
+    Disabled
+    Active { expr: wood.query.expr.Expr }
+}
+
+priv fn path_text(path: wood.query.expr.Path) -> str { std.text.join(path.segments,".") }
+
+priv fn ascii_letter(c: u8) -> bool {
+    (c>=65u8 && c<=90u8) || (c>=97u8 && c<=122u8)
+}
+priv fn valid_name(name: str) -> bool {
+    if name.is_empty() || !ascii_letter(name.byte(0u64)) {return false}
+    for i in 1u64..name.len() {
+        let c=name.byte(i)
+        if !ascii_letter(c) && c!=95u8 && !(c>=48u8 && c<=57u8) {return false}
+    }
+    let s=std.text.ascii_lower_str(name)
+    for keyword in ["and","as","between","case","else","end","false","ilike","in","is","like","not","null","or","rlike","then","true","when"] {
+        if s==keyword {return false}
+    }
+    true
+}
+priv fn operand(path: wood.query.expr.Path) -> wood.query.expr.Operand fails { Error } {
+    if path.segments.is_empty() || path.segments.len()>64u64 {fail .InvalidField{path:path_text(path)}}
+    for segment in path.segments {
+        if !valid_name(segment) {fail .InvalidField{path:path_text(path)}}
+    }
+    .Field {path:path.clone()}
+}
+priv fn append_path(path: wood.query.expr.Path,key: str) -> wood.query.expr.Path {
+    let p=path.clone()
+    for segment in key.split(".") {p.segments.push(segment.clone())}
+    p
+}
+
+priv fn is_metadata(key: str) -> bool { key==r#"$comment"# || key.starts_with(r#"$$"#) }
+
+priv fn disabled(v: std.json.Value) -> bool fails { Error } {
+    if !v.is_object() {return false}
+    match wood.json.field(v,r#"$$disable"#) catch {
+        wood.json.FieldError.Duplicate {field} => fail .DuplicateKey{key:field.clone()},
+        _ => fail .InvalidDocument,
+    } {
+        .Set {value} => match value {.Bool{value:flag}=>flag,_=>false},
+        _ => false,
+    }
+}
+/// Query object keys are sorted before lowering, consistent with the Wode
+/// reference. Duplicate JSON keys are not valid query definitions.
+priv fn entries(v: std.json.Value,path: wood.query.expr.Path) -> Vec<(str,std.json.Value)> fails { Error } {
+    let .Object{keys,values}=v else {fail .ExpectedObject{path:path_text(path)}}
+    let result=Vec.new<(str,std.json.Value)>()
+    let seen=std.Set.new<str>()
+    for i in 0u64..keys.len() {
+        let key=keys.get(i)
+        if seen.contains(key){fail .DuplicateKey{key:key.clone()}}
+        seen.insert(key.clone())
+        if !is_metadata(key) {result.push((key.clone(),values.get(i).clone()))}
+    }
+    result.sort_by { a,b =>
+        let n=wood.query.eval.string_order(a.0,b.0)
+        if n<0i64 {.Less}else if n>0i64 {.Greater}else{.Equal}
+    }
+    move result
+}
+priv fn combine_all(parts: Vec<Lowered>) -> Lowered {
+    let active=Vec.new<wood.query.expr.Expr>()
+    let any_empty=parts.is_empty()
+    let saw_disabled=false
+    for item in parts {
+        match item {
+            .Active {expr} => active.push(expr.clone()),
+            .Empty => any_empty=true,
+            .Disabled => saw_disabled=true,
+        }
+    }
+    if active.is_empty() {
+        return if any_empty || !saw_disabled {.Empty} else {.Disabled}
+    }
+    if active.len()==1u64 {return .Active{expr:active[0].clone()}}
+    .Active{expr:.All{items:move active}}
+}
+priv fn negation(inner: Lowered) -> Lowered {
+    match inner {
+        .Disabled => .Disabled,
+        .Empty => .Active {expr:.Constant{value:false}},
+        .Active {expr} => .Active{expr:.Not{operand:Box.new(expr.clone())}},
+    }
+}
+priv fn combine_any(parts: Vec<Lowered>,nor: bool) -> Lowered {
+    let active=Vec.new<wood.query.expr.Expr>()
+    let empty=false
+    let saw_disabled=false
+    for part in parts {
+        match part {
+            .Active{expr}=>active.push(expr.clone()),
+            .Empty=>empty=true,
+            .Disabled=>saw_disabled=true,
+        }
+    }
+    // Validate all input branches before collapsing, rather than let a
+    // matching/empty branch hide unsupported or malformed operators.
+    if empty {return if nor {.Active{expr:.Constant{value:false}}} else {.Empty}}
+    if active.is_empty() {return if saw_disabled {.Disabled} else {.Empty}}
+    let e:wood.query.expr.Expr=if active.len()==1u64 {active[0].clone()}else{.Any{items:move active}}
+    let result:Lowered=.Active{expr:e}
+    if nor {negation(result)}else{result}
+}
+priv fn literal(v: std.json.Value,path: wood.query.expr.Path) -> wood.query.expr.Scalar fails { Error } {
+    let result=wood.query.eval.scalar_from_value(v) catch {_=>fail .ExpectedScalar{path:path_text(path)}}
+    // The reference refuses strings that cannot be represented by its
+    // no-escape text grammar even when lowered straight to an AST.
+    if result is .Text{value} && value.contains("\"") && value.contains("'") {fail .InvalidValue{operator:"literal"}}
+    result
+}
+priv fn comparison(path: wood.query.expr.Path, op: wood.query.expr.CompareOp, right: wood.query.expr.Scalar) -> Lowered fails { Error } {
+    .Active{expr:.Compare{op,left:operand(path)?,right:.Literal{value:right.clone()}}}
+}
+priv fn null_test(path: wood.query.expr.Path, negate: bool) -> Lowered fails { Error } {
+    .Active{expr:.IsNull{operand:operand(path)?,negate}}
+}
+priv fn equals(path: wood.query.expr.Path, v: std.json.Value, negate: bool) -> Lowered fails { Error } {
+    if v.is_null() {return null_test(path,negate)?}
+    let op:wood.query.expr.CompareOp=if negate {.Ne}else{.Eq}
+    comparison(path,op,literal(v,path)?)?
+}
+priv fn membership(path: wood.query.expr.Path, v: std.json.Value, negate: bool) -> Lowered fails { Error } {
+    let name=if negate {r#"$nin"#}else{r#"$in"#}
+    if disabled(v)? {return .Disabled}
+    let .List{items}=v else {fail .ExpectedList{operator:name.clone()}}
+    let values=Vec.new<wood.query.expr.Scalar>()
+    let includes_null=false
+    for i in 0u64..items.len() {
+        let s=literal(items.get(i),path)?
+        if s is .Null {includes_null=true}
+        else {values.push(s)}
+    }
+    let parts=Vec.new<Lowered>()
+    if !values.is_empty()||!includes_null {
+        parts.push(.Active{expr:.In{operand:operand(path)?,values:move values,negate}})
+    }
+    if includes_null{parts.push(null_test(path,negate)?)}
+    if negate {combine_all(parts)}else{combine_any(parts,false)}
+}
+priv fn lower_field(v: std.json.Value,path: wood.query.expr.Path,depth:u64) -> Lowered fails { Error } {
+    if depth>64u64 {fail .TooDeep}
+    if disabled(v)? {return .Disabled}
+    if v.is_array() {return membership(path,v,false)?}
+    if !v.is_object() {return equals(path,v,false)?}
+    lower_query(v,path,depth)?
+}
+priv fn groups(v: std.json.Value, op: str, path: wood.query.expr.Path, depth:u64) -> Lowered fails { Error } {
+    if disabled(v)? {return .Disabled}
+    let parts=Vec.new<Lowered>()
+    if v is .List{items} {
+        // Null groups are ignored, as in Wode.
+        for i in 0u64..items.len() {let item=items.get(i); if !item.is_null(){parts.push(lower_query(item,path,depth+1u64)?)}}
+    } else if v.is_object(){
+        for entry in entries(v,path)? {if !entry.1.is_null(){parts.push(lower_query(entry.1,path,depth+1u64)?)}}
+    } else {fail .ExpectedGroup{operator:op.clone()}}
+    if op==r#"$and"# {combine_all(parts)}else{combine_any(parts,op==r#"$nor"#)}
+}
+priv fn lower_op(op: str,v: std.json.Value,path: wood.query.expr.Path,depth: u64) -> Lowered fails { Error } {
+    if op==r#"$and"#||op==r#"$or"#||op==r#"$nor"# {return groups(v,op,path,depth)?}
+    if op==r#"$not"# {
+        let inner=if path.segments.is_empty(){lower_query(v,path,depth+1u64)?}else{lower_field(v,path,depth+1u64)?}
+        return negation(inner)
+    }
+    if !path.segments.is_empty(){
+        if op==r#"$eq"#||op==r#"$ne"# {return equals(path,v,op==r#"$ne"#)?}
+        if op==r#"$exists"# {
+            let .Bool{value}=v else {fail .InvalidValue{operator:op.clone()}}
+            return null_test(path,value)?
+        }
+        if op==r#"$in"#||op==r#"$nin"# {return membership(path,v,op==r#"$nin"#)?}
+        if op==r#"$gt"#||op==r#"$gte"#||op==r#"$lt"#||op==r#"$lte"# {
+            let c:wood.query.expr.CompareOp=if op==r#"$gt"#{.Gt}else if op==r#"$gte"#{.Ge}else if op==r#"$lt"#{.Lt}else{.Le}
+            let right=literal(v,path)?
+            if right is .Null {fail .InvalidValue{operator:op.clone()}}
+            return comparison(path,c,right)?
+        }
+    }
+    fail .UnsupportedOperator{operator:op.clone(),path:path_text(path)}
+}
+priv fn lower_query(v: std.json.Value,path: wood.query.expr.Path,depth:u64) -> Lowered fails { Error } {
+    if depth>64u64 {fail .TooDeep}
+    if v.is_null(){return .Empty}
+    if disabled(v)? {return .Disabled}
+    let parts=Vec.new<Lowered>()
+    for entry in entries(v,path)? {
+        let (key,value)=entry
+        if key.starts_with(r#"$"#) {
+            parts.push(lower_op(key,value,path,depth)?)
+        } else {
+            let p=append_path(path,key)
+            parts.push(lower_field(value,p,depth+1u64)?)
+        }
+    }
+    combine_all(parts)
+}
+
+/// Lower structured JSON directly into the shared typed expression.
+/// No text parser, grammar compiler, JavaScript engine or callbacks are
+/// loaded. Unsupported operators are reported, not ignored.
+pub fn lower(v: std.json.Value) -> wood.query.expr.Expr fails { Error } {
+    wood.json.validate_dom(v) catch {_=>fail .InvalidDocument}
+    let path=wood.query.expr.Path.new([])
+    match lower_query(v,path,0u64)? {
+        .Active {expr}=>expr.clone(),
+        .Empty|.Disabled=>.Constant{value:true},
+    }
+}
+
+/// One-step document predicate, convenient for filtering many records.
+/// The caller may use lower + eval.compile separately to inspect the AST.
+pub fn compile(v: std.json.Value) -> wood.query.eval.Predicate fails { Error, wood.query.eval.Error } {
+    wood.query.eval.compile(lower(v)?)?
+}

@@ -1,0 +1,206 @@
+namespace wood.query.eval
+
+@derive(Show)
+pub enum Error {
+    InvalidPath
+    InvalidNumber
+    NonScalar
+    Incomparable
+    DuplicateField { name: str }
+    MalformedObject
+    TooDeep
+}
+
+/// Distinguishes own-property absence from explicit null before evaluation.
+/// Evaluation uses Wode's compatibility policy: Missing is folded to Null.
+pub enum Presence {
+    Missing
+    Null
+    Value { value: std.json.Value }
+}
+
+priv fn check_path(path: wood.query.expr.Path) fails { Error } {
+    if path.segments.is_empty() || path.segments.len() > 64u64 { fail .InvalidPath }
+    for segment in path.segments { if segment.is_empty() { fail .InvalidPath } }
+}
+
+priv fn resolve_at(row: std.json.Value, path: wood.query.expr.Path, level: u64) -> Presence fails { Error } {
+    if !row.is_object() { return .Missing }
+    let key = path.segments[level]
+    match wood.json.field(row,key) catch {
+        wood.json.FieldError.Duplicate {field} => fail .DuplicateField {name: field.clone()},
+        _ => fail .MalformedObject,
+    } {
+        .Unchanged => .Missing,
+        .Clear => if level + 1u64 == path.segments.len() {.Null} else {.Missing},
+        .Set {value} => if level + 1u64 == path.segments.len() {.Value {value: value.clone()}} else {resolve_at(value,path,level+1u64)?},
+    }
+}
+
+pub fn resolve(row: std.json.Value, path: wood.query.expr.Path) -> Presence fails { Error } {
+    check_path(path)?
+    resolve_at(row,path,0u64)?
+}
+
+pub fn scalar_from_value(v: std.json.Value) -> wood.query.expr.Scalar fails { Error } {
+    match v {
+        .Null => .Null,
+        .Bool {value} => .Bool {value},
+        .Str {value} => .Text {value: value.clone()},
+        .Number {value} => {
+            if !wood.json.valid_number_lexeme(value.text) { fail .InvalidNumber }
+            let n = std.num.parse_f64(value.text) catch {_ => fail .InvalidNumber}
+            if !n.is_finite() { fail .InvalidNumber }
+            .Number {value: n}
+        },
+        _ => fail .NonScalar,
+    }
+}
+
+priv fn validate_scalar(v: wood.query.expr.Scalar) fails { Error } {
+    if v is .Number {value} && !value.is_finite() {fail .InvalidNumber}
+}
+priv fn check_operand(v: wood.query.expr.Operand) fails { Error } {
+    match v {
+        .Field {path} => check_path(path)?,
+        .Literal {value} => validate_scalar(value)?,
+    }
+}
+priv fn check_expr(v: wood.query.expr.Expr, depth: u64) fails { Error } {
+    if depth > 64u64 {fail .TooDeep}
+    match v {
+        .Constant {..} => {},
+        .Compare {left,right,..} => {check_operand(left)?;check_operand(right)?},
+        .IsNull {operand,..} => check_operand(operand)?,
+        .In {operand,values,..} => {check_operand(operand)?;for n in values {validate_scalar(n)?}},
+        .All {items} | .Any {items} => {for item in items {check_expr(item,depth+1u64)?}},
+        .Not {operand} => check_expr(operand.view(),depth+1u64)?,
+    }
+}
+
+/// A compiled predicate retains typed operators and paths, never query text.
+/// Constant validation is done once; no parsing or operator string lookup
+/// is performed per row. The original AST remains inspectable by the caller.
+pub struct Predicate { priv expr: wood.query.expr.Expr }
+pub fn compile(expr: wood.query.expr.Expr) -> Predicate fails { Error } {
+    check_expr(expr,0u64)?
+    Predicate {expr: expr.clone()}
+}
+priv fn read_operand(v: wood.query.expr.Operand, row: std.json.Value) -> wood.query.expr.Scalar fails { Error } {
+    match v {
+        .Literal {value} => value.clone(),
+        .Field {path} => match resolve_at(row,path,0u64)? {
+            .Missing | .Null => .Null,
+            .Value {value} => scalar_from_value(value)?,
+        },
+    }
+}
+priv fn is_null(v: wood.query.expr.Operand, row: std.json.Value) -> bool fails { Error } {
+    match v {
+        .Literal {value} => value is .Null,
+        .Field {path} => match resolve_at(row,path,0u64)? {
+            .Missing | .Null => true,
+            .Value {..} => false,
+        },
+    }
+}
+
+priv fn equal(a: wood.query.expr.Scalar,b: wood.query.expr.Scalar) -> bool {
+    match a {
+        .Null => b is .Null,
+        .Bool {value} => match b { .Bool {value:x} => value==x, _ => false },
+        .Number {value} => match b { .Number {value:x} => value==x, _ => false },
+        .Text {value} => match b { .Text {value:x} => value==x, _ => false },
+    }
+}
+
+/// Rank Unicode scalar values in the order of their first UTF-16 code
+/// units. Valid supplementary scalars sort before U+E000; supplementary
+/// pair order is identical to scalar order. This matches JS lexical order.
+priv fn utf16_rank(c: u32) -> u64 {
+    if c >= 65536u32 { return 55296u64 + (c-65536u32).to_u64() }
+    if c >= 57344u32 { return 1103872u64 + (c-57344u32).to_u64() }
+    c.to_u64()
+}
+pub fn string_order(a: str,b: str) -> i64 {
+    // Pinned Chars iterator yields unicode scalars; materialize rank vectors
+    // for this baseline. A future streaming comparator can remove them.
+    let left = Vec.new<u64>()
+    let right = Vec.new<u64>()
+    for c in a.chars() {let n:u32=c;left.push(utf16_rank(n))}
+    for c in b.chars() {let n:u32=c;right.push(utf16_rank(n))}
+    let size=if left.len()<right.len() {left.len()} else {right.len()}
+    for i in 0u64..size {
+        if left[i]<right[i] {return -1i64}
+        if left[i]>right[i] {return 1i64}
+    }
+    if left.len()<right.len(){-1i64}else if left.len()>right.len(){1i64}else{0i64}
+}
+priv fn order(a: wood.query.expr.Scalar,b: wood.query.expr.Scalar) -> i64 fails { Error } {
+    match a {
+        .Number {value} => match b {
+            .Number {value:x} => if value<x {-1i64}else if value>x {1i64}else{0i64},
+            _ => fail .Incomparable,
+        },
+        .Text {value} => match b {.Text {value:x} => string_order(value,x),_=>fail .Incomparable},
+        _=>fail .Incomparable,
+    }
+}
+priv fn compare(op: wood.query.expr.CompareOp,a: wood.query.expr.Scalar,b: wood.query.expr.Scalar) -> wood.query.expr.Truth fails { Error } {
+    if a is .Null || b is .Null {return .Unknown}
+    let yes=match op {
+        .Eq => equal(a,b),
+        .Ne => !equal(a,b),
+        .Lt => order(a,b)?<0i64,
+        .Le => order(a,b)?<=0i64,
+        .Gt => order(a,b)?>0i64,
+        .Ge => order(a,b)?>=0i64,
+    }
+    wood.query.expr.Truth.of(yes)
+}
+priv fn membership(a: wood.query.expr.Scalar, values: Vec<wood.query.expr.Scalar>) -> wood.query.expr.Truth {
+    if values.is_empty() {return .False}
+    if a is .Null {return .Unknown}
+    let saw_null=false
+    for item in values {
+        if item is .Null {saw_null=true}
+        else if equal(a,item) {return .True}
+    }
+    if saw_null {.Unknown} else {.False}
+}
+priv fn evaluate(v: wood.query.expr.Expr,row: std.json.Value) -> wood.query.expr.Truth fails { Error } {
+    match v {
+        .Constant {value} => wood.query.expr.Truth.of(value),
+        .Compare {op,left,right} => {
+            // Null comparison short-circuit also applies to non-scalar rows.
+            if is_null(left,row)? || is_null(right,row)? {return .Unknown}
+            compare(op,read_operand(left,row)?,read_operand(right,row)?)?
+        },
+        .IsNull {operand,negate} => wood.query.expr.Truth.of(is_null(operand,row)?!=negate),
+        .In {operand,values,negate} => {
+            let truth:wood.query.expr.Truth=if values.is_empty() {.False} else {membership(read_operand(operand,row)?,values)}
+            if negate {truth.not()} else {truth}
+        },
+        .Not {operand} => evaluate(operand.view(),row)?.not(),
+        .All {items} => {
+            let unknown=false
+            for item in items {
+                match evaluate(item,row)? {.False=>return .False,.Unknown=>{unknown=true},.True=>{}}
+            }
+            if unknown {.Unknown}else{.True}
+        },
+        .Any {items} => {
+            let unknown=false
+            for item in items {
+                match evaluate(item,row)? {.True=>return .True,.Unknown=>{unknown=true},.False=>{}}
+            }
+            if unknown {.Unknown}else{.False}
+        },
+    }
+}
+pub fn Predicate.evaluate(p: Predicate,row: std.json.Value) -> wood.query.expr.Truth fails { Error } {
+    evaluate(p.expr,row)?
+}
+pub fn Predicate.matches(p: Predicate,row: std.json.Value) -> bool fails { Error } {
+    p.evaluate(row)? == wood.query.expr.Truth.True
+}

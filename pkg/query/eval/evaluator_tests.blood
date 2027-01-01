@@ -1,0 +1,38 @@
+namespace wood.query.eval
+
+priv fn operand() -> wood.query.expr.Operand {
+    .Field{path:wood.query.expr.Path.new(["a"])}
+}
+test "raw SQL membership differs from document null-inclusive membership" {
+    let p=compile(.In{operand:operand(),values:[.Number{value:1.0},.Null],negate:false})?
+    assert p.evaluate(wood.json.parse(r#"{"a":1}"#)?)?==wood.query.expr.Truth.True
+    assert p.evaluate(wood.json.parse(r#"{"a":2}"#)?)?==wood.query.expr.Truth.Unknown
+    assert p.evaluate(wood.json.parse(r#"{"a":null}"#)?)?==wood.query.expr.Truth.Unknown
+    assert !p.matches(wood.json.parse("{}")?)?
+}
+test "own-path reader distinguishes missing and null and skips array traversal" {
+    let path=wood.query.expr.Path.new(["a","b"])
+    assert resolve(wood.json.parse(r#"{"a":{"b":null}}"#)?,path)? is .Null
+    assert resolve(wood.json.parse(r#"{"a":{}}"#)?,path)? is .Missing
+    assert resolve(wood.json.parse(r#"{"a":[{"b":null}]}"#)?,path)? is .Missing
+    let ambiguous=try resolve(wood.json.parse(r#"{"a":{"b":1,"b":2}}"#)?,path)
+    assert ambiguous.is_err()
+}
+test "short-circuiting three-valued comparisons use strict scalar equality" {
+    let bad:wood.query.expr.Expr=.Compare{op:.Gt,left:operand(),right:.Literal{value:.Number{value:1.0}}}
+    let p=compile(.All{items:[.Constant{value:false},bad.clone()]})?
+    assert !p.matches(wood.json.parse(r#"{"a":"not-a-number"}"#)?)?
+    let direct=compile(bad)?
+    let bad_result=try direct.matches(wood.json.parse(r#"{"a":"not-a-number"}"#)?)
+    assert bad_result.is_err()
+    let compare=compile(.Compare{op:.Eq,left:operand(),right:.Literal{value:.Number{value:1.0}}})?
+    assert !compare.matches(wood.json.parse(r#"{"a":"1"}"#)?)?
+    assert compare.matches(wood.json.parse(r#"{"a":1.0}"#)?)?
+    assert compare.evaluate(wood.json.parse("{}")?)?==wood.query.expr.Truth.Unknown
+}
+test "string order follows Wode JS UTF-16 order including non-BMP" {
+    assert string_order("a","b")<0i64
+    assert string_order("😀","")<0i64
+    assert string_order("😀","😁")<0i64
+    assert string_order("a😀","a")>0i64
+}

@@ -1,0 +1,66 @@
+namespace wood.query.doc
+
+priv fn matches(query: str, row: str) -> bool fails { std.json.Bad, Error, wood.query.eval.Error } {
+    let q=wood.json.parse(query)?
+    let p=compile(q)?
+    p.matches(wood.json.parse(row)?)?
+}
+
+test "Wode document evaluation fixture subset" {
+    // From pinned Wode compileDocumentPredicate.test.ts, expressed as JSON,
+    // excluding operators not implemented by this first portable slice.
+    assert matches(r#"{"status":"active","profile":{"age":{"$gte":18,"$lt":65}}}"#,r#"{"status":"active","profile":{"age":23}}"#)?
+    assert matches(r#"{"profile.age":23,"profile":{"age":23}}"#,r#"{"profile":{"age":23}}"#)?
+    assert !matches(r#"{"$or":{"adult":{"profile.age":{"$gte":18}},"disabled":{"$$disable":true}},"$comment":"ignored"}"#,r#"{"profile":{"age":4}}"#)?
+    assert !matches(r#"{"a":{"$ne":5}}"#,r#"{"a":null}"#)?
+    assert !matches(r#"{"$not":{"a":5}}"#,"{}")?
+    assert matches(r#"{"a":null}"#,"{}")?
+    assert !matches(r#"{"a":{"$exists":true}}"#,r#"{"a":null}"#)?
+    assert matches(r#"{"a":{"$exists":false}}"#,r#"{"a":null}"#)?
+    assert matches(r#"{"a":[1,2]}"#,r#"{"a":2}"#)?
+    assert matches(r#"{"a":{"$in":[1,null]}}"#,"{}")?
+    assert !matches(r#"{"a":{"$nin":[1,null]}}"#,"{}")?
+    assert matches(r#"{"a":{"$nin":[1,null]}}"#,r#"{"a":2}"#)?
+    assert !matches(r#"{"a":{"$in":[]}}"#,"{}")?
+    assert matches(r#"{"a":{"$nin":[]}}"#,"{}")?
+    assert !matches(r#"{"items.price":{"$gt":10}}"#,r#"{"items":[{"price":99}]}"#)?
+    assert matches("{}","{}")?
+    assert matches(r#"{"$$disable":true,"a":42}"#,"{}")?
+    assert matches(r#"{"$or":[{},{"a":1}]}"#,"{}")?
+    assert !matches(r#"{"$nor":[{}]}"#,"{}")?
+}
+test "disabled field conditions and active empty groups are distinct" {
+    assert !matches(r#"{"$or":[{"$$disable":true},{"a":1}]}"#,r#"{"a":0}"#)?
+    assert matches(r#"{"$or":[{"a":{"$$disable":true}}]}"#,"{}")?
+    assert matches(r#"{"$not":{"$$disable":true}}"#,"{}")?
+    assert !matches(r#"{"$not":{}}"#,"{}")?
+    assert matches(r#"{"$or":[]}"#,"{}")?
+    assert matches(r#"{"$nor":[]}"#,"{}")?
+    assert matches(r#"{"$or":[null,{}]}"#,"{}")?
+    assert !matches(r#"{"$nor":[null,{}]}"#,"{}")?
+    assert matches(r#"{"a":{"$or":[{"$gt":4},{"$lt":0}]}}"#,r#"{"a":5}"#)?
+    assert matches(r#"{"a":{"$not":null}}"#,r#"{"a":1}"#)?
+    assert !matches(r#"{"a":{"$not":null}}"#,"{}")?
+    assert matches(r#"{"$and":[{"a":1},{"a":{"$ne":2}}]}"#,r#"{"a":1}"#)?
+}
+test "known unsupported operators and malformed inputs are never treated as empty" {
+    for query in [
+        r#"{"$where":"x"}"#,
+        r#"{"a":{"$regex":"a"}}"#,
+        r#"{"a":{"$like":"a%"}}"#,
+        r#"{"a":{"$elemMatch":{"b":1}}}"#,
+        r#"{"a":{"$eq":{}}}"#,
+        r#"{"a":{"$in":1}}"#,
+        r#"{"a":{"$gt":null}}"#,
+        r#"{"a":{"$exists":1}}"#,
+        r#"{"_id":1}"#,
+        r#"{"end":1}"#,
+        r#"{"tags.0":"x"}"#,
+        r#"{"a":1,"a":2}"#,
+        r#"{"$or":[{},{"$where":"x"}]}"#,
+    ] {
+        let v=wood.json.parse(query)?
+        let result:Option<wood.query.expr.Expr>=try lower(v)
+        assert result.is_none()
+    }
+}
