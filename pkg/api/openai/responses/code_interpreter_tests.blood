@@ -1,0 +1,65 @@
+namespace wood.api.openai.responses
+
+test "code interpreter returned metadata and nullable replay keys are distinct" {
+    let call=CodeInterpreterCall.new("ci_fixture","container_fixture",.Completed)
+    call.code=.Set{value:"inert fixture text"}
+    call.outputs=.Set{value:[
+        .Logs{logs:"offline fixture log",extensions:wood.api.wire.Extensions.empty()},
+        .Image{url:"https://example.invalid/metadata",extensions:wood.api.wire.Extensions.empty()},
+    ]}
+    let golden="{\"type\":\"code_interpreter_call\",\"id\":\"ci_fixture\",\"code\":\"inert fixture text\",\"container_id\":\"container_fixture\",\"outputs\":[{\"type\":\"logs\",\"logs\":\"offline fixture log\"},{\"type\":\"image\",\"url\":\"https://example.invalid/metadata\"}],\"status\":\"completed\"}"
+    assert call.encode()?==golden
+    call.validate_param_shape()?
+    let response=Response.decode("{\"id\":\"r\",\"object\":\"response\",\"output\":[${golden}]}")?
+    let .CodeInterpreterCall{value:returned}=response.output[0] else {assert false;return}
+    assert returned.container_id=="container_fixture"&&returned.code==.Set{value:"inert fixture text"}&&returned.status is .Completed
+    let .Set{value:outputs}=returned.outputs else {assert false;return}
+    let .Logs{logs,..}=outputs[0] else {assert false;return}
+    let .Image{url,..}=outputs[1] else {assert false;return}
+    assert logs=="offline fixture log"&&url=="https://example.invalid/metadata"
+    let follow=CreateRequest.new();follow.input=.Set{value:.Items{items:[.CodeInterpreterCall{value:call}]}}
+    let decoded=CreateRequest.decode(follow.encode()?)?
+    let .Set{value:.Items{items}}=decoded.input else {assert false;return};let .CodeInterpreterCall{value:replay}=items[0] else {assert false;return}
+    assert replay.encode()?==golden
+    let missing=CodeInterpreterCall.new("i","c",.InProgress);assert (try missing.validate_param_shape()).is_err()
+    missing.code=.Clear;missing.outputs=.Clear;missing.validate_param_shape()?
+    assert missing.encode()?=="{\"type\":\"code_interpreter_call\",\"id\":\"i\",\"code\":null,\"container_id\":\"c\",\"outputs\":null,\"status\":\"in_progress\"}"
+}
+test "code interpreter open status and future output preserve opaque nested payload" {
+    for raw in ["{\"type\":\"code_interpreter_call\",\"id\":\"i\",\"container_id\":\"c\",\"status\":\"interpreting\"}","{\"type\":\"code_interpreter_call\",\"id\":\"i\",\"code\":null,\"container_id\":\"c\",\"outputs\":[],\"status\":\"incomplete\"}","{\"type\":\"code_interpreter_call\",\"id\":\"i\",\"code\":\"\",\"container_id\":\"c\",\"outputs\":null,\"status\":\"failed\"}","{\"type\":\"code_interpreter_call\",\"id\":\"i\",\"container_id\":\"c\",\"outputs\":[{\"type\":\"future_output\",\"data\":{\"n\":9007199254740993,\"n\":0}},{\"type\":\"logs\",\"logs\":\"\",\"vendor\":1.00e50}],\"status\":\"future_status\",\"vendor\":false}"] {
+        assert CodeInterpreterCall.decode(raw)?.encode()?==raw
+    }
+    let missing=CodeInterpreterCall.decode("{\"type\":\"code_interpreter_call\",\"id\":\"i\",\"container_id\":\"c\",\"status\":\"future_status\"}")?
+    assert missing.code is .Unchanged&&missing.outputs is .Unchanged&&missing.status is .Unknown{..}
+    let incomplete=CodeInterpreterCall.decode("{\"type\":\"code_interpreter_call\",\"id\":\"i\",\"code\":null,\"container_id\":\"c\",\"outputs\":null,\"status\":\"incomplete\"}")?
+    assert incomplete.code is .Clear&&incomplete.outputs is .Clear&&incomplete.status is .Incomplete
+    let states=[CodeInterpreterStatus.InProgress,CodeInterpreterStatus.Interpreting,CodeInterpreterStatus.Completed,CodeInterpreterStatus.Incomplete,CodeInterpreterStatus.Failed]
+    let tags=["in_progress","interpreting","completed","incomplete","failed"]
+    for i in 0u64..states.len(){assert states[i].wire()==tags[i]}
+}
+test "code interpreter lifecycle and code fragment events are inert typed metadata" {
+    for tag in ["response.code_interpreter_call.in_progress","response.code_interpreter_call.interpreting","response.code_interpreter_call.completed"] {
+        let raw="{\"type\":\"${tag}\",\"item_id\":\"ci_fixture\",\"output_index\":0,\"sequence_number\":9007199254740993,\"vendor\":false}"
+        let ev=CodeInterpreterEvent.decode(raw)?;assert ev.kind.wire()==tag&&ev.output_index==0u64&&ev.sequence_number==9007199254740993u64&&ev.encode()?==raw
+    }
+    let delta=CodeInterpreterEvent{kind:.CodeDelta{delta:"inert fixture fragment"},item_id:"ci_fixture",output_index:0,sequence_number:1}
+    let gold1="{\"type\":\"response.code_interpreter_call_code.delta\",\"item_id\":\"ci_fixture\",\"output_index\":0,\"sequence_number\":1,\"delta\":\"inert fixture fragment\"}"
+    assert delta.encode()?==gold1
+    let d=CodeInterpreterEvent.decode(gold1)?;let .CodeDelta{delta:fragment}=d.kind else {assert false;return};assert fragment=="inert fixture fragment"
+    let done=CodeInterpreterEvent{kind:.CodeDone{code:"inert fixture full text"},item_id:"ci_fixture",output_index:0,sequence_number:2}
+    let gold2="{\"type\":\"response.code_interpreter_call_code.done\",\"item_id\":\"ci_fixture\",\"output_index\":0,\"sequence_number\":2,\"code\":\"inert fixture full text\"}"
+    assert done.encode()?==gold2
+    let e=CodeInterpreterEvent.decode(gold2)?;let .CodeDone{code}=e.kind else {assert false;return};assert code=="inert fixture full text"
+    let output=OutputItemEvent.decode("{\"type\":\"response.output_item.added\",\"sequence_number\":0,\"output_index\":0,\"item\":{\"type\":\"code_interpreter_call\",\"id\":\"ci_fixture\",\"container_id\":\"c\",\"status\":\"in_progress\"}}")?
+    assert output.item is .CodeInterpreterCall{..}
+}
+test "code interpreter invalid known wire fields and opaque lookalikes reject" {
+    for raw in ["{\"type\":\"code_interpreter_call\",\"id\":\"i\",\"status\":\"completed\"}","{\"type\":\"code_interpreter_call\",\"id\":\"i\",\"container_id\":\"c\",\"code\":0,\"status\":\"completed\"}","{\"type\":\"code_interpreter_call\",\"id\":\"i\",\"container_id\":\"c\",\"outputs\":[{\"type\":\"logs\"}],\"status\":\"completed\"}","{\"type\":\"code_interpreter_call\",\"id\":\"i\",\"container_id\":\"c\",\"outputs\":[{\"type\":\"image\",\"url\":null}],\"status\":\"completed\"}"] {
+        let bad:Option<CodeInterpreterCall> = try CodeInterpreterCall.decode(raw);assert bad.is_none()
+    }
+    for raw in ["{\"type\":\"response.code_interpreter_call_code.delta\",\"item_id\":\"i\",\"output_index\":0,\"sequence_number\":1}","{\"type\":\"response.code_interpreter_call_code.done\",\"item_id\":\"i\",\"output_index\":-1,\"sequence_number\":1,\"code\":\"fixture\"}","{\"type\":\"response.code_interpreter_call_code.done\",\"item_id\":\"i\",\"output_index\":0,\"sequence_number\":1,\"code\":null}"] {
+        let bad:Option<CodeInterpreterEvent> = try CodeInterpreterEvent.decode(raw);assert bad.is_none()
+    }
+    let opaque:CodeInterpreterOutput=.Opaque{kind:"logs",extensions:wood.api.wire.Extensions.empty()};assert (try opaque.to_value()).is_err()
+    let item:OutputItem=.Opaque{value:wood.api.wire.parse_object("{\"type\":\"code_interpreter_call\"}")?};assert (try item.wire()).is_err()
+}

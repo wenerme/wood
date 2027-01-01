@@ -1,0 +1,54 @@
+namespace wood.api.openai.responses
+
+/// Native event notification or inert string fragment; no reconstruction or execution.
+pub enum CodeInterpreterEventKind {
+    InProgress
+    Interpreting
+    Completed
+    CodeDelta{delta:str}
+    CodeDone{code:str}
+}
+pub fn CodeInterpreterEventKind.wire(v:CodeInterpreterEventKind)->str{
+    match v{
+        .InProgress=>"response.code_interpreter_call.in_progress",
+        .Interpreting=>"response.code_interpreter_call.interpreting",
+        .Completed=>"response.code_interpreter_call.completed",
+        .CodeDelta{..}=>"response.code_interpreter_call_code.delta",
+        .CodeDone{..}=>"response.code_interpreter_call_code.done",
+    }
+}
+priv fn code_interpreter_event_kind(v:std.json.Value)->CodeInterpreterEventKind fails {wood.api.wire.WireError}{
+    match wood.api.wire.required_string(v,"type")?{
+        "response.code_interpreter_call.in_progress"=>.InProgress,
+        "response.code_interpreter_call.interpreting"=>.Interpreting,
+        "response.code_interpreter_call.completed"=>.Completed,
+        "response.code_interpreter_call_code.delta"=>.CodeDelta{delta:wood.api.wire.required_string(v,"delta")?},
+        "response.code_interpreter_call_code.done"=>.CodeDone{code:wood.api.wire.required_string(v,"code")?},
+        _=>fail .WrongProtocol{expected:"code interpreter lifecycle or code event"},
+    }
+}
+priv fn code_interpreter_event_keys(k:CodeInterpreterEventKind)->Vec<str>{
+    match k{
+        .CodeDelta{..}=>["type","item_id","output_index","sequence_number","delta"],
+        .CodeDone{..}=>["type","item_id","output_index","sequence_number","code"],
+        _=>["type","item_id","output_index","sequence_number"],
+    }
+}
+pub struct CodeInterpreterEvent {
+    pub kind:CodeInterpreterEventKind
+    pub item_id:str
+    pub output_index:u64
+    pub sequence_number:u64
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CodeInterpreterEvent.from_value(v:std.json.Value)->CodeInterpreterEvent fails {wood.api.wire.WireError}{
+    let kind=code_interpreter_event_kind(v)?;let keys=code_interpreter_event_keys(kind)
+    CodeInterpreterEvent{kind:move kind,item_id:wood.api.wire.required_string(v,"item_id")?,output_index:wood.api.wire.required_u64(v,"output_index")?,sequence_number:wood.api.wire.required_u64(v,"sequence_number")?,extensions:wood.api.wire.Extensions.from_object(v,keys)?}
+}
+pub fn CodeInterpreterEvent.to_value(v:CodeInterpreterEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:v.kind.wire()});b.push("item_id",.Str{value:v.item_id.clone()});b.push("output_index",count_json(v.output_index));b.push("sequence_number",count_json(v.sequence_number))
+    match v.kind{.CodeDelta{delta}=>{b.push("delta",.Str{value:delta.clone()})},.CodeDone{code}=>{b.push("code",.Str{value:code.clone()})},_=>{}}
+    let keys=code_interpreter_event_keys(v.kind);v.extensions.merge(b.finish(),keys)?
+}
+pub fn CodeInterpreterEvent.decode(text:str)->CodeInterpreterEvent fails {std.json.Bad,wood.api.wire.WireError}{CodeInterpreterEvent.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CodeInterpreterEvent.encode(v:CodeInterpreterEvent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

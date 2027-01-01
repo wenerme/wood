@@ -1,0 +1,19 @@
+namespace wood.examples.responses_code_interpreter_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let call=wood.api.openai.responses.CodeInterpreterCall.new("ci_fixture","c_fixture",.Completed)
+    call.code=.Clear;call.outputs=.Set{value:[.Logs{logs:"inert fixture",extensions:wood.api.wire.Extensions.empty()}]}
+    call.validate_param_shape()?
+    let golden="{\"type\":\"code_interpreter_call\",\"id\":\"ci_fixture\",\"code\":null,\"container_id\":\"c_fixture\",\"outputs\":[{\"type\":\"logs\",\"logs\":\"inert fixture\"}],\"status\":\"completed\"}"
+    if call.encode()?!=golden{return false}
+    let req=wood.api.openai.responses.CreateRequest.new();req.input=.Set{value:.Items{items:[.CodeInterpreterCall{value:call}]}}
+    let replay=wood.api.openai.responses.CreateRequest.decode(req.encode()?)?
+    let .Set{value:.Items{items}}=replay.input else{return false}
+    let .CodeInterpreterCall{value:returned}=items[0] else{return false}
+    let ev=wood.api.openai.responses.CodeInterpreterEvent{kind:.CodeDelta{delta:"inert fragment"},item_id:"ci_fixture",output_index:0,sequence_number:9007199254740993}
+    let expected="{\"type\":\"response.code_interpreter_call_code.delta\",\"item_id\":\"ci_fixture\",\"output_index\":0,\"sequence_number\":9007199254740993,\"delta\":\"inert fragment\"}"
+    returned.encode()?==golden&&ev.encode()?==expected&&wood.api.openai.responses.CodeInterpreterEvent.decode(expected)?.sequence_number==9007199254740993
+}
+@export("wood_responses_code_interpreter_probe")
+pub fn wood_responses_code_interpreter_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external native Responses interpreter metadata probe"{assert probe()?}

@@ -195,3 +195,15 @@ domain allowlist enforcement, location lookup, fetching, search or image
 loading. Preview location nested controls reuse the same representation;
 only independently asserted sites receive coverage claims. Offline Native/
 freestanding WASM demonstrates direct stable request construction and replay.
+
+Native Responses Code Interpreter calls now model returned/replayed item
+metadata with required id/container/status, optional output-side code and
+outputs, ordered log/image result variants, and open future status and
+extension values. Opt-in replay Param shape validation requires code and
+outputs keys but permits explicit null, unlike returned-item omission.
+Three lifecycle notifications and distinct code delta/done event envelopes
+retain exact indices, sequence and inert string fragments. They are not
+a collector or runtime; the schema never interprets strings, loads image
+URLs, accesses containers or files, performs provider calls, or executes
+tools. Native and independent freestanding WASM fixtures verify replay and
+fragment metadata; SDK tool declaration container settings remain separate.

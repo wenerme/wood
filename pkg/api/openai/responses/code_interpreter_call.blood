@@ -1,0 +1,67 @@
+namespace wood.api.openai.responses
+
+pub enum CodeInterpreterStatus { InProgress, Interpreting, Completed, Incomplete, Failed, Unknown{wire:str} }
+pub fn CodeInterpreterStatus.from_wire(v:str)->CodeInterpreterStatus{
+    match v{"in_progress"=>.InProgress,"interpreting"=>.Interpreting,"completed"=>.Completed,"incomplete"=>.Incomplete,"failed"=>.Failed,_=>.Unknown{wire:v.clone()}}
+}
+pub fn CodeInterpreterStatus.wire(v:CodeInterpreterStatus)->str{
+    match v{.InProgress=>"in_progress",.Interpreting=>"interpreting",.Completed=>"completed",.Incomplete=>"incomplete",.Failed=>"failed",.Unknown{wire}=>wire.clone()}
+}
+/// Opaque provider output metadata, never load image URLs or interpret logs.
+pub enum CodeInterpreterOutput {
+    Logs{logs:str,extensions:wood.api.wire.Extensions}
+    Image{url:str,extensions:wood.api.wire.Extensions}
+    Opaque{kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn CodeInterpreterOutput.from_value(v:std.json.Value)->CodeInterpreterOutput fails {wood.api.wire.WireError}{
+    let tag=wood.api.wire.required_string(v,"type")?
+    match tag{
+        "logs"=>.Logs{logs:wood.api.wire.required_string(v,"logs")?,extensions:wood.api.wire.Extensions.from_object(v,["type","logs"])?},
+        "image"=>.Image{url:wood.api.wire.required_string(v,"url")?,extensions:wood.api.wire.Extensions.from_object(v,["type","url"])?},
+        _=>.Opaque{kind:tag.clone(),extensions:wood.api.wire.Extensions.from_object(v,["type"])?},
+    }
+}
+pub fn CodeInterpreterOutput.to_value(v:CodeInterpreterOutput)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v{
+        .Logs{logs,extensions}=>{b.push("type",.Str{value:"logs"});b.push("logs",.Str{value:logs.clone()});extensions.merge(b.finish(),["type","logs"])?},
+        .Image{url,extensions}=>{b.push("type",.Str{value:"image"});b.push("url",.Str{value:url.clone()});extensions.merge(b.finish(),["type","url"])?},
+        .Opaque{kind,extensions}=>{if kind=="logs"||kind=="image"{fail .WrongProtocol{expected:"typed code interpreter output"}};b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+/// Provider call descriptor for returned items and replay. Code and container
+/// identifiers are inert wire strings, never interpreted or acted on.
+pub struct CodeInterpreterCall {
+    pub id:str
+    pub container_id:str
+    pub status:CodeInterpreterStatus
+    pub code:std.FieldPatch<str> = .Unchanged
+    pub outputs:std.FieldPatch<Vec<CodeInterpreterOutput>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CodeInterpreterCall.new(id:str,container_id:str,status:CodeInterpreterStatus)->CodeInterpreterCall{
+    CodeInterpreterCall{id:id.clone(),container_id:container_id.clone(),status:status.clone()}
+}
+pub fn CodeInterpreterCall.from_value(v:std.json.Value)->CodeInterpreterCall fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="code_interpreter_call"{fail .WrongProtocol{expected:"code_interpreter_call"}}
+    let outputs:std.FieldPatch<Vec<CodeInterpreterOutput>> = match read_shape(v,"outputs",.Array)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            let out=Vec.new<CodeInterpreterOutput>();for i in 0u64..value.len(){let .Some(item)=value.at_view(i) else{fail .OutOfRange{field:"outputs"}};out.push(CodeInterpreterOutput.from_value(item.to_owned())?)}
+            .Set{value:move out}
+        },
+    }
+    CodeInterpreterCall{id:wood.api.wire.required_string(v,"id")?,container_id:wood.api.wire.required_string(v,"container_id")?,status:CodeInterpreterStatus.from_wire(wood.api.wire.required_string(v,"status")?),code:wood.api.wire.field_string(v,"code")?,outputs:move outputs,extensions:wood.api.wire.Extensions.from_object(v,["type","id","container_id","status","code","outputs"])?}
+}
+pub fn CodeInterpreterCall.to_value(v:CodeInterpreterCall)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"code_interpreter_call"});b.push("id",.Str{value:v.id.clone()});emit_str(mut b,"code",v.code);b.push("container_id",.Str{value:v.container_id.clone()})
+    match v.outputs{.Unchanged=>{},.Clear=>{b.push("outputs",.Null)},.Set{value}=>{let out=std.buf.new<std.json.Value>();for item in value{out.push(item.to_value()?)};b.push("outputs",.List{items:move out})}}
+    b.push("status",.Str{value:v.status.wire()});v.extensions.merge(b.finish(),["type","id","container_id","status","code","outputs"])?
+}
+pub fn CodeInterpreterCall.decode(text:str)->CodeInterpreterCall fails {std.json.Bad,wood.api.wire.WireError}{CodeInterpreterCall.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CodeInterpreterCall.encode(v:CodeInterpreterCall)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+/// Replay Param requires code and outputs keys, unlike output model omission;
+/// explicit null remains valid. Does not establish execution authorization.
+pub fn CodeInterpreterCall.validate_param_shape(v:CodeInterpreterCall) fails {wood.api.wire.WireError}{
+    if v.code is .Unchanged{fail .Missing{field:"code"}}
+    if v.outputs is .Unchanged{fail .Missing{field:"outputs"}}
+}
