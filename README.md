@@ -1,5 +1,7 @@
 # Wood
 
+**Schema First:** independently reusable native DTOs and external protocol contracts are fundamental long-term assets. See [architecture, coverage and roadmap](docs/schema-first.md).
+
 Wener's Blood monorepo for native applications, WebAssembly, developer tools, reusable libraries and agent infrastructure.
 
 Wood follows [Blood](https://github.com/anomalyco/blood) conventions first. [Wode](https://github.com/wenerme/wode) is an organizational reference, not a build-system dependency. This is an intentionally small foundation for long-lived development.

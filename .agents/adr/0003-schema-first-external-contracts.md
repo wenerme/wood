@@ -1,6 +1,6 @@
 # ADR 0003: Foundation and schema-first external contracts
 
-Status: Accepted, 2027-01-01.
+Status: Accepted, 2027-01-01; implementation strategy superseded in part by [ADR 0011](0011-schema-first-public-dtos.md). The early raw-wire foundation remains supported.
 
 ## Context
 

@@ -65,3 +65,7 @@ browser-host-test:
 tls-test:
     ./tools/tls-fixture/run.sh
     ./tools/tls-fixture/run-service.sh
+
+schema-inventory:
+    python3 scripts/schema-inventory.py check
+    python3 scripts/test-schema-inventory.py

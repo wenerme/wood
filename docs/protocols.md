@@ -20,6 +20,8 @@ The actual `GenerateText` service is deliberately text-only, with an explicit Mo
 
 ## DTO expansion policy
 
+See [Schema First](schema-first.md) for the accepted typed DTO, inventory and coverage strategy. Raw views are intentionally retained for lossless forwarding but do not satisfy typed DTO coverage. Public schema scopes expand toward documented upstream completeness.
+
 OpenAI and Anthropic are long-term native-schema domains, not just message
 providers. Expand them endpoint family by endpoint family using the official
 wire reference and independent offline fixtures. Prefer one substantial DTO
