@@ -1,0 +1,53 @@
+namespace wood.api.google.generate_content
+
+test "typed web and image grounding observations retain reference order" {
+    let web=GroundingChunkWeb{uri:.Set{value:"https://example.invalid/source"},title:.Set{value:"Example"}}
+    let image=GroundingChunkImage{source_uri:.Set{value:"https://example.invalid/page"},image_uri:.Set{value:"https://example.invalid/image"},title:.Set{value:"Image"},domain:.Set{value:"example.invalid"}}
+    let first=GroundingChunk{web:.Set{value:move web}}
+    let second=GroundingChunk{image:.Set{value:move image}}
+    first.validate_known_variant()?
+    second.validate_known_variant()?
+    let segment=GroundingSegment{part_index:.Set{value:0},start_index:.Set{value:0},end_index:.Set{value:3},text:.Set{value:"雪"}}
+    let support=GroundingSupport{segment:.Set{value:move segment},grounding_chunk_indices:.Set{value:[1u64,8u64]},confidence_scores:.Set{value:[std.json.Number{text:"1.00e0"},std.json.Number{text:"0.0"}]},rendered_parts:.Set{value:[0u64]}}
+    let gm=GroundingMetadata{grounding_chunks:.Set{value:[move first,move second]},grounding_supports:.Set{value:[move support]},web_search_queries:.Set{value:["snow"]},image_search_queries:.Set{value:["image"]}}
+    let candidate=Candidate{grounding_metadata:.Set{value:move gm}}
+    let response=Response{candidates:.Set{value:[move candidate]},extensions:wood.api.wire.Extensions.empty()}
+    let golden=r#"{"candidates":[{"groundingMetadata":{"groundingChunks":[{"web":{"uri":"https://example.invalid/source","title":"Example"}},{"image":{"sourceUri":"https://example.invalid/page","imageUri":"https://example.invalid/image","title":"Image","domain":"example.invalid"}}],"groundingSupports":[{"segment":{"partIndex":0,"startIndex":0,"endIndex":3,"text":"雪"},"groundingChunkIndices":[1,8],"confidenceScores":[1.00e0,0.0],"renderedParts":[0]}],"webSearchQueries":["snow"],"imageSearchQueries":["image"]}}]}"#
+    assert response.encode()?==golden
+    let got=Response.decode(golden)?
+    let .Set{value:cs}=got.candidates else {assert false;return}
+    let .Set{value:metadata}=cs[0].grounding_metadata else {assert false;return}
+    let .Set{value:references}=metadata.grounding_chunks else {assert false;return}
+    let .Set{value:supports}=metadata.grounding_supports else {assert false;return}
+    let .Set{value:indices}=supports[0].grounding_chunk_indices else {assert false;return}
+    let .Set{value:scores}=supports[0].confidence_scores else {assert false;return}
+    assert references.len()==2u64 && indices[1]==8u64 && scores[0].text=="1.00e0"
+    assert got.encode()?==golden
+}
+test "grounding partial frame and future chunk remain lossless without fabricated links" {
+    let raw=r#"{"searchEntryPoint":{"renderedContent":"opaque","future":0},"groundingChunks":[{"web":null,"futureKind":{"count":1.00e50},"futureKind":false},{"web":{"uri":"","title":null,"domain":"vendor"},"maps":{}},{"retrievedContext":{"customMetadata":[{}]}}],"groundingSupports":[{"segment":{"partIndex":null,"startIndex":0,"text":"","opaque":false},"groundingChunkIndices":[9007199254740993],"confidenceScores":[],"renderedParts":null}],"retrievalMetadata":null,"webSearchQueries":[],"googleMapsWidgetContextToken":null,"retrievalQueries":["vendor"],"future":false}"#
+    let got=GroundingMetadata.decode(raw)?
+    assert got.encode()?==raw
+    let .Set{value:chunks}=got.grounding_chunks else {assert false;return}
+    assert chunks[0].web is .Clear && chunks[0].image is .Unchanged
+    assert chunks[0].extensions.wire().encode()==r#"{"futureKind":{"count":1.00e50},"futureKind":false}"#
+    let mixed=try chunks[1].validate_known_variant()
+    assert mixed.is_err()
+    let .Set{value:web}=chunks[1].web else {assert false;return}
+    assert web.extensions.wire().encode()==r#"{"domain":"vendor"}"#
+    assert got.retrieval_metadata is .Clear && got.image_search_queries is .Unchanged
+    assert GroundingMetadata.decode(r#"{"groundingSupports":null}"#)?.encode()?==r#"{"groundingSupports":null}"#
+}
+test "grounding known shape rejects malformed integers numbers and shadowing" {
+    for raw in [r#"{"groundingSupports":[{"groundingChunkIndices":[-1]}]}"#,r#"{"groundingSupports":[{"groundingChunkIndices":[1.5]}]}"#,r#"{"groundingSupports":[{"groundingChunkIndices":[18446744073709551616]}]}"#,r#"{"groundingSupports":[{"confidenceScores":["0"]}]}"#,r#"{"groundingSupports":[{"segment":{"startIndex":-1}}]}"#,r#"{"groundingChunks":[null]}"#,r#"{"groundingChunks":[{"web":{"uri":0}}]}"#,r#"{"groundingChunks":[{"image":false}]}"#,r#"{"groundingChunks":[{"maps":[]}]}"#,r#"{"webSearchQueries":[0]}"#] {
+        let invalid:Option<GroundingMetadata> = try GroundingMetadata.decode(raw)
+        assert invalid is .None
+    }
+    assert GroundingSupport.decode(r#"{"groundingChunkIndices":[1.00e2]}"#)?.encode()?==r#"{"groundingChunkIndices":[100]}"#
+    let bad=GroundingSupport{confidence_scores:.Set{value:[std.json.Number{text:"NaN"}]}}
+    let invalid:Option<str> = try bad.encode()
+    assert invalid is .None
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"groundingChunks":[]}"#)?,[])?
+    let shadow:Option<str> = try GroundingMetadata{extensions:move ext}.encode()
+    assert shadow is .None
+}

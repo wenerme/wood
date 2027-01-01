@@ -1,0 +1,29 @@
+namespace wood.api.google.generate_content
+
+/// Indices reference stream-wide chunks. Neither indices nor score cardinality are enforced against a single frame.
+pub struct GroundingSupport {
+    pub segment:std.FieldPatch<GroundingSegment> = .Unchanged
+    pub grounding_chunk_indices:std.FieldPatch<Vec<u64>> = .Unchanged
+    pub confidence_scores:std.FieldPatch<Vec<std.json.Number>> = .Unchanged
+    pub rendered_parts:std.FieldPatch<Vec<u64>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn GroundingSupport.new()->GroundingSupport{GroundingSupport{}}
+pub fn GroundingSupport.from_value(v:std.json.Value)->GroundingSupport fails {wood.api.wire.WireError} {
+    GroundingSupport{
+        segment:match wood.api.wire.wire_field(v,"segment")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:GroundingSegment.from_value(value)?}},
+        grounding_chunk_indices:read_grounding_indices(v,"groundingChunkIndices")?,
+        confidence_scores:read_grounding_scores(v,"confidenceScores")?,
+        rendered_parts:read_grounding_indices(v,"renderedParts")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["segment","groundingChunkIndices","confidenceScores","renderedParts"])?}
+}
+pub fn GroundingSupport.to_value(v:GroundingSupport)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v.segment{.Unchanged=>{},.Clear=>{b.push("segment",.Null)},.Set{value}=>{b.push("segment",value.to_value()?)}}
+    emit_grounding_indices(mut b,"groundingChunkIndices",v.grounding_chunk_indices)
+    emit_grounding_scores(mut b,"confidenceScores",v.confidence_scores)
+    emit_grounding_indices(mut b,"renderedParts",v.rendered_parts)
+    v.extensions.merge(b.finish(),["segment","groundingChunkIndices","confidenceScores","renderedParts"])?
+}
+pub fn GroundingSupport.decode(text:str)->GroundingSupport fails {std.json.Bad,wood.api.wire.WireError}{GroundingSupport.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn GroundingSupport.encode(v:GroundingSupport)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

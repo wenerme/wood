@@ -178,7 +178,7 @@ request is required.
 
 The Mldev final response slice adds typed Response, Candidate, UsageMetadata,
 ModalityTokenCount and PromptFeedback. Counts and numeric confidence retain
-exact wire values, absent/null/zero values and unknown extensions. Grounding, URL/logprob metadata, tokenCount/modelStatus and other
+exact wire values, absent/null/zero values and unknown extensions. Logprob metadata, tokenCount/modelStatus and other
 complex paths remain named or unknown DOM, not full typed coverage. The
 external consumer fixture tests independently authored Mldev wire shape.
 No Vertex parity or provider admission/actual model request is implied.
@@ -208,3 +208,13 @@ pinned SDK/REST status strings are named; future spellings are retained
 without inferring availability or behavior. The modelled wire data is a
 response observation, not a URL access or retrieval capability. Null, absent,
 empty lists and unknown nested fields are preserved.
+
+Native Mldev grounding now models metadata, web/image chunks, support records
+and segments. Ordered indices remain stream-wide observations, not validated
+against the current chunk array; confidence scores retain exact JSON number
+lexemes. Known chunk members may coexist during tolerant reading, with opt-in
+strict known-variant checking. Segment indices refer to bytes within a Part.
+Search entry point, retrieval metadata, maps and retrieved-context internals
+remain named DOM; future fields stay in extensions. This covers the documented
+shape of these selected response objects, not their complete recursive
+inventory, Vertex compatibility, retrieval execution or stream collection.
