@@ -1,0 +1,30 @@
+namespace wood.api.genmsg.adapter.google
+
+priv fn has_block(diagnostics:Vec<ConversionDiagnostic>,path:str)->bool {for d in diagnostics {if d.path==path&&d.blocking{return true}};false}
+test "Gemini editable text target retains ordered roles and parts, explicit zero and path model" {
+    let original="{\"model\":\"google-source\",\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"雪\"},{\"text\":\"\"}]},{\"role\":\"model\",\"parts\":[{\"text\":\"prior\"}]}],\"generationConfig\":{\"maxOutputTokens\":0}}"
+    let req=generate_content_request(wood.api.google.decode_generate_content_request(original)?)?
+    let .Emitted{json,model,stream,diagnostics,source}=emit_request_to_model(req,"chosen-google-model",.RejectLoss)? else {assert false;return}
+    assert model=="chosen-google-model" && (stream is .Unchanged) && diagnostics.len()==0
+    assert source.native_json(source.protocol)?==original
+    assert json=="{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"雪\"},{\"text\":\"\"}]},{\"role\":\"model\",\"parts\":[{\"text\":\"prior\"}]}],\"generationConfig\":{\"maxOutputTokens\":0}}"
+    let decoded=wood.api.google.decode_generate_content_request(json)?
+    assert decoded.model()? is .Unchanged
+    assert wood.api.wire.wire_field(decoded.wire(),"stream")? is .Unchanged
+}
+test "actual Gemini system, safety, tools, state, thoughts and unknown fields block" {
+    let extras: Vec<(str,str)> = [(",\"systemInstruction\":{\"parts\":[{\"text\":\"instructions\"}]}","/systemInstruction"),(",\"tools\":[]","/tools"),(",\"safetySettings\":[]","/safetySettings"),(",\"cachedContent\":\"cachedContents/c\"","/cachedContent"),(",\"generationConfig\":{\"maxOutputTokens\":0,\"temperature\":0}","/generationConfig/temperature"),(",\"generationConfig\":null","/generationConfig"),(",\"generationConfig\":{}","/generationConfig"),(",\"future\":true","/future")]
+    for pair in extras{
+        let text="{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"hi\"}]}]";text.push(pair.0);text.push("}")
+        let req=generate_content_request(wood.api.google.decode_generate_content_request(text)?)?
+        let .Rejected{diagnostics,source}=emit_request_to_model(req,"chosen",.AllowLoss)? else {assert false;return}
+        assert has_block(diagnostics,pair.1) && source.wire.encode()==text
+        assert emit_request_to_model(req,"chosen",.RejectLoss)? is .Rejected {..}
+    }
+    for part in ["{\"text\":\"hidden\",\"thought\":true}","{\"text\":\"hidden\",\"thoughtSignature\":\"opaque\"}","{\"functionCall\":{\"name\":\"f\",\"args\":{}}}","{\"text\":\"hi\",\"unknown\":true}"] {
+        let text="{\"contents\":[{\"role\":\"model\",\"parts\":[";text.push(part);text.push("]}]}")
+        let req=generate_content_request(wood.api.google.decode_generate_content_request(text)?)?
+        let .Rejected{diagnostics,..}=emit_request_to_model(req,"chosen",.AllowLoss)? else {assert false;return}
+        let blocked=false;for d in diagnostics{if d.blocking&&d.path.starts_with("/contents/0/parts/0"){blocked=true}};assert blocked
+    }
+}

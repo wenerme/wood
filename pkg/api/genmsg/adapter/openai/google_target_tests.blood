@@ -1,0 +1,35 @@
+namespace wood.api.genmsg.adapter.openai
+test "actual OpenAI Responses and Chat project to Gemini text and separate route binding" {
+    let original="{\"model\":\"foreign\",\"input\":\"hello\",\"max_output_tokens\":null,\"stream\":false}"
+    let req=responses_request(wood.api.openai.decode_responses_request(original)?)?
+    let .Emitted{json,model,stream,diagnostics,source}=wood.api.genmsg.adapter.google.emit_request_to_model(req,"chosen",.RejectLoss)? else {assert false;return}
+    assert json=="{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"hello\"}]}],\"generationConfig\":{\"maxOutputTokens\":null}}"
+    assert model=="chosen" && stream==.Set{value:false} && diagnostics.len()==0 && source.wire.encode()==original
+    let original_chat="{\"model\":\"foreign\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"},{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"prior\"}]}],\"stream\":true}"
+    let r=chat_request(wood.api.openai.decode_chat_request(original_chat)?)?
+    let .Emitted{json:chat_body,stream:route,..}=wood.api.genmsg.adapter.google.emit_request_to_model(r,"chosen",.RejectLoss)? else {assert false;return}
+    assert chat_body=="{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"hello\"}]},{\"role\":\"model\",\"parts\":[{\"text\":\"prior\"}]}]}"
+    assert route==.Set{value:true}
+}
+test "Gemini target only permits explicitly classified OpenAI metadata loss" {
+    let original="{\"model\":\"foreign\",\"input\":\"hi\",\"metadata\":{\"trace\":\"fixture\"}}"
+    let req=responses_request(wood.api.openai.decode_responses_request(original)?)?
+    let .Rejected{diagnostics,..}=wood.api.genmsg.adapter.google.emit_request_to_model(req,"chosen",.RejectLoss)? else {assert false;return}
+    assert diagnostics.len()==1 && diagnostics[0].path=="/metadata" && !diagnostics[0].blocking
+    let .Emitted{json,diagnostics:notes,source,..}=wood.api.genmsg.adapter.google.emit_request_to_model(req,"chosen",.AllowLoss)? else {assert false;return}
+    assert notes.len()==1 && !notes[0].blocking && source.wire.encode()==original
+    assert wood.api.wire.wire_field(wood.api.wire.parse_object(json)?,"metadata")? is .Unchanged
+    for pair in [("{\"model\":\"foreign\",\"input\":\"hi\",\"x/~future\":true}","/x~1~0future"),("{\"model\":\"foreign\",\"input\":\"hi\",\"stream\":null}","/stream")] {
+        let r=responses_request(wood.api.openai.decode_responses_request(pair.0)?)?
+        let .Rejected{diagnostics:d,..}=wood.api.genmsg.adapter.google.emit_request_to_model(r,"chosen",.AllowLoss)? else {assert false;return}
+        let found=false;for note in d {if note.path==pair.1&&note.blocking{found=true}};assert found
+    }
+}
+test "Gemini target refuses original Anthropic system and normalized developer role" {
+    let chat=chat_request(wood.api.openai.decode_chat_request("{\"model\":\"m\",\"messages\":[{\"role\":\"developer\",\"content\":\"rules\"}]}")?)?
+    let .Rejected{diagnostics,..}=wood.api.genmsg.adapter.google.emit_request_to_model(chat,"chosen",.AllowLoss)? else {assert false;return}
+    let role=false;for d in diagnostics {if d.blocking&&d.path=="/messages/0/role"{role=true}};assert role
+    let a=wood.api.genmsg.adapter.anthropic.messages_request(wood.api.anthropic.decode_messages_request("{\"model\":\"m\",\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"system\":\"rules\"}")?)?
+    let .Rejected{diagnostics:notes,..}=wood.api.genmsg.adapter.google.emit_request_to_model(a,"chosen",.AllowLoss)? else {assert false;return}
+    let system=false;for d in notes{if d.blocking&&d.path=="/system"{system=true}};assert system
+}

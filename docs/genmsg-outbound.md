@@ -40,3 +40,26 @@ and [OpenAI Chat Completions create](https://developers.openai.com/api/reference
 Open Responses contributed the capability design; outbound native wire choices
 follow the applicable target API. Further provider adapters, tool conversion,
 reasoning and opaque-state treatment require independent contract coverage.
+
+## Gemini as an explicit target
+
+`wood.api.genmsg.adapter.google.emit_request_to_model(request, target_model, policy)`
+builds a new GenerateContent body with ordered `contents` and text `parts`,
+mapping assistant to model, user to user. The selected model and streaming
+choice remain separate REST route metadata; they are never copied from a
+foreign model or emitted as body fields. A null/absent/zero output token
+limit is distinct. Null streaming choice has no route binding and is rejected;
+false/true select a future generateContent/streamGenerateContent operation.
+
+Only explicit OpenAI top-level metadata omission may be nonblocking under the
+Gemini emitter's AllowLoss policy. Unknown fields, system and developer
+instructions, safety settings, storage, tool calls, opaque reasoning and
+provider-bound identity/state reject under either policy, including nested
+unknown fields. Source-native replay remains an independent operation. The
+target's native wire decoder checks the new document, not hosted acceptance.
+
+Actual source projections through OpenAI Chat, Responses, Anthropic Messages
+and Gemini are tested offline, with explicit null, zero, route flags and
+Unicode. The freestanding protocol-families smoke also emits the Anthropic
+text/zero-limit request to Gemini and validates the exact body and route
+metadata. [Google GenerateContent REST reference](https://aistudio.google.com/api-reference/generate-content).

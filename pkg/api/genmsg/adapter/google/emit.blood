@@ -1,0 +1,100 @@
+namespace wood.api.genmsg.adapter.google
+
+@derive(Copy,std.Eq)
+pub enum LossPolicy { RejectLoss, AllowLoss }
+pub struct ConversionDiagnostic {pub path: str, pub reason: str, pub blocking: bool}
+pub enum RequestEmission {
+    Emitted { json: str, model: str, stream: std.FieldPatch<bool>, diagnostics: Vec<ConversionDiagnostic>, source: wood.api.genmsg.Source }
+    Rejected { diagnostics: Vec<ConversionDiagnostic>, source: wood.api.genmsg.Source }
+}
+priv fn emit_path(base: str,key: str)->str {let path=base.clone();path.push("/");path.push(std.text.replace(std.text.replace(key,"~","~0"),"/","~1"));path}
+priv fn emit_note(mut diagnostics:Vec<ConversionDiagnostic>,path:str,reason:str,blocking:bool){ diagnostics.push(ConversionDiagnostic{path:path.clone(),reason:reason.clone(),blocking:blocking}) }
+priv fn emit_str(text:str)->std.json.Value {.Str{value:text.clone()}}
+priv fn emit_fields(v:std.json.Value,allowed:Vec<str>,path:str,mut diagnostics:Vec<ConversionDiagnostic>,allow_metadata:bool){
+    if v is .Object{keys,..} {
+        for i in 0u64..keys.len(){
+            let key=keys.get(i)
+            let known=false
+            for name in allowed {if name==key {known=true}}
+            if !known {
+                let optional=allow_metadata && key=="metadata"
+                emit_note(mut diagnostics,emit_path(path,key),if optional {"OpenAI provider-local metadata is not sent to Gemini"} else {"Source field has no verified text-only Gemini mapping"},!optional)
+            }
+        }
+    }
+}
+priv fn emit_part(text:str)->std.json.Value {let p=std.json.object();p.push("text",emit_str(text));p.finish()}
+priv fn emit_content(role:str,move parts:buf<std.json.Value>)->std.json.Value {let obj=std.json.object();obj.push("role",emit_str(role));obj.push("parts",.List{items:move parts});obj.finish()}
+priv fn emit_user(text:str)->std.json.Value {let parts=std.buf.new<std.json.Value>();parts.push(emit_part(text));emit_content("user",move parts)}
+priv fn emit_message(m:wood.api.genmsg.Message,protocol:str,path:str,mut diagnostics:Vec<ConversionDiagnostic>)->std.json.Value {
+    let google=protocol=="google-generative-ai"
+    let responses=protocol=="openai-responses"
+    let allowed: Vec<str> = if google {["role","parts"]} else if responses {["type","role","content"]} else {["role","content"]}
+    emit_fields(m.raw,allowed,path,mut diagnostics,false)
+    if !(m.id is .Unchanged)||!(m.status is .Unchanged){emit_note(mut diagnostics,path,"Provider-bound message identity/status is not transferable",true)}
+    if m.role!="user"&&m.role!="assistant"{emit_note(mut diagnostics,emit_path(path,"role"),"Gemini text contents accepts user/model; system/developer placement is not inferred",true)}
+    let role=if m.role=="assistant" {"model"} else {"user"}
+    let parts=std.buf.new<std.json.Value>()
+    let key=if google {"parts"} else {"content"}
+    if m.content is .Set{value:content}{
+        if content.len()==0{emit_note(mut diagnostics,emit_path(path,key),"Empty content cannot be projected as text",true)}
+        for i in 0u64..content.len(){
+            let p=emit_path(emit_path(path,key),std.text.show(i))
+            match content[i] {
+                .Text{text,raw}=>{let allowed: Vec<str> = if google {["text"]} else {["type","text"]};emit_fields(raw,allowed,p,mut diagnostics,false);parts.push(emit_part(text))},
+                _=>{emit_note(mut diagnostics,p,"Opaque, refusal, thought, media and tools are not projected",true)},
+            }
+        }
+    } else {emit_note(mut diagnostics,emit_path(path,key),"Absent or null content cannot be projected as text",true)}
+    emit_content(role,move parts)
+}
+// Editable IR projection, not original-wire replay. Explicit model and stream
+// choice belong to REST route binding, never the request body.
+pub fn emit_request_to_model(req:wood.api.genmsg.Request,target_model:str,policy:LossPolicy)->RequestEmission fails {std.json.Bad,wood.api.wire.WireError} {
+    let diagnostics=Vec.new<ConversionDiagnostic>()
+    let protocol=req.source.protocol.name
+    let google=protocol=="google-generative-ai"
+    let anthropic=protocol=="anthropic-messages"
+    let chat=protocol=="openai-chat-completions"
+    let responses=protocol=="openai-responses"
+    if !google&&!anthropic&&!chat&&!responses{emit_note(mut diagnostics,"/","Source protocol is not supported",true)}
+    let allowed: Vec<str> = if google {["model","contents","generationConfig"]} else if anthropic {["model","messages","max_tokens","stream","system","tools"]} else if chat {["model","messages","max_completion_tokens","stream","store","tools"]} else {["model","input","max_output_tokens","stream","instructions","previous_response_id","store","tools"]}
+    wood.api.wire.require_object(req.source.wire)?
+    emit_fields(req.source.wire,allowed,"",mut diagnostics,chat||responses)
+    if google {
+        match wood.api.wire.wire_field(req.source.wire,"generationConfig")? {
+            .Unchanged=>{},
+            .Clear=>{emit_note(mut diagnostics,"/generationConfig","Explicit null generation config cannot be projected",true)},
+            .Set{value}=>{emit_fields(value,["maxOutputTokens"],"/generationConfig",mut diagnostics,false);if wood.api.wire.wire_field(value,"maxOutputTokens")? is .Unchanged{emit_note(mut diagnostics,"/generationConfig","Generation config lacks a supported output limit",true)}},
+        }
+    }
+    if !(req.instructions is .Unchanged)||!(wood.api.wire.wire_field(req.source.wire,"instructions")? is .Unchanged){emit_note(mut diagnostics,"/instructions","Instruction hierarchy and provider-specific system placement are not translated",true)}
+    if !(wood.api.wire.wire_field(req.source.wire,"system")? is .Unchanged){emit_note(mut diagnostics,"/system","Provider-specific system content is not translated",true)}
+    if !(req.previous_response_id is .Unchanged)||!(wood.api.wire.wire_field(req.source.wire,"previous_response_id")? is .Unchanged){emit_note(mut diagnostics,"/previous_response_id","Provider-bound context cannot transfer",true)}
+    if !(req.store is .Unchanged)||!(wood.api.wire.wire_field(req.source.wire,"store")? is .Unchanged){emit_note(mut diagnostics,"/store","Storage and consent semantics cannot transfer",true)}
+    if !(req.tools is .Unchanged)||!(wood.api.wire.wire_field(req.source.wire,"tools")? is .Unchanged){emit_note(mut diagnostics,"/tools","Tool declarations and execution semantics cannot transfer",true)}
+    let valid_model=target_model.len()>0
+    for i in 0u64..target_model.len(){let b=target_model.byte(i);if b<=32u8||b==127u8 {valid_model=false}}
+    if !valid_model{emit_note(mut diagnostics,"/model","Explicit nonempty target model without whitespace/control bytes required",true)}
+    if req.stream is .Clear{emit_note(mut diagnostics,"/stream","Explicit null stream has no Gemini route binding",true)}
+    let contents=std.buf.new<std.json.Value>()
+    let path=if google {"/contents"} else if anthropic||chat {"/messages"} else {"/input"}
+    if req.input is .Set{value:input}{
+        match input {
+            .Text{text}=>{contents.push(emit_user(text))},
+            .Items{items}=>{for i in 0u64..items.len(){let at=emit_path(path,std.text.show(i));match items[i]{.Message{message}=>{contents.push(emit_message(message,protocol,at,mut diagnostics))},_=>{emit_note(mut diagnostics,at,"Tool, reasoning and opaque items cannot be omitted",true)}}}},
+        }
+    } else {emit_note(mut diagnostics,path,"Input must be explicit",true)}
+    if contents.len()==0{emit_note(mut diagnostics,path,"Input must contain at least one content record",true)}
+    let obj=std.json.object()
+    obj.push("contents",.List{items:move contents})
+    if !(req.max_output_tokens is .Unchanged){
+        let cfg=std.json.object()
+        match req.max_output_tokens {.Set{value:n}=>{cfg.push("maxOutputTokens",.Number{value:std.json.Number{text:std.text.show(n)}})},.Clear=>{cfg.push("maxOutputTokens",.Null)},.Unchanged=>{}}
+        obj.push("generationConfig",cfg.finish())
+    }
+    for d in diagnostics {if d.blocking||policy==.RejectLoss{return .Rejected{diagnostics:move diagnostics,source:req.source.clone()}}}
+    let json=obj.finish().encode()
+    let _=wood.api.google.decode_generate_content_request(json)?
+    .Emitted{json:move json,model:target_model.clone(),stream:req.stream,diagnostics:move diagnostics,source:req.source.clone()}
+}
