@@ -1,0 +1,18 @@
+namespace wood.examples.responses_web_search_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let action:wood.api.openai.responses.WebSearchAction=.FindInPage{pattern:"fixture",url:"https://example.invalid/page",extensions:wood.api.wire.Extensions.empty()}
+    let call=wood.api.openai.responses.WebSearchCall.new("ws_fixture",action,.Completed)
+    call.results=.Set{value:[.Image{value:wood.api.openai.responses.WebSearchImageResult{image_url:"https://example.invalid/image",source_website_url:"https://example.invalid/page",caption:.Clear,thumbnail_url:.Clear,image_width:.Set{value:9007199254740993}}}]}
+    call.validate_param_shape()?
+    let golden="{\"type\":\"web_search_call\",\"id\":\"ws_fixture\",\"action\":{\"type\":\"find_in_page\",\"pattern\":\"fixture\",\"url\":\"https://example.invalid/page\"},\"status\":\"completed\",\"results\":[{\"type\":\"image_result\",\"caption\":null,\"image_url\":\"https://example.invalid/image\",\"source_website_url\":\"https://example.invalid/page\",\"thumbnail_url\":null,\"image_width\":9007199254740993}]}"
+    if call.encode()?!=golden{return false}
+    let req=wood.api.openai.responses.CreateRequest.new();req.input=.Set{value:.Items{items:[.WebSearchCall{value:call}]}}
+    let replay=wood.api.openai.responses.CreateRequest.decode(req.encode()?)?
+    let .Set{value:.Items{items}}=replay.input else{return false}
+    let .WebSearchCall{value:returned}=items[0] else{return false}
+    returned.encode()?==golden
+}
+@export("wood_responses_web_search_probe")
+pub fn wood_responses_web_search_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external native Responses web search replay probe"{assert probe()?}

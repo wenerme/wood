@@ -1,0 +1,57 @@
+namespace wood.api.openai.responses
+
+test "web search native action and result replay through typed Responses boundaries" {
+    let none=wood.api.wire.Extensions.empty()
+    let search:WebSearchAction=.Search{queries:.Set{value:["fixture"]},query:.Unchanged,sources:.Set{value:[.Url{url:"https://example.invalid/source",extensions:none.clone()}]},extensions:none}
+    let call=WebSearchCall.new("ws_fixture",search,.Completed)
+    call.results=.Set{value:[
+        .Text{value:WebSearchTextResult{snippet:.Set{value:"fixture"},title:.Set{value:"Title"},url:.Set{value:"https://example.invalid/source"}}},
+        .Image{value:WebSearchImageResult{image_url:"https://example.invalid/image",source_website_url:"https://example.invalid/source",caption:.Clear,thumbnail_url:.Clear,image_height:.Set{value:0},image_width:.Set{value:9007199254740993}}},
+    ]}
+    let golden="{\"type\":\"web_search_call\",\"id\":\"ws_fixture\",\"action\":{\"type\":\"search\",\"queries\":[\"fixture\"],\"sources\":[{\"type\":\"url\",\"url\":\"https://example.invalid/source\"}]},\"status\":\"completed\",\"results\":[{\"type\":\"text_result\",\"snippet\":\"fixture\",\"title\":\"Title\",\"url\":\"https://example.invalid/source\"},{\"type\":\"image_result\",\"caption\":null,\"image_url\":\"https://example.invalid/image\",\"source_website_url\":\"https://example.invalid/source\",\"thumbnail_url\":null,\"image_height\":0,\"image_width\":9007199254740993}]}"
+    assert call.encode()?==golden
+    call.validate_param_shape()?
+    let response=Response.decode("{\"id\":\"r\",\"object\":\"response\",\"output\":[${golden}]}")?
+    let .WebSearchCall{value:returned}=response.output[0] else {assert false;return}
+    assert returned.id=="ws_fixture"&&returned.status is .Completed
+    let .Search{queries,sources,..}=returned.action else {assert false;return}
+    let .Set{value:q}=queries else {assert false;return};assert q[0]=="fixture"
+    let .Set{value:s}=sources else {assert false;return};assert s[0] is .Url{..}
+    let .Set{value:results}=returned.results else {assert false;return}
+    let .Image{value:image}=results[1] else {assert false;return}
+    assert image.caption is .Clear&&image.thumbnail_url is .Clear&&image.image_width==.Set{value:9007199254740993u64}
+    let req=CreateRequest.new();req.input=.Set{value:.Items{items:[.WebSearchCall{value:call}]}}
+    let decoded=CreateRequest.decode(req.encode()?)?
+    let .Set{value:.Items{items}}=decoded.input else {assert false;return}
+    let .WebSearchCall{value:replay}=items[0] else {assert false;return}
+    assert replay.encode()?==golden
+}
+test "web search native action variants and unknown nested result fields preserve presence" {
+    for raw in ["{\"type\":\"search\",\"queries\":null,\"query\":null,\"sources\":null}","{\"type\":\"open_page\",\"url\":null}","{\"type\":\"find_in_page\",\"pattern\":\"fixture\",\"url\":\"https://example.invalid\",\"vendor\":1.00e50}","{\"type\":\"future_action\",\"x\":1,\"x\":0}"] {
+        assert WebSearchAction.from_value(wood.api.wire.parse_object(raw)?)?.to_value()?.encode()==raw
+    }
+    let raw="{\"type\":\"web_search_call\",\"id\":\"ws\",\"action\":{\"type\":\"search\",\"sources\":[{\"type\":\"future_source\",\"data\":null}]},\"status\":\"future_status\",\"results\":[{\"type\":\"future_result\",\"data\":{\"n\":1.00e50,\"n\":0}}],\"vendor\":false}"
+    let call=WebSearchCall.decode(raw)?;assert call.encode()?==raw
+    assert call.status is .Unknown{..}
+    let .Set{value:results}=call.results else {assert false;return};assert results[0] is .Opaque{..}
+    let image=WebSearchResult.from_value(wood.api.wire.parse_object("{\"type\":\"image_result\",\"image_url\":\"i\",\"source_website_url\":\"s\"}")?)?
+    let .Image{value:v}=image else {assert false;return}
+    assert v.caption is .Unchanged&&v.thumbnail_url is .Unchanged
+    assert (try image.validate_param_shape()).is_err()
+    let text=WebSearchResult.from_value(wood.api.wire.parse_object("{\"type\":\"text_result\",\"title\":null}")?)?;assert (try text.validate_param_shape()).is_err()
+}
+test "web search output item and standalone lifecycle events are typed independently" {
+    for tag in ["response.web_search_call.in_progress","response.web_search_call.searching","response.web_search_call.completed"] {
+        let raw="{\"type\":\"${tag}\",\"item_id\":\"ws\",\"output_index\":0,\"sequence_number\":9007199254740993,\"future\":null}"
+        let event=WebSearchEvent.decode(raw)?;assert event.kind.wire()==tag&&event.sequence_number==9007199254740993u64&&event.encode()?==raw
+    }
+    let done=OutputItemEvent.decode("{\"type\":\"response.output_item.done\",\"sequence_number\":3,\"output_index\":0,\"item\":{\"type\":\"web_search_call\",\"id\":\"ws\",\"action\":{\"type\":\"open_page\",\"url\":\"https://example.invalid\"},\"status\":\"completed\",\"results\":null}}")?
+    let .WebSearchCall{value:call}=done.item else {assert false;return};assert call.results is .Clear&&call.status is .Completed
+}
+test "web search known fields reject malformed types and opaque forgery" {
+    for raw in ["{\"type\":\"web_search_call\",\"id\":\"ws\",\"status\":\"completed\"}","{\"type\":\"web_search_call\",\"id\":\"ws\",\"action\":{\"type\":\"find_in_page\",\"url\":\"u\"},\"status\":\"completed\"}","{\"type\":\"web_search_call\",\"id\":\"ws\",\"action\":{\"type\":\"search\",\"sources\":[{\"type\":\"url\"}]},\"status\":\"completed\"}","{\"type\":\"web_search_call\",\"id\":\"ws\",\"action\":{\"type\":\"search\"},\"status\":\"completed\",\"results\":[{\"type\":\"image_result\",\"image_url\":\"u\",\"source_website_url\":\"s\",\"image_width\":-1}]}","{\"type\":\"web_search_call\",\"id\":\"ws\",\"action\":{\"type\":\"search\",\"query\":null,\"query\":\"x\"},\"status\":\"completed\"}"] {
+        let bad:Option<WebSearchCall> = try WebSearchCall.decode(raw);assert bad.is_none()
+    }
+    let forged:OutputItem=.Opaque{value:wood.api.wire.parse_object("{\"type\":\"web_search_call\"}")?};assert (try forged.wire()).is_err()
+    let action:WebSearchAction=.Opaque{kind:"search",extensions:wood.api.wire.Extensions.empty()};assert (try action.to_value()).is_err()
+}

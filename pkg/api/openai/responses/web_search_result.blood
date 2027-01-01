@@ -1,0 +1,66 @@
+namespace wood.api.openai.responses
+
+pub struct WebSearchTextResult {
+    pub snippet:std.FieldPatch<str> = .Unchanged
+    pub title:std.FieldPatch<str> = .Unchanged
+    pub url:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub struct WebSearchImageResult {
+    pub image_url:str
+    pub source_website_url:str
+    pub caption:std.FieldPatch<str> = .Unchanged
+    pub thumbnail_url:std.FieldPatch<str> = .Unchanged
+    pub image_height:std.FieldPatch<u64> = .Unchanged
+    pub image_width:std.FieldPatch<u64> = .Unchanged
+    pub thumbnail_height:std.FieldPatch<u64> = .Unchanged
+    pub thumbnail_width:std.FieldPatch<u64> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub enum WebSearchResult {
+    Text{value:WebSearchTextResult}
+    Image{value:WebSearchImageResult}
+    Opaque{kind:str,extensions:wood.api.wire.Extensions}
+}
+priv fn web_image_keys()->Vec<str>{["type","caption","image_url","source_website_url","thumbnail_url","image_height","image_width","thumbnail_height","thumbnail_width"]}
+pub fn WebSearchResult.from_value(v:std.json.Value)->WebSearchResult fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    match kind{
+        "text_result"=>.Text{value:WebSearchTextResult{snippet:wood.api.wire.field_string(v,"snippet")?,title:wood.api.wire.field_string(v,"title")?,url:wood.api.wire.field_string(v,"url")?,extensions:wood.api.wire.Extensions.from_object(v,["type","snippet","title","url"])?}},
+        "image_result"=>{
+            let keys=web_image_keys()
+            .Image{value:WebSearchImageResult{image_url:wood.api.wire.required_string(v,"image_url")?,source_website_url:wood.api.wire.required_string(v,"source_website_url")?,caption:wood.api.wire.field_string(v,"caption")?,thumbnail_url:wood.api.wire.field_string(v,"thumbnail_url")?,image_height:wood.api.wire.field_u64(v,"image_height")?,image_width:wood.api.wire.field_u64(v,"image_width")?,thumbnail_height:wood.api.wire.field_u64(v,"thumbnail_height")?,thumbnail_width:wood.api.wire.field_u64(v,"thumbnail_width")?,extensions:wood.api.wire.Extensions.from_object(v,keys)?}}
+        },
+        _=>.Opaque{kind:kind.clone(),extensions:wood.api.wire.Extensions.from_object(v,["type"])?},
+    }
+}
+pub fn WebSearchResult.to_value(v:WebSearchResult)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v{
+        .Text{value}=>{b.push("type",.Str{value:"text_result"});emit_str(mut b,"snippet",value.snippet);emit_str(mut b,"title",value.title);emit_str(mut b,"url",value.url);value.extensions.merge(b.finish(),["type","snippet","title","url"])?},
+        .Image{value}=>{
+            b.push("type",.Str{value:"image_result"});emit_str(mut b,"caption",value.caption);b.push("image_url",.Str{value:value.image_url.clone()});b.push("source_website_url",.Str{value:value.source_website_url.clone()});emit_str(mut b,"thumbnail_url",value.thumbnail_url)
+            emit_count(mut b,"image_height",value.image_height);emit_count(mut b,"image_width",value.image_width);emit_count(mut b,"thumbnail_height",value.thumbnail_height);emit_count(mut b,"thumbnail_width",value.thumbnail_width)
+            let keys=web_image_keys();value.extensions.merge(b.finish(),keys)?
+        },
+        .Opaque{kind,extensions}=>{if kind=="text_result"||kind=="image_result"{fail .WrongProtocol{expected:"typed web search result"}};b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+pub fn WebSearchResult.validate_param_shape(v:WebSearchResult) fails {wood.api.wire.WireError}{
+    match v{
+        .Text{value}=>{
+            if value.snippet is .Clear{fail .WrongType{field:"snippet",expected:"string"}}
+            if value.title is .Clear{fail .WrongType{field:"title",expected:"string"}}
+            if value.url is .Clear{fail .WrongType{field:"url",expected:"string"}}
+        },
+        .Image{value}=>{
+            if value.caption is .Unchanged{fail .Missing{field:"caption"}}
+            if value.thumbnail_url is .Unchanged{fail .Missing{field:"thumbnail_url"}}
+            if value.image_height is .Clear{fail .WrongType{field:"image_height",expected:"integer"}}
+            if value.image_width is .Clear{fail .WrongType{field:"image_width",expected:"integer"}}
+            if value.thumbnail_height is .Clear{fail .WrongType{field:"thumbnail_height",expected:"integer"}}
+            if value.thumbnail_width is .Clear{fail .WrongType{field:"thumbnail_width",expected:"integer"}}
+        },
+        _=>{},
+    }
+}

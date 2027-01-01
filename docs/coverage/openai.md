@@ -166,3 +166,18 @@ inventory records 34 additional field/variant sites in both typed-read and
 typed-construct dimensions, independently compiled with exact fixture
 assertions. Nested output-text annotation/logprob DTOs remain opaque and
 are not included in this new typed coverage.
+
+Responses native web_search_call now has typed status, search/open_page/
+find_in_page actions, URL source metadata, and text/image results. Returned
+and replayed items share a presence-aware representation: output nullable
+search fields, optional image caption/thumbnail and dimensions remain
+representable; opt-in validate_param_shape checks stricter Param nullability
+and the required nullable image caption/thumbnail. Future tags and nested
+extension values remain open. Pixel dimensions and lifecycle indices are
+nonnegative exact integers. The three web search lifecycle event schemas
+are independent notifications, not a collector. The independent offline
+Native/WASM replay probe verifies a find-in-page descriptor and image
+metadata; no search, page access, network call, tool execution or image
+loading is involved. Declaration controls remain a separate unimplemented
+slice; coverage claims exclude unasserted thumbnail dimensions and
+individual optional query value or unasserted status literals.

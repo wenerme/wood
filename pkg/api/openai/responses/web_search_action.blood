@@ -1,0 +1,67 @@
+namespace wood.api.openai.responses
+
+/// Search source metadata only; URL values are never resolved by the codec.
+pub enum WebSearchSource {
+    Url{url:str,extensions:wood.api.wire.Extensions}
+    Opaque{kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn WebSearchSource.from_value(v:std.json.Value)->WebSearchSource fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="url"{return .Url{url:wood.api.wire.required_string(v,"url")?,extensions:wood.api.wire.Extensions.from_object(v,["type","url"])?}}
+    .Opaque{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn WebSearchSource.to_value(v:WebSearchSource)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v{
+        .Url{url,extensions}=>{b.push("type",.Str{value:"url"});b.push("url",.Str{value:url.clone()});extensions.merge(b.finish(),["type","url"])?},
+        .Opaque{kind,extensions}=>{if kind=="url"{fail .WrongProtocol{expected:"typed URL source"}};b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+pub enum WebSearchAction {
+    Search{queries:std.FieldPatch<Vec<str>>,query:std.FieldPatch<str>,sources:std.FieldPatch<Vec<WebSearchSource>>,extensions:wood.api.wire.Extensions}
+    OpenPage{url:std.FieldPatch<str>,extensions:wood.api.wire.Extensions}
+    FindInPage{pattern:str,url:str,extensions:wood.api.wire.Extensions}
+    Opaque{kind:str,extensions:wood.api.wire.Extensions}
+}
+priv fn read_web_sources(v:std.json.Value)->std.FieldPatch<Vec<WebSearchSource>> fails {wood.api.wire.WireError}{
+    match read_shape(v,"sources",.Array)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            let out=Vec.new<WebSearchSource>()
+            for i in 0u64..value.len(){let .Some(item)=value.at_view(i) else {fail .OutOfRange{field:"sources"}};out.push(WebSearchSource.from_value(item.to_owned())?)}
+            .Set{value:move out}
+        },
+    }
+}
+priv fn emit_web_sources(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<WebSearchSource>>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("sources",.Null)},.Set{value}=>{let out=std.buf.new<std.json.Value>();for item in value{out.push(item.to_value()?)};b.push("sources",.List{items:move out})},
+    }
+}
+pub fn WebSearchAction.from_value(v:std.json.Value)->WebSearchAction fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    match kind{
+        "search"=>.Search{queries:read_strings(v,"queries")?,query:wood.api.wire.field_string(v,"query")?,sources:read_web_sources(v)?,extensions:wood.api.wire.Extensions.from_object(v,["type","queries","query","sources"])?},
+        "open_page"=>.OpenPage{url:wood.api.wire.field_string(v,"url")?,extensions:wood.api.wire.Extensions.from_object(v,["type","url"])?},
+        "find_in_page"=>.FindInPage{pattern:wood.api.wire.required_string(v,"pattern")?,url:wood.api.wire.required_string(v,"url")?,extensions:wood.api.wire.Extensions.from_object(v,["type","pattern","url"])?},
+        _=>.Opaque{kind:kind.clone(),extensions:wood.api.wire.Extensions.from_object(v,["type"])?},
+    }
+}
+pub fn WebSearchAction.to_value(v:WebSearchAction)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v{
+        .Search{queries,query,sources,extensions}=>{
+            b.push("type",.Str{value:"search"});emit_strings(mut b,"queries",queries);emit_str(mut b,"query",query);emit_web_sources(mut b,sources)?;extensions.merge(b.finish(),["type","queries","query","sources"])?
+        },
+        .OpenPage{url,extensions}=>{b.push("type",.Str{value:"open_page"});emit_str(mut b,"url",url);extensions.merge(b.finish(),["type","url"])?},
+        .FindInPage{pattern,url,extensions}=>{b.push("type",.Str{value:"find_in_page"});b.push("pattern",.Str{value:pattern.clone()});b.push("url",.Str{value:url.clone()});extensions.merge(b.finish(),["type","pattern","url"])?},
+        .Opaque{kind,extensions}=>{if kind=="search"||kind=="open_page"||kind=="find_in_page"{fail .WrongProtocol{expected:"typed web search action"}};b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+    }
+}
+/// Opt-in SDK Param shape check; tolerant decoding retains output nullable fields.
+pub fn WebSearchAction.validate_param_shape(v:WebSearchAction) fails {wood.api.wire.WireError}{
+    if v is .Search{queries,query,sources,..}{
+        if queries is .Clear{fail .WrongType{field:"queries",expected:"string array"}}
+        if query is .Clear{fail .WrongType{field:"query",expected:"string"}}
+        if sources is .Clear{fail .WrongType{field:"sources",expected:"source array"}}
+    }
+}

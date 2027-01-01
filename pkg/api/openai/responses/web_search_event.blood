@@ -1,0 +1,28 @@
+namespace wood.api.openai.responses
+
+@derive(Copy)
+pub enum WebSearchEventKind { InProgress, Searching, Completed }
+pub fn WebSearchEventKind.from_wire(v:str)->WebSearchEventKind fails {wood.api.wire.WireError}{
+    match v{"response.web_search_call.in_progress"=>.InProgress,"response.web_search_call.searching"=>.Searching,"response.web_search_call.completed"=>.Completed,_=>fail .WrongProtocol{expected:"web search lifecycle event"}}
+}
+pub fn WebSearchEventKind.wire(v:WebSearchEventKind)->str{
+    match v{.InProgress=>"response.web_search_call.in_progress",.Searching=>"response.web_search_call.searching",.Completed=>"response.web_search_call.completed"}
+}
+/// Native lifecycle notification only. Does not imply completed output item
+/// delivery or execute network requests; collector ordering remains separate.
+pub struct WebSearchEvent {
+    pub kind:WebSearchEventKind
+    pub item_id:str
+    pub output_index:u64
+    pub sequence_number:u64
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn WebSearchEvent.from_value(v:std.json.Value)->WebSearchEvent fails {wood.api.wire.WireError}{
+    WebSearchEvent{kind:WebSearchEventKind.from_wire(wood.api.wire.required_string(v,"type")?)?,item_id:wood.api.wire.required_string(v,"item_id")?,output_index:wood.api.wire.required_u64(v,"output_index")?,sequence_number:wood.api.wire.required_u64(v,"sequence_number")?,extensions:wood.api.wire.Extensions.from_object(v,["type","item_id","output_index","sequence_number"])?}
+}
+pub fn WebSearchEvent.to_value(v:WebSearchEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:v.kind.wire()});b.push("item_id",.Str{value:v.item_id.clone()});b.push("output_index",count_json(v.output_index));b.push("sequence_number",count_json(v.sequence_number))
+    v.extensions.merge(b.finish(),["type","item_id","output_index","sequence_number"])?
+}
+pub fn WebSearchEvent.decode(text:str)->WebSearchEvent fails {std.json.Bad,wood.api.wire.WireError}{WebSearchEvent.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn WebSearchEvent.encode(v:WebSearchEvent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

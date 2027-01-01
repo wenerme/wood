@@ -1,0 +1,40 @@
+namespace wood.api.openai.responses
+
+pub enum WebSearchStatus { InProgress, Searching, Completed, Failed, Incomplete, Unknown{wire:str} }
+pub fn WebSearchStatus.from_wire(v:str)->WebSearchStatus{
+    match v{"in_progress"=>.InProgress,"searching"=>.Searching,"completed"=>.Completed,"failed"=>.Failed,"incomplete"=>.Incomplete,_=>.Unknown{wire:v.clone()}}
+}
+pub fn WebSearchStatus.wire(v:WebSearchStatus)->str{
+    match v{.InProgress=>"in_progress",.Searching=>"searching",.Completed=>"completed",.Failed=>"failed",.Incomplete=>"incomplete",.Unknown{wire}=>wire.clone()}
+}
+/// Returned call descriptor and replay representation, never a tool executor.
+pub struct WebSearchCall {
+    pub id:str
+    pub action:WebSearchAction
+    pub status:WebSearchStatus
+    pub results:std.FieldPatch<Vec<WebSearchResult>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn WebSearchCall.new(id:str,action:WebSearchAction,status:WebSearchStatus)->WebSearchCall{WebSearchCall{id:id.clone(),action:action.clone(),status:status.clone()}}
+pub fn WebSearchCall.from_value(v:std.json.Value)->WebSearchCall fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="web_search_call"{fail .WrongProtocol{expected:"web_search_call"}}
+    let results:std.FieldPatch<Vec<WebSearchResult>> = match read_shape(v,"results",.Array)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            let out=Vec.new<WebSearchResult>()
+            for i in 0u64..value.len(){let .Some(item)=value.at_view(i) else {fail .OutOfRange{field:"results"}};out.push(WebSearchResult.from_value(item.to_owned())?)}
+            .Set{value:move out}
+        },
+    }
+    WebSearchCall{id:wood.api.wire.required_string(v,"id")?,action:WebSearchAction.from_value(wood.api.wire.required_kind(v,"action",.Object)?)?,status:WebSearchStatus.from_wire(wood.api.wire.required_string(v,"status")?),results:move results,extensions:wood.api.wire.Extensions.from_object(v,["type","id","action","status","results"])?}
+}
+pub fn WebSearchCall.to_value(v:WebSearchCall)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"web_search_call"});b.push("id",.Str{value:v.id.clone()});b.push("action",v.action.to_value()?);b.push("status",.Str{value:v.status.wire()})
+    match v.results{.Unchanged=>{},.Clear=>{b.push("results",.Null)},.Set{value}=>{let out=std.buf.new<std.json.Value>();for item in value{out.push(item.to_value()?)};b.push("results",.List{items:move out})}}
+    v.extensions.merge(b.finish(),["type","id","action","status","results"])?
+}
+pub fn WebSearchCall.decode(text:str)->WebSearchCall fails {std.json.Bad,wood.api.wire.WireError}{WebSearchCall.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn WebSearchCall.encode(v:WebSearchCall)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+pub fn WebSearchCall.validate_param_shape(v:WebSearchCall) fails {wood.api.wire.WireError}{
+    v.action.validate_param_shape()?
+    if v.results is .Set{value}{for item in value{item.validate_param_shape()?}}
+}
