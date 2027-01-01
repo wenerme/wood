@@ -145,3 +145,4 @@ jsonschema-reference:
     python3 scripts/check-jsonschema-cardinality.py
     python3 scripts/check-jsonschema-prefix.py
     python3 scripts/check-jsonschema-contains.py
+    python3 scripts/check-jsonschema-dependencies.py
