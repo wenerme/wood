@@ -1,0 +1,31 @@
+namespace wood.api.google.generate_content
+
+/// Native timestamp strings preserved without parsing or normalizing. Start inclusive, end exclusive.
+pub struct SearchTimeRange {
+    pub start_time:std.FieldPatch<str> = .Unchanged
+    pub end_time:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn SearchTimeRange.new()->SearchTimeRange{SearchTimeRange{}}
+pub fn SearchTimeRange.from_value(v:std.json.Value)->SearchTimeRange fails {wood.api.wire.WireError} {
+    SearchTimeRange{
+        start_time:wood.api.wire.field_string(v,"startTime")?,
+        end_time:wood.api.wire.field_string(v,"endTime")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["startTime","endTime"])?}
+}
+pub fn SearchTimeRange.to_value(v:SearchTimeRange)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    emit_string(mut b,"startTime",v.start_time)
+    emit_string(mut b,"endTime",v.end_time)
+    v.extensions.merge(b.finish(),["startTime","endTime"])?
+}
+pub fn SearchTimeRange.decode(text:str)->SearchTimeRange fails {std.json.Bad,wood.api.wire.WireError}{SearchTimeRange.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn SearchTimeRange.encode(v:SearchTimeRange)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// REST requires both endpoints if either is set. Structural check only;
+// Timestamp syntax and ordering are not evaluated.
+pub fn SearchTimeRange.validate_pair(v:SearchTimeRange) fails {wood.api.wire.WireError} {
+    let start=v.start_time is .Set{..}
+    let end=v.end_time is .Set{..}
+    if start!=end{fail .WrongProtocol{expected:"googleSearch timeRangeFilter with both or neither timestamp"}}
+}

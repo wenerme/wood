@@ -1,0 +1,38 @@
+namespace wood.api.google.generate_content
+
+/// Native GoogleSearch declaration; mode restrictions reflect the pinned SDK converter. No search execution or model eligibility inference.
+pub struct GoogleSearch {
+    pub search_types:std.FieldPatch<SearchTypes> = .Unchanged
+    pub blocking_confidence:std.FieldPatch<str> = .Unchanged
+    pub exclude_domains:std.FieldPatch<Vec<str>> = .Unchanged
+    pub time_range_filter:std.FieldPatch<SearchTimeRange> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn GoogleSearch.new()->GoogleSearch{GoogleSearch{}}
+pub fn GoogleSearch.from_value(v:std.json.Value)->GoogleSearch fails {wood.api.wire.WireError} {
+    GoogleSearch{
+        search_types:match wood.api.wire.wire_field(v,"searchTypes")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:SearchTypes.from_value(value)?}},
+        blocking_confidence:wood.api.wire.field_string(v,"blockingConfidence")?,
+        exclude_domains:read_generation_strings(v,"excludeDomains")?,
+        time_range_filter:match wood.api.wire.wire_field(v,"timeRangeFilter")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:SearchTimeRange.from_value(value)?}},
+        extensions:wood.api.wire.Extensions.from_object(v,["searchTypes","blockingConfidence","excludeDomains","timeRangeFilter"])?}
+}
+pub fn GoogleSearch.to_value(v:GoogleSearch)->std.json.Value fails {wood.api.wire.WireError} {
+    let b=std.json.object()
+    match v.search_types{.Unchanged=>{},.Clear=>{b.push("searchTypes",.Null)},.Set{value}=>{b.push("searchTypes",value.to_value()?)}}
+    emit_string(mut b,"blockingConfidence",v.blocking_confidence)
+    emit_generation_strings(mut b,"excludeDomains",v.exclude_domains)
+    match v.time_range_filter{.Unchanged=>{},.Clear=>{b.push("timeRangeFilter",.Null)},.Set{value}=>{b.push("timeRangeFilter",value.to_value()?)}}
+    v.extensions.merge(b.finish(),["searchTypes","blockingConfidence","excludeDomains","timeRangeFilter"])?
+}
+pub fn GoogleSearch.decode(text:str)->GoogleSearch fails {std.json.Bad,wood.api.wire.WireError}{GoogleSearch.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn GoogleSearch.encode(v:GoogleSearch)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Only the two explicit _GoogleSearch_to_mldev rejection branches.
+/// Vertex passes the native object through; no admission inference.
+pub fn GoogleSearch.validate_mode(v:GoogleSearch,mode:GenerationMode) fails {wood.api.wire.WireError} {
+    if mode==.Mldev {
+        if v.blocking_confidence is .Set{..}{fail .WrongProtocol{expected:"Mldev googleSearch without blockingConfidence"}}
+        if v.exclude_domains is .Set{..}{fail .WrongProtocol{expected:"Mldev googleSearch without excludeDomains"}}
+    }
+}

@@ -1,0 +1,53 @@
+namespace wood.api.google.generate_content
+
+test "native search declarations preserve marker objects and timestamp strings" {
+    let types=SearchTypes{web_search:.Set{value:WebSearch.new()},image_search:.Set{value:ImageSearch.new()}}
+    let time=SearchTimeRange{start_time:.Set{value:"2026-12-01T00:00:00Z"},end_time:.Set{value:"2026-12-31T23:59:59.123Z"}}
+    time.validate_pair()?
+    let search=GoogleSearch{search_types:.Set{value:move types},time_range_filter:.Set{value:move time}}
+    let user=Content.new([Part.new_text("fixture")]);user.role=.Set{value:.User}
+    let tool=Tool{google_search:.Set{value:move search}}
+    let request=Request{contents:[move user],tools:.Set{value:[move tool]},extensions:wood.api.wire.Extensions.empty()}
+    request.validate_mode(.Mldev)?
+    let golden=r#"{"contents":[{"role":"user","parts":[{"text":"fixture"}]}],"tools":[{"googleSearch":{"searchTypes":{"webSearch":{},"imageSearch":{}},"timeRangeFilter":{"startTime":"2026-12-01T00:00:00Z","endTime":"2026-12-31T23:59:59.123Z"}}}]}"#
+    assert request.encode()?==golden
+    let parsed=Request.decode(golden)?
+    let .Set{value:tools}=parsed.tools else {assert false;return}
+    let .Set{value:gs}=tools[0].google_search else {assert false;return}
+    let .Set{value:kinds}=gs.search_types else {assert false;return}
+    assert kinds.web_search is .Set{..} && kinds.image_search is .Set{..}
+    let .Set{value:range}=gs.time_range_filter else {assert false;return}
+    assert range.end_time==.Set{value:"2026-12-31T23:59:59.123Z"}
+    assert parsed.to_wire_request()?.encode()==golden
+}
+test "native search mode checks reflect explicit SDK converter branches only" {
+    let raw=r#"{"googleSearch":{"searchTypes":{"webSearch":null,"imageSearch":{"future":1.00e50,"future":false}},"blockingConfidence":"FUTURE_THRESHOLD","excludeDomains":[],"timeRangeFilter":{"startTime":null,"endTime":null,"vendor":0},"future":null}}"#
+    let tool=Tool.decode(raw)?
+    assert tool.encode()?==raw
+    tool.validate_mode(.Vertex)?
+    assert (try tool.validate_mode(.Mldev)).is_err()
+    let .Set{value:search}=tool.google_search else {assert false;return}
+    assert search.blocking_confidence==.Set{value:"FUTURE_THRESHOLD"}
+    let .Set{value:types}=search.search_types else {assert false;return}
+    assert types.web_search is .Clear
+    let .Set{value:image}=types.image_search else {assert false;return}
+    assert image.extensions.wire().encode()==r#"{"future":1.00e50,"future":false}"#
+    Tool.decode(r#"{"googleSearch":{"blockingConfidence":null,"excludeDomains":null}}"#)?.validate_mode(.Mldev)?
+    let blocked_domain=Tool.decode(r#"{"googleSearch":{"excludeDomains":[]}}"#)?
+    assert (try blocked_domain.validate_mode(.Mldev)).is_err()
+    let blocked_conf=Tool.decode(r#"{"googleSearch":{"blockingConfidence":"BLOCK_HIGH_AND_ABOVE"}}"#)?
+    assert (try blocked_conf.validate_mode(.Mldev)).is_err()
+    let absent=GoogleSearch.new();assert absent.encode()?=="{}"
+    assert GoogleSearch.decode(r#"{"searchTypes":null}"#)?.search_types is .Clear
+    let one=SearchTimeRange.decode(r#"{"startTime":"2026-12-01T00:00:00Z"}"#)?
+    assert (try one.validate_pair()).is_err()
+    SearchTimeRange.new().validate_pair()?
+}
+test "known malformed GoogleSearch field shapes and collisions fail" {
+    for raw in [r#"{"searchTypes":[]}"#,r#"{"searchTypes":{"webSearch":false}}"#,r#"{"searchTypes":{"imageSearch":[]}}"#,r#"{"timeRangeFilter":{"startTime":10}}"#,r#"{"excludeDomains":[0]}"#,r#"{"blockingConfidence":false}"#,r#"{"searchTypes":null,"searchTypes":{}}"#] {
+        let invalid:Option<GoogleSearch> = try GoogleSearch.decode(raw);assert invalid is .None
+    }
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"searchTypes":null}"#)?,[])?
+    let shadow=GoogleSearch{extensions:move ext}
+    let bad:Option<str> = try shadow.encode();assert bad is .None
+}

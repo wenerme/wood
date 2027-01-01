@@ -243,3 +243,13 @@ list those fields; _Tool_to_vertex explicitly rejects fileSearch. The
 optional required-field presence check does not infer a minimum count,
 resource existence, filter syntax, model availability or credentials.
 This is a declarative codec, not retrieval or evaluation of the filter.
+
+GoogleSearch declares typed SearchTypes (distinct empty web/image markers),
+SearchTimeRange (opaque timestamp pair) and open blockingConfidence and
+excludeDomains. Pinned SDK converter rejects non-null blockingConfidence
+and excludeDomains in Mldev but maps searchTypes/timeRangeFilter.
+REST documents the two search markers and paired timestamps; the inspected
+content.proto blob 1e37f868c5b66594ec120f46409cb843b8cbf616 contains only
+the earlier interval member. Preserve these source differences without
+inferring model eligibility or full Vertex parity. Pair presence is a
+separate opt-in structural check, not timestamp parsing or a search action.
