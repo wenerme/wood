@@ -8,16 +8,27 @@ woctl service.
 - Input: `offset`, `limit`, `total` (unsigned 64-bit integers).
 - Require `1 <= limit <= 1000` and `offset <= total`.
 - Output: `start`, `end_exclusive`, `has_more`.
-- Unknown local input fields are rejected. Exact numeric tokens are retained.
-- The output JSON Schema is authored independently with
-  `wood.jsonschema` construction helpers; it is not derived from the
-  output struct. Its closed object and numeric ranges describe the wire
-  shape. Cross-field semantics are explicitly enforced by the dynamic
-  adapter, not assumed from a JSON Schema validator.
+- `Input` and `Output` derive the pinned compiler's `std.Json` and
+  `std.JsonSchema` with `@std.Json(deny_unknown_fields)`. The derived
+  closed-object shapes and required fields are authoritative. The contract
+  augments the existing derived integer properties with only the missing
+  exact maxima and the application-specific limit minimum/`MAX_LIMIT`; the
+  compiler-provided minimum of zero is preserved;
+  independent golden schema strings verify the final shape and numeric lexemes.
+- `read_window(input)` uses `wood.service.Runtime` through the normal typed
+  validation/encoding boundary. It rejects invalid input before invoking
+  the selected effect, decodes the returned closed DTO, and verifies
+  cross-field invariants before exposing results. JSON Schema is descriptive,
+  not assumed to be a runtime validator.
 - The replaceable `Window` service is selected via Blood's native
-  `provide`/layer model; a badly behaving typed implementation fails
-  before its output is returned. The dynamic call never performs discovery
-  or grants permissions from metadata.
+  `provide`/layer model. The local dynamic adapter validates independently
+  against malformed input or an incorrectly behaving typed implementation.
+- The identical typed caller works with the existing `Runtime.Remote` and
+  an in-memory Wode-shaped transport. Independent GET schema and POST call
+  fixtures verify exact request bodies and equivalent operation descriptors,
+  including the u64 boundary, unknown-field rejection and invalid output.
+  No discovery is needed for an ordinary ungated invocation; discovery
+  metadata never grants permissions.
 
 Run with the pinned compiler installed:
 
@@ -32,9 +43,9 @@ wasmtime run --invoke wood_service_window_smoke target/service-window.wasm
 # expected: 1
 ```
 
-Both builds use the same deterministic fixture function. The native tests
-separately verify exact authored schema and request/result JSON, the
-`u64` edge without overflow, empty windows, input rejection before a
-sentinel service can execute, and invalid typed output from an injected
-replacement. No network, credentials, I/O capability, or runtime host
-imports are needed.
+Both builds use the same deterministic fixture function. Native tests
+verify independent goldens, required and closed derived schema shapes, exact
+request/result JSON, the `u64` edge without overflow, empty windows, malformed
+input rejection before local execution or remote transport, and malformed or
+semantically incorrect outputs. No network, credentials, I/O capability, or
+runtime host imports are needed.

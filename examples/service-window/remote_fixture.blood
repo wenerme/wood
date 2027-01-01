@@ -1,0 +1,104 @@
+namespace wood.examples.service_window
+
+// Independently authored Wode-shaped fixture: never derived from page_schema.
+priv fn wire_discovery() -> str {
+    let raw = r#"{"service":{"name":"page","readOnly":true},"tools":{"window":{"title":"Page window","description":"Bounded half-open page window","inputSchema":"#
+    raw.push(INPUT_GOLDEN)
+    raw.push(r#", "outputSchema":"#)
+    raw.push(OUTPUT_GOLDEN)
+    raw.push(r#", "annotations":{"readOnlyHint":true}}}}"#)
+    move raw
+}
+priv layer wood.service.remote.Endpoint.PageFixture: wood.service.remote.Endpoint {
+    fn config(name:str) -> wood.service.remote.Config fails {wood.service.Error} {
+        if name!="page"{fail .UnknownService}
+        wood.service.remote.Config.new("https://offline.example.test/api",.None)
+    }
+    fn context(name:str) -> wood.service.remote.Context fails {wood.service.Error} {
+        if name!="page"{fail .UnknownService}
+        wood.service.remote.Context.new()
+    }
+}
+priv fn response(text:str) -> wood.req.Response {
+    wood.req.Response {status:200u16,headers:[],body:std.bytes.of_str(text)}
+}
+priv layer wood.req.Transport.PageFixture: wood.req.Transport {
+    fn send(request:wood.req.Request) -> wood.req.Response fails {wood.req.TransportError} {
+        if request.operation_id=="wode.service.schema" {
+            assert request.method=="GET" && request.url=="https://offline.example.test/api/service/page/schema"
+            assert request.body.is_none()
+            return response(wire_discovery())
+        }
+        assert request.operation_id=="wode.service.call" && request.method=="POST"
+        assert request.url=="https://offline.example.test/api/service/page/call"
+        let .Some(body)=request.body else {fail .Unavailable}
+        let body_text:Option<str> = try body.clone().into_str()
+        let .Some(text)=body_text else {fail .Unavailable}
+        if text==r#"{"toolName":"window","input":{"offset":2,"limit":3,"total":10}}"# {
+            return response(r#"{"start":2,"end_exclusive":5,"has_more":true}"#)
+        }
+        if text==r#"{"toolName":"window","input":{"offset":18446744073709551613,"limit":1000,"total":18446744073709551615}}"# {
+            return response(r#"{"start":18446744073709551613,"end_exclusive":18446744073709551615,"has_more":false}"#)
+        }
+        assert false
+        fail .Unavailable
+    }
+}
+priv layer wood.req.Transport.PageInvalidResult(raw:str): wood.req.Transport {
+    fn send(request:wood.req.Request) -> wood.req.Response fails {wood.req.TransportError} {
+        // read_window must not require describe before direct operation invocation.
+        assert request.operation_id=="wode.service.call" && request.method=="POST"
+        response(raw)
+    }
+}
+priv layer wood.req.Transport.PageNeverCalled: wood.req.Transport {
+    fn send(_request:wood.req.Request) -> wood.req.Response fails {wood.req.TransportError} {
+        assert false
+        fail .Unavailable
+    }
+}
+
+pub fn remote_fixture() -> bool fails {wood.service.Error} {
+    let local = page_schema()?
+    let .Some(l)=local.find("window") else {return false}
+    let .Some(local_out)=l.output_schema else {return false}
+    provide {wood.service.remote.Endpoint.PageFixture,wood.req.Transport.PageFixture,wood.service.Runtime.Remote} {
+        let remote=wood.service.describe("page")?
+        let .Some(r)=remote.find("window") else {return false}
+        let .Some(remote_out)=r.output_schema else {return false}
+        if remote.name!=local.name || l.name!=r.name || l.title!=r.title || l.description!=r.description || l.read_only!=r.read_only {return false}
+        if l.input_schema.encode()!=r.input_schema.encode() || local_out.encode()!=remote_out.encode() {return false}
+        let .Some(la)=l.annotations else {return false}
+        let .Some(ra)=r.annotations else {return false}
+        if la.read_only_hint!=ra.read_only_hint || la.destructive_hint!=ra.destructive_hint || la.supports_dry_run!=ra.supports_dry_run{return false}
+        let regular=read_window(Input{offset:2u64,limit:3u64,total:10u64})?
+        let edge=read_window(Input{offset:std.u64.MAX-2u64,limit:1000u64,total:std.u64.MAX})?
+        regular.start==2u64 && regular.end_exclusive==5u64 && regular.has_more && edge.start==std.u64.MAX-2u64 && edge.end_exclusive==std.u64.MAX && !edge.has_more
+    }
+}
+pub fn rejected_remote_fixture() -> bool fails {wood.service.Error} {
+    provide {wood.service.remote.Endpoint.PageFixture,wood.req.Transport.PageNeverCalled,wood.service.Runtime.Remote} {
+        for invalid in [Input{offset:0u64,limit:0u64,total:10u64},Input{offset:2u64,limit:MAX_LIMIT+1u64,total:10u64},Input{offset:11u64,limit:3u64,total:10u64}] {
+            let rejected=try {let _=read_window(invalid)?;false} catch {wood.service.Error.InvalidInput=>true,_=>?}
+            if !rejected{return false}
+        }
+    }
+    for raw in [
+        "null", "{}", r#"{"start":2,"end_exclusive":5}"#,
+        r#"{"start":2,"end_exclusive":5,"has_more":"true"}"#,
+        r#"{"start":2,"end_exclusive":5,"has_more":true,"extra":0}"#,
+        r#"{"start":2,"start":2,"end_exclusive":5,"has_more":true}"#,
+        r#"{"start":2,"end_exclusive":18446744073709551616,"has_more":true}"#,
+        r#"{"start":3,"end_exclusive":5,"has_more":true}"#,
+        r#"{"start":2,"end_exclusive":1,"has_more":true}"#,
+        r#"{"start":2,"end_exclusive":10,"has_more":false}"#,
+        r#"{"start":2,"end_exclusive":4,"has_more":true}"#,
+        r#"{"start":2,"end_exclusive":5,"has_more":false}"#,
+    ] {
+        provide {wood.service.remote.Endpoint.PageFixture,wood.req.Transport.PageInvalidResult(raw.clone()),wood.service.Runtime.Remote} {
+            let rejected=try {let _=read_window(Input{offset:2u64,limit:3u64,total:10u64})?;false} catch {wood.service.Error.InvalidOutput=>true,_=>?}
+            if !rejected{return false}
+        }
+    }
+    true
+}

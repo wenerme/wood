@@ -1,0 +1,62 @@
+namespace wood.service.remote
+
+priv fn raw_with_extension(extension: std.json.Value) -> std.json.Value fails { std.json.Bad } {
+    let raw = std.json.object()
+    raw.push("tools", std.json.Value.parse(r#"{"echo":{"inputSchema":{}}}"#)?)
+    let items = std.buf.new<std.json.Value>()
+    items.push(extension.clone())
+    raw.push("future", .List { items: move items })
+    raw.finish()
+}
+
+test "Discovery rejects malformed numeric lexemes nested in unknown fields" {
+    let raw = raw_with_extension(.Number { value: std.json.Number {text:"1e"} })?
+    assert (try {
+        let _ = Discovery.from_value(raw)?
+        false
+    } catch { Error.InvalidSchema => true, _ => ? })
+}
+
+test "Discovery rejects skewed object key value buffers nested in unknown fields" {
+    let keys = std.buf.new<str>()
+    keys.push("orphan")
+    let values = std.buf.new<std.json.Value>()
+    let raw = raw_with_extension(.Object {keys:move keys, values:move values})?
+    assert (try {
+        let _ = Discovery.from_value(raw)?
+        false
+    } catch { Error.InvalidSchema => true, _ => ? })
+}
+
+test "Discovery preserves valid duplicate extension pairs and exact number lexemes" {
+    let text = r#"{"tools":{"echo":{"title":"Echo","inputSchema":{"type":"object","x-value":1.00e+2},"outputSchema":{"x-size":9007199254740993},"annotations":{"readOnlyHint":true,"vendor":0,"vendor":1},"vendor":false,"vendor":null}},"future":[{"n":1.00e+2,"n":-0}],"future":9007199254740993}"#
+    let d = Discovery.from_value(std.json.Value.parse(text)?)?
+    assert d.wire().encode() == text
+    let schema = d.to_service_schema("demo")?
+    assert schema.name == "demo"
+    let .Some(echo) = schema.find("echo") else { assert false; return }
+    assert echo.title == .Some("Echo") && echo.read_only
+    assert echo.input_schema.encode() == r#"{"type":"object","x-value":1.00e+2}"#
+    let .Some(output) = echo.output_schema else { assert false; return }
+    assert output.encode() == r#"{"x-size":9007199254740993}"#
+    assert echo.description.is_none()
+    let .Some(hints) = echo.annotations else { assert false; return }
+    assert hints.read_only_hint == .Some(true)
+    assert hints.destructive_hint.is_none() && hints.supports_dry_run.is_none()
+}
+
+test "Discovery rejects invalid numeric DOM inside declared schema before projection" {
+    let schema = std.json.object()
+    schema.push("type", .Str { value:"object" })
+    schema.push("x-invalid", .Number {value:std.json.Number{text:"1e"}})
+    let tool = std.json.object()
+    tool.push("inputSchema", schema.finish())
+    let tools = std.json.object()
+    tools.push("echo", tool.finish())
+    let raw = std.json.object()
+    raw.push("tools", tools.finish())
+    assert (try {
+        let _ = Discovery.from_value(raw.finish())?
+        false
+    } catch { Error.InvalidSchema => true, _ => ? })
+}

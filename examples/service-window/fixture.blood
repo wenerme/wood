@@ -1,5 +1,6 @@
 namespace wood.examples.service_window
 
+priv const INPUT_GOLDEN: str = r#"{"type":"object","properties":{"offset":{"type":"integer","minimum":0,"maximum":18446744073709551615},"limit":{"type":"integer","minimum":1,"maximum":1000},"total":{"type":"integer","minimum":0,"maximum":18446744073709551615}},"required":["offset","limit","total"],"additionalProperties":false}"#
 priv const OUTPUT_GOLDEN: str = "{\"type\":\"object\",\"properties\":{\"start\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":18446744073709551615},\"end_exclusive\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":18446744073709551615},\"has_more\":{\"type\":\"boolean\"}},\"required\":[\"start\",\"end_exclusive\",\"has_more\"],\"additionalProperties\":false}"
 
 priv fn call_value(raw: str) -> wood.service.Call fails { std.json.Bad } {
@@ -10,7 +11,7 @@ pub fn valid_fixture() -> bool fails { std.json.Bad, wood.service.Error } {
         let schema=wood.service.describe("page")?
         let .Some(op)=schema.find("window") else {return false}
         let .Some(output)=op.output_schema else {return false}
-        if !op.read_only || op.title!=.Some("Page window") || output.encode()!=OUTPUT_GOLDEN {return false}
+        if !op.read_only || op.title!=.Some("Page window") || output.encode()!=OUTPUT_GOLDEN || op.input_schema.encode()!=INPUT_GOLDEN {return false}
         let .Some(properties)=op.input_schema.keyword("properties") else {return false}
         let found:Option<std.json.Value> = try properties.get("limit")
         let .Some(limit)=found else {return false}
@@ -20,7 +21,10 @@ pub fn valid_fixture() -> bool fails { std.json.Bad, wood.service.Error } {
         let edge=wood.service.invoke(call_value("{\"offset\":18446744073709551613,\"limit\":1000,\"total\":18446744073709551615}")?)?
         if edge.encode()!="{\"start\":18446744073709551613,\"end_exclusive\":18446744073709551615,\"has_more\":false}" {return false}
         let empty=wood.service.invoke(call_value("{\"offset\":7,\"limit\":1,\"total\":7}")?)?
-        empty.encode()=="{\"start\":7,\"end_exclusive\":7,\"has_more\":false}"
+        if empty.encode()!="{\"start\":7,\"end_exclusive\":7,\"has_more\":false}" {return false}
+        let typed = read_window(Input{offset:2u64,limit:3u64,total:10u64})?
+        let typed_edge = read_window(Input{offset:std.u64.MAX-2u64,limit:1000u64,total:std.u64.MAX})?
+        typed.start==2u64 && typed.end_exclusive==5u64 && typed.has_more && typed_edge.start==std.u64.MAX-2u64 && typed_edge.end_exclusive==std.u64.MAX && !typed_edge.has_more
     }
 }
 priv layer Window.NeverCalled: Window {
@@ -79,7 +83,9 @@ priv fn contract_smoke() -> bool {
     let valid:Option<bool> = try valid_fixture()
     let bad_input:Option<bool> = try rejected_input_fixture()
     let bad_output:Option<bool> = try rejected_output_fixture()
-    valid==.Some(true) && bad_input==.Some(true) && bad_output==.Some(true)
+    let remote:Option<bool> = try remote_fixture()
+    let invalid_remote:Option<bool> = try rejected_remote_fixture()
+    valid==.Some(true) && bad_input==.Some(true) && bad_output==.Some(true) && remote==.Some(true) && invalid_remote==.Some(true)
 }
 // Native exit status and freestanding WASM result exercise the SAME fixture.
 pub fn main() -> u8 { if contract_smoke() {0u8}else{1u8} }

@@ -1,12 +1,14 @@
 namespace wood.examples.service_window
 
-@derive(Copy, std.Json)
+@derive(Copy, std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
 pub struct Input {
     pub offset: u64
     pub limit: u64
     pub total: u64
 }
-@derive(Copy, std.Json)
+@derive(Copy, std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
 pub struct Output {
     pub start: u64
     pub end_exclusive: u64
@@ -20,14 +22,7 @@ priv fn validate_input(input: Input) fails { wood.service.Error } {
     }
 }
 priv fn decode_window_input(raw: std.json.Value) -> Input fails { wood.service.Error } {
-    // This local contract is closed; the generic JSON codec is not a
-    // JSON Schema validator and need not reject additional fields.
     let input = wood.service.decode_input<Input>(raw)?
-    let .Object { keys, .. } = raw else { fail .InvalidInput }
-    for i in 0u64..keys.len() {
-        let key = keys.get(i)
-        if key != "offset" && key != "limit" && key != "total" { fail .InvalidInput }
-    }
     validate_input(input)?
     input
 }
@@ -42,32 +37,52 @@ priv fn validate_output(input: Input, output: Output) fails { wood.service.Error
         output.has_more != (output.end_exclusive < input.total) { fail .InvalidOutput }
 }
 
-priv fn input_schema() -> wood.jsonschema.Schema fails { wood.service.Error } {
-    wood.jsonschema.Schema.parse("{\"type\":\"object\",\"properties\":{\"offset\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":18446744073709551615},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1000},\"total\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":18446744073709551615}},\"required\":[\"offset\",\"limit\",\"total\"],\"additionalProperties\":false}") catch { _ => fail .InvalidDefinition }
+// The compiler owns object shape, required fields and closed-object policy.
+// Annotate only numeric bounds lost by its current generic integer schema.
+priv fn number_bounds(move schema: wood.jsonschema.Schema, field: str, minimum: u64, maximum: u64) -> wood.jsonschema.Schema fails { wood.jsonschema.Error } {
+    let .Some(properties) = schema.keyword("properties") else { fail .ExpectedObject }
+    let nested = properties.get(field) catch { _ => fail .ExpectedObject }
+    let property = wood.jsonschema.Schema.from_value(nested)?
+    // The pinned u64 derive emits minimum:0 already. Only tighten the
+    // application-specific limit minimum, and supply the missing maximum.
+    let min = if minimum == 0u64 { move property } else {
+        wood.jsonschema.Schema.with_keyword(move property, "minimum", .Number {value:std.json.Number{text:std.text.show(minimum)}})?
+    }
+    let max = wood.jsonschema.Schema.with_keyword(move min, "maximum", .Number {value:std.json.Number{text:std.text.show(maximum)}})?
+    wood.jsonschema.Schema.with_property(move schema, field, move max)?
 }
-priv fn unsigned_schema() -> wood.jsonschema.Schema fails { wood.jsonschema.Error } {
-    let schema = wood.jsonschema.Schema.typed(.Integer)
-    let min = wood.jsonschema.Schema.with_keyword(move schema,"minimum",.Number{value:std.json.Number{text:"0"}})?
-    wood.jsonschema.Schema.with_keyword(move min,"maximum",.Number{value:std.json.Number{text:"18446744073709551615"}})?
+priv fn bound_input(move schema: wood.jsonschema.Schema) -> wood.jsonschema.Schema fails { wood.jsonschema.Error } {
+    let offset = number_bounds(move schema,"offset",0u64,std.u64.MAX)?
+    let limit = number_bounds(move offset,"limit",1u64,MAX_LIMIT)?
+    number_bounds(move limit,"total",0u64,std.u64.MAX)?
 }
-/// Independently authored public output schema, not generated from Output.
+priv fn bound_output(move schema: wood.jsonschema.Schema) -> wood.jsonschema.Schema fails { wood.jsonschema.Error } {
+    let start = number_bounds(move schema,"start",0u64,std.u64.MAX)?
+    number_bounds(move start,"end_exclusive",0u64,std.u64.MAX)?
+}
 pub fn output_schema() -> wood.jsonschema.Schema fails { wood.jsonschema.Error } {
-    let schema = wood.jsonschema.Schema.typed(.Object)
-    let start = wood.jsonschema.Schema.with_property(move schema,"start",unsigned_schema()?)?
-    let end = wood.jsonschema.Schema.with_property(move start,"end_exclusive",unsigned_schema()?)?
-    let flags = wood.jsonschema.Schema.with_property(move end,"has_more",wood.jsonschema.Schema.typed(.Boolean))?
-    let required = wood.jsonschema.Schema.with_required(move flags,["start","end_exclusive","has_more"])?
-    wood.jsonschema.Schema.with_additional_properties(move required,wood.jsonschema.Schema.boolean(false))?
+    bound_output(wood.jsonschema.Schema.from_type<Output>()?)?
 }
 pub fn page_schema() -> wood.service.Schema fails { wood.service.Error } {
-    let output = output_schema() catch { _ => fail .InvalidDefinition }
-    wood.service.Schema.new("page",[
-        wood.service.Operation {
-            name:"window",description:.Some("Bounded half-open page window"),
-            input_schema:input_schema()?,output_schema:.Some(move output),read_only:true,
-            title:.Some("Page window"),
-        }
-    ])?
+    let operation = wood.service.Operation.typed<Input,Output>("window",.Some("Bounded half-open page window"),true)?
+    operation.title = .Some("Page window")
+    operation.annotations = .Some(wood.service.OperationAnnotations{read_only_hint:.Some(true)})
+    operation.input_schema = bound_input(operation.input_schema.clone()) catch { _ => fail .InvalidDefinition }
+    let .Some(output) = operation.output_schema else { fail .InvalidDefinition }
+    operation.output_schema = .Some(bound_output(output.clone()) catch { _ => fail .InvalidDefinition })
+    wood.service.Schema.new("page",[move operation])?
+}
+
+/// Typed caller boundary works with either the local or remote Runtime layer.
+/// Validate before invoking the effect, then structurally decode and validate
+/// the returned closed DTO against the original request's invariants.
+pub fn read_window(input: Input) -> Output needs { wood.service.Runtime } fails { wood.service.Error } {
+    validate_input(input)?
+    let request = wood.service.encode_output(input) catch { _ => fail .InvalidInput }
+    let raw = wood.service.invoke(wood.service.Call{service:"page",operation:"window",input:move request})?
+    let output = wood.service.decode_input<Output>(raw) catch { _ => fail .InvalidOutput }
+    validate_output(input,output)?
+    output
 }
 
 // The explicit typed service is replaceable. The dynamic adapter has no

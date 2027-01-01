@@ -140,8 +140,11 @@ credentials remain distinct. No global dynamic registration side effect.
 `wood.service.remote` uses `wood.req` portable request declarations and
 the selected Transport for Wode's GET /service/{id}/schema and POST
 /service/{id}/call (and /call-bound where principal binding is declared).
-Provider-native Discovery retains unknown raw data including large
-numbers, projection exposes only shared metadata. Exact fake-transport
+Provider-native Discovery retains unknown raw data including duplicate extension
+pairs and exact numeric lexemes. Admission validates the entire DOM (number
+lexemes, object-buffer shape and depth) before inspecting known fields; the
+shared schema projection exposes only known metadata under its stricter schema
+rules. Exact fake-transport
 tests verify percent-encoded path segments, injected authorization,
 explicit null and 204, fresh preflight for identity/principal/dryRun,
 no redirect/downgrade fallback, and local/remote Runtime equivalence.
@@ -326,7 +329,9 @@ keys remain in the original remote Discovery wire representation.
 
 
 The separate [typed service window example](../examples/service-window/README.md)
-demonstrates a local replaceable Blood service, operation schema independently
-authored from structs and explicit semantic admission/result validation.
+demonstrates a local replaceable Blood service, compiler-derived closed schema
+shape with exact numeric bound annotations, and typed caller admission/result
+validation shared by local and remote Runtime layers. Independent golden
+schemas and offline Wode-shaped transport fixtures exercise exact u64 values.
 Its native fixture and freestanding exported smoke use the same deterministic
 input/output contract without registering a production command or service.
