@@ -1,0 +1,110 @@
+namespace wood.peg
+
+/// A locally resolved reference. An external target names an import declaration
+/// and an optional exported start rule (None means default). It is not a module handle.
+pub enum LinkTarget {
+    Local {rule_index:u64}
+    External {declaration_index:u64, start_rule:Option<Vec<u16>>}
+}
+pub struct LinkReference {
+    pub expression:ExprId
+    pub target:LinkTarget
+}
+/// Source-only link plan. No file, module, export or initializer is loaded/evaluated.
+/// A successful plan with external_resolution_required is not executable admission.
+pub struct LinkPlan {
+    pub references:Vec<LinkReference>
+    pub diagnostics:Vec<CheckDiagnostic>
+    pub external_resolution_required:bool
+}
+pub fn LinkPlan.has_errors(plan:LinkPlan)->bool {
+    for d in plan.diagnostics {if d.severity==.Error{return true}}
+    false
+}
+pub fn LinkPlan.lookup(plan:LinkPlan,id:ExprId)->Option<LinkTarget> {
+    for r in plan.references{if r.expression==id{return .Some(r.target.clone())}}
+    .None
+}
+priv struct RuleSymbol {
+    pub target:LinkTarget
+    pub span:Span
+}
+@derive(Copy)
+priv struct ModuleSymbol {
+    pub declaration_index:u64
+    pub span:Span
+}
+priv fn register_rule_symbol(g:Grammar,mut symbols:std.Map<str,RuleSymbol>,name:LocatedName,target:LinkTarget,mut out:Vec<CheckDiagnostic>,mut work:u64) fails {CheckEngineError} {
+    spend_check_work(mut work,1u64+name.units.len())?
+    let key=name_key(name)
+    if symbols.lookup(key) is .Some(first){
+        let display=name_display(g,name)
+        out.push(check_diag(.DuplicateRule,.Error,"Rule $display is already defined",name.span,.Some(first.span)))
+    }else{symbols.insert(key,RuleSymbol{target:target.clone(),span:name.span})}
+}
+priv fn validate_local_binding(name:LocatedName,mut out:Vec<CheckDiagnostic>) {
+    if peggy_reserved_label(name.units.view_of()) is .Some(word){out.push(check_diag(.ReservedBinding,.Error,"Binding identifier can't be a reserved word \"$word\"",name.span,.None))}
+}
+priv fn register_import_rule(g:Grammar,mut rules:std.Map<str,RuleSymbol>,binding:LocatedName,decl:u64,start_rule:Option<Vec<u16>>,mut out:Vec<CheckDiagnostic>,mut work:u64) fails {CheckEngineError} {
+    validate_local_binding(binding,mut out)
+    register_rule_symbol(g,mut rules,binding,.External{declaration_index:decl,start_rule:start_rule.clone()},mut out,mut work)?
+}
+/// Resolve only syntactic bindings, using the declaration index (including empty
+/// and side-effect imports). Imported rule aliases enter the local rule namespace;
+/// wildcard aliases enter a separate module namespace.
+priv fn resolve_links(g:Grammar,nodes:Vec<Expr>,reachable:Vec<bool>,mut out:Vec<CheckDiagnostic>,mut work:u64)->Vec<LinkReference> fails {CheckEngineError} {
+    let rules=std.Map.new<str,RuleSymbol>();let modules=std.Map.new<str,ModuleSymbol>();let links=Vec.new<LinkReference>()
+    // Peggy appends synthetic imported rule trampolines after source rules.
+    for i in 0u64..g.rules.len(){register_rule_symbol(g,mut rules,g.rules[i].name,.Local{rule_index:i},mut out,mut work)?}
+    for decl in 0u64..g.imports.len(){
+        let entry=g.imports[decl]
+        spend_check_work(mut work,1u64+entry.bindings.len())?
+        for binding in entry.bindings {
+            match binding {
+                .Default{binding:name}=>register_import_rule(g,mut rules,name,decl,.None,mut out,mut work)?,
+                .Named{binding:name}=>register_import_rule(g,mut rules,name,decl,.Some(name.units.clone()),mut out,mut work)?,
+                .Rename{imported,binding:name}=>register_import_rule(g,mut rules,name,decl,.Some(imported.units.clone()),mut out,mut work)?,
+                .All{binding:name}=>{
+                    validate_local_binding(name,mut out);spend_check_work(mut work,1u64+name.units.len())?
+                    let key=name_key(name)
+                    if modules.lookup(key) is .Some(previous){
+                        let display=name_display(g,name)
+                        out.push(check_diag(.DuplicateModule,.Error,"Module $display is already imported",name.span,.Some(previous.span)))
+                    }
+                    // Duplicate namespace diagnostic tracks most recent declaration (Peggy pass).
+                    modules.insert(key,ModuleSymbol{declaration_index:decl,span:name.span})
+                },
+            }
+        }
+    }
+    for i in 0u64..nodes.len(){
+        if !reachable[i]{continue};spend_check_work(mut work,1u64)?
+        match nodes[i].kind{
+            .RuleRef{name}=>{
+                spend_check_work(mut work,name.units.len())?
+                if rules.lookup(name_key(name)) is .Some(symbol){links.push(LinkReference{expression:ExprId{index:i},target:symbol.target.clone()})}
+                else{let display=name_display(g,name);out.push(check_diag(.UndefinedRule,.Error,"Rule $display is not defined",name.span,.None))}
+            },
+            .LibraryRef{library,name}=>{
+                spend_check_work(mut work,library.units.len()+name.units.len())?
+                if modules.lookup(name_key(library)) is .Some(symbol){links.push(LinkReference{expression:ExprId{index:i},target:.External{declaration_index:symbol.declaration_index,start_rule:.Some(name.units.clone())}})}
+                else{let display=name_display(g,library);out.push(check_diag(.UnknownModule,.Error,"Unknown module $display",nodes[i].span,.None))}
+            },
+            _=>{},
+        }
+    }
+    links
+}
+priv fn link_engine(g:Grammar,mut diagnostics:Vec<CheckDiagnostic>)->Vec<LinkReference> fails {CheckEngineError} {
+    let work=0u64
+    let arena=collect_semantic_arena(g,mut work)?
+    resolve_links(g,arena.nodes,arena.reachable,mut diagnostics,mut work)?
+}
+pub fn Grammar.link(g:Grammar)->LinkPlan {
+    let diagnostics=Vec.new<CheckDiagnostic>()
+    let references=link_engine(g,mut diagnostics) catch {
+        CheckEngineError.Limit=>{diagnostics.push(check_diag(.AnalysisLimit,.Error,"Grammar link analysis budget exceeded",g.span,.None));[]},
+        CheckEngineError.Invalid=>{diagnostics.push(check_diag(.InvalidAst,.Error,"Invalid grammar arena or root",g.span,.None));[]},
+    }
+    LinkPlan{references:move references,diagnostics:move diagnostics,external_resolution_required:g.imports.len()>0u64}
+}

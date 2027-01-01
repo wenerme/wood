@@ -1,0 +1,25 @@
+namespace wood.peg
+test "capture generation preserves recognizer and deterministic native value API" {
+    let g=parse("start = @'a' @b:'b' / $('x'?)")?
+    let recognition=generate_recognizer(g,"example.capture")?
+    let parser=generate_parser(g,"example.capture")?
+    assert parser.starts_with(recognition)
+    assert parser==generate_parser(g,"example.capture")?
+    assert parser.contains("pub enum Capture")&&parser.contains("pub fn parse_capture")
+    assert parser.contains(".Undefined")||parser.contains("Undefined }")
+}
+test "capture label admission uses scoped duplicate and reserved name checks" {
+    // The grammar parser now rejects reserved labels lexically, before generation.
+    let reserved:Option<Grammar> = try parse("start=return:'x'")
+    assert reserved.is_none()
+    for source in ["start=a:'x' a:'y'","start=a:'x' (a:'y')"]{
+        let g=parse(source)?
+        let result:Result<str,GenerateError> = try generate_parser(g,"example.capture")
+        match result{.Err{error:.Invalid{..}}=>{},_=>assert false}
+    }
+    for source in ["start=a:'x' / a:'y'","start=(a:'x' / a:'y') a:'z'","start=@a:'x' @b:'y'","start=@!'a'"]{
+        assert (try generate_parser(parse(source)?,"example.capture")).is_ok()
+    }
+    let invalid=parse("start='x' {return 1;}")?
+    assert (try generate_parser(invalid,"example.capture")).is_err()
+}

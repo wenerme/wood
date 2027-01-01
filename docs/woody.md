@@ -55,7 +55,8 @@ File I/O is declared only in the Woody native app, not the portable peg package.
 The default check now performs the documented local semantic subset; pass
 --syntax-only for syntax admission alone. The scoped formatter writes the
 result to stdout without editing the file. The Blood generator emits
-standalone action-free recognition source on stdout; unsupported targets
+standalone action-free recognition source on stdout (or typed captures with
+--capture); unsupported targets
 or semantics are explicit errors. It does not compile or execute the
 generated source automatically. See the documented limitations.
 
@@ -86,3 +87,11 @@ script package; the compiler itself runs as a native child process.
 The staged build directory (including diagnostic paths) is temporary.
 Use a compiler cache outside the temporary checkout and never use this
 command for untrusted scripts: offline resolution is not an OS sandbox.
+
+## MiniQuery evaluation
+
+    echo '{"age":20,"name":"x雪"}' | woody lang miniquery eval --query "age >= 18 AND name LIKE 'x_'" --input -
+
+This executes the supported typed [MiniQuery bootstrap](miniquery.md) through
+the same expression evaluator as Document Query. Unsupported language
+semantics fail explicitly; it is not a PEG-generated full-language parser yet.

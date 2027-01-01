@@ -1,0 +1,144 @@
+namespace wood.peg
+
+// Peggy 5.1.1 reserved JS label names. They are rejected only by parser
+// generation; the existing recognition-only API is unchanged.
+priv fn capture_label_reserved(name:LocatedName)->bool{
+    for s in ["break","case","catch","class","const","continue","debugger","default","delete","do","else","export","extends","finally","for","function","if","import","in","instanceof","new","return","super","switch","this","throw","try","typeof","var","void","while","with","null","true","false","enum","implements","interface","let","package","private","protected","public","static","yield","await","arguments","eval"]{
+        if name.units==utf16_units(s){return true}
+    }
+    false
+}
+/// Scope behavior follows Peggy report-duplicate-labels for action-free
+/// nodes. Rule references do not expand another rule's local label scope.
+priv fn capture_check_labels(g:Grammar,id:ExprId,mut env:Vec<LocatedName>,depth:u64,mut visits:u64) fails {GenerateError}{
+    let e=generator_expr(g,id.index())?
+    if depth>256u64||visits>=8192u64{generator_unsupported("prototype capture label analysis limit",e.span)?}
+    visits=visits+1u64
+    match e.kind{
+        .Sequence{elements}=>{for child in elements{capture_check_labels(g,child,mut env,depth+1u64,mut visits)?}},
+        .Choice{alternatives}=>{
+            for child in alternatives{let local=env.clone();capture_check_labels(g,child,mut local,depth+1u64,mut visits)?}
+        },
+        .Named{expression,..}=>capture_check_labels(g,expression,mut env,depth+1u64,mut visits)?,
+        .Labeled{label,expression,..}=>{
+            if label is .Some(name){
+                if name.units.len()>256u64||env.len()>=128u64{generator_unsupported("prototype capture label size/scope limit",name.span)?}
+                if capture_label_reserved(name){generator_invalid("reserved label name",name.span)?}
+                for prior in env{if prior.units==name.units{generator_invalid("duplicate label in scope",name.span)?}}
+            }
+            capture_check_labels(g,expression,mut env,depth+1u64,mut visits)?
+            if label is .Some(name){if env.len()>=128u64{generator_unsupported("prototype capture label scope limit",name.span)?};env.push(name.clone())}
+        },
+        .Group{expression}|.Text{expression}|.And{expression}|.Not{expression}|.Optional{expression}|.ZeroOrMore{expression}|.OneOrMore{expression}|.Repeated{expression,..}=>{
+            let local=env.clone();capture_check_labels(g,expression,mut local,depth+1u64,mut visits)?
+        },
+        _=>{},
+    }
+}
+priv fn capture_validate_labels(g:Grammar) fails {GenerateError}{
+    let visits=0u64
+    for rule in g.rules{let env=Vec.new<LocatedName>();capture_check_labels(g,rule.expression,mut env,0u64,mut visits)?}
+}
+priv fn capture_emit_runtime(mut b:std.text.Builder){
+    b.push_str("/// Peggy-compatible native values; UTF16 preserves even lone surrogate units.\n")
+    b.push_str("pub enum Capture { Text{units:Vec<u16>}, List{items:Vec<Capture>}, Null, Undefined }\n")
+    b.push_str("priv struct CaptureMatch { end:u64, value:Capture }\n")
+    b.push_str("priv fn peg_capture_text(input:Vec<u16>,pos:u64,end:u64,depth:u64,mut budget:PegBudget)->Capture fails {RecognitionError}{\n")
+    b.push_str("    if pos>end||end>input.len(){fail .NonProgress}\n    peg_charge(depth,mut budget,end-pos)?\n")
+    b.push_str("    let units=Vec.new<u16>();for k in pos..end{units.push(input[k])};.Text{units:move units}\n}\n")
+}
+priv fn capture_pick(g:Grammar,id:ExprId)->bool fails {GenerateError}{
+    match generator_expr(g,id.index())?.kind{.Labeled{pick,..}=>pick,_=>false}
+}
+priv fn capture_emit_sequence(mut b:std.text.Builder,g:Grammar,elements:Vec<ExprId>) fails {GenerateError}{
+    let picked=0u64
+    for id in elements{if capture_pick(g,id)?{picked=picked+1u64}}
+    b.push_str("    let p=pos;let items=Vec.new<Capture>()\n")
+    for k in 0u64..elements.len(){
+        let id=elements[k];let n=generator_id(id);let slot=std.text.show(k)
+        if picked==0u64||capture_pick(g,id)?{
+            b.push_str("    let .Some(next${slot})=peg_c${n}(input,p,depth+1u64,mut budget)? else {return .None};p=next${slot}.end;items.push(move next${slot}.value)\n")
+        }else{
+            b.push_str("    let .Some(next${slot})=peg_e${n}(input,p,depth+1u64,mut budget)? else {return .None};p=next${slot}\n")
+        }
+    }
+    if picked==1u64{
+        b.push_str("    let value=items.pop() catch {_=>fail .NonProgress};.Some(CaptureMatch{end:p,value:move value})\n")
+    }else{
+        b.push_str("    .Some(CaptureMatch{end:p,value:.List{items:move items}})\n")
+    }
+}
+priv fn capture_emit_repeat(mut b:std.text.Builder,expression:ExprId,repeated:RecognitionRepeat){
+    let n=generator_id(expression);let min=std.text.show(repeated.min)
+    b.push_str("    let p=pos;let count=0u64;let items=Vec.new<Capture>()\n")
+    if repeated.max is .Some(max){let hi=std.text.show(max);b.push_str("    while count<${hi}u64{\n")}
+    else{b.push_str("    while true{\n")}
+    b.push_str("        let .Some(next)=peg_c${n}(input,p,depth+1u64,mut budget)? else {break}\n")
+    if repeated.max.is_none(){b.push_str("        if next.end<=p{fail .NonProgress}\n")}
+    b.push_str("        p=next.end;items.push(move next.value);count=count+1u64\n    }\n")
+    b.push_str("    if count<${min}u64{.None}else{.Some(CaptureMatch{end:p,value:.List{items:move items}})}\n")
+}
+priv fn capture_emit(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64) fails {GenerateError}{
+    let id=std.text.show(index)
+    b.push_str("priv fn peg_c${id}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget)->Option<CaptureMatch> fails {RecognitionError}{\n    peg_charge(depth,mut budget,1u64)?\n")
+    match e.kind{
+        .Literal{..}|.Class{..}|.Any=>{
+            b.push_str("    let .Some(end)=peg_e${id}(input,pos,depth+1u64,mut budget)? else {return .None}\n    let value=peg_capture_text(input,pos,end,depth,mut budget)?;.Some(CaptureMatch{end,value:move value})\n")
+        },
+        .Text{expression}=>{
+            let n=generator_id(expression)
+            b.push_str("    let .Some(end)=peg_e${n}(input,pos,depth+1u64,mut budget)? else {return .None}\n    let value=peg_capture_text(input,pos,end,depth,mut budget)?;.Some(CaptureMatch{end,value:move value})\n")
+        },
+        .Sequence{elements}=>capture_emit_sequence(mut b,g,elements)?,
+        .Choice{alternatives}=>{
+            for child in alternatives{let n=generator_id(child);b.push_str("    if peg_c${n}(input,pos,depth+1u64,mut budget)? is .Some(next){return .Some(move next)}\n")}
+            b.push_str("    .None\n")
+        },
+        .RuleRef{name}=>{let n=std.text.show(generator_rule(g,name)?);b.push_str("    peg_cr${n}(input,pos,depth+1u64,mut budget)?\n")},
+        .Named{expression,..}|.Group{expression}|.Labeled{expression,..}=>{let n=generator_id(expression);b.push_str("    peg_c${n}(input,pos,depth+1u64,mut budget)?\n")},
+        .And{expression}=>{let n=generator_id(expression);b.push_str("    if peg_e${n}(input,pos,depth+1u64,mut budget)?.is_some(){.Some(CaptureMatch{end:pos,value:.Undefined})}else{.None}\n")},
+        .Not{expression}=>{let n=generator_id(expression);b.push_str("    if peg_e${n}(input,pos,depth+1u64,mut budget)?.is_none(){.Some(CaptureMatch{end:pos,value:.Undefined})}else{.None}\n")},
+        .Optional{expression}=>{let n=generator_id(expression);b.push_str("    if peg_c${n}(input,pos,depth+1u64,mut budget)? is .Some(next){.Some(move next)}else{.Some(CaptureMatch{end:pos,value:.Null})}\n")},
+        .ZeroOrMore{expression}=>capture_emit_repeat(mut b,expression,RecognitionRepeat{min:0,max:.None}),
+        .OneOrMore{expression}=>capture_emit_repeat(mut b,expression,RecognitionRepeat{min:1,max:.None}),
+        .Repeated{expression,bounds,delimiter}=>{if delimiter.is_some(){generator_unsupported("delimited capture repetition",e.span)?};capture_emit_repeat(mut b,expression,generator_repeat(bounds,e.span)?)},
+        _=>generator_unsupported("unsupported capture expression",e.span)?,
+    }
+    b.push_str("}\n")
+}
+priv fn capture_emit_dispatch(mut b:std.text.Builder,g:Grammar,starts:Vec<u64>){
+    let default_rule=std.text.show(starts[0])
+    b.push_str("priv fn peg_capture_finish(input:Vec<u16>,move matched:Option<CaptureMatch>)->Option<Capture>{\n    let .Some(found)=matched else {return .None};if found.end==input.len(){.Some(move found.value)}else{.None}\n}\n")
+    b.push_str("pub fn parse_capture_with(input:Vec<u16>,start:Option<Vec<u16>>,limits:RecognitionLimits)->Option<Capture> fails {RecognitionError}{\n")
+    b.push_str("    let ceilings=RecognitionLimits.defaults()\n    if limits.max_steps>ceilings.max_steps||limits.max_depth>ceilings.max_depth||limits.max_input_units>ceilings.max_input_units{fail .InvalidLimits}\n    if input.len()>limits.max_input_units{fail .InputLimit}\n")
+    b.push_str("    let budget=PegBudget{remaining:limits.max_steps,max_depth:limits.max_depth}\n    if start is .Some(name){\n        if name.len()>4096u64{fail .InvalidStartRule}\n")
+    for rule in starts{
+        let n=std.text.show(rule)
+        b.push_str("        if name==[")
+        let first=true
+        for unit in g.rules[rule].name.units{if !first{b.push_str(",")};first=false;let value=std.text.show(unit);b.push_str("${value}u16")}
+        b.push_str("]{let found=peg_cr${n}(input,0u64,1u64,mut budget)?;return peg_capture_finish(input,move found)}\n")
+    }
+    b.push_str("        fail .InvalidStartRule\n    }\n    let found=peg_cr${default_rule}(input,0u64,1u64,mut budget)?;peg_capture_finish(input,move found)\n}\n")
+    b.push_str("pub fn parse_capture(input:Vec<u16>)->Option<Capture> fails {RecognitionError}{parse_capture_with(input,.None,RecognitionLimits.defaults())?}\n")
+}
+/// Extend the existing standalone recognizer with native action-free Peggy
+/// values. Recognition remains a separate no-value path. Parse failure is
+/// None; a successful Undefined value is Some(Undefined).
+pub fn generate_parser_with(g:Grammar,namespace_name:str,allowed_start_rules:Vec<Vec<u16>>)->str fails {GenerateError}{
+    let recognition=generate_recognizer_with(g,namespace_name,allowed_start_rules)?
+    capture_validate_labels(g)?
+    let starts=generator_start_rules(g,allowed_start_rules)?
+    let out=std.text.Builder.from_str(recognition)
+    capture_emit_runtime(mut out)
+    for i in 0u64..g.rules.len(){
+        let n=std.text.show(i);let expression=generator_id(g.rules[i].expression)
+        out.push_str("priv fn peg_cr${n}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget)->Option<CaptureMatch> fails {RecognitionError}{peg_charge(depth,mut budget,1u64)?;peg_c${expression}(input,pos,depth+1u64,mut budget)?}\n")
+    }
+    for i in 0u64..g.arena.len(){capture_emit(mut out,g,generator_expr(g,i)?,i)?}
+    capture_emit_dispatch(mut out,g,starts)
+    out.finish()
+}
+pub fn generate_parser(g:Grammar,namespace_name:str)->str fails {GenerateError}{
+    generate_parser_with(g,namespace_name,[])?
+}

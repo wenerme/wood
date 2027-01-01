@@ -89,17 +89,19 @@ priv fn generator_emit_repeat(mut b:std.text.Builder,expression:ExprId,repeated:
     b.push_str("    let p=pos;let count=0u64\n")
     if repeated.max is .Some(max){let hi=std.text.show(max);b.push_str("    while count<${hi}u64{\n")}
     else{b.push_str("    while true{\n")}
-    b.push_str("        let .Some(next)=peg_e${n}(input,p) else {break}\n")
-    if repeated.max.is_none(){b.push_str("        if next<=p{return .None}\n")}
+    b.push_str("        let .Some(next)=peg_e${n}(input,p,depth+1u64,mut budget)? else {break}\n")
+    if repeated.max.is_none(){b.push_str("        if next<=p{fail .NonProgress}\n")}
     b.push_str("        p=next;count=count+1u64\n    }\n")
     b.push_str("    if count<${min}u64{.None}else{.Some(p)}\n")
 }
 priv fn generator_emit(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64) fails {GenerateError}{
     let id=std.text.show(index)
-    b.push_str("priv fn peg_e${id}(input:Vec<u16>,pos:u64)->Option<u64>{\n")
+    b.push_str("priv fn peg_e${id}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget)->Option<u64> fails {RecognitionError}{\n")
+    b.push_str("    peg_charge(depth,mut budget,1u64)?\n")
     match e.kind{
         .Literal{units,..}=>{
             let size=std.text.show(units.len())
+            b.push_str("    peg_charge(depth,mut budget,${size}u64)?\n")
             b.push_str("    if pos>input.len()||input.len()-pos<${size}u64{return .None}\n")
             for k in 0u64..units.len(){let offset=std.text.show(k);let unit=std.text.show(units[k]);b.push_str("    if input[pos+${offset}u64]!=${unit}u16{return .None}\n")}
             b.push_str("    .Some(pos+${size}u64)\n")
@@ -107,18 +109,18 @@ priv fn generator_emit(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64) fails 
         .Any=>b.push_str("    if pos<input.len(){.Some(pos+1u64)}else{.None}\n"),
         .Sequence{elements}=>{
             b.push_str("    let p=pos\n")
-            for k in 0u64..elements.len(){let n=generator_id(elements[k]);let slot=std.text.show(k);b.push_str("    let .Some(next${slot})=peg_e${n}(input,p) else {return .None};p=next${slot}\n")}
+            for k in 0u64..elements.len(){let n=generator_id(elements[k]);let slot=std.text.show(k);b.push_str("    let .Some(next${slot})=peg_e${n}(input,p,depth+1u64,mut budget)? else {return .None};p=next${slot}\n")}
             b.push_str("    .Some(p)\n")
         },
         .Choice{alternatives}=>{
-            for child in alternatives{let n=generator_id(child);b.push_str("    if peg_e${n}(input,pos) is .Some(next){return .Some(next)}\n")}
+            for child in alternatives{let n=generator_id(child);b.push_str("    if peg_e${n}(input,pos,depth+1u64,mut budget)? is .Some(next){return .Some(next)}\n")}
             b.push_str("    .None\n")
         },
-        .RuleRef{name}=>{let n=std.text.show(generator_rule(g,name)?);b.push_str("    peg_r${n}(input,pos)\n")},
-        .Named{expression,..}|.Group{expression}|.Text{expression}|.Labeled{expression,..}=>{let n=generator_id(expression);b.push_str("    peg_e${n}(input,pos)\n")},
-        .And{expression}=>{let n=generator_id(expression);b.push_str("    if peg_e${n}(input,pos).is_some(){.Some(pos)}else{.None}\n")},
-        .Not{expression}=>{let n=generator_id(expression);b.push_str("    if peg_e${n}(input,pos).is_none(){.Some(pos)}else{.None}\n")},
-        .Optional{expression}=>{let n=generator_id(expression);b.push_str("    if peg_e${n}(input,pos) is .Some(next){.Some(next)}else{.Some(pos)}\n")},
+        .RuleRef{name}=>{let n=std.text.show(generator_rule(g,name)?);b.push_str("    peg_r${n}(input,pos,depth+1u64,mut budget)?\n")},
+        .Named{expression,..}|.Group{expression}|.Text{expression}|.Labeled{expression,..}=>{let n=generator_id(expression);b.push_str("    peg_e${n}(input,pos,depth+1u64,mut budget)?\n")},
+        .And{expression}=>{let n=generator_id(expression);b.push_str("    if peg_e${n}(input,pos,depth+1u64,mut budget)?.is_some(){.Some(pos)}else{.None}\n")},
+        .Not{expression}=>{let n=generator_id(expression);b.push_str("    if peg_e${n}(input,pos,depth+1u64,mut budget)?.is_none(){.Some(pos)}else{.None}\n")},
+        .Optional{expression}=>{let n=generator_id(expression);b.push_str("    if peg_e${n}(input,pos,depth+1u64,mut budget)? is .Some(next){.Some(next)}else{.Some(pos)}\n")},
         .ZeroOrMore{expression}=>generator_emit_repeat(mut b,expression,RecognitionRepeat{min:0,max:.None}),
         .OneOrMore{expression}=>generator_emit_repeat(mut b,expression,RecognitionRepeat{min:1,max:.None}),
         .Repeated{expression,bounds,..}=>generator_emit_repeat(mut b,expression,generator_repeat(bounds,e.span)?),
@@ -126,16 +128,66 @@ priv fn generator_emit(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64) fails 
     }
     b.push_str("}\n")
 }
-/// Recognition-only source. API consumes UTF16 code units, matching Peggy's
-/// code-unit terminals; no validation/capture values or runtime dependency.
-pub fn generate_recognizer(g:Grammar,namespace_name:str)->str fails {GenerateError}{
+priv fn generator_start_rules(g:Grammar,allowed:Vec<Vec<u16>>)->Vec<u64> fails {GenerateError}{
+    if allowed.len()==0u64{if g.rules[0].name.units.len()>4096u64{fail .Unsupported{feature:"prototype allowed-start name unit limit",span:g.rules[0].name.span}};return [0u64]}
+    if allowed.len()>128u64{fail .Unsupported{feature:"prototype allowed-start rule count limit",span:g.span}}
+    let selected=Vec.new<u64>()
+    let units_total=0u64
+    for units in allowed{
+        if units.len()>4096u64-units_total{fail .Unsupported{feature:"prototype allowed-start name unit limit",span:g.span}}
+        units_total=units_total+units.len()
+        let id=generator_rule(g,LocatedName{units:units.clone(),span:g.span})?
+        for previous in selected{if previous==id{fail .Invalid{message:"duplicate allowed start rule",span:g.rules[id].name.span}}}
+        selected.push(id)
+    }
+    move selected
+}
+priv fn generator_emit_runtime(mut out:std.text.Builder){
+    out.push_str("@derive(Copy,std.Eq)\npub enum RecognitionError { StepLimit, DepthLimit, InputLimit, InvalidStartRule, InvalidLimits, NonProgress }\n")
+    out.push_str("@derive(Copy)\npub struct RecognitionLimits { pub max_steps:u64, pub max_depth:u64, pub max_input_units:u64 }\n")
+    out.push_str("pub fn RecognitionLimits.defaults()->RecognitionLimits{RecognitionLimits{max_steps:1000000,max_depth:256,max_input_units:1048576}}\n")
+    out.push_str("@derive(Copy)\npriv struct PegBudget { remaining:u64, max_depth:u64 }\n")
+    out.push_str("priv fn peg_charge(depth:u64,mut budget:PegBudget,cost:u64) fails {RecognitionError}{\n    if depth>budget.max_depth{fail .DepthLimit}\n    if cost>budget.remaining{fail .StepLimit}\n    budget.remaining=budget.remaining-cost\n}\n")
+}
+priv fn generator_emit_dispatch(mut out:std.text.Builder,g:Grammar,starts:Vec<u64>){
+    let default_rule=std.text.show(starts[0])
+    out.push_str("pub fn recognize_with(input:Vec<u16>,start:Option<Vec<u16>>,limits:RecognitionLimits)->bool fails {RecognitionError}{\n")
+    out.push_str("    if limits.max_steps>1000000u64||limits.max_depth>256u64||limits.max_input_units>1048576u64{fail .InvalidLimits}\n")
+    out.push_str("    if input.len()>limits.max_input_units{fail .InputLimit}\n")
+    out.push_str("    let budget=PegBudget{remaining:limits.max_steps,max_depth:limits.max_depth}\n")
+    out.push_str("    if start is .Some(name){\n        if name.len()>4096u64{fail .InvalidStartRule}\n")
+    for rule in starts{
+        let n=std.text.show(rule)
+        out.push_str("        if name==[")
+        let first=true
+        for unit in g.rules[rule].name.units{
+            if !first{out.push_str(",")};first=false
+            let value=std.text.show(unit);out.push_str("${value}u16")
+        }
+        out.push_str("]{return peg_r${n}(input,0u64,1u64,mut budget)?==.Some(input.len())}\n")
+    }
+    out.push_str("        fail .InvalidStartRule\n    }\n")
+    out.push_str("    peg_r${default_rule}(input,0u64,1u64,mut budget)?==.Some(input.len())\n}\n")
+    out.push_str("pub fn recognize(input:Vec<u16>)->bool{let result:Option<bool> = try recognize_with(input,.None,RecognitionLimits.defaults());result==.Some(true)}\n")
+}
+/// Recognition-only source. The empty allowed-start list defaults to the first
+/// grammar rule; a nonempty list exposes exactly those names in order.
+pub fn generate_recognizer_with(g:Grammar,namespace_name:str,allowed_start_rules:Vec<Vec<u16>>)->str fails {GenerateError}{
     if !generator_namespace(namespace_name){generator_invalid("invalid generated namespace",g.span)?}
     generator_check_subset(g)?
     generator_safety(g)?
+    let starts=generator_start_rules(g,allowed_start_rules)?
     let out=std.text.Builder.new()
     out.push_str("// Generated by wood.peg.generate_recognizer; recognition only.\nnamespace ${namespace_name}\n")
-    for i in 0u64..g.rules.len(){let n=std.text.show(i);let expr=generator_id(g.rules[i].expression);out.push_str("priv fn peg_r${n}(input:Vec<u16>,pos:u64)->Option<u64>{peg_e${expr}(input,pos)}\n")}
+    generator_emit_runtime(mut out)
+    for i in 0u64..g.rules.len(){
+        let n=std.text.show(i);let expr=generator_id(g.rules[i].expression)
+        out.push_str("priv fn peg_r${n}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget)->Option<u64> fails {RecognitionError}{peg_charge(depth,mut budget,1u64)?;peg_e${expr}(input,pos,depth+1u64,mut budget)?}\n")
+    }
     for i in 0u64..g.arena.len(){generator_emit(mut out,g,generator_expr(g,i)?,i)?}
-    out.push_str("pub fn recognize(input:Vec<u16>)->bool{peg_r0(input,0u64)==.Some(input.len())}\n")
+    generator_emit_dispatch(mut out,g,starts)
     out.finish()
+}
+pub fn generate_recognizer(g:Grammar,namespace_name:str)->str fails {GenerateError}{
+    generate_recognizer_with(g,namespace_name,[])?
 }

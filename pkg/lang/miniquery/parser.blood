@@ -1,0 +1,234 @@
+namespace wood.lang.miniquery
+
+/// Bootstrap subset diagnostics use UTF-8 byte offsets, not JS UTF-16 offsets.
+@derive(Show)
+pub enum Error {
+    Syntax { offset: u64, expected: str }
+    Unsupported { offset: u64, feature: str }
+    Limit { offset: u64 }
+}
+priv struct Parser { pub source: str, pub pos: u64, pub depth: u64 }
+priv enum Term {
+    Operand { value: wood.query.expr.Operand }
+    Predicate { value: wood.query.expr.Expr }
+}
+priv fn at(p: Parser) -> u8 { if p.pos < p.source.len() {p.source.byte(p.pos)} else {0u8} }
+priv fn has(p: Parser, text: str) -> bool {
+    if text.len() > p.source.len()-p.pos {return false}
+    for i in 0u64..text.len() {if p.source.byte(p.pos+i)!=text.byte(i){return false}}
+    true
+}
+priv fn take(mut p: Parser,text: str) -> bool {if !has(p,text){return false};p.pos=p.pos+text.len();true}
+priv fn letter(c:u8)->bool {(c>=65u8&&c<=90u8)||(c>=97u8&&c<=122u8)}
+priv fn digit(c:u8)->bool {c>=48u8&&c<=57u8}
+priv fn ident(c:u8)->bool {letter(c)||digit(c)||c==95u8}
+priv fn keyword(mut p:Parser, lower:str, upper:str)->bool {
+    let start=p.pos
+    if !take(mut p,lower) && !take(mut p,upper){return false}
+    if ident(at(p)){p.pos=start;return false}
+    true
+}
+priv fn ws(mut p:Parser) fails {Error} {
+    while p.pos<p.source.len(){
+        let c=at(p)
+        if c==32u8||c==9u8||c==10u8||c==13u8 {p.pos=p.pos+1u64;continue}
+        if take(mut p,"/*"){
+            while p.pos<p.source.len()&&at(p)!=42u8 {p.pos=p.pos+1u64}
+            if !take(mut p,"*/"){fail .Syntax{offset:p.pos,expected:"*/"}}
+            continue
+        }
+        if take(mut p,"--"){
+            while p.pos<p.source.len()&&at(p)!=13u8&&at(p)!=10u8{p.pos=p.pos+1u64}
+            if p.pos<p.source.len()&&!take(mut p,"\n"){fail .Syntax{offset:p.pos,expected:"LF after comment"}}
+            continue
+        }
+        break
+    }
+}
+priv fn need(mut p:Parser,text:str) fails {Error} {if !take(mut p,text){fail .Syntax{offset:p.pos,expected:text.clone()}}}
+priv fn name(mut p:Parser)->str fails {Error} {
+    let start=p.pos
+    if !letter(at(p)){fail .Syntax{offset:start,expected:"ASCII identifier"}}
+    p.pos=p.pos+1u64
+    while ident(at(p)){p.pos=p.pos+1u64}
+    let value=p.source[start..p.pos].clone()
+    let lower=std.text.ascii_lower_str(value)
+    for word in ["false","null","true","and","as","between","case","else","end","ilike","in","is","like","not","or","rlike","then","when"]{
+        if lower==word{fail .Unsupported{offset:start,feature:"reserved identifier or unsupported keyword"}}
+    }
+    move value
+}
+priv fn scalar(mut p:Parser)->Option<wood.query.expr.Scalar> fails {Error} {
+    if keyword(mut p,"true","TRUE"){return .Some(.Bool{value:true})}
+    if keyword(mut p,"false","FALSE"){return .Some(.Bool{value:false})}
+    if keyword(mut p,"null","NULL"){return .Some(.Null)}
+    let q=at(p)
+    if q==39u8||q==34u8{
+        p.pos=p.pos+1u64
+        let start=p.pos
+        while p.pos<p.source.len()&&at(p)!=q{p.pos=p.pos+1u64}
+        if p.pos==p.source.len(){fail .Syntax{offset:p.pos,expected:"closing quote"}}
+        let text=p.source[start..p.pos].clone();p.pos=p.pos+1u64
+        return .Some(.Text{value:move text})
+    }
+    let start=p.pos
+    let negative=take(mut p,"-")
+    if !negative{let _=take(mut p,"+")}
+    let integer=p.pos
+    while digit(at(p)){p.pos=p.pos+1u64}
+    let integer_end=p.pos
+    let fraction=take(mut p,".")
+    let fraction_start=p.pos
+    if fraction {while digit(at(p)){p.pos=p.pos+1u64}}
+    if integer==integer_end && fraction_start==p.pos{p.pos=start;return .None}
+    if fraction && fraction_start==p.pos{fail .Syntax{offset:p.pos,expected:"fraction digits"}}
+    let text=if negative{"-"}else{""}
+    if integer==integer_end{text.push("0")}else{text.push(p.source[integer..integer_end])}
+    if fraction {text.push(".");text.push(p.source[fraction_start..p.pos])}
+    let n=std.num.parse_f64(text) catch {_=>fail .Unsupported{offset:start,feature:"invalid finite number"}}
+    if !n.is_finite(){fail .Unsupported{offset:start,feature:"non-finite number"}}
+    .Some(.Number{value:n})
+}
+priv fn operand(term:Term,offset:u64)->wood.query.expr.Operand fails {Error}{
+    match term{.Operand{value}=>value.clone(),.Predicate{..}=>fail .Unsupported{offset,feature:"predicate-valued operand"}}
+}
+priv fn predicate(term:Term)->wood.query.expr.Expr {
+    match term{
+        .Predicate{value}=>value.clone(),
+        .Operand{value:.Literal{value:.Bool{value}}}=>.Constant{value},
+        .Operand{value}=>.TruthValue{operand:value.clone()},
+    }
+}
+priv fn value_operand(mut p:Parser)->wood.query.expr.Operand fails {Error} {
+    ws(mut p)?
+    if scalar(mut p)? is .Some(value){return .Literal{value}}
+    let parts=Vec.new<str>();parts.push(name(mut p)?)
+    ws(mut p)?
+    if has(p,"("){fail .Unsupported{offset:p.pos,feature:"function call"}}
+    while take(mut p,"."){
+        if parts.len()>=64u64{fail .Limit{offset:p.pos}}
+        ws(mut p)?;parts.push(name(mut p)?);ws(mut p)?
+    }
+    .Field{path:wood.query.expr.Path.new(parts)}
+}
+priv fn primary(mut p:Parser)->Term fails {Error} {
+    ws(mut p)?
+    if take(mut p,"("){
+        if p.depth>=64u64{fail .Limit{offset:p.pos}}
+        p.depth=p.depth+1u64
+        let inner=disjunction(mut p)?
+        p.depth=p.depth-1u64
+        ws(mut p)?;need(mut p,")")?
+        return inner
+    }
+    .Operand{value:value_operand(mut p)?}
+}
+priv fn comparison_op(mut p:Parser)->Option<wood.query.expr.CompareOp>{
+    if take(mut p,">="){return .Some(.Ge)}
+    if take(mut p,"<="){return .Some(.Le)}
+    if take(mut p,"<>")||take(mut p,"!="){return .Some(.Ne)}
+    if take(mut p,">"){return .Some(.Gt)}
+    if take(mut p,"<"){return .Some(.Lt)}
+    if take(mut p,"==")||take(mut p,"="){return .Some(.Eq)}
+    .None
+}
+priv fn list(mut p:Parser)->Vec<wood.query.expr.Scalar> fails {Error}{
+    let close=if take(mut p,"["){"]"}else if take(mut p,"("){")"}else{fail .Syntax{offset:p.pos,expected:"literal list"}}
+    ws(mut p)?
+    let values=Vec.new<wood.query.expr.Scalar>()
+    if take(mut p,close){return move values}
+    while true{
+        let .Some(value)=scalar(mut p)? else {fail .Unsupported{offset:p.pos,feature:"nonliteral list item"}}
+        values.push(move value)
+        if values.len()>4096u64{fail .Limit{offset:p.pos}}
+        ws(mut p)?
+        if take(mut p,close){return move values}
+        need(mut p,",")?;ws(mut p)?
+        if take(mut p,close){return move values}
+    }
+    move values
+}
+priv fn comparison(mut p:Parser)->Term fails {Error}{
+    let left=primary(mut p)?
+    ws(mut p)?
+    let offset=p.pos
+    if has(p,"<@")||has(p,"@>")||has(p,"~"){fail .Unsupported{offset,feature:"containment or regex"}}
+    if comparison_op(mut p) is .Some(op){
+        let lhs=operand(left,offset)?;let rhs=operand(primary(mut p)?,p.pos)?
+        return .Predicate{value:.Compare{op,left:move lhs,right:move rhs}}
+    }
+    if keyword(mut p,"is","IS"){
+        ws(mut p)?;let negate=keyword(mut p,"not","NOT");ws(mut p)?
+        let lhs=operand(left,offset)?
+        if keyword(mut p,"null","NULL"){return .Predicate{value:.IsNull{operand:move lhs,negate}}}
+        if keyword(mut p,"true","TRUE"){return .Predicate{value:.IsBoolean{operand:move lhs,value:true,negate}}}
+        if keyword(mut p,"false","FALSE"){return .Predicate{value:.IsBoolean{operand:move lhs,value:false,negate}}}
+        fail .Syntax{offset:p.pos,expected:"NULL, TRUE or FALSE"}
+    }
+    let negate=keyword(mut p,"not","NOT")
+    if negate{ws(mut p)?}
+    if keyword(mut p,"in","IN"){
+        ws(mut p)?;let values=list(mut p)?
+        return .Predicate{value:.In{operand:operand(left,offset)?,values:move values,negate}}
+    }
+    if keyword(mut p,"like","LIKE"){
+        ws(mut p)?
+        let .Some(.Text{value})=scalar(mut p)? else {fail .Syntax{offset:p.pos,expected:"literal LIKE pattern"}}
+        return .Predicate{value:.Like{operand:operand(left,offset)?,pattern:move value,negate}}
+    }
+    if keyword(mut p,"between","BETWEEN"){
+        // Wode tests the low bound first and skips the upper bound on false.
+        // Ordered AND plus NOT preserves the same unknown and error behavior.
+        let lhs=operand(left,offset)?
+        let low=value_operand(mut p)?;ws(mut p)?
+        if !keyword(mut p,"and","AND")&&!keyword(mut p,"&&","&&"){fail .Syntax{offset:p.pos,expected:"AND"}}
+        let high=value_operand(mut p)?
+        let inner:wood.query.expr.Expr=.All{items:[.Compare{op:.Ge,left:lhs.clone(),right:move low},.Compare{op:.Le,left:move lhs,right:move high}]}
+        return .Predicate{value:if negate{.Not{operand:Box.new(move inner)}}else{move inner}}
+    }
+    if negate{fail .Unsupported{offset,feature:"comparison operator"}}
+    if has(p,"+")||has(p,"-")||has(p,"*")||has(p,"/")||has(p,"%"){fail .Unsupported{offset,feature:"arithmetic"}}
+    left
+}
+priv fn negation(mut p:Parser)->Term fails {Error}{
+    ws(mut p)?
+    if keyword(mut p,"not","NOT")||(!has(p,"!=")&&take(mut p,"!")){
+        if p.depth>=64u64{fail .Limit{offset:p.pos}}
+        p.depth=p.depth+1u64
+        let inner=predicate(negation(mut p)?)
+        p.depth=p.depth-1u64
+        return .Predicate{value:.Not{operand:Box.new(move inner)}}
+    }
+    comparison(mut p)?
+}
+priv fn conjunction(mut p:Parser)->Term fails {Error}{
+    let first=negation(mut p)?;ws(mut p)?
+    if !keyword(mut p,"and","AND")&&!keyword(mut p,"&&","&&"){return first}
+    let terms=Vec.new<wood.query.expr.Expr>();terms.push(predicate(first))
+    while true{
+        terms.push(predicate(negation(mut p)?));ws(mut p)?
+        if !keyword(mut p,"and","AND")&&!keyword(mut p,"&&","&&"){break}
+    }
+    .Predicate{value:.All{items:move terms}}
+}
+priv fn disjunction(mut p:Parser)->Term fails {Error}{
+    let first=conjunction(mut p)?;ws(mut p)?
+    if !keyword(mut p,"or","OR")&&!keyword(mut p,"||","||"){return first}
+    let terms=Vec.new<wood.query.expr.Expr>();terms.push(predicate(first))
+    while true{
+        terms.push(predicate(conjunction(mut p)?));ws(mut p)?
+        if !keyword(mut p,"or","OR")&&!keyword(mut p,"||","||"){break}
+    }
+    .Predicate{value:.Any{items:move terms}}
+}
+/// The initial handwritten frontend lowers a supported MiniQuery predicate
+/// directly to the shared typed expression AST. No parser generator or
+/// evaluator dependency, no host callbacks, no text re-rendering.
+pub fn parse(source:str)->wood.query.expr.Expr fails {Error}{
+    if source.len()>65536u64{fail .Limit{offset:0}}
+    let p=Parser{source:source.clone(),pos:0,depth:0}
+    let result=predicate(disjunction(mut p)?)
+    ws(mut p)?
+    if p.pos!=source.len(){fail .Syntax{offset:p.pos,expected:"end of input"}}
+    move result
+}

@@ -94,10 +94,10 @@ The initial handwritten portable grammar parser now covers ordered choices,
 sequences, labels/pluck, named rules, grouping, text capture, lookahead,
 optional/repetition including bounded and delimited forms, literals/classes,
 opaque initializers/actions/predicates and source spans. It retains exact UTF-16
-units and raw code text. Unsupported imports, Unicode property escape
+units and raw code text. Import declarations are accepted as source syntax; Unicode property escape
 validation and non-ASCII identifiers, and repetition values above 2^53−1,
-are explicit limitations. Reserved-label, reference/linking, left recursion
-and nullable repetition checks remain semantic W3 work. The source is bounded
+are explicit limitations. Pinned reserved labels and plucking directly on
+semantic predicates are diagnosed during syntax parsing. The source is bounded
 and recursive depth is checked; no embedded host code is executed.
 
 Native Woody AST inspection and syntax check are working. No full Peggy
@@ -115,17 +115,21 @@ grammar-description parser only. Reproduce with:
 
 The initial isolated native result was 20/20, 1,269 rules, 16,312
 expression nodes and 22,207 span comparisons. This is evidence for the
-actual corpus, not a general Peggy completeness percentage. Semantic
-checks, matching and generation remain separately unimplemented.
+actual corpus, not a general Peggy completeness percentage. Semantic validation, generation and runtime parity are separate evidence dimensions (see below).
 
 ### W3/W4 incremental scope
 
 The local semantic checker is a distinct layer over the typed AST. It diagnoses
-duplicate/undefined rule names, local library resolution gaps, zero-width left
+duplicate/undefined rule names, local import binding and namespace conflicts, zero-width left
 recursion and potentially non-consuming unbounded repetition; finite repetition
-warnings and an explicit bounded analysis budget are separate. Label scope,
-pluck validity and multi-file import linking remain incomplete. A successful
-local check is not complete Peggy admission.
+warnings and an explicit bounded analysis budget are separate. Reserved labels,
+duplicate labels through inherited branch/wrapper scopes and plucking with
+action blocks are checked using the pinned Peggy label passes as a reference.
+Host code is never executed. Wood deliberately diagnoses duplicate `__proto__`
+labels rather than copying Peggy’s plain-JavaScript-object environment quirk.
+Reproduce scoped diagnostics and UTF-8 spans against pinned passes using
+`node scripts/check-peg-label-reference.mjs target/woody /path/to/peggy`.
+Local `Grammar.link()` resolves direct imported aliases (default/named/rename) and wildcard namespace references to an import declaration index and optional exported start rule without loading or executing any module. It reports duplicate module aliases separately from local rule conflicts and preserves import source spans. Imports remain conservatively non-consuming for repetition/recursion analysis. `woody peg check` marks external resolution as required for grammars with imports. Reproduce import AST and local link diagnostics with `node scripts/check-peg-import-reference.mjs target/woody /path/to/peggy`. Full validation, external module loading/ABI, export checks and multi-source grammar linking remain incomplete; a successful local check is not complete Peggy admission.
 
 The initial formatter changes only ASCII horizontal whitespace immediately
 adjacent to rule-definition equals tokens. Every other byte (comments, Unicode
@@ -135,8 +139,21 @@ pretty-printer.
 
 The action-free [Blood recognizer generator](../tools/peg-generator/README.md)
 uses the typed grammar and local semantic checks, emits standalone source, and
-explicitly rejects unsupported code and recognition semantics. The first
+explicitly rejects imports, unsupported code and recognition semantics. The first
 generated package has no PEG runtime or external dependency. It recognizes
 UTF-16 input without constructing semantic result values; full captures,
-typed action bindings, target coverage, parser diagnostics and runtime
-resource limits are later work. No arbitrary grammar actions are executed.
+typed action bindings, target coverage, and full parser diagnostics are later work.
+The bounded recognition API handles explicit start-rule admission, input, step,
+and depth limits and distinguishes resource faults from rejection. The
+[standalone capture backend](../tools/peg-capture/README.md) preserves nested
+arrays, UTF-16 text, null and undefined for the implemented action-free
+subset; 132 independent pinned Peggy result cases are checked. Host actions,
+character-class runtime semantics and external imports are not implemented.
+No arbitrary grammar actions are executed.
+
+Use `woody peg generate --capture` for result-capturing source. Repeat
+`--start-rule` to admit named roots in default order. See the
+[recognition-only baseline](../tools/peg-bench/README.md) for measured
+JavaScript/native/WASM results, not a claim of full parser speedup.
+MiniQuery currently uses a [typed bootstrap subset](miniquery.md) and shares
+the existing query expression evaluator. It is not yet generated from PEG.

@@ -1,0 +1,34 @@
+# MiniQuery: initial portable typed predicate frontend
+
+`wood.lang.miniquery.parse` accepts a deliberately bounded subset of Wode MiniQuery text and lowers directly to `wood.query.expr.Expr`. The shared typed expression tree is the initial public AST for this subset; it is not a lossless syntax tree or formatter AST. Parse and evaluate independently:
+
+```blood
+let expr = wood.lang.miniquery.parse("profile.age >= 18 AND title LIKE 'x_'")?
+let prepared = wood.query.eval.compile(expr)?
+let matches = prepared.matches(std.json.Value.parse(r#"{"profile":{"age":33},"title":"x🌱"}"#)?)?
+```
+
+The parser package depends only on the pure expression contract; the evaluator and structured Document Query lowering need not import any text parser or generator. See `examples/miniquery` for an independently compiled example comparing both frontends using the same evaluator.
+
+## Supported initial subset
+
+- Boolean/NULL literals and field predicates, parentheses, NOT/`!`, AND/`&&`, OR/`||`, with Wode precedence and short-circuit evaluation. Non-boolean non-null values produce a reached evaluation error, not truthiness coercion.
+- Field references using Wode ASCII identifiers and dotted paths; comparison operators `=`, `==`, `!=`, `<>`, `<`, `<=`, `>`, `>=` on scalar literals or field operands.
+- `IS [NOT] NULL/TRUE/FALSE` (exact two-valued type checks), `BETWEEN`/`NOT BETWEEN` on scalar or field bounds (ordered short-circuit comparisons), literal-only `IN`/`NOT IN` (including empty and trailing-comma lists using brackets or parentheses), `LIKE`/`NOT LIKE` with string literals.
+- Finite binary64 numeric literals and signs/fractions, raw single- and double-quoted strings (no escape interpretation), lowercase or uppercase reserved keywords, documented whitespace and comment syntax.
+
+The input is limited to 64 KiB; nesting and paths to 64 steps; membership list length to 4,096. Diagnostics use UTF-8 byte offsets. The parser rejects unsupported forms rather than reinterpret them. In particular, predicate-valued operands, arithmetic, dynamic list items, containment, regular expressions, CASE, and functions are not implemented. `BETWEEN` lowering uses ordered AND of the two comparisons, preserving an unknown lower bound and skipping the upper bound after a false lower comparison. `IS TRUE/FALSE` compares the actual JSON type and exact boolean value; other values, including arrays and objects, do not equal either boolean. Keep the shared query evaluator's three-valued semantics: missing data is folded to null, SQL-style raw IN differs from null-inclusive Document Query membership, and comparison with null yields Unknown. Exact non-null scalar equality avoids coercion. See `docs/query.md` for shared evaluation limitations and portability.
+
+## Grammar First migration boundary
+
+Wode's canonical `packages/wener-miniquery/src/ast/parser.peggy` contains JavaScript actions, a keyword predicate and delimited repetition. Current `wood.peg` does not yet generate their typed semantic bindings. Accordingly this **handwritten bootstrap subset is not a PEG-generated parser**. It follows the pinned grammar and intentionally rejects the unimplemented forms. Preserve the public typed AST/evaluation contract while migrating recognition to a PEG-generated implementation once the backend supports equivalent semantics. Do not maintain two independently diverging language definitions.
+
+The upstream reference is Wode revision `52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d`; its grammar blob is `6a08d3732a3ead3908cd5f7d8099400bce44aea2` and checked-in generated parser blob is `091805a9dbab608335c9ed7321c73871e5195cd3` (Peggy 5.1.1). The optional offline script imports the actual pinned generated parser and `compileExpression.ts` to construct independent semantic expectations. It executes no submitted host code and uses no provider network or third-party runtime in production. Its matrix covers 89 text queries × 38 input rows (3,382 outcomes), 13 rejected syntax cases, and six syntactically valid Wode workflows intentionally rejected by this subset. Counts measure tested cases, not full grammar coverage.
+
+Regenerate or verify the cap-free native golden matrix using Node 24 with a checked-out pinned Wode source tree:
+
+```sh
+node tools/query-compat/miniquery-reference.mjs /path/to/wode
+node tools/query-compat/miniquery-reference.mjs /path/to/wode --check
+blood test pkg/lang/miniquery examples/miniquery
+```

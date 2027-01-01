@@ -1,0 +1,20 @@
+namespace wood.examples.miniquery
+
+/// Compile once; text and structured document frontends share the evaluator.
+pub fn sample() -> bool fails {wood.lang.miniquery.Error, wood.query.doc.Error, wood.query.eval.Error, std.json.Bad} {
+    let expr=wood.lang.miniquery.parse("profile.age >= 18 AND title LIKE 'x_'")?
+    let .All{items}=expr else {return false}
+    if items.len()!=2u64 || !(items[0] is .Compare{..}) || !(items[1] is .Like{..}) {return false}
+    let text=wood.query.eval.compile(expr)?
+    let doc=wood.query.doc.compile(std.json.Value.parse(r#"{"profile.age":{"$gte":18},"title":{"$like":"x_"}}"#)?)?
+    let accepted=std.json.Value.parse(r#"{"profile":{"age":33},"title":"x🌱"}"#)?
+    let rejected=std.json.Value.parse(r#"{"profile":{"age":17},"title":"x🌱"}"#)?
+    let absent=std.json.Value.parse(r#"{"title":"x🌱"}"#)?
+    let range=wood.query.eval.compile(wood.lang.miniquery.parse("profile.age BETWEEN 18 AND 64 AND title IS NOT FALSE")?)?
+    let logical=wood.query.eval.compile(wood.lang.miniquery.parse("enabled OR NULL")?)?
+    let enabled=std.json.Value.parse(r#"{"enabled":true}"#)?
+    range.matches(accepted)? && !range.matches(rejected)? && range.evaluate(absent)?==wood.query.expr.Truth.Unknown && logical.matches(enabled)? && logical.evaluate(absent)?==wood.query.expr.Truth.Unknown && text.matches(accepted)? && doc.matches(accepted)? && !text.matches(rejected)? && !doc.matches(rejected)? && text.evaluate(absent)?==wood.query.expr.Truth.Unknown && doc.evaluate(absent)?==wood.query.expr.Truth.Unknown
+}
+@export("wood_miniquery_smoke")
+pub fn wood_miniquery_smoke()->u32 {let ok:Option<bool> = try sample();if ok==.Some(true){1u32}else{0u32}}
+test "independent typed MiniQuery and Document Query parity" {assert sample()?}

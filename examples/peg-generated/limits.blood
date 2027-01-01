@@ -1,0 +1,48 @@
+namespace wood.examples.peg_generated
+
+priv fn named_start()->Option<Vec<u16>>{.Some([115u16,116u16,97u16,114u16,116u16])}
+priv fn limit_is(result:Result<bool,RecognitionError>,expected:RecognitionError)->bool{
+    match result{.Err{error}=>error==expected,_=>false}
+}
+/// Test typed resource failures and start admission independently of Peggy.
+/// Called in both native and freestanding executable smokes.
+pub fn resource_cases()->bool{
+    let defaults=RecognitionLimits.defaults()
+    if !wood.examples.peg_generated.default_only.recognize([97u16])||wood.examples.peg_generated.default_only.recognize([98u16]){return false}
+    let denied:Result<bool,wood.examples.peg_generated.default_only.RecognitionError> = try wood.examples.peg_generated.default_only.recognize_with([98u16],.Some([115u16,101u16,99u16,111u16,110u16,100u16]),wood.examples.peg_generated.default_only.RecognitionLimits.defaults())
+    match denied{.Err{error:.InvalidStartRule}=>{},_=>return false}
+    let tiny=RecognitionLimits{max_steps:0,max_depth:256,max_input_units:1048576}
+    if !limit_is(try recognize_with([120u16],.None,tiny),.StepLimit){return false}
+    let too_deep=RecognitionLimits{max_steps:1000000,max_depth:1,max_input_units:1048576}
+    if !limit_is(try recognize_with([120u16],.None,too_deep),.DepthLimit){return false}
+    let too_long=RecognitionLimits{max_steps:1000000,max_depth:256,max_input_units:0}
+    if !limit_is(try recognize_with([120u16],.None,too_long),.InputLimit){return false}
+    let invalid=RecognitionLimits{max_steps:1000001,max_depth:256,max_input_units:1048576}
+    if !limit_is(try recognize_with([120u16],.None,invalid),.InvalidLimits){return false}
+    if !limit_is(try recognize_with([120u16],.Some([90u16]),defaults),.InvalidStartRule){return false}
+    if !recognize([120u16])||recognize([121u16]){return false}
+    let normal:Option<bool> = try recognize_with([121u16],.None,defaults)
+    if normal!=.Some(false){return false}
+    // A literal's charge (1 rule + 1 choice + 1 literal + units) cannot
+    // be swallowed as an ordinary failed choice or syntactic negation.
+    let x=Vec.filled<u16>(200u64,40u16);x.push(120u16)
+    for _ in 0u64..200u64{x.push(41u16)}
+    if !limit_is(try recognize_with(x,.None,defaults),.DepthLimit)||recognize(x){return false}
+    let input:Vec<u16> = [108u16,111u16,111u16,107u16,58u16,97u16,98u16,120u16]
+    // Search low budgets for the first successful full match; every prior
+    // execution must report resource exhaustion, never a false mismatch.
+    let reached=for steps in 0u64..256u64{
+        let limits=RecognitionLimits{max_steps:steps,max_depth:256,max_input_units:1048576}
+        let r:Result<bool,RecognitionError> = try recognize_with(input,named_start(),limits)
+        match r{.Ok{value}=>{if !value{return false};break true},.Err{error}=>{if error!=.StepLimit{return false}}}
+    }else{false}
+    if !reached{return false}
+    // The final !. should not interpret a budget fault in Any as absence.
+    // This path charges 43 steps through the predicate entry, and 1 for Any.
+    let repeat:Vec<u16> = [114u16,101u16,112u16,101u16,97u16,116u16,58u16,120u16,120u16]
+    let before=RecognitionLimits{max_steps:43,max_depth:256,max_input_units:1048576}
+    let after=RecognitionLimits{max_steps:44,max_depth:256,max_input_units:1048576}
+    if !limit_is(try recognize_with(repeat,named_start(),before),.StepLimit){return false}
+    let accepted:Option<bool> = try recognize_with(repeat,named_start(),after)
+    accepted==.Some(true)
+}

@@ -1,0 +1,36 @@
+namespace wood.peg
+priv fn syntax_span(source:str)->Option<Span>{try {let _=parse(source)?;.None} catch {ParseError.Syntax{span,..}=>.Some(span),ParseError.Unsupported{..}|ParseError.Limit{..}=>.None}}
+test "Peggy reserved labels only, exact decode lexical span" {
+    assert syntax_span("start = return:'a'")==.Some(Span{start:8,end:14})
+    assert syntax_span("start = \\u0072eturn:'a'")==.Some(Span{start:8,end:19})
+    assert syntax_span("start = await:'a'")==.Some(Span{start:8,end:13})
+    assert syntax_span("start = arguments:'a'")==.Some(Span{start:8,end:17})
+    assert syntax_span("start = @return:'a'")==.Some(Span{start:9,end:15})
+    assert parse("return = 'a'\nstart = return")?.check().len()==0u64
+    assert parse("await = 'a'\nstart = await")?.check().len()==0u64
+    for allowed in ["as","async","from","get","of","set","abstract","native"]{let src="start = ";src.push(allowed);src.push(":'a'");assert parse(src)?.check().len()==0u64}
+    for word in ["break","case","catch","class","const","continue","debugger","default","delete","do","else","export","extends","finally","for","function","if","import","in","instanceof","new","return","super","switch","this","throw","try","typeof","var","void","while","with","null","true","false","enum","implements","interface","let","package","private","protected","public","static","yield","await","arguments","eval"]{let src="start = ";src.push(word);src.push(":'a'");assert syntax_span(src)==.Some(Span{start:8,end:8u64+word.len()})}
+}
+test "duplicate label inherited scope latest declaration exact byte spans" {
+    let d=parse("start = a:'a' a:'b'")?.check()
+    assert d.len()==1u64&&d[0].kind==.DuplicateLabel&&d[0].severity==.Error
+    assert d[0].span==Span{start:14,end:15}&&d[0].related==.Some(Span{start:8,end:9})
+    let inherited=parse("start = a:'a' (a:'b')")?.check();assert inherited.len()==1u64&&inherited[0].kind==.DuplicateLabel&&inherited[0].span==Span{start:15,end:16}
+    let branches=parse("start = a:'a' (a:'b' / a:'c')")?.check();assert branches.len()==2u64&&branches[0].span==Span{start:15,end:16}&&branches[1].span==Span{start:23,end:24};assert branches[1].related==.Some(Span{start:8,end:9})
+    let escaped=parse("start = a:'a' \\u0061:'b'")?.check();assert escaped.len()==1u64&&escaped[0].span==Span{start:14,end:20}&&escaped[0].related==.Some(Span{start:8,end:9});assert escaped[0].message=="Label \"a\" is already defined"
+    let unicode=parse("start = '雪' a:'x' a:'y'")?.check();assert unicode.len()==1u64&&unicode[0].span==Span{start:20,end:21}&&unicode[0].related==.Some(Span{start:14,end:15})
+    let proto=parse("start = __proto__:'a' __proto__:'b'")?.check();assert proto.len()==1u64&&proto[0].kind==.DuplicateLabel
+    let triple=parse("start = a:'a' a:'b' a:'c'")?.check();assert triple.len()==2u64&&triple[1].related==.Some(Span{start:14,end:15})
+    let delim=parse("start = a:'a' 'b'|.., a:'c'|")?.check();assert delim.len()==1u64&&delim[0].span==Span{start:22,end:23}
+    for valid in ["start = a:(a:'a')","start = (a:'a') a:'b'","start = a:'a' / a:'b'","start = ('a' / a:'a' / 'a') a:'a'","start = (a:'a' {}) a:'b'","start = $(a:'a') a:'b'","start = &(a:'a') a:'b'","start = !(a:'a') a:'b'","start = (a:'a')? a:'b'","start = (a:'a')* a:'b'","start = (a:'a')+ a:'b'","start = (a:'a')|2..3| a:'b'","start = 'a'|2..3, a:'a'| a:'b'","start = a:'a'\nnext = a:'b'"]{assert parse(valid)?.check().len()==0u64}
+}
+test "Peggy pluck predicate and action checks use exact spans and labeled boundaries" {
+    assert syntax_span("start = @&{}")==.Some(Span{start:8,end:9})
+    assert syntax_span("start = @label:!{}")==.Some(Span{start:8,end:9})
+    let simple=parse("start = @'a' {}")?.check();assert simple.len()==1u64&&simple[0].kind==.InvalidPluck&&simple[0].span==Span{start:8,end:9}&&simple[0].related==.Some(Span{start:14,end:14})
+    let nested=parse("start = ('a' @'b') {}")?.check();assert nested.len()==1u64&&nested[0].span==Span{start:13,end:14}&&nested[0].related==.Some(Span{start:20,end:20})
+    assert parse("start = x:(@'a') {}")?.check().len()==0u64
+    let outer=parse("start = @x:('a' @'b') {}")?.check();assert outer.len()==1u64&&outer[0].span==Span{start:9,end:10}&&outer[0].related==.Some(Span{start:23,end:23})
+    let inner=parse("start = 'a' @('b' @'c' { })")?.check();assert inner.len()==1u64&&inner[0].span==Span{start:18,end:19}&&inner[0].related==.Some(Span{start:24,end:25})
+    for valid in ["start = @'a'","start = @'a' / @'b'","start = 'a' @b:'b' 'c'","start = @'a' @'b'","start = a:'a' @'b' &{}"]{assert parse(valid)?.check().len()==0u64}
+}

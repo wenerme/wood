@@ -50,6 +50,9 @@ priv fn evaluate_document_query(query_path:str,input_path:str)->u8 needs {std.sy
     }
     let query=read_query_json(query_path) catch {e=>return query_error("query",std.text.show(e))}
     let expr=wood.query.doc.lower(query) catch {e=>return query_error("lower",std.text.show(e))}
+    evaluate_query_expression(expr,input_path)?
+}
+priv fn evaluate_query_expression(expr:wood.query.expr.Expr,input_path:str)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {std.sys.IoError} {
     let predicate=wood.query.eval.compile(expr) catch {e=>return query_error("compile",std.text.show(e))}
     let record=read_query_json(input_path) catch {e=>return query_error("input",std.text.show(e))}
     let truth=predicate.evaluate(record) catch {e=>return query_error("evaluate",std.text.show(e))}
@@ -64,5 +67,29 @@ priv fn evaluate_document_query(query_path:str,input_path:str)->u8 needs {std.sy
 priv fn run_query(command:QueryCommand)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {std.sys.IoError} {
     match command {
         .Doc{command:.Eval{query,input}}=>evaluate_document_query(query,input)?,
+    }
+}
+
+@derive(cli.Command)
+priv enum MiniQueryCommand {
+    @cli.Command(help: "Evaluate the supported MiniQuery expression subset")
+    Eval {
+        @cli.Command(help: "MiniQuery expression")
+        query: str
+        @cli.Command(help: "Record JSON file, or - for stdin")
+        input: str
+    }
+}
+@derive(cli.Command)
+priv enum LangCommand {
+    @cli.Command(help: "MiniQuery typed predicate frontend")
+    Miniquery { command:MiniQueryCommand }
+}
+priv fn run_lang(command:LangCommand)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {std.sys.IoError} {
+    match command {
+        .Miniquery{command:.Eval{query,input}}=>{
+            let expr=wood.lang.miniquery.parse(query) catch {e=>return query_error("parse",std.text.show(e))}
+            evaluate_query_expression(expr,input)?
+        },
     }
 }

@@ -1,0 +1,65 @@
+namespace wood.peg
+
+test "Peggy import link plan uses declaration indices including side effect imports" {
+    let source="import \"side.js\"\nimport num, {n as alias} from \"./num.js\"\nimport * as ns from \"./num.js\"\nstart = num alias ns.n"
+    let g=parse(source)?
+    assert g.imports.len()==3u64&&g.rules.len()==1u64
+    assert g.imports[0].bindings.len()==0u64&&g.imports[0].module==utf16_units("side.js")
+    assert g.imports[0].span==Span{start:0,end:16}
+    assert g.imports[1].span.start==16u64
+    let .Default{binding:def}=g.imports[1].bindings[0] else {assert false;return}
+    assert def.units==utf16_units("num")
+    let .Rename{imported,binding}=g.imports[1].bindings[1] else {assert false;return}
+    assert imported.units==utf16_units("n")&&binding.units==utf16_units("alias")
+    let .All{binding:ns}=g.imports[2].bindings[0] else {assert false;return}
+    assert ns.units==utf16_units("ns")
+    let plan=g.link();assert !plan.has_errors()&&plan.external_resolution_required
+    assert plan.references.len()==3u64&&g.check().len()==0u64
+    let .External{declaration_index:i0,start_rule:s0}=plan.references[0].target else {assert false;return}
+    let .External{declaration_index:i1,start_rule:s1}=plan.references[1].target else {assert false;return}
+    let .External{declaration_index:i2,start_rule:s2}=plan.references[2].target else {assert false;return}
+    assert i0==1u64&&s0.is_none()
+    assert i1==1u64&&s1==.Some(utf16_units("n"))
+    assert i2==2u64&&s2==.Some(utf16_units("n"))
+    assert plan.lookup(plan.references[2].expression).is_some()
+    // None of the referenced module paths need exist: this is a source-level plan only.
+    assert (try generate_recognizer(g,"example.native")).is_err()
+}
+test "Peggy import aliases and namespace aliases separate local rules and modules" {
+    let g=parse("import foo, * as foo from './absent.js'\nstart = local foo foo.n\nlocal = 'x'")?
+    let plan=g.link();assert !plan.has_errors()&&plan.external_resolution_required&&plan.references.len()==3u64
+    let .Local{rule_index}=plan.references[0].target else {assert false;return}
+    assert rule_index==1u64
+    let .External{declaration_index,start_rule}=plan.references[1].target else {assert false;return}
+    assert declaration_index==0u64&&start_rule.is_none()
+    let .External{start_rule:qualified,..}=plan.references[2].target else {assert false;return}
+    assert qualified==.Some(utf16_units("n"))
+    let quoted=parse("import {\"return\" as result, x,} from 'missing.js';\nstart = result x")?
+    let tokens=quoted.link();assert !tokens.has_errors()&&tokens.references.len()==2u64
+    let .External{start_rule:q,..}=tokens.references[0].target else {assert false;return}
+    assert q==.Some(utf16_units("return"))
+    let local=parse("start = x\nx = 'a'")?.link();assert !local.external_resolution_required&&!local.has_errors()
+}
+test "Peggy import diagnostics preserve local collision and qualified reference spans" {
+    let collision=parse("import {x as alias} from \"./lib.js\"\nstart = alias\nalias = 'x'")?
+    let d=collision.check();assert d.len()==1u64&&d[0].kind==.DuplicateRule&&d[0].span==Span{start:13,end:18}
+    assert d[0].related==.Some(Span{start:50,end:55})
+    let duplicate=parse("import * as foo from \"./a.js\"\nimport * as foo from \"./b.js\"\nstart = foo.one")?.link()
+    assert duplicate.has_errors()&&duplicate.diagnostics.len()==1u64&&duplicate.diagnostics[0].kind==.DuplicateModule
+    assert duplicate.diagnostics[0].span==Span{start:42,end:45}&&duplicate.diagnostics[0].related==.Some(Span{start:12,end:15})
+    let unknown=parse("import \"x.js\"\nstart = foo.bar")?.check()
+    assert unknown.len()==1u64&&unknown[0].kind==.UnknownModule&&unknown[0].span==Span{start:22,end:29}
+    let empty=parse("import {} from \"./a.js\"\nstart = x")?.check()
+    assert empty.len()==1u64&&empty[0].kind==.UndefinedRule&&empty[0].span==Span{start:32,end:33}
+}
+test "imports are syntax only, external consumption stays conservatively unknown" {
+    assert parse("importfoo from 'a.js'\nstart=foo")?.imports.len()==1u64
+    assert parse("import{foo}from'a.js'\nstart=foo")?.imports.len()==1u64
+    assert parse("import='a';start=import")?.imports.len()==0u64
+    assert parse("importfoo='a'")?.imports.len()==0u64
+    for malformed in ["import from 'a.js'\nstart='x'","import {foo} 'a.js'\nstart=foo","import {\"x\"} from 'a.js'\nstart=x","import {,} from 'a.js'\nstart='x'","import 'a.js';; start='x'","import {x as return} from 'a.js'\nstart='x'"]{assert (try parse(malformed)).is_err()}
+    assert parse("import {return as result} from 'a.js'\nstart=result")?.check().len()==0u64
+    let findings=parse("import foo from \"./x.js\"\nstart = foo*")?.check()
+    assert findings.len()==1u64&&findings[0].kind==.InfiniteRepetition&&findings[0].span==Span{start:33,end:37}
+    assert parse("import foo from 'absent.js'\nstart = 'a' foo / 'b'")?.check().len()==0u64
+}

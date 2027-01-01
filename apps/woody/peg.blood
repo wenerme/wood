@@ -24,8 +24,9 @@ priv fn check_code(kind:wood.peg.CheckKind)->str {
     match kind {
         .DuplicateRule=>"duplicate-rule",.UndefinedRule=>"undefined-rule",.LeftRecursion=>"left-recursion",
         .InfiniteRepetition=>"infinite-repetition",.FiniteRepetition=>"finite-repetition",
-        .UnknownModule=>"unknown-module",.UnsupportedImports=>"unsupported-imports",
+        .UnknownModule=>"unknown-module",.UnsupportedImports=>"unsupported-imports",.DuplicateModule=>"duplicate-module",.ReservedBinding=>"reserved-binding",
         .InvalidAst=>"invalid-ast",.AnalysisLimit=>"analysis-limit",
+        .ReservedLabel=>"reserved-label",.DuplicateLabel=>"duplicate-label",.InvalidPluck=>"invalid-pluck",
     }
 }
 priv fn check_span(span:wood.peg.Span)->std.json.Value {
@@ -77,9 +78,19 @@ priv fn run_peg(command:PegCommand)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {
         std.sys.Stdio.write_out(formatted)?
         return 0u8
     }
-    if command is .Generate {target, namespace_name, ..} {
+    if command is .Generate {target, namespace_name, start_rule, capture, ..} {
         if target != "blood" {return error_line(source, "unsupported", "only target blood is implemented", .None, .None)}
-        let code = wood.peg.generate_recognizer(grammar, namespace_name) catch {
+        let starts=Vec.new<Vec<u16>>()
+        for name in start_rule {starts.push(wood.peg.utf16_units(name))}
+        let code = try {
+            if starts.len()==0u64 {
+                if capture {wood.peg.generate_parser(grammar,namespace_name)?}
+                else {wood.peg.generate_recognizer(grammar,namespace_name)?}
+            } else {
+                if capture {wood.peg.generate_parser_with(grammar,namespace_name,starts)?}
+                else {wood.peg.generate_recognizer_with(grammar,namespace_name,starts)?}
+            }
+        } catch {
             wood.peg.GenerateError.Invalid {message, span} => {return error_line(source, "generation", message, .Some(span), .Some(wood.peg.SourceIndex.new(text)))},
             wood.peg.GenerateError.Unsupported {feature, span} => {return error_line(source, "unsupported", feature, .Some(span), .Some(wood.peg.SourceIndex.new(text)))},
         }
@@ -104,6 +115,7 @@ priv fn run_peg(command:PegCommand)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {
             }
         }
         let b=std.json.object();b.push("ok",.Bool{value:true});b.push("validation",.Str{value:move mode});b.push("rule_count",.Number{value:std.json.Number{text:std.text.show(grammar.rules.len())}})
+        if grammar.imports.len()>0u64{b.push("external_resolution_required",.Bool{value:true})}
         let encoded=b.finish().encode();std.sys.Stdio.write_out("$encoded\n")?
     }
     0u8

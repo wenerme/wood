@@ -1,0 +1,75 @@
+namespace wood.peg
+priv struct VisibleLabel {
+    pub key:str
+    pub span:Span
+}
+priv enum LabelTask {
+    Visit{expression:ExprId,action:Option<Span>}
+    Scoped{expression:ExprId,action:Option<Span>}
+    Register{key:str,span:Span}
+    Restore{length:u64}
+}
+priv fn label_display(g:Grammar,name:LocatedName)->str{let s="";for unit in name.units{if unit>=128u16{return name_display(g,name)};s.push_byte(unit.to_u8())};s}
+/// Match pinned Peggy's inherited label scope without cloning entire environments.
+/// Pluck action context deliberately clears on every labeled node's child.
+priv fn report_label_pluck(g:Grammar,nodes:Vec<Expr>,mut out:Vec<CheckDiagnostic>,mut work:u64) fails {CheckEngineError}{
+    let env=Vec.new<VisibleLabel>()
+    let tasks=Vec.new<LabelTask>()
+    for rule in g.rules {
+        tasks.push(.Visit{expression:rule.expression,action:.None})
+        while tasks.len()>0u64 {
+            spend_check_work(mut work,1u64)?
+            let task=tasks.pop() catch {_=>fail .Invalid}
+            match task {
+                .Restore{length}=>{while env.len()>length{spend_check_work(mut work,1u64)?;let _=env.pop() catch {_=>fail .Invalid}}},
+                .Register{key,span}=>{env.push(VisibleLabel{key:key.clone(),span})},
+                .Scoped{expression,action}=>{tasks.push(.Restore{length:env.len()});tasks.push(.Visit{expression,action})},
+                .Visit{expression,action}=>{
+                    let node=nodes[expression.index()]
+                    match node.kind{
+                        .Labeled{label,pick,label_span,expression:child}=>{
+                            if label is .Some(name){
+                                spend_check_work(mut work,1u64+name.units.len())?
+                                if peggy_reserved_label(name.units.view_of()) is .Some(word){out.push(check_diag(.ReservedLabel,.Error,"Label can't be a reserved word \"$word\"",name.span,.None))}
+                                let key=name_key(name);let i=env.len()
+                                while i>0u64 {
+                                    i=i-1u64;spend_check_work(mut work,1u64)?
+                                    if env[i].key==key {
+                                        let display=label_display(g,name)
+                                        out.push(check_diag(.DuplicateLabel,.Error,"Label \"$display\" is already defined",label_span,.Some(env[i].span)))
+                                        break
+                                    }
+                                }
+                                tasks.push(.Register{key,span:label_span})
+                            }
+                            if pick {
+                                let inner=nodes[child.index()]
+                                if inner.kind is .SemanticAnd{..}||inner.kind is .SemanticNot{..}{
+                                    let at_span=if node.span.start<node.span.end{Span{start:node.span.start,end:node.span.start+1u64}}else{node.span}
+                                    out.push(check_diag(.InvalidPluck,.Error,"\"@\" cannot be used on a semantic predicate",at_span,.None))
+                                }else if action is .Some(body){
+                                    out.push(check_diag(.InvalidPluck,.Error,"\"@\" cannot be used with an action block",label_span,.Some(body)))
+                                }
+                            }
+                            tasks.push(.Visit{expression:child,action:.None})
+                        },
+                        .Choice{alternatives}=>{spend_check_work(mut work,alternatives.len())?;let i=alternatives.len();while i>0u64{i=i-1u64;tasks.push(.Scoped{expression:alternatives[i],action})}},
+                        .Sequence{elements}=>{spend_check_work(mut work,elements.len())?;let i=elements.len();while i>0u64{i=i-1u64;tasks.push(.Visit{expression:elements[i],action})}},
+                        .Action{expression:child,code}=>{tasks.push(.Scoped{expression:child,action:.Some(code.body)})},
+                        .Named{expression:child,..}=>{tasks.push(.Visit{expression:child,action})},
+                        .Text{expression:child}=>{tasks.push(.Scoped{expression:child,action})},
+                        .And{expression:child}=>{tasks.push(.Scoped{expression:child,action})},
+                        .Not{expression:child}=>{tasks.push(.Scoped{expression:child,action})},
+                        .Optional{expression:child}=>{tasks.push(.Scoped{expression:child,action})},
+                        .ZeroOrMore{expression:child}=>{tasks.push(.Scoped{expression:child,action})},
+                        .OneOrMore{expression:child}=>{tasks.push(.Scoped{expression:child,action})},
+                        .Group{expression:child}=>{tasks.push(.Scoped{expression:child,action})},
+                        .Repeated{expression:child,delimiter,..}=>{tasks.push(.Scoped{expression:child,action});if delimiter is .Some(delim){tasks.push(.Scoped{expression:delim,action})}},
+                        _=>{},
+                    }
+                },
+            }
+        }
+        while env.len()>0u64 {spend_check_work(mut work,1u64)?;let _=env.pop() catch {_=>fail .Invalid}}
+    }
+}

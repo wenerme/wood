@@ -14,6 +14,9 @@ case $("$blood" --version) in "blood 0.0.30 "*) ;; *) echo "Blood 0.0.30 require
 "$blood" --frozen build wood.examples.peg_generator_probe.main -o "$work/peg-gen"
 "$work/peg-gen" < tools/peg-generator/action-free.peggy > "$work/generated.blood"
 cmp "$work/generated.blood" examples/peg-generated/generated.blood
+"$blood" --frozen build wood.examples.peg_generator_probe.default_only.main -o "$work/peg-gen-default"
+"$work/peg-gen-default" < tools/peg-generator/default-only.peggy > "$work/default_only.blood"
+cmp "$work/default_only.blood" examples/peg-generated/default_only.blood
 "$blood" --frozen test wood.peg --engine native
 "$blood" --frozen test wood.examples.peg_generated --engine native
 "$blood" --frozen build wood.examples.peg_generated.main --release -o "$work/recognizer"

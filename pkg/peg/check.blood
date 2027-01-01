@@ -3,7 +3,7 @@ namespace wood.peg
 @derive(Copy,std.Eq)
 pub enum CheckKind {
     DuplicateRule, UndefinedRule, LeftRecursion, InfiniteRepetition, FiniteRepetition,
-    UnknownModule, UnsupportedImports, InvalidAst, AnalysisLimit
+    UnknownModule, UnsupportedImports, InvalidAst, AnalysisLimit, ReservedLabel, DuplicateLabel, InvalidPluck, DuplicateModule, ReservedBinding
 }
 @derive(Copy,std.Eq)
 pub enum CheckSeverity { Error, Warning }
@@ -205,28 +205,15 @@ priv fn report_repeat(nodes: Vec<Expr>, reachable: Vec<bool>, facts: Vec<bool>, 
         }
     }
 }
-priv fn check_engine(g: Grammar, mut out: Vec<CheckDiagnostic>) fails {CheckEngineError} {
-    let n = g.arena.len()
-    let rule_count = g.rules.len()
-    if n > 65536u64 || rule_count > 4096u64 {fail .Limit}
-    if rule_count == 0u64 {fail .Invalid}
-    if g.imports.len() > 0u64 {
-        out.push(check_diag(.UnsupportedImports, .Error, "Import resolution is not implemented by the local grammar checker", g.imports[0].span, .None))
-        return
-    }
-    let work = 0u64
-    let symbols = std.Map.new<str,u64>()
-    let has_name_error = false
-    for i in 0u64..rule_count {
-        let name = g.rules[i].name
-        let key = name_key(name)
-        spend_check_work(mut work, 1u64 + name.units.len())?
-        if symbols.lookup(key) is .Some(first) {
-            let display = name_display(g, name)
-            out.push(check_diag(.DuplicateRule, .Error, "Rule $display is already defined", name.span, .Some(g.rules[first].name.span)))
-            has_name_error = true
-        } else {symbols.insert(key, i)}
-    }
+priv struct SemanticArena {
+    pub nodes:Vec<Expr>
+    pub children:Vec<Vec<ExprId>>
+    pub reachable:Vec<bool>
+}
+priv fn collect_semantic_arena(g:Grammar,mut work:u64)->SemanticArena fails {CheckEngineError} {
+    let n=g.arena.len();let rule_count=g.rules.len()
+    if n>65536u64||rule_count>4096u64||g.imports.len()>4096u64{fail .Limit}
+    if rule_count==0u64{fail .Invalid}
     let nodes = Vec.new<Expr>()
     let children = Vec.new<Vec<ExprId>>()
     let reachable = Vec.filled<bool>(n, false)
@@ -251,37 +238,25 @@ priv fn check_engine(g: Grammar, mut out: Vec<CheckDiagnostic>) fails {CheckEngi
             for child in children[cursor] {reachable[child.index()] = true}
         }
     }
-    let refs = Vec.filled<Option<u64>>(n, .None)
-    for i in 0u64..n {
-        if !reachable[i] {continue}
-        spend_check_work(mut work, 1u64)?
-        match nodes[i].kind {
-            .RuleRef {name} => {
-                let key = name_key(name)
-                spend_check_work(mut work, name.units.len())?
-                refs[i] = symbols.lookup(key)
-                if refs[i].is_none() {
-                    let display = name_display(g, name)
-                    out.push(check_diag(.UndefinedRule, .Error, "Rule $display is not defined", name.span, .None))
-                    has_name_error = true
-                }
-            },
-            .LibraryRef {library, ..} => {
-                let display = name_display(g, library)
-                out.push(check_diag(.UnknownModule, .Error, "Unknown module $display", nodes[i].span, .None))
-                has_name_error = true
-            },
-            _ => {},
-        }
-    }
-    if has_name_error {return}
+    SemanticArena{nodes:move nodes,children:move children,reachable:move reachable}
+}
+priv fn check_engine(g:Grammar,mut out:Vec<CheckDiagnostic>) fails {CheckEngineError} {
+    let work=0u64
+    let arena=collect_semantic_arena(g,mut work)?
+    let nodes=arena.nodes;let children=arena.children;let reachable=arena.reachable
+    let links=resolve_links(g,nodes,reachable,mut out,mut work)?
+    if out.len()>0u64{return}
+    // Imported rule consumption is unknown and cannot contribute local recursion edges.
+    let refs=Vec.filled<Option<u64>>(nodes.len(),.None)
+    for entry in links{if entry.target is .Local{rule_index}{refs[entry.expression.index()]=.Some(rule_index)}}
     let facts = collect_consumption(g, nodes, children, reachable, refs, mut work)?
     let graph = collect_left_graph(g, nodes, children, refs, facts, mut work)?
     if report_left_cycle(g, graph, mut out, mut work)? {return}
+    report_label_pluck(g,nodes,mut out,mut work)?
     report_repeat(nodes, reachable, facts, mut out, mut work)?
 }
-/// Local structural semantic subset, not full compiler admission. Host
-/// code and label/pluck semantics are not interpreted or validated.
+/// Local structural semantic subset, not full compiler admission.
+/// Labels, pluck placement and local import links are checked. No external module or host code is loaded or interpreted.
 pub fn Grammar.check(g: Grammar) -> Vec<CheckDiagnostic> {
     let out = Vec.new<CheckDiagnostic>()
     check_engine(g, mut out) catch {

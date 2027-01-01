@@ -335,7 +335,10 @@ priv fn label_of(mut p:Parser)->Option<LocatedName> fails {ParseError} {
     let save=p.pos
     if ascii_start(at(p))||has(p,92)||at(p)>=128{
         let label=name(mut p)?
-        if take(mut p,58)?{let _=trivia(mut p)?;return .Some(move label)}
+        if take(mut p,58)?{
+            if peggy_reserved_label(label.units.view_of()) is .Some(word){fail .Syntax{message:"Label can't be a reserved word \"$word\"",span:label.span}}
+            let _=trivia(mut p)?;return .Some(move label)
+        }
     }
     p.pos=save;.None
 }
@@ -348,7 +351,7 @@ priv fn labeled(mut p:Parser)->ExprId fails {ParseError} {
     if pick||label is .Some{
         if pick {
             let .Some(expr)=p.arena.get(id) else {fail .Limit{message:"expression not found",span:cursor(p)}}
-            if expr.kind is .SemanticAnd{..}||expr.kind is .SemanticNot{..}{bad(p,"pluck cannot select semantic predicate")?}
+            if expr.kind is .SemanticAnd{..}||expr.kind is .SemanticNot{..}{fail .Syntax{message:"\"@\" cannot be used on a semantic predicate",span:Span{start,end:start+1u64}}}
         }
         return node(mut p,start,.Labeled{label:move label,pick,label_span,expression:id})?
     }
@@ -399,15 +402,88 @@ priv fn parse_rule(mut p:Parser)->Rule fails {ParseError} {
     Rule{name:move rule_name,expression:expr,span:Span{start,end:p.pos},layout:RuleLayout{before_equals:Span{start:header_end,end:eq_start},equals:Span{start:eq_start,end:eq_end},after_equals:Span{start:eq_end,end:body_start}}}
 }
 
-/// Parse the pinned Peggy 5.1.1 syntax subset. Imports and Unicode-property
-/// escapes are rejected explicitly. Semantic validation is a separate stage:
-/// reference existence, reserved labels, left recursion, action language, and execution are
+/// Import tokens are literal matches (Peggy does not require a keyword boundary).
+priv fn import_literal(p:Parser,text:str)->bool {
+    if text.len()>p.source.len()-p.pos{return false}
+    for i in 0u64..text.len(){if p.source.byte(p.pos+i)!=text.byte(i){return false}}
+    true
+}
+priv fn take_import_word(mut p:Parser,text:str)->bool fails {ParseError} {
+    let save=p.pos
+    let _=trivia(mut p)?
+    if import_literal(p,text){p.pos=p.pos+text.len();return true}
+    p.pos=save;false
+}
+priv fn require_import_word(mut p:Parser,text:str) fails {ParseError} {
+    if !take_import_word(mut p,text)?{bad(p,"expected import keyword $text")?}
+}
+priv fn check_import_binding(binding:LocatedName) fails {ParseError} {
+    if peggy_reserved_label(binding.units.view_of()) is .Some(word){fail .Syntax{message:"Binding identifier can't be a reserved word \"$word\"",span:binding.span}}
+}
+priv fn imported_binding(mut p:Parser)->LocatedName fails {ParseError} {
+    let _=trivia(mut p)?
+    let binding=name(mut p)?
+    check_import_binding(binding)?;binding
+}
+priv fn import_specifier(mut p:Parser)->ImportBinding fails {ParseError} {
+    let _=trivia(mut p)?
+    let quoted=has(p,34)||has(p,39)
+    let imported=if quoted{let start=p.pos;let units=string_units(mut p)?;LocatedName{units:move units,span:Span{start,end:p.pos}}}else{name(mut p)?}
+    if take_import_word(mut p,"as")?{return .Rename{imported:move imported,binding:imported_binding(mut p)?}}
+    if quoted{bad(p,"quoted import export name requires an alias")?}
+    check_import_binding(imported)?;.Named{binding:move imported}
+}
+priv fn named_imports(mut p:Parser)->Vec<ImportBinding> fails {ParseError} {
+    require_byte(mut p,123,"expected named imports '{'")?
+    let bindings=Vec.new<ImportBinding>()
+    if take(mut p,125)?{return bindings}
+    while true {
+        bindings.push(import_specifier(mut p)?)
+        if take(mut p,44)?{if take(mut p,125)?{break};continue}
+        if take(mut p,125)?{break}
+        bad(p,"expected ',' or '}' in named imports")?
+    }
+    bindings
+}
+priv fn namespace_or_named_import(mut p:Parser)->Vec<ImportBinding> fails {ParseError} {
+    let _=trivia(mut p)?
+    if has(p,42){p.pos=p.pos+1;require_import_word(mut p,"as")?;return [.All{binding:imported_binding(mut p)?}]}
+    named_imports(mut p)?
+}
+priv fn import_declaration(mut p:Parser,start:u64)->GrammarImport fails {ParseError} {
+    require_import_word(mut p,"import")?
+    let _=trivia(mut p)?
+    let bindings=Vec.new<ImportBinding>()
+    if !has(p,34)&&!has(p,39){
+        if has(p,42)||has(p,123){for binding in namespace_or_named_import(mut p)?{bindings.push(binding.clone())}}
+        else{
+            bindings.push(.Default{binding:imported_binding(mut p)?})
+            if take(mut p,44)?{for binding in namespace_or_named_import(mut p)?{bindings.push(binding.clone())}}
+        }
+        require_import_word(mut p,"from")?
+        let _=trivia(mut p)?
+    }
+    let module_start=p.pos;let module=string_units(mut p)?;let module_span=Span{start:module_start,end:p.pos}
+    let _=take(mut p,59)?
+    GrammarImport{bindings:move bindings,module:move module,module_span,span:Span{start,end:p.pos}}
+}
+
+/// Parse the pinned Peggy 5.1.1 syntax subset. Import declarations are source
+/// data only; Unicode-property escapes are rejected explicitly. Semantic validation is a separate stage:
+/// reference existence, duplicate labels, left recursion, action language, and execution are
 /// not checked here. Byte coordinates remain distinct from Peggy UTF-16.
 pub fn parse(source:str)->Grammar fails {ParseError} {parse_named(source,.None)?}
 pub fn parse_named(source:str,source_name:Option<str>)->Grammar fails {ParseError} {
     if source.len()>1048576u64{fail .Limit{message:"grammar source exceeds 1 MiB",span:Span{start:0,end:source.len()}}}
     let p=Parser{source:source.clone(),pos:0,arena:ExprArena.new(),depth:0}
+    let imports=Vec.new<GrammarImport>()
+    let import_start=p.pos
     let _=trivia(mut p)?
+    while import_literal(p,"import")&&!rule_head(mut p)? {
+        imports.push(import_declaration(mut p,import_start)?)
+        import_start=p.pos
+        let _=trivia(mut p)?
+    }
     let top_level_initializer:Option<CodeBlock>=if pair(p,123,123){
         let start=p.pos;p.pos=p.pos+1;let code=code_block(mut p)?;require_byte(mut p,125,"expected top-level initializer closing brace")?
         let block=CodeBlock{span:Span{start,end:p.pos},body:code.body};eos(mut p)?;let _=trivia(mut p)?
@@ -416,12 +492,8 @@ pub fn parse_named(source:str,source_name:Option<str>)->Grammar fails {ParseErro
     let initializer:Option<CodeBlock>=if has(p,123){let code=code_block(mut p)?;eos(mut p)?;let _=trivia(mut p)?;.Some(code)}else{.None}
     let rules=Vec.new<Rule>()
     while p.pos<p.source.len(){
-        if !rule_head(mut p)?{
-            let save=p.pos
-            if ascii_start(at(p)){let n=name(mut p)?;p.pos=save;if n.units==utf16_units("import"){unsupported(p,"grammar imports")?}}
-        }
         rules.push(parse_rule(mut p)?);let _=trivia(mut p)?
     }
     if rules.len()==0u64{bad(p,"expected at least one rule")?}
-    Grammar{source:source.clone(),source_name:source_name.clone(),span:Span{start:0,end:source.len()},imports:[],top_level_initializer,initializer,rules:move rules,arena:move p.arena}
+    Grammar{source:source.clone(),source_name:source_name.clone(),span:Span{start:0,end:source.len()},imports:move imports,top_level_initializer,initializer,rules:move rules,arena:move p.arena}
 }

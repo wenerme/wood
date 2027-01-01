@@ -135,3 +135,7 @@ zero-allocation or Wode throughput equivalence. Measure hot paths before
 adding prepared constant sets or a view-based evaluator. Blood 0.0.30
 accepts recursive enum payloads through Vec and Box, allowing typed
 ownership without an unneeded general expression VM.
+
+### Predicate context and exact boolean tests
+
+The shared `Expr.TruthValue` accepts bool or NULL as logical operands. Other reached values produce a typed error rather than coercing truthiness. `Expr.IsBoolean` is an exact, two-valued test of the JSON type and boolean value; an object, array, number, string, missing field or null is neither true nor false. Negation reverses that exact test. These contracts also support the MiniQuery frontend: see [MiniQuery](miniquery.md).

@@ -43,3 +43,13 @@ test "recognizer bounds source expansion for manually assembled shared AST edges
     let result:Result<str,GenerateError> = try generate_recognizer(g,"example.valid")
     match result{.Err{error:.Unsupported{feature,span}}=>{assert feature=="prototype branch-count limit"&&span==g.span},_=>assert false}
 }
+
+test "recognizer allowed starts must be explicit valid and ordered" {
+    let g=parse("first='a'\nsecond='b'")?
+    let shared=generate_recognizer_with(g,"wood.examples.generated",[utf16_units("second"),utf16_units("first")])?
+    assert shared.contains("peg_r1(input,0u64,1u64,mut budget)")
+    assert shared.contains("RecognitionError")
+    assert (try generate_recognizer_with(g,"wood.examples.generated",[utf16_units("missing")])).is_err()
+    assert (try generate_recognizer_with(g,"wood.examples.generated",[utf16_units("first"),utf16_units("first")])).is_err()
+    assert generate_recognizer(g,"wood.examples.generated")?==generate_recognizer_with(g,"wood.examples.generated",[])?
+}

@@ -6,6 +6,7 @@ pub enum Error {
     InvalidNumber
     NonScalar
     Incomparable
+    NonBoolean
     DuplicateField { name: str }
     MalformedObject
     TooDeep
@@ -74,7 +75,7 @@ priv fn check_expr(v: wood.query.expr.Expr, depth: u64, mut patterns: Map<str,Li
     match v {
         .Constant {..} => {},
         .Compare {left,right,..} => {check_operand(left)?;check_operand(right)?},
-        .IsNull {operand,..} => check_operand(operand)?,
+        .IsNull {operand,..} | .IsBoolean {operand,..} | .TruthValue {operand} => check_operand(operand)?,
         .In {operand,values,..} => {check_operand(operand)?;for n in values {validate_scalar(n)?}},
         .Like {operand,pattern,..} => {
             check_operand(operand)?
@@ -112,6 +113,17 @@ priv fn is_null(v: wood.query.expr.Operand, row: std.json.Value) -> bool fails {
         .Field {path} => match resolve_at(row,path,0u64)? {
             .Missing | .Null => true,
             .Value {..} => false,
+        },
+    }
+}
+
+priv fn is_boolean(v: wood.query.expr.Operand, row: std.json.Value, expected: bool) -> bool fails { Error } {
+    match v {
+        .Literal {value:.Bool{value}} => value==expected,
+        .Literal {..} => false,
+        .Field {path} => match resolve_at(row,path,0u64)? {
+            .Value {value:.Bool{value}} => value==expected,
+            _ => false,
         },
     }
 }
@@ -188,6 +200,12 @@ priv fn evaluate(v: wood.query.expr.Expr,row: std.json.Value,patterns: Map<str,L
             compare(op,read_operand(left,row)?,read_operand(right,row)?)?
         },
         .IsNull {operand,negate} => wood.query.expr.Truth.of(is_null(operand,row)?!=negate),
+        .IsBoolean {operand,value,negate} => wood.query.expr.Truth.of(is_boolean(operand,row,value)?!=negate),
+        .TruthValue {operand} => match read_operand(operand,row)? {
+            .Null => .Unknown,
+            .Bool {value} => wood.query.expr.Truth.of(value),
+            _ => fail .NonBoolean,
+        },
         .In {operand,values,negate} => {
             let truth:wood.query.expr.Truth=if values.is_empty() {.False} else {membership(read_operand(operand,row)?,values)}
             if negate {truth.not()} else {truth}

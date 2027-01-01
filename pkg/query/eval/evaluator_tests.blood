@@ -36,3 +36,26 @@ test "string order follows Wode JS UTF-16 order including non-BMP" {
     assert string_order("😀","😁")<0i64
     assert string_order("a😀","a")>0i64
 }
+
+test "exact IS boolean does not coerce or reject other JSON types" {
+    let yes=compile(.IsBoolean{operand:operand(),value:true,negate:false})?
+    let no=compile(.IsBoolean{operand:operand(),value:false,negate:false})?
+    let not_yes=compile(.IsBoolean{operand:operand(),value:true,negate:true})?
+    for source in ["{}",r#"{"a":null}"#,r#"{"a":[]}"#,r#"{"a":{}}"#,r#"{"a":0}"#,r#"{"a":"true"}"#] {
+        let row=wood.json.parse(source)?
+        assert !yes.matches(row)? && !no.matches(row)? && not_yes.matches(row)?
+    }
+    assert yes.matches(wood.json.parse(r#"{"a":true}"#)?)?
+    assert no.matches(wood.json.parse(r#"{"a":false}"#)?)?
+}
+
+test "logical operands accept bool or null without truthiness conversion" {
+    let value=compile(.TruthValue{operand:operand()})?
+    assert value.evaluate(wood.json.parse("{}")?)?==wood.query.expr.Truth.Unknown
+    assert value.evaluate(wood.json.parse(r#"{"a":false}"#)?)?==wood.query.expr.Truth.False
+    assert value.evaluate(wood.json.parse(r#"{"a":true}"#)?)?==wood.query.expr.Truth.True
+    let nonboolean=try value.evaluate(wood.json.parse(r#"{"a":1}"#)?)
+    assert nonboolean is .Err(.NonBoolean)
+    let skipped=compile(.All{items:[.Constant{value:false},.TruthValue{operand:operand()}]})?
+    assert !skipped.matches(wood.json.parse(r#"{"a":1}"#)?)?
+}

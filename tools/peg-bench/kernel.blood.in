@@ -1,0 +1,26 @@
+namespace wood.examples.peg_bench_kernel
+priv struct BenchCase{units:Vec<u16>,accepted:bool,start:u8}
+priv fn cases()->Vec<BenchCase>{
+    [
+@@CORPUS@@
+    ]
+}
+/// Benchmark only; sentinel max u64 means mismatch or resource admission error.
+pub fn run(rounds:u32,accepted_only:u32)->u64{
+    let selected=Vec.new<BenchCase>()
+    for c in cases(){if accepted_only==0u32||c.accepted{selected.push(c.clone())}}
+    let count=0u64
+    let limits=wood.examples.peg_generated.RecognitionLimits.defaults()
+    for _ in 0u32..rounds{
+        for c in selected{
+            let name:Option<Vec<u16>>=if c.start==0u8{.None}else if c.start==1u8{.Some([115u16,116u16,97u16,114u16,116u16])}else{.Some([110u16,101u16,115u16,116u16,101u16,100u16])}
+            let outcome:Option<bool> = try wood.examples.peg_generated.recognize_with(c.units,name,limits)
+            if outcome!=.Some(c.accepted){return 18446744073709551615u64}
+            if c.accepted{count=count+1u64}
+        }
+    }
+    count
+}
+
+@export("wood_peg_bench_run")
+pub fn bench_run(rounds:u32,accepted_only:u32)->u64{run(rounds,accepted_only)}
