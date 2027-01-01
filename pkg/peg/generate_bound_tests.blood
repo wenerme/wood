@@ -1,0 +1,38 @@
+namespace wood.peg
+
+priv fn single_binding(g:Grammar,kind:HookKind,body:str,name:str)->HookBinding fails {GenerateError}{
+    let sites=semantic_sites(g)?
+    assert sites.len()==1u64
+    HookBinding{kind,code_span:sites[0].code.span,expected_body:body.clone(),function_name:name.clone()}
+}
+test "semantic hook admission is explicit, exact and never copies host code" {
+    let g=parse("start='x' { hostOpaque(); }")?
+    let binding=single_binding(g,.Action," hostOpaque(); ","hook_action")?
+    let generated=generate_bound_parser(g,"example.bound",[],[binding.clone()])?
+    assert generated.contains("hook_action(input,pos,end,move found.value)")
+    assert generated.contains("SemanticHookFailed")
+    assert !generated.contains("hostOpaque")
+    assert (try generate_parser(g,"example.bound")).is_err()
+    assert (try generate_bound_parser(g,"example.bound",[],[])).is_err()
+    assert (try generate_bound_parser(g,"example.bound",[],[binding.clone(),binding])).is_err()
+    let stale=single_binding(g,.Action," changed body ","hook_action")?
+    assert (try generate_bound_parser(g,"example.bound",[],[stale])).is_err()
+    let wrong_kind=single_binding(g,.PositivePredicate," hostOpaque(); ","hook_action")?
+    assert (try generate_bound_parser(g,"example.bound",[],[wrong_kind])).is_err()
+    let injected=single_binding(g,.Action," hostOpaque(); ","hook_x)\nnamespace injected")?
+    assert (try generate_bound_parser(g,"example.bound",[],[injected])).is_err()
+}
+test "native hook subset rejects initializers labels and dynamic bounds" {
+    for source in ["{init()}\nstart='x' { body(); }","start=x:'x' { body(); }","start='x'|n| { body(); }","start='x'|{return 2;}| { body(); }"]{
+        let g=parse(source)?
+        let binding=single_binding(g,.Action," body(); ","hook_action")?
+        assert (try generate_bound_parser(g,"example.bound",[],[binding])).is_err()
+    }
+}
+test "positive and negative semantic predicate binding is kind-specific" {
+    let g=parse("start=!{ opaque(); } 'x'")?
+    let binding=single_binding(g,.NegativePredicate," opaque(); ","hook_gate")?
+    let text=generate_bound_parser(g,"example.bound",[],[binding])?
+    assert text.contains("if !hook_gate(input,pos)")
+    assert !text.contains("opaque")
+}

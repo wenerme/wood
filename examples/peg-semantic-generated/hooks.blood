@@ -1,0 +1,36 @@
+namespace wood.examples.peg_semantic_generated
+
+priv fn hook_x(input:Vec<u16>,position:u64)->bool{
+    position<input.len()&&input[position]==120u16
+}
+priv fn hook_reserved(input:Vec<u16>,position:u64)->bool{
+    position<=input.len()&&input.len()-position==3u64&&input[position]==108u16&&input[position+1u64]==101u16&&input[position+2u64]==116u16
+}
+priv fn hook_eof(input:Vec<u16>,position:u64)->bool{position==input.len()}
+
+priv fn hook_number(input:Vec<u16>,start:u64,end:u64,move value:Capture)->Option<Capture>{
+    let .Text{units}=value else {return .None}
+    if start>end||end>input.len()||units.len()!=end-start||units.len()==0u64||units.len()>6u64{return .None}
+    let number=0i64
+    for unit in units{if unit<48u16||unit>57u16{return .None};number=number*10i64+(unit-48u16).to_i64()}
+    .Some(.Integer{value:number})
+}
+priv fn hook_sum(input:Vec<u16>,start:u64,end:u64,move value:Capture)->Option<Capture>{
+    if start>end||end>input.len(){return .None}
+    let .List{items}=value else {return .None}
+    if items.len()!=2u64{return .None}
+    let .Integer{value:first}=items[0] else {return .None}
+    let .List{items:tail}=items[1] else {return .None}
+    let total=first
+    for item in tail{
+        let .List{items:pair}=item else {return .None}
+        if pair.len()!=2u64{return .None}
+        let .Integer{value:n}=pair[1] else {return .None}
+        total=total+n
+    }
+    .Some(.Integer{value:total})
+}
+// Explicit trusted host failure. Kept out of the reference parity cases.
+priv fn hook_fault(input:Vec<u16>,start:u64,end:u64,move value:Capture)->Option<Capture>{
+    .None
+}

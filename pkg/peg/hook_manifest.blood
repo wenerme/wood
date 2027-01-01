@@ -1,0 +1,82 @@
+namespace wood.peg
+
+/// Strict developer-provided data, not executable source. Unknown fields,
+/// duplicate keys, numeric coercions and unsupported versions are refused.
+pub enum HookManifestError {
+    InvalidJson
+    Limit
+    InvalidShape{field:str}
+    InvalidValue{field:str}
+    DuplicateBinding
+}
+priv fn manifest_object(value:std.json.Value,fields:u64,field:str) fails {HookManifestError}{
+    let .Object{keys,values}=value else {fail .InvalidShape{field:field.clone()}}
+    if keys.len()!=fields||values.len()!=fields{fail .InvalidShape{field:field.clone()}}
+}
+priv fn manifest_member(value:std.json.Value,field:str)->std.json.Value fails {HookManifestError}{
+    let .Object{keys,values}=value else {fail .InvalidShape{field:field.clone()}}
+    if keys.len()!=values.len(){fail .InvalidShape{field:field.clone()}}
+    let found:Option<std.json.Value>=.None
+    for i in 0u64..keys.len(){
+        if keys.get(i)==field{
+            if found.is_some(){fail .InvalidShape{field:field.clone()}}
+            found=.Some(values.get(i).clone())
+        }
+    }
+    let .Some(item)=found else {fail .InvalidShape{field:field.clone()}}
+    move item
+}
+priv fn manifest_text(value:std.json.Value,field:str)->str fails {HookManifestError}{
+    let .Str{value:member}=manifest_member(value,field)? else {fail .InvalidValue{field:field.clone()}}
+    move member
+}
+priv fn manifest_uint(value:std.json.Value,field:str)->u64 fails {HookManifestError}{
+    let .Number{value:number}=manifest_member(value,field)? else {fail .InvalidValue{field:field.clone()}}
+    if number.text.len()==0u64||number.text.len()>7u64{fail .InvalidValue{field:field.clone()}}
+    let n=0u64
+    for i in 0u64..number.text.len(){
+        let b=number.text.byte(i)
+        if b<48u8||b>57u8{fail .InvalidValue{field:field.clone()}}
+        n=n*10u64+(b-48u8).to_u64()
+    }
+    if n>1048576u64{fail .Limit}
+    n
+}
+priv fn manifest_binding(value:std.json.Value)->HookBinding fails {HookManifestError}{
+    manifest_object(value,5u64,"binding")?
+    let kind:HookKind=match manifest_text(value,"kind")?{
+        "action"=>.Action,
+        "positive_predicate"=>.PositivePredicate,
+        "negative_predicate"=>.NegativePredicate,
+        _=>fail .InvalidValue{field:"kind"},
+    }
+    let start=manifest_uint(value,"start")?
+    let end=manifest_uint(value,"end")?
+    let expected_body=manifest_text(value,"expected_body")?
+    let function_name=manifest_text(value,"function_name")?
+    if !bound_name(function_name){fail .InvalidValue{field:"function_name"}}
+    if start>=end||end-start!=expected_body.len()+2u64{fail .InvalidValue{field:"start/end"}}
+    HookBinding{kind,code_span:Span{start,end},expected_body:move expected_body,function_name:move function_name}
+}
+/// Decode a versioned manifest. This does not authorize a hook; only
+/// generate_bound_parser can validate every binding against the actual grammar.
+pub fn decode_hook_manifest(text:str)->Vec<HookBinding> fails {HookManifestError}{
+    if text.len()>1048576u64{fail .Limit}
+    // Doc strictly validates Unicode; Value retains duplicate keys and exact
+    // number lexemes, so no lossy conversion or duplicate-key erasure.
+    let _=std.json.Doc.parse_with(text,std.json.ParseOptions{surrogates:.Reject}) catch {_=>fail .InvalidJson}
+    let value=std.json.Value.parse(text) catch {_=>fail .InvalidJson}
+    manifest_object(value,2u64,"manifest")?
+    if manifest_uint(value,"version")?!=1u64{fail .InvalidValue{field:"version"}}
+    let .List{items}=manifest_member(value,"bindings")? else {fail .InvalidShape{field:"bindings"}}
+    if items.len()>1024u64{fail .Limit}
+    let bindings=Vec.new<HookBinding>()
+    for i in 0u64..items.len(){
+        let binding=manifest_binding(items.get(i))?
+        for prior in bindings{
+            if prior.code_span==binding.code_span&&prior.kind==binding.kind{fail .DuplicateBinding}
+        }
+        bindings.push(move binding)
+    }
+    move bindings
+}

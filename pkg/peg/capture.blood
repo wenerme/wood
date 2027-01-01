@@ -43,9 +43,10 @@ priv fn capture_validate_labels(g:Grammar) fails {GenerateError}{
     let visits=0u64
     for rule in g.rules{let env=Vec.new<LocatedName>();capture_check_labels(g,rule.expression,mut env,0u64,mut visits)?}
 }
-priv fn capture_emit_runtime(mut b:std.text.Builder){
+priv fn capture_emit_runtime(mut b:std.text.Builder,bound:bool){
     b.push_str("/// Peggy-compatible native values; UTF16 preserves even lone surrogate units.\n")
-    b.push_str("pub enum Capture { Text{units:Vec<u16>}, List{items:Vec<Capture>}, Null, Undefined }\n")
+    if bound{b.push_str("pub enum Capture { Text{units:Vec<u16>}, List{items:Vec<Capture>}, Integer{value:i64}, Null, Undefined }\n")}
+    else{b.push_str("pub enum Capture { Text{units:Vec<u16>}, List{items:Vec<Capture>}, Null, Undefined }\n")}
     b.push_str("priv struct CaptureMatch { end:u64, value:Capture }\n")
     b.push_str("priv fn peg_capture_text(input:Vec<u16>,pos:u64,end:u64,depth:u64,mut budget:PegBudget)->Capture fails {RecognitionError}{\n")
     b.push_str("    if pos>end||end>input.len(){fail .NonProgress}\n    peg_charge(depth,mut budget,end-pos)?\n")
@@ -137,7 +138,7 @@ pub fn generate_parser_with(g:Grammar,namespace_name:str,allowed_start_rules:Vec
     capture_validate_labels(g)?
     let starts=generator_start_rules(g,allowed_start_rules)?
     let out=std.text.Builder.from_str(recognition)
-    capture_emit_runtime(mut out)
+    capture_emit_runtime(mut out,false)
     for i in 0u64..g.rules.len(){
         let n=std.text.show(i);let expression=generator_id(g.rules[i].expression)
         out.push_str("priv fn peg_cr${n}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget)->Option<CaptureMatch> fails {RecognitionError}{peg_charge(depth,mut budget,1u64)?;peg_c${expression}(input,pos,depth+1u64,mut budget)?}\n")

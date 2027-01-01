@@ -147,7 +147,7 @@ The bounded recognition API handles explicit start-rule admission, input, step,
 and depth limits and distinguishes resource faults from rejection. The
 [standalone capture backend](../tools/peg-capture/README.md) preserves nested
 arrays, UTF-16 text, null and undefined for the implemented action-free
-subset; 132 independent pinned Peggy result cases are checked. Host actions, dynamic semantic bounds and external import execution are not implemented.
+subset; 132 independent pinned Peggy result cases are checked. Unbound host action execution, dynamic semantic bounds and external import execution are not implemented.
 No arbitrary grammar actions are executed.
 
 Use `woody peg generate --capture` for result-capturing source. Repeat
@@ -180,3 +180,21 @@ all 132 exact result and resource-threshold comparisons and reduces executed
 list construction sites, but noisy paired timings and a negative public
 allocator probe do not establish heap savings or a stable throughput gain.
 The production generator remains unchanged by that experiment.
+
+
+A separate explicit [bound parser prototype](../tools/peg-semantic/README.md)
+admits a small subset of action and semantic-predicate sites only when a
+trusted Blood hook name, source span, kind and exact opaque body are bound.
+The generated package owns a typed capture result and supplies its hook
+functions independently. Missing, stale and unsupported bindings fail closed;
+runtime hook failure is distinct from parse rejection. No JavaScript action
+code is interpreted or executed. Label-value scope and dynamic repetition
+bounds remain unsupported by this prototype. Existing action-free generated
+APIs and all four prior snapshots remain unchanged.
+
+The broader same-result [class and static-delimiter benchmark](../tools/peg-broader-bench/README.md)
+records two measured runtime orders, three workload groups and exact current
+source provenance. Native is faster than Node Peggy for the accepted cases
+in these two small suites, but the observed rates are not a general
+performance guarantee. Actual host interoperation per query and generated
+MiniQuery semantics are separate future measurements.

@@ -1,0 +1,50 @@
+namespace wood.examples.peg_broader_bench_kernel
+priv struct InputCase{units:Vec<u16>,accepted:bool,start:u8}
+@@GROUPS@@
+priv fn cases(group:u32)->Vec<InputCase>{
+    let out=Vec.new<InputCase>()
+    for i in 0u64..@@GROUP_COUNT@@u64{
+        let entries=match i{
+@@GROUP_MATCH@@
+            _=>[],
+        }
+        for c in entries{
+            if group==0u32||(group==1u32&&c.accepted)||(group==2u32&&!c.accepted){out.push(c.clone())}
+        }
+    }
+    move out
+}
+priv fn start_name(n:u8)->Option<Vec<u16>>{
+    if n==0u8{.None}else if n==1u8{.Some([110u16,101u16,115u16,116u16,101u16,100u16])}else if n==2u8{.Some([101u16,109u16,112u16,116u16,121u16])}else{.Some([115u16,116u16,97u16,114u16,116u16])}
+}
+pub fn verify()->bool{
+    // Existing independent recursive expected-value and resource tests run
+    // in this same binary and generated package before any timed batches.
+    @@PARSER@@.oracle_cases()&&@@PARSER@@.resource_cases()
+}
+priv fn checksum(value:@@PARSER@@.Capture)->u64{
+    match value{
+        .Text{units}=>{let sum=11u64+units.len();for unit in units{sum=sum+unit.to_u64()};sum},
+        .List{items}=>{let sum=17u64+items.len();for item in items{sum=sum+checksum(item)};sum},
+        .Null=>23u64,
+        .Undefined=>29u64,
+    }
+}
+pub fn run(rounds:u32,group:u32)->u64{
+    let selected=cases(group)
+    let sum=0u64
+    let limits=@@PARSER@@.RecognitionLimits.defaults()
+    for _ in 0u32..rounds{
+        for c in selected{
+            let result:Result<Option<@@PARSER@@.Capture>,@@PARSER@@.RecognitionError> = try @@PARSER@@.parse_capture_with(c.units,start_name(c.start),limits)
+            let .Ok{value}=result else {return 18446744073709551615u64}
+            if value.is_some()!=c.accepted{return 18446744073709551615u64}
+            sum=sum+match value{.Some(v)=>checksum(v),.None=>31u64}
+        }
+    }
+    sum
+}
+@export("wood_peg_broader_bench_run")
+pub fn bench_run(rounds:u32,group:u32)->u64{run(rounds,group)}
+@export("wood_peg_broader_bench_verify")
+pub fn bench_verify()->u32{if verify(){1u32}else{0u32}}

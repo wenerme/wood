@@ -1,0 +1,33 @@
+namespace wood.peg
+test "strict binding manifest composes with exact grammar validation" {
+    let g=parse("start='x' { f(); }")?
+    let sites=semantic_sites(g)?
+    let start=std.text.show(sites[0].code.span.start)
+    let end=std.text.show(sites[0].code.span.end)
+    let text="{\"version\":1,\"bindings\":[{\"kind\":\"action\",\"start\":${start},\"end\":${end},\"expected_body\":\" f(); \",\"function_name\":\"hook_f\"}]}"
+    let bindings=decode_hook_manifest(text)?
+    assert bindings.len()==1u64&&bindings[0].kind==.Action
+    assert (try generate_bound_parser(g,"example.bound",[],bindings)).is_ok()
+    let changed=parse("start='x' { g(); }")?
+    assert (try generate_bound_parser(changed,"example.bound",[],decode_hook_manifest(text)?)).is_err()
+}
+test "strict manifest rejects duplicate unknown malformed and coercive JSON fields" {
+    for text in [
+        "{}",
+        "{\"version\":1,\"version\":1}",
+        "{\"version\":1,\"bindings\":[],\"extra\":true}",
+        "{\"version\":1.0,\"bindings\":[]}",
+        "{\"version\":1e0,\"bindings\":[]}",
+        "{\"version\":2,\"bindings\":[]}",
+        "{\"version\":1,\"bindings\":{}}",
+        "{\"version\":1,\"bindings\":[{\"kind\":\"action\",\"start\":1,\"end\":3,\"expected_body\":\"\",\"function_name\":\"hook_x\\uD800\"}]}",
+        "{\"version\":1,\"bindings\":[{\"kind\":\"action\",\"start\":1,\"end\":3,\"expected_body\":\"\",\"function_name\":\"hook_x()\"}]}",
+        "{\"version\":1,\"bindings\":[{\"kind\":\"action\",\"start\":1,\"start\":3,\"expected_body\":\"\",\"function_name\":\"hook_x\"}]}",
+        "{\"version\":1,\"bindings\":[{\"kind\":\"action\",\"start\":0,\"end\":3,\"expected_body\":\"\",\"function_name\":\"hook_x\"}]}",
+        "{\"version\":1,\"bindings\":[{\"kind\":\"action\",\"start\":1,\"end\":3,\"expected_body\":\"\",\"function_name\":\"hook_x\"},{\"kind\":\"action\",\"start\":1,\"end\":3,\"expected_body\":\"\",\"function_name\":\"hook_y\"}]}"
+    ]{
+        assert (try decode_hook_manifest(text)).is_err()
+    }
+    let empty=decode_hook_manifest("{\"version\":1,\"bindings\":[]}")?
+    assert empty.len()==0u64
+}

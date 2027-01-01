@@ -96,3 +96,15 @@ command for untrusted scripts: offline resolution is not an OS sandbox.
 This executes the supported typed [MiniQuery bootstrap](miniquery.md) through
 the same expression evaluator as Document Query. Unsupported language
 semantics fail explicitly; it is not a PEG-generated full-language parser yet.
+
+
+For the explicit semantic binding prototype, generate typed source from
+a grammar and a separately reviewed, versioned local manifest:
+
+    woody peg generate grammar.peggy --target blood --capture --bindings bindings.json
+
+The manifest binds exact opaque code bodies and byte spans to trusted
+Blood hook function names. Generation validates bindings but does not execute
+the grammar code or the compiled hooks. The generated module and the
+developer's separately written hooks must be compiled together. See
+[semantic fixture and limitations](../tools/peg-semantic/README.md).

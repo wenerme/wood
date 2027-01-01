@@ -1,0 +1,18 @@
+namespace wood.examples.peg_semantic_probe
+pub fn main()->u8 needs {std.sys.Stdio} fails {std.sys.IoError} {
+    let source=std.sys.Stdio.read_all_bytes(65536u64)?
+    let text=source.to_str() catch {_=>{std.sys.Stdio.eprintln("semantic fixture input is not UTF-8");return 2u8}}
+    let g=wood.peg.parse(text) catch {_=>{std.sys.Stdio.eprintln("semantic fixture grammar parse failed");return 2u8}}
+    let sites=wood.peg.semantic_sites(g) catch {_=>{std.sys.Stdio.eprintln("semantic fixture site enumeration failed");return 3u8}}
+    let bodies=[" return input.charAt(offset()) === \"x\"; "," return text().split(\"+\").reduce((a,b)=>a+Number(b),0); "," return Number(text()); "," return input.slice(offset()) === \"let\"; "," return offset() === input.length; "," return 0; "]
+    let names=["hook_x","hook_sum","hook_number","hook_reserved","hook_eof","hook_fault"]
+    let kinds:Vec<wood.peg.HookKind>=[.PositivePredicate,.Action,.Action,.NegativePredicate,.PositivePredicate,.Action]
+    if sites.len()!=bodies.len(){std.sys.Stdio.eprintln("semantic fixture site count changed");return 3u8}
+    let bindings=Vec.new<wood.peg.HookBinding>()
+    for i in 0u64..sites.len(){bindings.push(wood.peg.HookBinding{kind:kinds[i],code_span:sites[i].code.span,expected_body:bodies[i].clone(),function_name:names[i].clone()})}
+    let starts=Vec.new<Vec<u16>>()
+    for name in ["start","nested","empty","fault","fault_choice","fault_text"]{starts.push(wood.peg.utf16_units(name))}
+    let parser=wood.peg.generate_bound_parser(g,"wood.examples.peg_semantic_generated",starts,bindings) catch {_=>{std.sys.Stdio.eprintln("semantic fixture binding generation failed");return 3u8}}
+    std.sys.Stdio.write_out(parser)?
+    0u8
+}

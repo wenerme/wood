@@ -1,0 +1,125 @@
+namespace wood.peg
+
+@derive(Copy,std.Eq)
+pub enum HookKind { Action, PositivePredicate, NegativePredicate }
+@derive(Copy)
+pub struct HookSite {
+    pub kind:HookKind
+    pub code:CodeBlock
+}
+/// Explicit match to exact opaque source body and byte span. Names refer
+/// to trusted, separately compiled Blood functions in the generated namespace.
+pub struct HookBinding {
+    pub kind:HookKind
+    pub code_span:Span
+    pub expected_body:str
+    pub function_name:str
+}
+priv fn bound_site(e:Expr)->Option<HookSite>{
+    match e.kind{
+        .Action{code,..}=>.Some(HookSite{kind:.Action,code}),
+        .SemanticAnd{code}=>.Some(HookSite{kind:.PositivePredicate,code}),
+        .SemanticNot{code}=>.Some(HookSite{kind:.NegativePredicate,code}),
+        _=>.None,
+    }
+}
+pub fn semantic_sites(g:Grammar)->Vec<HookSite> fails {GenerateError}{
+    if g.arena.len()>1024u64{generator_unsupported("prototype grammar size limit",g.span)?}
+    let sites=Vec.new<HookSite>()
+    for i in 0u64..g.arena.len(){if bound_site(generator_expr(g,i)?) is .Some(site){sites.push(site)}}
+    move sites
+}
+priv fn bound_name(name:str)->bool{
+    if !name.starts_with("hook_")||name.len()<=5u64||name.len()>128u64{return false}
+    for i in 5u64..name.len(){
+        let c=name.byte(i)
+        if !((c>=97u8&&c<=122u8)||(c>=48u8&&c<=57u8)||c==95u8){return false}
+    }
+    true
+}
+priv fn bound_body_matches(source:str,code:CodeBlock,expected:str)->bool{
+    if code.span.end>source.len()||code.span.start>=code.span.end||code.body.start<=code.span.start||code.body.end>=code.span.end||code.body.end<code.body.start{return false}
+    if source.byte(code.span.start)!=123u8||source.byte(code.span.end-1u64)!=125u8{return false}
+    if expected.len()!=code.body.end-code.body.start{return false}
+    for i in 0u64..expected.len(){if expected.byte(i)!=source.byte(code.body.start+i){return false}}
+    true
+}
+priv fn bound_hook(g:Grammar,bindings:Vec<HookBinding>,site:HookSite)->str fails {GenerateError}{
+    let found:Option<str>=.None
+    for binding in bindings{
+        if binding.code_span==site.code.span&&binding.kind==site.kind{
+            if found.is_some(){generator_invalid("duplicate semantic binding",site.code.span)?}
+            if !bound_name(binding.function_name){generator_invalid("invalid semantic hook name",site.code.span)?}
+            if !bound_body_matches(g.source,site.code,binding.expected_body){generator_invalid("stale semantic hook source body",site.code.span)?}
+            found=.Some(binding.function_name.clone())
+        }
+    }
+    let .Some(name)=found else {fail .Unsupported{feature:"unbound semantic code",span:site.code.span}}
+    move name
+}
+priv fn bound_validate(g:Grammar,bindings:Vec<HookBinding>) fails {GenerateError}{
+    if bindings.len()>1024u64||g.source.len()>1048576u64{generator_unsupported("prototype semantic binding size limit",g.span)?}
+    let sites=semantic_sites(g)?
+    if sites.len()==0u64{generator_invalid("bound parser requires a semantic site",g.span)?}
+    // This deliberately does not pretend to carry Peggy's lexical label values.
+    // No label/pluck anywhere in this first semantic-bound subset.
+    for i in 0u64..g.arena.len(){
+        let e=generator_expr(g,i)?
+        if e.kind is .Labeled{..}{generator_unsupported("semantic binding with lexical labels or pluck",e.span)?}
+    }
+    for site in sites{let _=bound_hook(g,bindings,site)?}
+    if sites.len()!=bindings.len(){generator_invalid("unused semantic binding",g.span)?}
+}
+priv fn bound_emit_recognize(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64,bindings:Vec<HookBinding>) fails {GenerateError}{
+    let .Some(site)=bound_site(e) else {generator_emit(mut b,g,e,index)?;return}
+    let id=std.text.show(index)
+    let name=bound_hook(g,bindings,site)?
+    b.push_str("priv fn peg_e${id}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget)->Option<u64> fails {RecognitionError}{\n    peg_charge(depth,mut budget,1u64)?\n")
+    match site.kind{
+        .Action=>b.push_str("    let .Some(found)=peg_c${id}(input,pos,depth+1u64,mut budget)? else {return .None};.Some(found.end)\n"),
+        .PositivePredicate=>b.push_str("    if ${name}(input,pos){.Some(pos)}else{.None}\n"),
+        .NegativePredicate=>b.push_str("    if !${name}(input,pos){.Some(pos)}else{.None}\n"),
+    }
+    b.push_str("}\n")
+}
+priv fn bound_emit_capture(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64,bindings:Vec<HookBinding>) fails {GenerateError}{
+    let .Some(site)=bound_site(e) else {capture_emit(mut b,g,e,index)?;return}
+    let name=bound_hook(g,bindings,site)?
+    let id=std.text.show(index)
+    b.push_str("priv fn peg_c${id}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget)->Option<CaptureMatch> fails {RecognitionError}{\n    peg_charge(depth,mut budget,1u64)?\n")
+    if e.kind is .Action{expression,..}{
+        let child=generator_id(expression)
+        b.push_str("    let .Some(found)=peg_c${child}(input,pos,depth+1u64,mut budget)? else {return .None}\n    let end=found.end\n    let .Some(value)=${name}(input,pos,end,move found.value) else {fail .SemanticHookFailed}\n    .Some(CaptureMatch{end,value:move value})\n")
+    }else{
+        b.push_str("    if peg_e${id}(input,pos,depth+1u64,mut budget)?.is_some(){.Some(CaptureMatch{end:pos,value:.Undefined})}else{.None}\n")
+    }
+    b.push_str("}\n")
+}
+/// Emit explicit Blood-native hook calls, never the opaque code text.
+/// Action: fn hook_name(input:Vec<u16>,start:u64,end:u64,move value:Capture)->Option<Capture>
+/// Predicate: fn hook_name(input:Vec<u16>,position:u64)->bool
+/// Hooks are trusted, separately compiled, capability-free pure functions.
+pub fn generate_bound_parser(g:Grammar,namespace_name:str,allowed_start_rules:Vec<Vec<u16>>,bindings:Vec<HookBinding>)->str fails {GenerateError}{
+    if !generator_namespace(namespace_name){generator_invalid("invalid generated namespace",g.span)?}
+    generator_check_subset(g,true)?
+    bound_validate(g,bindings)?
+    generator_safety(g)?
+    let starts=generator_start_rules(g,allowed_start_rules)?
+    let out=std.text.Builder.new()
+    out.push_str("// Generated by wood.peg.generate_bound_parser; explicit native hooks only.\nnamespace ${namespace_name}\n")
+    generator_emit_runtime(mut out,true)
+    for i in 0u64..g.rules.len(){
+        let n=std.text.show(i);let expr=generator_id(g.rules[i].expression)
+        out.push_str("priv fn peg_r${n}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget)->Option<u64> fails {RecognitionError}{peg_charge(depth,mut budget,1u64)?;peg_e${expr}(input,pos,depth+1u64,mut budget)?}\n")
+    }
+    for i in 0u64..g.arena.len(){bound_emit_recognize(mut out,g,generator_expr(g,i)?,i,bindings)?}
+    generator_emit_dispatch(mut out,g,starts)
+    capture_emit_runtime(mut out,true)
+    for i in 0u64..g.rules.len(){
+        let n=std.text.show(i);let expr=generator_id(g.rules[i].expression)
+        out.push_str("priv fn peg_cr${n}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget)->Option<CaptureMatch> fails {RecognitionError}{peg_charge(depth,mut budget,1u64)?;peg_c${expr}(input,pos,depth+1u64,mut budget)?}\n")
+    }
+    for i in 0u64..g.arena.len(){bound_emit_capture(mut out,g,generator_expr(g,i)?,i,bindings)?}
+    capture_emit_dispatch(mut out,g,starts)
+    out.finish()
+}
