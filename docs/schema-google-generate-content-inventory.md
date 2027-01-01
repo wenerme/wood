@@ -144,3 +144,10 @@ safety, grounding, URL/logprob metadata, tokenCount/modelStatus and other
 complex paths remain named or unknown DOM, not full typed coverage. The
 external consumer fixture tests independently authored Mldev wire shape.
 No Vertex parity or provider admission/actual model request is implied.
+
+GenerationConfig now owns the native mapped configuration names, with a
+separate opt-in validation of Mldev versus Vertex converter-only field
+restrictions. Sampling and penalty number lexemes remain exact; explicit
+nullable/zero/false values are preserved. Complex schema, routing and
+related named DOM fields remain partial. The legacy wrapper's stricter
+integer topK admission is unchanged when callers explicitly choose it.

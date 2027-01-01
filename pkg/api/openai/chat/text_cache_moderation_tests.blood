@@ -1,0 +1,53 @@
+namespace wood.api.openai.chat
+
+test "native Chat text parts expose typed cache breakpoint across roles" {
+    let cache = PromptCacheBreakpoint.new()
+    cache.ttl = .Set {value: .TwelveHours}
+    let parts: Vec<Part> = [
+        .Text {text: "cached", prompt_cache_breakpoint: .Set {value: move cache}, extensions: wood.api.wire.Extensions.empty()},
+        .Text {text: "uncached", extensions: wood.api.wire.Extensions.empty()},
+        .Text {text: "clear", prompt_cache_breakpoint: .Clear, extensions: wood.api.wire.Extensions.empty()},
+    ]
+    let req = Request.new("m", [Message.developer(.Parts {parts: move parts})?])
+    req.validate_roles()?
+    let golden = "{\"model\":\"m\",\"messages\":[{\"role\":\"developer\",\"content\":[{\"type\":\"text\",\"text\":\"cached\",\"prompt_cache_breakpoint\":{\"mode\":\"explicit\",\"ttl\":\"12h\"}},{\"type\":\"text\",\"text\":\"uncached\"},{\"type\":\"text\",\"text\":\"clear\",\"prompt_cache_breakpoint\":null}]}]}"
+    assert req.encode()? == golden
+    assert Request.decode(golden)?.encode()? == golden
+}
+test "text cache nested unknowns and known duplicate preservation rules" {
+    let raw = "{\"type\":\"text\",\"text\":\"雪\",\"prompt_cache_breakpoint\":{\"mode\":\"future\",\"ttl\":null,\"x\":1.00e50,\"x\":false},\"outer\":9007199254740993,\"outer\":null}"
+    let part = part_from_wire(wood.api.wire.parse_object(raw)?)?
+    assert part_wire(part)?.encode() == raw
+    let .Text {prompt_cache_breakpoint: .Set {value: cache}, extensions, ..} = part else {assert false; return}
+    assert cache.ttl is .Clear
+    assert cache.extensions.wire().encode() == "{\"x\":1.00e50,\"x\":false}"
+    assert extensions.wire().encode() == "{\"outer\":9007199254740993,\"outer\":null}"
+    for raw in ["{\"type\":\"text\",\"text\":\"x\",\"prompt_cache_breakpoint\":{}}","{\"type\":\"text\",\"text\":\"x\",\"prompt_cache_breakpoint\":false}"] {
+        let rejected: Option<Part> = try part_from_wire(wood.api.wire.parse_object(raw)?)
+        assert rejected.is_none()
+    }
+}
+test "typed native moderation request preserves input and output policy" {
+    let policy = ModerationPolicy.new()
+    policy.input = .Set {value: ModerationRule.new(.Block)}
+    policy.output = .Set {value: ModerationRule.new(.Score)}
+    let moderation = ModerationRequest.new("omni-moderation-latest")
+    moderation.policy = .Set {value: move policy}
+    let req = Request.new("m", [Message.user(.Text {text: "example"})?])
+    req.moderation = .Set {value: move moderation}
+    let expected = "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"example\"}],\"moderation\":{\"model\":\"omni-moderation-latest\",\"policy\":{\"input\":{\"mode\":\"block\"},\"output\":{\"mode\":\"score\"}}}}"
+    assert req.encode()? == expected
+    let parsed = Request.decode(expected)?
+    let .Set {value: config} = parsed.moderation else {assert false; return}
+    let .Set {value: p} = config.policy else {assert false; return}
+    let .Set {value: input} = p.input else {assert false; return}
+    let .Set {value: output} = p.output else {assert false; return}
+    assert input.mode is .Block && output.mode is .Score
+    assert parsed.encode()? == expected
+    let full = "{\"model\":\"m\",\"policy\":{\"input\":{\"mode\":\"future\",\"v\":1.00e50,\"v\":null},\"output\":null,\"v\":false},\"outer\":9007199254740993}"
+    assert ModerationRequest.decode(full)?.encode()? == full
+    for raw in ["{}","{\"model\":null}","{\"model\":\"m\",\"policy\":false}","{\"model\":\"m\",\"policy\":{\"input\":{}}}","{\"model\":\"m\",\"policy\":{\"output\":{\"mode\":0}}}"] {
+        let bad: Option<ModerationRequest> = try ModerationRequest.decode(raw)
+        assert bad.is_none()
+    }
+}

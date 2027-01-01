@@ -1,0 +1,27 @@
+namespace wood.examples.google_generation_config_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError} {
+    let config=wood.api.google.generate_content.GenerationConfig.new()
+    config.temperature=.Set{value:std.json.Number{text:"0.1250"}}
+    config.top_k=.Set{value:std.json.Number{text:"3.5"}}
+    config.max_output_tokens=.Set{value:9007199254740993}
+    config.stop_sequences=.Set{value:["雪"]}
+    config.response_logprobs=.Set{value:false}
+    config.seed=.Set{value:-42i64}
+    config.response_mime_type=.Set{value:"application/json"}
+    config.response_json_schema=.Set{value:wood.api.wire.parse_object("{\"type\":\"object\",\"future\":1.00e99}")?}
+    config.thinking_config=.Clear
+    config.validate_mode(.Mldev)?
+    let request=wood.api.google.generate_content.Request{contents:[wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part.new_text("hello")])],generation_config:.Set{value:move config},extensions:wood.api.wire.Extensions.empty()}
+    let expected="{\"contents\":[{\"parts\":[{\"text\":\"hello\"}]}],\"generationConfig\":{\"temperature\":0.1250,\"topK\":3.5,\"maxOutputTokens\":9007199254740993,\"stopSequences\":[\"雪\"],\"responseLogprobs\":false,\"seed\":-42,\"responseMimeType\":\"application/json\",\"responseJsonSchema\":{\"type\":\"object\",\"future\":1.00e99},\"thinkingConfig\":null}}"
+    if request.encode()?!=expected{return false}
+    let round=wood.api.google.generate_content.Request.decode(expected)?
+    let .Set{value:cfg}=round.generation_config else {return false}
+    let .Set{value:temperature}=cfg.temperature else {return false}
+    let .Set{value:top_k}=cfg.top_k else {return false}
+    let .Set{value:schema}=cfg.response_json_schema else {return false}
+    cfg.max_output_tokens==.Set{value:9007199254740993}&&temperature.text=="0.1250"&&top_k.text=="3.5"&&cfg.response_logprobs==.Set{value:false}&&cfg.thinking_config is .Clear&&cfg.image_config is .Unchanged&&schema.encode()=="{\"type\":\"object\",\"future\":1.00e99}"
+}
+@export("wood_google_generation_config_probe")
+pub fn wood_google_generation_config_probe()->u32 {let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external typed generationConfig authored native and decoded" {assert probe()?}

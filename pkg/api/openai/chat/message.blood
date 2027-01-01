@@ -3,7 +3,7 @@ namespace wood.api.openai.chat
 /// Known role values and forward-compatible future values.
 pub enum Role { Developer, System, User, Assistant, Tool, Function, Unknown {wire:str} }
 pub enum Part {
-    Text {text:str, extensions:wood.api.wire.Extensions}
+    Text {text:str, prompt_cache_breakpoint:std.FieldPatch<PromptCacheBreakpoint> = .Unchanged, extensions:wood.api.wire.Extensions}
     Refusal {refusal:str, extensions:wood.api.wire.Extensions}
     Image {image_url:ImageUrl, prompt_cache_breakpoint:std.FieldPatch<PromptCacheBreakpoint>, extensions:wood.api.wire.Extensions}
     Audio {input_audio:InputAudio, prompt_cache_breakpoint:std.FieldPatch<PromptCacheBreakpoint>, extensions:wood.api.wire.Extensions}
@@ -43,7 +43,7 @@ priv fn role_wire(role:Role) -> str {
 priv fn part_from_wire(value:std.json.Value) -> Part fails {wood.api.wire.WireError} {
     let kind=wood.api.wire.required_string(value,"type")?
     if kind=="text" {
-        return .Text {text:wood.api.wire.required_string(value,"text")?,extensions:wood.api.wire.Extensions.from_object(value,["type","text"])?}
+        return .Text {text:wood.api.wire.required_string(value,"text")?,prompt_cache_breakpoint:read_cache_breakpoint(value)?,extensions:wood.api.wire.Extensions.from_object(value,["type","text","prompt_cache_breakpoint"])?}
     }
     if kind=="refusal" {
         return .Refusal {refusal:wood.api.wire.required_string(value,"refusal")?,extensions:wood.api.wire.Extensions.from_object(value,["type","refusal"])?}
@@ -87,10 +87,11 @@ priv fn push_string(mut obj:std.json.ObjectBuilder,key:str,value:std.FieldPatch<
 }
 priv fn part_wire(part:Part) -> std.json.Value fails {wood.api.wire.WireError} {
     match part {
-        .Text {text,extensions} => {
+        .Text {text,prompt_cache_breakpoint,extensions} => {
             let obj=std.json.object()
             obj.push("type",.Str {value:"text"});obj.push("text",.Str {value:text.clone()})
-            extensions.merge(obj.finish(),["type","text"])?
+            emit_cache_breakpoint(mut obj,prompt_cache_breakpoint)?
+            extensions.merge(obj.finish(),["type","text","prompt_cache_breakpoint"])?
         },
         .Refusal {refusal,extensions} => {
             let obj=std.json.object()

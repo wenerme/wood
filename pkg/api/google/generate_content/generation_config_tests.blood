@@ -1,0 +1,90 @@
+namespace wood.api.google.generate_content
+
+test "native Mldev GenerationConfig typed construction preserves numeric lexemes and explicit fields" {
+    let cfg=GenerationConfig.new()
+    cfg.temperature=.Set{value:std.json.Number{text:"0.1250"}}
+    cfg.top_p=.Set{value:std.json.Number{text:"1e-1"}}
+    cfg.top_k=.Set{value:std.json.Number{text:"2.5"}}
+    cfg.candidate_count=.Set{value:0}
+    cfg.max_output_tokens=.Set{value:9007199254740993}
+    cfg.stop_sequences=.Set{value:["","雪"]}
+    cfg.response_logprobs=.Set{value:false}
+    cfg.logprobs=.Clear
+    cfg.presence_penalty=.Set{value:std.json.Number{text:"-0.50"}}
+    cfg.frequency_penalty=.Set{value:std.json.Number{text:"-0"}}
+    cfg.seed=.Set{value:-9007199254740993i64}
+    cfg.response_mime_type=.Set{value:"application/json"}
+    cfg.response_json_schema=.Set{value:wood.api.wire.parse_object("{\"type\":\"object\",\"vendor\":1.00e100}")?}
+    cfg.response_modalities=.Set{value:["TEXT","FUTURE"]}
+    cfg.media_resolution=.Set{value:"FUTURE_RESOLUTION"}
+    cfg.validate_mode(.Mldev)?
+    let request=Request{contents:[Content.new([Part.new_text("hello")])],generation_config:.Set{value:move cfg},extensions:wood.api.wire.Extensions.empty()}
+    let expected="{\"contents\":[{\"parts\":[{\"text\":\"hello\"}]}],\"generationConfig\":{\"temperature\":0.1250,\"topP\":1e-1,\"topK\":2.5,\"candidateCount\":0,\"maxOutputTokens\":9007199254740993,\"stopSequences\":[\"\",\"雪\"],\"responseLogprobs\":false,\"logprobs\":null,\"presencePenalty\":-0.50,\"frequencyPenalty\":-0,\"seed\":-9007199254740993,\"responseMimeType\":\"application/json\",\"responseJsonSchema\":{\"type\":\"object\",\"vendor\":1.00e100},\"responseModalities\":[\"TEXT\",\"FUTURE\"],\"mediaResolution\":\"FUTURE_RESOLUTION\"}}"
+    assert request.encode()?==expected
+    let round=Request.decode(expected)?
+    let .Set{value:config}=round.generation_config else {assert false;return}
+    let .Set{value:top_k}=config.top_k else {assert false;return}
+    assert top_k.text=="2.5"&&config.max_output_tokens==.Set{value:9007199254740993}&&config.seed==.Set{value:-9007199254740993i64}
+    assert config.response_logprobs==.Set{value:false}&&config.logprobs is .Clear&&config.response_schema is .Unchanged
+    assert round.to_value()?.encode()==expected
+    // Compatibility raw parser still has a historical integer topK rule.
+    let legacy:Option<wood.api.google.GenerateContentRequest> = try round.to_wire_request()
+    assert legacy is .None
+}
+test "native config known mapping union preserves every complex payload and mode distinction" {
+    let raw="{\"responseSchema\":{\"type\":\"OBJECT\",\"future\":null},\"responseJsonSchema\":false,\"speechConfig\":{\"future\":1.00e99,\"duplicate\":0,\"duplicate\":false},\"thinkingConfig\":{\"thinkingBudget\":0},\"imageConfig\":{},\"enableEnhancedCivicAnswers\":false,\"audioTranscriptionConfig\":null,\"routingConfig\":{},\"modelConfig\":{},\"audioTimestamp\":false,\"vendor\":null,\"vendor\":1}"
+    let config=GenerationConfig.decode(raw)?
+    assert config.response_schema is .Set{..}&&config.response_json_schema is .Set{..}&&config.audio_transcription_config is .Clear
+    assert config.encode()?==raw
+    assert (try config.validate_mode(.Mldev)).is_err()
+    assert (try config.validate_mode(.Vertex)).is_err()
+    let mldev=GenerationConfig.decode("{\"enableEnhancedCivicAnswers\":false,\"routingConfig\":null}")?
+    mldev.validate_mode(.Mldev)?
+    assert (try mldev.validate_mode(.Vertex)).is_err()
+    let vertex=GenerationConfig.decode("{\"routingConfig\":{},\"modelConfig\":{},\"audioTimestamp\":false,\"enableEnhancedCivicAnswers\":null}")?
+    vertex.validate_mode(.Vertex)?
+    assert (try vertex.validate_mode(.Mldev)).is_err()
+    for text in ["{\"routingConfig\":{}}","{\"modelConfig\":{}}","{\"audioTimestamp\":false}"] {
+        assert (try GenerationConfig.decode(text)?.validate_mode(.Mldev)).is_err()
+    }
+}
+test "native config canonical ordering and presence are explicit" {
+    let value=GenerationConfig.decode("{\"future\":0,\"maxOutputTokens\":0,\"topK\":1.0,\"stopSequences\":[],\"temperature\":null,\"future\":false}")?
+    let encoded="{\"temperature\":null,\"topK\":1.0,\"maxOutputTokens\":0,\"stopSequences\":[],\"future\":0,\"future\":false}"
+    assert value.encode()?==encoded
+    assert GenerationConfig.decode(encoded)?.encode()?==encoded
+    assert Request.decode("{\"contents\":[],\"generationConfig\":null}")?.generation_config is .Clear
+    assert Request.decode("{\"contents\":[]}")?.generation_config is .Unchanged
+    assert Request.decode("{\"contents\":[],\"generationConfig\":{}}")?.encode()?=="{\"contents\":[],\"generationConfig\":{}}"
+    let compatible=Request.decode("{\"contents\":[],\"generationConfig\":{\"topK\":2}}")?
+    assert compatible.to_wire_request()?.encode()=="{\"contents\":[],\"generationConfig\":{\"topK\":2}}"
+}
+test "native config rejects malformed known fields counts and extension shadows" {
+    for raw in ["{\"temperature\":\"0.2\"}","{\"topP\":false}","{\"topK\":null,\"topK\":1}","{\"candidateCount\":-1}","{\"maxOutputTokens\":1.25}","{\"logprobs\":18446744073709551616}","{\"seed\":9223372036854775808}","{\"stopSequences\":[null]}","{\"responseModalities\":[1]}","{\"speechConfig\":[]}","{\"responseSchema\":false}"] {
+        let result:Option<GenerationConfig> = try GenerationConfig.decode(raw)
+        assert result is .None
+    }
+    let invalid=GenerationConfig.new()
+    invalid.temperature=.Set{value:std.json.Number{text:"NaN"}}
+    assert (try invalid.encode()).is_err()
+    invalid.temperature=.Set{value:std.json.Number{text:"Infinity"}}
+    assert (try invalid.encode()).is_err()
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"seed\":1}")?,[])?
+    let shadow=GenerationConfig{extensions:move ext}
+    assert (try shadow.encode()).is_err()
+}
+
+test "request mode checker includes nested config and known root-only mode exclusions" {
+    for raw in ["{\"contents\":[],\"modelArmorConfig\":{}}","{\"contents\":[],\"outputConfig\":{}}","{\"contents\":[],\"generationConfig\":{\"audioTimestamp\":false}}"] {
+        let r=Request.decode(raw)?
+        r.validate_mode(.Vertex)?
+        assert (try r.validate_mode(.Mldev)).is_err()
+    }
+    for raw in ["{\"contents\":[],\"store\":false}","{\"contents\":[],\"cacheControl\":{}}","{\"contents\":[],\"generationConfig\":{\"enableEnhancedCivicAnswers\":false}}"]{
+        let r=Request.decode(raw)?
+        r.validate_mode(.Mldev)?
+        assert (try r.validate_mode(.Vertex)).is_err()
+    }
+    let r=Request.decode("{\"contents\":[],\"store\":null,\"modelArmorConfig\":null,\"generationConfig\":{\"audioTimestamp\":null}}")?
+    r.validate_mode(.Mldev)?;r.validate_mode(.Vertex)?
+}

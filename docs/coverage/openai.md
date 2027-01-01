@@ -74,3 +74,9 @@ unknown nested extensions remain. No stream aggregation is implied. Six focused
 Responses lifecycle and two output-item event payloads have native typed decoding;
 other/future event tags retain the separate broad legacy decoder. Lifecycle
 events do not rewrite nested response status or establish terminal collection.
+
+The shared text content part now owns its typed prompt-cache breakpoint
+instead of hiding that known field in extensions. Request moderation is a
+distinct native configuration with model, input/output policy and open mode;
+it is not the response or streaming moderation result. Provider execution
+and result maps remain out of this slice.

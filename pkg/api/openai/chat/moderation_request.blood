@@ -1,0 +1,96 @@
+namespace wood.api.openai.chat
+
+pub enum ModerationMode { Score, Block, Unknown {wire: str} }
+priv fn ModerationMode.from_wire(s: str) -> ModerationMode {
+    if s == "score" {return .Score}
+    if s == "block" {return .Block}
+    .Unknown {wire: s.clone()}
+}
+priv fn ModerationMode.wire(v: ModerationMode) -> str {
+    match v {.Score => "score", .Block => "block", .Unknown {wire} => wire.clone()}
+}
+/// Direction-specific input and output rules share this native wire shape.
+pub struct ModerationRule {
+    pub mode: ModerationMode
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ModerationRule.new(mode: ModerationMode) -> ModerationRule {
+    ModerationRule {mode: mode.clone()}
+}
+pub fn ModerationRule.from_value(v: std.json.Value) -> ModerationRule fails {wood.api.wire.WireError} {
+    ModerationRule {mode: ModerationMode.from_wire(wood.api.wire.required_string(v, "mode")?), extensions: wood.api.wire.Extensions.from_object(v, ["mode"])?}
+}
+pub fn ModerationRule.to_value(v: ModerationRule) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("mode", .Str {value: v.mode.wire()})
+    v.extensions.merge(b.finish(), ["mode"])?
+}
+priv fn read_moderation_rule(v: std.json.Value, key: str) -> std.FieldPatch<ModerationRule> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v, key)? {
+        .Unchanged => .Unchanged, .Clear => .Clear,
+        .Set {value} => .Set {value: ModerationRule.from_value(value)?},
+    }
+}
+priv fn emit_moderation_rule(mut b: std.json.ObjectBuilder, key: str, p: std.FieldPatch<ModerationRule>) fails {wood.api.wire.WireError} {
+    match p {
+        .Unchanged => {}, .Clear => {b.push(key, .Null)},
+        .Set {value} => {b.push(key, value.to_value()?)},
+    }
+}
+pub struct ModerationPolicy {
+    pub input: std.FieldPatch<ModerationRule> = .Unchanged
+    pub output: std.FieldPatch<ModerationRule> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ModerationPolicy.new() -> ModerationPolicy { ModerationPolicy {} }
+pub fn ModerationPolicy.from_value(v: std.json.Value) -> ModerationPolicy fails {wood.api.wire.WireError} {
+    ModerationPolicy {
+        input: read_moderation_rule(v, "input")?, output: read_moderation_rule(v, "output")?,
+        extensions: wood.api.wire.Extensions.from_object(v, ["input", "output"])?,
+    }
+}
+pub fn ModerationPolicy.to_value(v: ModerationPolicy) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    emit_moderation_rule(mut b, "input", v.input)?
+    emit_moderation_rule(mut b, "output", v.output)?
+    v.extensions.merge(b.finish(), ["input", "output"])?
+}
+/// Moderation request configuration, not results or policy execution.
+pub struct ModerationRequest {
+    pub model: str
+    pub policy: std.FieldPatch<ModerationPolicy> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ModerationRequest.new(model: str) -> ModerationRequest {ModerationRequest {model: model.clone()}}
+pub fn ModerationRequest.from_value(v: std.json.Value) -> ModerationRequest fails {wood.api.wire.WireError} {
+    let policy: std.FieldPatch<ModerationPolicy> = match wood.api.wire.wire_field(v, "policy")? {
+        .Unchanged => .Unchanged, .Clear => .Clear,
+        .Set {value} => .Set {value: ModerationPolicy.from_value(value)?},
+    }
+    ModerationRequest {model: wood.api.wire.required_string(v, "model")?, policy: move policy, extensions: wood.api.wire.Extensions.from_object(v, ["model", "policy"])?}
+}
+pub fn ModerationRequest.to_value(v: ModerationRequest) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("model", .Str {value: v.model.clone()})
+    match v.policy {
+        .Unchanged => {}, .Clear => {b.push("policy", .Null)},
+        .Set {value} => {b.push("policy", value.to_value()?)},
+    }
+    v.extensions.merge(b.finish(), ["model", "policy"])?
+}
+pub fn ModerationRequest.decode(text: str) -> ModerationRequest fails {std.json.Bad, wood.api.wire.WireError} {
+    ModerationRequest.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn ModerationRequest.encode(v: ModerationRequest) -> str fails {wood.api.wire.WireError} {v.to_value()?.encode()}
+priv fn read_moderation_request(v: std.json.Value) -> std.FieldPatch<ModerationRequest> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v, "moderation")? {
+        .Unchanged => .Unchanged, .Clear => .Clear,
+        .Set {value} => .Set {value: ModerationRequest.from_value(value)?},
+    }
+}
+priv fn emit_moderation_request(mut b: std.json.ObjectBuilder, p: std.FieldPatch<ModerationRequest>) fails {wood.api.wire.WireError} {
+    match p {
+        .Unchanged => {}, .Clear => {b.push("moderation", .Null)},
+        .Set {value} => {b.push("moderation", value.to_value()?)},
+    }
+}

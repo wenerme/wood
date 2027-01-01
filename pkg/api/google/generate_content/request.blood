@@ -3,11 +3,11 @@ namespace wood.api.google.generate_content
 /// Native REST body; model is bound in the path, not a convenience SDK
 /// parameter. This union of observed mldev and Vertex body fields preserves
 /// mode-specific fields; it does not assert both modes accept all fields.
-/// Tool/safety/config schemas are named DOM-backed fields in this slice.
+/// GenerationConfig is typed; other tool/safety/config schemas remain DOM-backed.
 pub struct Request {
     pub contents:Vec<Content>
     pub system_instruction:std.FieldPatch<Content> = .Unchanged
-    pub generation_config:std.FieldPatch<std.json.Value> = .Unchanged
+    pub generation_config:std.FieldPatch<GenerationConfig> = .Unchanged
     pub tools:std.FieldPatch<std.json.Value> = .Unchanged
     pub safety_settings:std.FieldPatch<std.json.Value> = .Unchanged
     pub tool_config:std.FieldPatch<std.json.Value> = .Unchanged
@@ -34,21 +34,24 @@ pub fn Request.from_value(v:std.json.Value)->Request fails {wood.api.wire.WireEr
     let system_instruction:std.FieldPatch<Content> = match wood.api.wire.wire_field(v,"systemInstruction")? {
         .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{let content=Content.from_value(value)?;request_content(content)?;.Set{value:move content}},
     }
+    let generation_config:std.FieldPatch<GenerationConfig> = match wood.api.wire.wire_field(v,"generationConfig")? {
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:GenerationConfig.from_value(value)?},
+    }
     Request {contents:move contents,system_instruction:move system_instruction,
-        generation_config:read_shape(v,"generationConfig",.Object)?,tools:read_shape(v,"tools",.Array)?,safety_settings:read_shape(v,"safetySettings",.Array)?,
+        generation_config:move generation_config,tools:read_shape(v,"tools",.Array)?,safety_settings:read_shape(v,"safetySettings",.Array)?,
         tool_config:read_shape(v,"toolConfig",.Object)?,cached_content:wood.api.wire.field_string(v,"cachedContent")?,
         labels:read_shape(v,"labels",.Object)?,service_tier:wood.api.wire.field_string(v,"serviceTier")?,continuation_token:wood.api.wire.field_string(v,"continuationToken")?,
         store:wood.api.wire.field_bool(v,"store")?,cache_control:read_shape(v,"cacheControl",.Object)?,
         model_armor_config:read_shape(v,"modelArmorConfig",.Object)?,output_config:read_shape(v,"outputConfig",.Object)?,
         extensions:wood.api.wire.Extensions.from_object(v,request_fields())?}
 }
-pub fn Request.wire(v:Request)->std.json.Value fails {wood.api.wire.WireError} {
+pub fn Request.to_value(v:Request)->std.json.Value fails {wood.api.wire.WireError} {
     let b=std.json.object()
     let contents=std.buf.new<std.json.Value>()
     for item in v.contents{request_content(item)?;contents.push(item.wire()?)}
     b.push("contents",.List{items:move contents})
     match v.system_instruction {.Unchanged=>{},.Clear=>{b.push("systemInstruction",.Null)},.Set{value}=>{request_content(value)?;b.push("systemInstruction",value.wire()?)}}
-    emit_shape(mut b,"generationConfig",v.generation_config,.Object)?
+    match v.generation_config {.Unchanged=>{},.Clear=>{b.push("generationConfig",.Null)},.Set{value}=>{b.push("generationConfig",value.to_value()?)}}
     emit_shape(mut b,"tools",v.tools,.Array)?
     emit_shape(mut b,"safetySettings",v.safety_settings,.Array)?
     emit_shape(mut b,"toolConfig",v.tool_config,.Object)?
@@ -60,6 +63,26 @@ pub fn Request.wire(v:Request)->std.json.Value fails {wood.api.wire.WireError} {
     emit_shape(mut b,"outputConfig",v.output_config,.Object)?
     v.extensions.merge(b.finish(),request_fields())?
 }
-pub fn decode_request(text:str)->Request fails {std.json.Bad,wood.api.wire.WireError} {Request.from_value(wood.api.wire.parse_object(text)?)?}
-pub fn encode_request(v:Request)->str fails {wood.api.wire.WireError} {v.wire()?.encode()}
+pub fn Request.wire(v:Request)->std.json.Value fails {wood.api.wire.WireError} {v.to_value()?}
+pub fn Request.decode(text:str)->Request fails {std.json.Bad,wood.api.wire.WireError} {Request.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Request.encode(v:Request)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}
+pub fn decode_request(text:str)->Request fails {std.json.Bad,wood.api.wire.WireError} {Request.decode(text)?}
+pub fn encode_request(v:Request)->str fails {wood.api.wire.WireError} {v.encode()?}
+/// The existing raw bridge retains its historical integer topK check;
+/// use canonical Request.to_value/encode for native fractional topK.
 pub fn Request.to_wire_request(v:Request)->wood.api.google.GenerateContentRequest fails {std.json.Bad,wood.api.wire.WireError} {wood.api.google.decode_generate_content_request(encode_request(v)?)?}
+
+/// Known mode exclusions at the pinned SDK converter boundary only. This
+/// retains the native union on decoding and encoding, and does not promise
+/// that a model accepts a mapped field or that every nested mode constraint
+/// has been implemented.
+pub fn Request.validate_mode(v:Request,mode:GenerationMode) fails {wood.api.wire.WireError} {
+    if v.generation_config is .Set{value}{value.validate_mode(mode)?}
+    if mode==.Mldev{
+        if v.model_armor_config is .Set{..}{fail .WrongProtocol{expected:"Mldev request without modelArmorConfig"}}
+        if v.output_config is .Set{..}{fail .WrongProtocol{expected:"Mldev request without outputConfig"}}
+    }else{
+        if v.store is .Set{..}{fail .WrongProtocol{expected:"Vertex request without store"}}
+        if v.cache_control is .Set{..}{fail .WrongProtocol{expected:"Vertex request without cacheControl"}}
+    }
+}
