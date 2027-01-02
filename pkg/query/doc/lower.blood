@@ -198,6 +198,9 @@ priv fn groups(v: std.json.Value, op: str, path: wood.query.expr.Path, depth:u64
     if op==r#"$and"# {combine_all(parts)}else{combine_any(parts,op==r#"$nor"#)}
 }
 priv fn lower_op(op: str,v: std.json.Value,path: wood.query.expr.Path,depth: u64) -> Lowered fails { Error } {
+    // Wode skips disabled root $text before options/callback checking.
+    // Field operator objects reject $text; active search stays unsupported.
+    if op==r#"$text"#&&path.segments.is_empty()&&disabled(v)? {return .Disabled}
     if op==r#"$and"#||op==r#"$or"#||op==r#"$nor"# {return groups(v,op,path,depth)?}
     if op==r#"$not"# {
         let inner=if path.segments.is_empty(){lower_query(v,path,depth+1u64)?}else{lower_field(v,path,depth+1u64)?}
@@ -226,21 +229,57 @@ priv fn lower_op(op: str,v: std.json.Value,path: wood.query.expr.Path,depth: u64
     }
     fail .UnsupportedOperator{operator:op.clone(),path:path_text(path)}
 }
-priv fn lower_query(v: std.json.Value,path: wood.query.expr.Path,depth:u64) -> Lowered fails { Error } {
-    if depth>64u64 {fail .TooDeep}
-    if v.is_null(){return .Empty}
-    if disabled(v)? {return .Disabled}
+// Both lower() and conditions() traverse the same ordered keys and use the
+// same field and operator lowering. Only the condition-inspection API
+// expands implicit nested field objects into separate top-level entries.
+priv fn lower_query_parts(v:std.json.Value,path:wood.query.expr.Path,depth:u64,expand_implicit:bool)->Vec<Lowered> fails {Error}{
+    if depth>64u64{fail .TooDeep}
+    if v.is_null(){return [.Empty]}
+    if disabled(v)?{return [.Disabled]}
     let parts=Vec.new<Lowered>()
-    for entry in entries(v,path)? {
+    for entry in entries(v,path)?{
         let (key,value)=entry
-        if key.starts_with(r#"$"#) {
+        if key.starts_with(r#"$"#){
             parts.push(lower_op(key,value,path,depth)?)
-        } else {
+        }else{
             let p=append_path(path,key)
-            parts.push(lower_field(value,p,depth+1u64)?)
+            if expand_implicit&&value.is_object(){
+                let nested=lower_query_parts(value,p,depth+1u64,true)?
+                for item in move nested{parts.push(move item)}
+            }else{
+                parts.push(lower_field(value,p,depth+1u64)?)
+            }
         }
     }
-    combine_all(parts)
+    move parts
+}
+priv fn lower_query(v:std.json.Value,path:wood.query.expr.Path,depth:u64)->Lowered fails {Error}{
+    combine_all(lower_query_parts(v,path,depth,false)?)
+}
+priv fn append_active_conditions(mut output:Vec<wood.query.expr.Expr>,move parts:Vec<Lowered>){
+    for part in move parts{
+        if part is .Active{expr}{output.push(move expr)}
+    }
+}
+/// Ordered evaluation-facing top-level conditions, without an implicit AND
+/// wrapper. Nested field objects expand; explicit logical groups remain one
+/// condition. Empty/disabled conditions are omitted. This inspection API also
+/// accepts a legacy root list of document queries, preserving list order.
+/// It does not promise Wode's text-normalized internal grouping or formatting.
+pub fn conditions(v:std.json.Value)->Vec<wood.query.expr.Expr> fails {Error}{
+    wood.json.validate_dom(v) catch {_=>fail .InvalidDocument}
+    let path=wood.query.expr.Path.new([])
+    let output=Vec.new<wood.query.expr.Expr>()
+    if v is .List{items}{
+        for i in 0u64..items.len(){
+            let parts=lower_query_parts(items.get(i),path,0u64,true)?
+            append_active_conditions(mut output,move parts)
+        }
+    }else{
+        let parts=lower_query_parts(v,path,0u64,true)?
+        append_active_conditions(mut output,move parts)
+    }
+    move output
 }
 
 /// Lower structured JSON directly into the shared typed expression.

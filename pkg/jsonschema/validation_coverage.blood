@@ -1,0 +1,109 @@
+namespace wood.jsonschema
+
+// Use the same aggregate work budget for every escaped path and branch
+// lookup. No materialized evaluated-index or evaluated-member set exists.
+priv fn coverage_path(path:str,member:str,mut budget:u64)->str fails {ValidationError} {
+    spend(mut budget,path.len()+2u64*member.len()+1u64)?
+    pointer(path,member)
+}
+
+// Called by preflight on adjacent allOf branches, and recursively on
+// their allOf branches. Stop at child-instance schema positions such as
+// properties/items/contains; their annotations do not cover the parent.
+// Do not inspect annotations of not, which are discarded.
+priv fn preflight_coverage_branch(schema:std.json.Value,sp:str,depth:u64,mut budget:u64) fails {ValidationError} {
+    if depth>64u64 {fail .Limit}
+    spend(mut budget,1u64)?
+    if !schema.is_object(){return}
+    for adjacent in ["anyOf","oneOf","if","then","else","$$ref","dependentSchemas"] {
+        lookup_cost(schema,adjacent,mut budget)?
+        if schema.get_view(adjacent).is_some(){
+            fail .Unsupported{schema_path:coverage_path(sp,adjacent,mut budget)?}
+        }
+    }
+    lookup_cost(schema,"allOf",mut budget)?
+    if schema.get_view("allOf") is .Some(branches) {
+        if branches is .List{items} {
+            let branch_path=coverage_path(sp,"allOf",mut budget)?
+            for i in 0u64..items.len() {
+                let child=coverage_path(branch_path,std.text.show(i),mut budget)?
+                preflight_coverage_branch(items.get(i),child,depth+1u64,mut budget)?
+            }
+        }
+    }
+}
+
+// These predicates inspect ONLY successful adjacent conjunctions after
+// evaluation completed. No call can observe annotations from a failed
+// branch, a cousin schema, or an unrelated instance location. An explicit
+// successful unevaluated keyword in a branch covers every still-uncovered
+// element alongside that branch's existing coverage.
+priv fn branch_item_covered(root:std.json.Value,schema:std.json.Value,item:std.json.Value,index:u64,
+    sp:str,ip:str,depth:u64,mut budget:u64,
+)->bool fails {ValidationError} {
+    if depth>128u64{fail .Limit}
+    spend(mut budget,1u64)?
+    if !schema.is_object(){return false}
+    lookup_cost(schema,"unevaluatedItems",mut budget)?
+    if schema.get_view("unevaluatedItems").is_some(){return true}
+    lookup_cost(schema,"items",mut budget)?
+    if schema.get_view("items").is_some(){return true}
+    lookup_cost(schema,"prefixItems",mut budget)?
+    if schema.get_view("prefixItems") is .Some(prefix) {
+        if prefix is .List{items} {
+            if index<items.len(){return true}
+        }
+    }
+    lookup_cost(schema,"contains",mut budget)?
+    if schema.get_view("contains") is .Some(candidate) {
+        let contains_path=coverage_path(sp,"contains",mut budget)?
+        if evaluate_at(root,candidate,item,contains_path,ip,depth+1u64,mut budget)?.is_none(){return true}
+    }
+    allof_item_covered(root,schema,item,index,sp,ip,depth,mut budget)?
+}
+
+priv fn allof_item_covered(root:std.json.Value,schema:std.json.Value,item:std.json.Value,index:u64,
+    sp:str,ip:str,depth:u64,mut budget:u64,
+)->bool fails {ValidationError} {
+    lookup_cost(schema,"allOf",mut budget)?
+    if schema.get_view("allOf") is .Some(branches) {
+        if branches is .List{items} {
+            let path=coverage_path(sp,"allOf",mut budget)?
+            for i in 0u64..items.len(){
+                let child=coverage_path(path,std.text.show(i),mut budget)?
+                if branch_item_covered(root,items.get(i),item,index,child,ip,depth+1u64,mut budget)?{return true}
+            }
+        }
+    }
+    false
+}
+
+priv fn branch_property_covered(schema:std.json.Value,name:str,sp:str,depth:u64,mut budget:u64)->bool fails {ValidationError} {
+    if depth>128u64{fail .Limit}
+    spend(mut budget,1u64)?
+    if !schema.is_object(){return false}
+    lookup_cost(schema,"unevaluatedProperties",mut budget)?
+    if schema.get_view("unevaluatedProperties").is_some(){return true}
+    lookup_cost(schema,"additionalProperties",mut budget)?
+    if schema.get_view("additionalProperties").is_some(){return true}
+    lookup_cost(schema,"properties",mut budget)?
+    if schema.get_view("properties") is .Some(known) {
+        lookup_cost(known,name,mut budget)?
+        if known.get_view(name).is_some(){return true}
+    }
+    allof_property_covered(schema,name,sp,depth,mut budget)?
+}
+
+priv fn allof_property_covered(schema:std.json.Value,name:str,sp:str,depth:u64,mut budget:u64)->bool fails {ValidationError} {
+    lookup_cost(schema,"allOf",mut budget)?
+    if schema.get_view("allOf") is .Some(branches) {
+        if branches is .List{items} {
+            let path=coverage_path(sp,"allOf",mut budget)?
+            for i in 0u64..items.len(){
+                let child=coverage_path(path,std.text.show(i),mut budget)?
+                if branch_property_covered(items.get(i),name,child,depth+1u64,mut budget)?{return true}
+            }
+        }
+    }
+    false
+}

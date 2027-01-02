@@ -1,0 +1,97 @@
+namespace wood.jsonschema
+
+priv fn conjunction_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+test "pinned official successful allOf array coverage vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/unevaluatedItems.json.
+    // Ten direct/nested conjunction vectors, modern item semantics.
+    // MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE.
+    conjunction_case(r#"{"prefixItems":[{"type":"string"}],"allOf":[{"prefixItems":[true,{"type":"number"}]}],"unevaluatedItems":false}"#,r#"["foo",42]"#,true)?
+    conjunction_case(r#"{"prefixItems":[{"type":"string"}],"allOf":[{"prefixItems":[true,{"type":"number"}]}],"unevaluatedItems":false}"#,r#"["foo",42,true]"#,false)?
+    conjunction_case(r#"{"allOf":[{"prefixItems":[{"type":"string"}],"items":true}],"unevaluatedItems":false}"#,r#"["foo"]"#,true)?
+    conjunction_case(r#"{"allOf":[{"prefixItems":[{"type":"string"}],"items":true}],"unevaluatedItems":false}"#,r#"["foo",42,true]"#,true)?
+    conjunction_case(r#"{"allOf":[{"prefixItems":[{"type":"string"}]},{"unevaluatedItems":true}],"unevaluatedItems":false}"#,r#"["foo"]"#,true)?
+    conjunction_case(r#"{"allOf":[{"prefixItems":[{"type":"string"}]},{"unevaluatedItems":true}],"unevaluatedItems":false}"#,r#"["foo",42,true]"#,true)?
+    conjunction_case(r#"{"allOf":[true],"unevaluatedItems":false}"#,r#"[]"#,true)?
+    conjunction_case(r#"{"allOf":[true],"unevaluatedItems":false}"#,r#"["foo"]"#,false)?
+    conjunction_case(r#"{"allOf":[{"contains":{"multipleOf":2}},{"contains":{"multipleOf":3}}],"unevaluatedItems":{"multipleOf":5}}"#,r#"[2,3,4,5,6]"#,true)?
+    conjunction_case(r#"{"allOf":[{"contains":{"multipleOf":2}},{"contains":{"multipleOf":3}}],"unevaluatedItems":{"multipleOf":5}}"#,r#"[2,3,4,7,8]"#,false)?
+}
+
+test "pinned official successful allOf object coverage vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/unevaluatedProperties.json.
+    // Sixteen direct/nested conjunction vectors, no patternProperties.
+    conjunction_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"allOf":[{"properties":{"bar":{"type":"string"}}}],"unevaluatedProperties":false}"#,r#"{"foo":"foo","bar":"bar"}"#,true)?
+    conjunction_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"allOf":[{"properties":{"bar":{"type":"string"}}}],"unevaluatedProperties":false}"#,r#"{"foo":"foo","bar":"bar","baz":"baz"}"#,false)?
+    conjunction_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"allOf":[{"additionalProperties":true}],"unevaluatedProperties":false}"#,r#"{"foo":"foo"}"#,true)?
+    conjunction_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"allOf":[{"additionalProperties":true}],"unevaluatedProperties":false}"#,r#"{"foo":"foo","bar":"bar"}"#,true)?
+    conjunction_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"allOf":[{"unevaluatedProperties":true}],"unevaluatedProperties":{"type":"string","maxLength":2}}"#,r#"{"foo":"foo"}"#,true)?
+    conjunction_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"allOf":[{"unevaluatedProperties":true}],"unevaluatedProperties":{"type":"string","maxLength":2}}"#,r#"{"foo":"foo","bar":"bar"}"#,true)?
+    conjunction_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"allOf":[true],"unevaluatedProperties":false}"#,r#"{"foo":"foo"}"#,true)?
+    conjunction_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"allOf":[true],"unevaluatedProperties":false}"#,r#"{"bar":"bar"}"#,false)?
+    conjunction_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"allOf":[{"unevaluatedProperties":true}],"unevaluatedProperties":false}"#,r#"{"foo":"foo"}"#,true)?
+    conjunction_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"allOf":[{"unevaluatedProperties":true}],"unevaluatedProperties":false}"#,r#"{"foo":"foo","bar":"bar"}"#,true)?
+    conjunction_case(r#"{"type":"object","allOf":[{"properties":{"foo":{"type":"string"}},"unevaluatedProperties":true}],"unevaluatedProperties":false}"#,r#"{"foo":"foo"}"#,true)?
+    conjunction_case(r#"{"type":"object","allOf":[{"properties":{"foo":{"type":"string"}},"unevaluatedProperties":true}],"unevaluatedProperties":false}"#,r#"{"foo":"foo","bar":"bar"}"#,true)?
+    conjunction_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"allOf":[{"unevaluatedProperties":false}],"unevaluatedProperties":true}"#,r#"{"foo":"foo"}"#,false)?
+    conjunction_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"allOf":[{"unevaluatedProperties":false}],"unevaluatedProperties":true}"#,r#"{"foo":"foo","bar":"bar"}"#,false)?
+    conjunction_case(r#"{"type":"object","allOf":[{"properties":{"foo":{"type":"string"}},"unevaluatedProperties":false}],"unevaluatedProperties":true}"#,r#"{"foo":"foo"}"#,true)?
+    conjunction_case(r#"{"type":"object","allOf":[{"properties":{"foo":{"type":"string"}},"unevaluatedProperties":false}],"unevaluatedProperties":true}"#,r#"{"foo":"foo","bar":"bar"}"#,false)?
+}
+
+test "successful conjunction coverage recurses without crossing instance locations" {
+    conjunction_case(r#"{"unevaluatedItems":false,"allOf":[{"allOf":[{"contains":{"type":"string"},"minContains":0}]},{"prefixItems":[true]}]}"#,r#"[1,"a","b"]"#,true)?
+    conjunction_case(r#"{"unevaluatedItems":false,"allOf":[{"allOf":[{"contains":{"type":"string"},"minContains":0}]},{"prefixItems":[true]}]}"#,r#"[1,"a",2]"#,false)?
+    conjunction_case(r#"{"allOf":[{"prefixItems":[{"contains":{"type":"string"}}]}],"unevaluatedItems":false}"#,r#"[[1,"a"]]"#,true)?
+    conjunction_case(r#"{"allOf":[{"prefixItems":[{"contains":{"type":"string"}}]}],"unevaluatedItems":false}"#,r#"[[1,"a"],"b"]"#,false)?
+    conjunction_case(r#"{"unevaluatedProperties":false,"allOf":[{"allOf":[{"properties":{"a":true}}]},{"properties":{"b":true}}]}"#,r#"{"a":0,"b":null}"#,true)?
+    conjunction_case(r#"{"unevaluatedProperties":false,"allOf":[{"allOf":[{"properties":{"a":true}}]},{"properties":{"b":true}}]}"#,r#"{"a":0,"b":null,"c":1}"#,false)?
+    conjunction_case(r#"{"allOf":[{"properties":{"a":{"properties":{"b":true}}}}],"unevaluatedProperties":false}"#,r#"{"a":{"b":0}}"#,true)?
+    conjunction_case(r#"{"allOf":[{"properties":{"a":{"properties":{"b":true}}}}],"unevaluatedProperties":false}"#,r#"{"a":{"b":0},"b":1}"#,false)?
+    conjunction_case(r#"{"allOf":[{"not":{"not":{"properties":{"b":true}}}}],"unevaluatedProperties":false}"#,r#"{"b":1}"#,false)?
+    conjunction_case(r#"{"allOf":[{"not":{"not":{"prefixItems":[true]}}}],"unevaluatedItems":false}"#,r#"[1]"#,false)?
+    conjunction_case(r#"{"allOf":[{"properties":{"a":true}},{"properties":{"b":false}}],"unevaluatedProperties":true}"#,r#"{"a":0,"b":1}"#,false)?
+    conjunction_case(r#"{"allOf":[{"prefixItems":[true]},{"contains":{"const":9}}],"unevaluatedItems":true}"#,r#"[1]"#,false)?
+    conjunction_case(r#"{"allOf":[{"unevaluatedItems":true}],"unevaluatedItems":false}"#,r#"[1,2]"#,true)?
+    conjunction_case(r#"{"allOf":[{"unevaluatedProperties":true}],"unevaluatedProperties":false}"#,r#"{"a":0,"b":1}"#,true)?
+}
+
+test "unsupported same-instance coverage in conjunction branches fails preflight" {
+    for pair in [
+        (r#"{"allOf":[{"anyOf":[true]}],"unevaluatedItems":false}"#,"/allOf/0/anyOf"),
+        (r#"{"allOf":[{"oneOf":[true]}],"unevaluatedProperties":false}"#,"/allOf/0/oneOf"),
+        (r#"{"allOf":[{"allOf":[{"if":true}]}],"unevaluatedItems":false}"#,"/allOf/0/allOf/0/if"),
+        (r#"{"allOf":[{"$ref":"\u0023/$defs/x"}],"$defs":{"x":true},"unevaluatedProperties":false}"#,"/allOf/0/$$ref"),
+        (r#"{"allOf":[{"dependentSchemas":{"x":true}}],"unevaluatedProperties":false}"#,"/allOf/0/dependentSchemas"),
+    ] {
+        let (source,path)=pair
+        let unsupported=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {ValidationError.Unsupported{schema_path}=>schema_path==path,_=>?}
+        assert unsupported
+    }
+    // A child-instance anyOf has no annotation effect on its containing
+    // object's coverage; not's internal annotations are also discarded.
+    let child=Schema.parse(r#"{"allOf":[{"properties":{"a":{"anyOf":[true]}}},{"not":{"not":{"properties":{"a":true}}}}],"unevaluatedProperties":false}"#)?
+    validate(child,wood.json.parse(r#"{"a":1}"#)?,100000u64)?
+}
+
+test "conjunction unevaluated diagnostics and resource errors fail closed" {
+    let schema=Schema.parse(r#"{"allOf":[{"properties":{"a":true}},{"allOf":[{"properties":{"b":true}}]}],"unevaluatedProperties":{"type":"integer"}}"#)?
+    validate(schema,wood.json.parse(r#"{"a":false,"b":null,"c":0}"#)?,100000u64)?
+    let failure=try {validate(schema,wood.json.parse(r#"{"a":false,"b":null,"~/":false}"#)?,100000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/~0~1"&&schema_path=="/unevaluatedProperties/type"&&keyword=="type",_=>?,
+    }
+    assert failure
+    let cycle=Schema.parse(r#"{"allOf":[{"contains":{"$ref":"\u0023/$defs/loop"},"minContains":0}],"unevaluatedItems":false,"$defs":{"loop":{"$ref":"\u0023/$defs/loop"}}}"#)?
+    let exhausted=try {validate(cycle,wood.json.parse(r#"[1]"#)?,1000000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert exhausted
+    let prepared=prepare_schema(cycle,100000u64)?
+    let exhausted=try {validate_prepared(prepared,wood.json.parse(r#"[1]"#)?,1000000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert exhausted
+}

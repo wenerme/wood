@@ -1,0 +1,18 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn allof_coverage_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"unevaluatedProperties":false,"unevaluatedItems":false,"allOf":[{"properties":{"a":true},"prefixItems":[true]},{"allOf":[{"properties":{"b":true},"contains":{"type":"string","minLength":1},"minContains":0}]}]}"#)?
+    let prepared=wood.jsonschema.prepare_schema(move schema,100000u64)?
+    wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"{"a":0,"b":null}"#)?,100000u64)?
+    wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"[0,"a","b"]"#)?,100000u64)?
+    let failure=try {wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"[0,"a",1]"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/2"&&schema_path=="/unevaluatedItems"&&keyword=="false",_=>?,
+    }
+    let cross=wood.jsonschema.Schema.parse(r#"{"unevaluatedProperties":false,"allOf":[{"anyOf":[true]}]}"#)?
+    let unsupported=try {wood.jsonschema.check_schema(cross,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Unsupported{schema_path}=>schema_path=="/allOf/0/anyOf",_=>?,
+    }
+    failure&&unsupported
+}
+
+test "portable successful allOf coverage and bounded refusal" {assert allof_coverage_fixture()?}

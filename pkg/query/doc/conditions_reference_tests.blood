@@ -1,0 +1,99 @@
+// Generated from actual pinned Wode public/evaluation condition extraction; do not edit.
+namespace wood.query.doc
+
+priv fn doc_condition_truth(result:Result<wood.query.expr.Truth,wood.query.eval.Error>)->u8{
+    match result{
+        .Ok{value:.True}=>84u8,.Ok{value:.False}=>70u8,.Ok{value:.Unknown}=>85u8,
+        .Err(.LengthOperand)=>76u8,.Err(.ContainmentOperand)=>67u8,.Err(.NonScalar)=>83u8,
+        .Err(.Incomparable)=>73u8,.Err(.LikeOperand)=>80u8,_=>0u8,
+    }
+}
+priv fn doc_condition_match(result:Result<bool,wood.query.eval.Error>)->u8{
+    match result{
+        .Ok{value}=>if value{84u8}else{70u8},.Err(.LengthOperand)=>76u8,.Err(.ContainmentOperand)=>67u8,
+        .Err(.NonScalar)=>83u8,.Err(.Incomparable)=>73u8,.Err(.LikeOperand)=>80u8,_=>0u8,
+    }
+}
+priv struct DocumentConditionCase{input:str,truth:Vec<str>,matches:Vec<str>}
+test "actual pinned Wode ordered condition extraction including legacy list input" {
+    let rows=wood.json.parse(r#"[{},{"a":null},{"a":0,"b":1,"c":3,"z":1},{"a":1,"b":2,"c":3,"z":1},{"a":2,"b":3,"c":1,"z":1},{"a":3,"b":2,"c":3,"z":4},{"a":-1,"b":1,"c":1},{"a":"x"},{"a":"xa"},{"a":"x😀"},{"a":false},{"a":true},{"a":{"b":2,"c":3}},{"a":[1,null]},{"a":[2]},{"a":[1,2]},{"a":[]},{"a":[[1]]},{"a":{"x":1}},{"profile":{"age":17,"status":"active"}},{"profile":{"age":23,"status":"active"}},{"profile":{"age":65,"status":"active"}},{"profile":{"age":23,"status":"inactive"}},{"profile":[{"age":23,"status":"active"}]},{"b":2,"c":3}]"#)?
+    let cases=[
+        DocumentConditionCase{input:r#"null"#,truth:[],matches:[]},
+        DocumentConditionCase{input:r#"{}"#,truth:[],matches:[]},
+        DocumentConditionCase{input:r#"{"$comment":"x","$$note":true}"#,truth:[],matches:[]},
+        DocumentConditionCase{input:r#"{"$$disable":true,"a":1}"#,truth:[],matches:[]},
+        DocumentConditionCase{input:r#"{"z":1,"b":2,"a":3}"#,truth:["UUFFFTFFFFFFSSSSSSSUUUUUU","UUFTFTFUUUUUUUUUUUUUUUUUT","UUTTTFUUUUUUUUUUUUUUUUUUU"],matches:["FFFFFTFFFFFFSSSSSSSFFFFFF","FFFTFTFFFFFFFFFFFFFFFFFFT","FFTTTFFFFFFFFFFFFFFFFFFFF"]},
+        DocumentConditionCase{input:r#"{"profile":{"age":{"$gte":18,"$lt":65},"status":"active"},"a":1}"#,truth:["UUFTFFFFFFFFSSSSSSSUUUUUU","UUUUUUUUUUUUUUUUUUUFTTTUU","UUUUUUUUUUUUUUUUUUUTTFTUU","UUUUUUUUUUUUUUUUUUUTTTFUU"],matches:["FFFTFFFFFFFFSSSSSSSFFFFFF","FFFFFFFFFFFFFFFFFFFFTTTFF","FFFFFFFFFFFFFFFFFFFTTFTFF","FFFFFFFFFFFFFFFFFFFTTTFFF"]},
+        DocumentConditionCase{input:r#"{"a":{"$gt":1,"b":2,"c":3}}"#,truth:["UUFFTTFIIIIIIIIIIIIUUUUUU","UUUUUUUUUUUUTUUUUUUUUUUUU","UUUUUUUUUUUUTUUUUUUUUUUUU"],matches:["FFFFTTFIIIIIIIIIIIIFFFFFF","FFFFFFFFFFFFTFFFFFFFFFFFF","FFFFFFFFFFFFTFFFFFFFFFFFF"]},
+        DocumentConditionCase{input:r#"{"a":{"$eq":1,"$ne":2,"$exists":true}}"#,truth:["UUFTFFFFFFFFSSSSSSSUUUUUU","FFTTTTTTTTTTTTTTTTTFFFFFF","UUTTFTTTTTTTSSSSSSSUUUUUU"],matches:["FFFTFFFFFFFFSSSSSSSFFFFFF","FFTTTTTTTTTTTTTTTTTFFFFFF","FFTTFTTTTTTTSSSSSSSFFFFFF"]},
+        DocumentConditionCase{input:r#"{"profile.age":{"$gte":18,"$lt":65},"profile.status":"active"}"#,truth:["UUUUUUUUUUUUUUUUUUUFTTTUU","UUUUUUUUUUUUUUUUUUUTTFTUU","UUUUUUUUUUUUUUUUUUUTTTFUU"],matches:["FFFFFFFFFFFFFFFFFFFFTTTFF","FFFFFFFFFFFFFFFFFFFTTFTFF","FFFFFFFFFFFFFFFFFFFTTTFFF"]},
+        DocumentConditionCase{input:r#"{"a":{"$in":[1,null],"$nin":[2,null]}}"#,truth:["TTFTFFFFFFFFSSSSSSSTTTTTT","FFTTFTTTTTTTSSSSSSSFFFFFF"],matches:["TTFTFFFFFFFFSSSSSSSTTTTTT","FFTTFTTTTTTTSSSSSSSFFFFFF"]},
+        DocumentConditionCase{input:r#"{"a":{},"b":{"$$disable":true},"c":1}"#,truth:["UUFFTFTUUUUUUUUUUUUUUUUUF"],matches:["FFFFTFTFFFFFFFFFFFFFFFFFF"]},
+        DocumentConditionCase{input:r#"{"$and":[{"a":1},{"b":2}],"c":3}"#,truth:["UUFTFFFFFFFFSSSSSSSUUUUUU","UUTTFTFUUUUUUUUUUUUUUUUUT"],matches:["FFFTFFFFFFFFSSSSSSSFFFFFF","FFTTFTFFFFFFFFFFFFFFFFFFT"]},
+        DocumentConditionCase{input:r#"{"$or":[{"a":1},{"b":2}],"c":3}"#,truth:["UUFTFTFUUUUUSSSSSSSUUUUUT","UUTTFTFUUUUUUUUUUUUUUUUUT"],matches:["FFFTFTFFFFFFSSSSSSSFFFFFT","FFTTFTFFFFFFFFFFFFFFFFFFT"]},
+        DocumentConditionCase{input:r#"{"$and":[{"a":1,"$and":[{"b":2},{"c":3}]},{"z":4}],"b":1}"#,truth:["UUFFFFFFFFFFSSSSSSSUUUUUU","UUTFFFTUUUUUUUUUUUUUUUUUF"],matches:["FFFFFFFFFFFFSSSSSSSFFFFFF","FFTFFFTFFFFFFFFFFFFFFFFFF"]},
+        DocumentConditionCase{input:r#"{"a":{"$or":[{"$gt":1},{"$lt":0}],"$ne":2},"b":1}"#,truth:["UUTTFTTTTTTTSSSSSSSUUUUUU","UUFFTTTIIIIIIIIIIIIUUUUUU","UUTFFFTUUUUUUUUUUUUUUUUUF"],matches:["FFTTFTTTTTTTSSSSSSSFFFFFF","FFFFTTTIIIIIIIIIIIIFFFFFF","FFTFFFTFFFFFFFFFFFFFFFFFF"]},
+        DocumentConditionCase{input:r#"{"a":{"$and":{"greater":{"$gt":1},"less":{"$lt":5},"off":{"$$disable":true}}}}"#,truth:["UUFFTTFIIIIIIIIIIIIUUUUUU"],matches:["FFFFTTFIIIIIIIIIIIIFFFFFF"]},
+        DocumentConditionCase{input:r#"{"$or":[{"profile":{"age":{"$gte":18,"$lt":65},"status":"active"}},{"b":2}],"c":3}"#,truth:["UUUTUTUUUUUUUUUUUUUUTUUUT","UUTTFTFUUUUUUUUUUUUUUUUUT"],matches:["FFFTFTFFFFFFFFFFFFFFTFFFT","FFTTFTFFFFFFFFFFFFFFFFFFT"]},
+        DocumentConditionCase{input:r#"[{"z":1,"a":2},null,{"b":3},{"$$disable":true,"a":99},{"a":1}]"#,truth:["UUFFTFFFFFFFSSSSSSSUUUUUU","UUTTTFUUUUUUUUUUUUUUUUUUU","UUFFTFFUUUUUUUUUUUUUUUUUF","UUFTFFFFFFFFSSSSSSSUUUUUU"],matches:["FFFFTFFFFFFFSSSSSSSFFFFFF","FFTTTFFFFFFFFFFFFFFFFFFFF","FFFFTFFFFFFFFFFFFFFFFFFFF","FFFTFFFFFFFFSSSSSSSFFFFFF"]},
+        DocumentConditionCase{input:r#"[]"#,truth:[],matches:[]},
+        DocumentConditionCase{input:r#"[{"$or":[{"a":1},{"b":1}]},{"c":1}]"#,truth:["UUTTFFTUUUUUSSSSSSSUUUUUU","UUFFTFTUUUUUUUUUUUUUUUUUF"],matches:["FFTTFFTFFFFFSSSSSSSFFFFFF","FFFFTFTFFFFFFFFFFFFFFFFFF"]},
+        DocumentConditionCase{input:r#"[null,{},{"$$disable":true}]"#,truth:[],matches:[]},
+        DocumentConditionCase{input:r#"{"$or":[{},{"a":1}],"b":2}"#,truth:["UUFTFTFUUUUUUUUUUUUUUUUUT"],matches:["FFFTFTFFFFFFFFFFFFFFFFFFT"]},
+        DocumentConditionCase{input:r#"{"$nor":[{},{"a":1}],"b":2}"#,truth:["FFFFFFFFFFFFFFFFFFFFFFFFF","UUFTFTFUUUUUUUUUUUUUUUUUT"],matches:["FFFFFFFFFFFFFFFFFFFFFFFFF","FFFTFTFFFFFFFFFFFFFFFFFFT"]},
+        DocumentConditionCase{input:r#"{"$or":[{"$$disable":true}],"a":1}"#,truth:["UUFTFFFFFFFFSSSSSSSUUUUUU"],matches:["FFFTFFFFFFFFSSSSSSSFFFFFF"]},
+        DocumentConditionCase{input:r#"{"$not":{},"a":1}"#,truth:["FFFFFFFFFFFFFFFFFFFFFFFFF","UUFTFFFFFFFFSSSSSSSUUUUUU"],matches:["FFFFFFFFFFFFFFFFFFFFFFFFF","FFFTFFFFFFFFSSSSSSSFFFFFF"]},
+        DocumentConditionCase{input:r#"{"$not":{"$$disable":true},"a":1}"#,truth:["UUFTFFFFFFFFSSSSSSSUUUUUU"],matches:["FFFTFFFFFFFFSSSSSSSFFFFFF"]},
+        DocumentConditionCase{input:r#"{"a":{"$size":2,"$all":[1,null],"$exists":true}}"#,truth:["UUCCCCCCCCCCCTFFFSCUUUUUU","FFTTTTTTTTTTTTTTTTTFFFFFF","UULLLLLFTTLLLTFTFFLUUUUUU"],matches:["FFCCCCCCCCCCCTFFFSCFFFFFF","FFTTTTTTTTTTTTTTTTTFFFFFF","FFLLLLLFTTLLLTFTFFLFFFFFF"]},
+        DocumentConditionCase{input:r#"{"a":{"$or":[{"$size":1},{"$all":[2]}],"$size":2}}"#,truth:["UULLLLLTCCLLLFTTFTLUUUUUU","UULLLLLFTTLLLTFTFFLUUUUUU"],matches:["FFLLLLLTCCLLLFTTFTLFFFFFF","FFLLLLLFTTLLLTFTFFLFFFFFF"]},
+        DocumentConditionCase{input:r#"{"a":{"$like":"x%","$nlike":"xa"}}"#,truth:["UUPPPPPTTTPPPPPPPPPUUUUUU","UUPPPPPTFTPPPPPPPPPUUUUUU"],matches:["FFPPPPPTTTPPPPPPPPPFFFFFF","FFPPPPPTFTPPPPPPPPPFFFFFF"]},
+        DocumentConditionCase{input:r#"{"$text":{"$$disable":true,"$search":"x"},"a":1}"#,truth:["UUFTFFFFFFFFSSSSSSSUUUUUU"],matches:["FFFTFFFFFFFFSSSSSSSFFFFFF"]},
+        DocumentConditionCase{input:r#"{"$text":{"$$disable":true,"bad":true},"a":1}"#,truth:["UUFTFFFFFFFFSSSSSSSUUUUUU"],matches:["FFFTFFFFFFFFSSSSSSSFFFFFF"]},
+        DocumentConditionCase{input:r#"{"$or":[{"$text":{"$$disable":true}},{"a":1}],"b":2}"#,truth:["UUFTFFFFFFFFSSSSSSSUUUUUU","UUFTFTFUUUUUUUUUUUUUUUUUT"],matches:["FFFTFFFFFFFFSSSSSSSFFFFFF","FFFTFTFFFFFFFFFFFFFFFFFFT"]}
+    ]
+    assert rows.len()==25u64&&cases.len()==32u64
+    for c in cases{
+        let extracted=conditions(wood.json.parse(c.input)?)?
+        assert extracted.len()==c.truth.len()&&extracted.len()==c.matches.len()
+        for i in 0u64..extracted.len(){
+            let program=wood.query.eval.compile(extracted[i])?
+            for j in 0u64..rows.len(){
+                let .Some(row)=rows.at_view(j) else{assert false;return}
+                let result:Result<wood.query.expr.Truth,wood.query.eval.Error> =try program.evaluate(row.to_owned())
+                let matched:Result<bool,wood.query.eval.Error> =try program.matches(row.to_owned())
+                assert doc_condition_truth(result)==c.truth[i].byte(j)
+                assert doc_condition_match(matched)==c.matches[i].byte(j)
+            }
+        }
+    }
+}
+@derive(Copy,Eq)
+priv enum DocumentConditionError{ExpectedObject,Where,Size,Field,Text,Group,All}
+test "ordered condition extraction rejects malformed or unsupported active branches" {
+    for c in [
+        (r#"1"#,DocumentConditionError.ExpectedObject),
+        (r#""x""#,DocumentConditionError.ExpectedObject),
+        (r#"[{},1]"#,DocumentConditionError.ExpectedObject),
+        (r#"[[]]"#,DocumentConditionError.ExpectedObject),
+        (r#"{"$where":"x"}"#,DocumentConditionError.Where),
+        (r#"{"$or":[{},{"a":{"$size":-1}}]}"#,DocumentConditionError.Size),
+        (r#"{"_id":1}"#,DocumentConditionError.Field),
+        (r#"{"$text":{"$search":"hello"}}"#,DocumentConditionError.Text),
+        (r#"{"a":{"$text":{"$search":"hello"}}}"#,DocumentConditionError.Text),
+        (r#"{"a":{"$text":{"$$disable":true,"$search":"x"},"$exists":true}}"#,DocumentConditionError.Text),
+        (r#"{"$or":1}"#,DocumentConditionError.Group),
+        (r#"{"a":{"$all":1}}"#,DocumentConditionError.All),
+        (r#"[{"a":1},{"b":{"$all":1}}]"#,DocumentConditionError.All)
+    ]{
+        let result:Result<Vec<wood.query.expr.Expr>,Error> =try conditions(wood.json.parse(c.0)?)
+        match c.1{
+            .ExpectedObject=>assert result is .Err(.ExpectedObject{..}),
+            .Where=>assert result is .Err{error:.UnsupportedOperator{operator:r#"$where"#,..}},
+            .Size=>assert result is .Err{error:.InvalidValue{operator:r#"$size"#}},
+            .Field=>assert result is .Err(.InvalidField{..}),
+            .Text=>assert result is .Err{error:.UnsupportedOperator{operator:r#"$text"#,..}},
+            .Group=>assert result is .Err{error:.ExpectedGroup{operator:r#"$or"#}},
+            .All=>assert result is .Err{error:.ExpectedList{operator:r#"$all"#}},
+        }
+    }
+}

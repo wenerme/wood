@@ -174,7 +174,7 @@ scalar result contract. See the independent 180-case Wode value fixture for
 reference results and explicit limitations.
 
 
-## Direct Document Query collection reference (source candidate)
+## Direct Document Query collection reference
 
 `tools/query-compat/document-collections.mjs` executes the pinned Wode direct
 lowering, expression and predicate implementations with verified runtime source
@@ -189,5 +189,51 @@ node tools/query-compat/document-collections.mjs /path/to/wode --check
 
 The original 47×26 fixture is unchanged. No parser/runtime callbacks or new
 package dependencies are introduced. The legacy canonical MiniQuery formatter
-is intentionally not extended to the new computed operands. Source and pinned
-reference verification only for this extension; Native/WASM once compiled.
+is intentionally not extended to the new computed operands. Actual verification with Blood 0.0.30 (#b47e811c), source base 2b6a2aab:
+check accepted, lint zero findings; Document Query Native 7/7, shared eval
+16/16, separate parser-free importing example 2/2. The new fixture has
+JSON SHA-256 `bb5749c8d6ac0b31cbfc78c3d5b9c24056258830a66b3844498ba990fcfcf116`
+and Blood SHA-256 `a6817160b08f391d0765989e2d64c115c1fa76d7a77cbc2bdcabaaae1247361b`.
+The freestanding release `wasm32-unknown-unknown` importing example is
+296,222 bytes, SHA-256 `3315bbb6506729f530c612749f19a556bc4c0b73a672046b73b152705fd22f70`;
+zero imports, Wasmtime 52.0.1 and Node WebAssembly both returned 1. This
+executes direct `$all`, `$size`, missing/NULL and Unicode length alongside
+prior document operations; the complete 31×35 matrix was executed in Native,
+not full corpus WASM or hosted browser. No throughput measurement performed.
+
+
+## Ordered document condition extraction (source candidate)
+
+`wood.query.doc.conditions(value)` exposes an ordered list of top-level
+shared `Expr` values for inspection/composition. Implicit nested field
+objects (including field operator objects) expand into separate conditions;
+explicit logical operators stay one condition, though internal grouping is
+not promised to reproduce Wode's text-normalized shape. No implicit AND
+wrapper is returned; empty/disabled conditions are omitted. The legacy root
+list form is accepted by `conditions` only and retains the source list order;
+`lower` and `compile` keep their existing object-filter API and AST construction
+policy. All paths reuse the same sorted-key traversal and field/operator
+lowering, rather than formatting and reparsing or implementing a second
+runtime. A consumer may evaluate each condition via `wood.query.eval.compile`.
+
+Pinned Wode also skips a disabled **root** `$text` object before checking its
+options/callback. Direct field operator `$text` remains unsupported even when
+disabled, as verified against Wode; active `$text` remains an explicit error
+with no callback execution. This narrow parity fix does not introduce search
+semantics or a general host plugin mechanism. Other unimplemented search
+contexts are outside the admitted subset.
+
+`tools/query-compat/document-conditions.mjs` executes both actual Wode public
+`documentQueryConditions` and lower-level `lowerDocumentQueryConditions`, then
+compiles/evaluates each returned condition against the same JSON rows. It
+verifies ordered per-condition results and count, not textual formatting or
+identical internal AST grouping. Both Wode paths agree. 32 query shapes yield
+55 conditions × 25 rows × two outcomes (2,750 truth and predicate checks),
+plus 13 invalid rejections. Fixture JSON SHA-256
+`719a2f1494c4eedd1ed5ce28f0c134125023ba595af06013ff9ce774e4f13208`,
+Blood SHA-256 `71041d935345b6fc80026dad0ecb036fbd79a9e32373c2340f5b658e96f1915e`.
+`node tools/query-compat/document-conditions.mjs /path/to/pinned/wode --check`
+regenerates both exactly. The previous document collection and baseline
+fixtures are unchanged. The separate query-doc consumer includes ordered
+condition inspection. Source-only validation for now; compiler, Native and
+WASM receipts required before integration.

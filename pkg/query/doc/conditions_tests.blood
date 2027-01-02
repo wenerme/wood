@@ -1,0 +1,20 @@
+namespace wood.query.doc
+
+test "legacy root list is accepted only for explicit condition extraction" {
+    let query=wood.json.parse(r#"[{"z":1},{"a":2}]"#)?
+    let previous:Result<wood.query.expr.Expr,Error> =try lower(query)
+    assert previous is .Err(.ExpectedObject{..})
+    let clauses=conditions(query)?
+    assert clauses.len()==2u64
+    let row=wood.json.parse(r#"{"z":1,"a":0}"#)?
+    assert wood.query.eval.compile(clauses[0])?.matches(row)?
+    assert !wood.query.eval.compile(clauses[1])?.matches(row)?
+}
+test "disabled root search is skipped but active or field operator search remains refused" {
+    let disabled_search=wood.json.parse(r#"{"$text":{"$$disable":true,"bad":true},"a":1}"#)?
+    assert compile(disabled_search)?.matches(wood.json.parse(r#"{"a":1}"#)?)?
+    let active:Result<wood.query.expr.Expr,Error> =try lower(wood.json.parse(r#"{"$text":{"$search":"x"}}"#)?)
+    assert active is .Err{error:.UnsupportedOperator{operator:r#"$text"#,..}}
+    let field:Result<wood.query.expr.Expr,Error> =try lower(wood.json.parse(r#"{"a":{"$text":{"$$disable":true}}}"#)?)
+    assert field is .Err{error:.UnsupportedOperator{operator:r#"$text"#,..}}
+}
