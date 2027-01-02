@@ -230,3 +230,65 @@ parser-free raw array and Unicode-text checks execute LENGTH alongside prior
 arithmetic, CASE, membership, BETWEEN and LIKE examples. The 133-source
 reference matrix was exercised in actual native tests, not the complete
 matrix in WASM or a hosted browser. No performance timing performed.
+
+## Collection subexpressions and containment
+
+The pinned Wode evaluator accepts native list expressions, raw row arrays and
+`@>`/`<@` containment. Add a typed `Operand.Collection` in the shared model and
+`Expr.Containment` with explicit Contains/ContainedBy direction. No separate
+MiniQuery evaluator, dynamic host calls, or generic value framework. The
+private existing read representation retains ordered subexpression values;
+public scalar evaluation continues to refuse final object/array results
+(`NonScalar`), and predicate wrapping refuses them as `NonBoolean`.
+
+List members are evaluated in order before their consumer; no implicit scalar
+coercion. Thus a collection is not NULL or TRUE/FALSE, but NULL comparison or
+arithmetic rules still apply before scalar coercion. The new frontend allows
+native list subexpressions and charges every item to the lowering work budget
+with the existing membership-sized 4096 item ceiling. LENGTH can count a
+directly constructed Collection (all member expressions are evaluated before
+counting); no new list-argument syntax is added to MiniQuery.
+
+Containment follows the pinned actual implementation: evaluate the lexical
+left operand before the right (even for `<@`); NULL propagates after both
+operands are evaluated; check both array domains before validating elements;
+validate every element in each array even if the required side is empty or
+an earlier required item is absent. Only flat scalars are valid, and strict
+membership includes NULL, duplicates do not alter set containment, and ±0
+are equal. Nested object/array elements fail NonScalar; non-array operands
+fail ContainmentOperand. The legacy predicate frontend does not gain this
+new operation, and its canonical formatter explicitly refuses the new
+Containment form. Native typed formatting still handles the original syntax.
+
+The initial implementation uses linear lookup for small/one-required arrays,
+separate numeric-bit and text sets plus bool/null flags for larger arrays
+(the reference threshold is available count >=16 and multiple required
+items). Normalize signed zero to one key; nonfinite numbers were already
+rejected by the shared scalar conversion. This is a source-level algorithmic
+choice, not a measured performance improvement.
+
+Independent pinned Wode oracle appends 47 source cases to the verified 133,
+for 180 regular sources × two value/predicate outcomes (360), plus the
+unchanged three raw UTF16 compatibility boundaries. Includes standalone
+collections (explicitly outside the scalar result domain), strict raw
+predicates, bidirectional/duplicate/NULL containment, type-check priority,
+validation after empty and miss, nested raw members and both small/indexed
+paths. The previous 133 rows and three raw boundaries are unchanged.
+JSON SHA-256 `12ed434a951a76b2bf85ab0d62fbbbf15aa41f36893222944054b56b3eb187c9`;
+Blood SHA-256 `7bbf36bb0e4f22a5ece7d1a4a01a70364bfc066dec9e38c665c3785c7c0621b5`.
+Regeneration --check is exact. The parser-free importing example now includes
+both containment directions and indexed mixed-type membership. Actual validation on pinned Blood 0.0.30 (#b47e811c), source base 0edb866b:
+check accepted, lint zero findings, Native MiniQuery 26/26 (all 360 reference
+expectations, raw3 UTF16 boundary and explicit legacy interface refusal),
+shared eval 16/16 (including direct Collection scalar-result refusal,
+LENGTH nested collection count, invalid collection literal validation),
+Document Query 5/5, parser-free importing example 1/1. No hosted browser
+or measured performance claims are made.
+
+Final freestanding `wasm32-unknown-unknown` release importer: 179,528 bytes,
+SHA-256 `b5aeb4092842670a00c44c30f528fde41115bea96346f619216a9db70723873a`;
+zero imports, Wasmtime 52.0.1 and Node WebAssembly both returned 1. Its direct
+shared expression smoke executes both containment directions and indexed
+mixed-type membership, including signed zero, alongside previous operations.
+The complete 180-source matrix ran in Native tests; WASM evidence is the
+representative parser-free importing example, not a complete corpus or browser.

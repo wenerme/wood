@@ -51,6 +51,7 @@ function failure(error,stage){
   message.includes('LIKE requires a string operand')?'like-operand':
   message.includes('LENGTH requires exactly one argument')?'length-arity':
   message.includes('LENGTH requires a string or array')?'length-operand':
+  message.includes('containment requires two arrays of scalars')?'containment-operand':
   message.includes('Unsupported MiniQuery function')?'unsupported-function':null;
  assert(errorKind,'unclassified '+message);
  return {kind:'error',stage,errorKind};
@@ -179,6 +180,56 @@ const cases=[
  ['length-arity-unreachable','CASE WHEN FALSE THEN LENGTH() ELSE 2 END'],
  ['length-invalid-argument-before-arity','LENGTH('+huge+', 1)'],
  ['length-unregistered-function','not_length("x")'],
+ // Native collection values retain raw members until an operation requires
+ // scalar conversion. Wode's @>/<@ validate every element of flat arrays.
+ ['collection-literal-final','[1,2,NULL]'],
+ ['collection-dynamic-final','[a,1]',{a:{x:1}}],
+ ['collection-empty-final','[]'],
+ ['collection-is-null','[1,2] IS NULL'],
+ ['collection-is-not-null','[] IS NOT NULL'],
+ ['collection-is-true','[TRUE] IS TRUE'],
+ ['collection-is-not-false','[] IS NOT FALSE'],
+ ['collection-null-equality','[] = NULL'],
+ ['collection-equality-nonscalar','[1,2] = [1,2]'],
+ ['collection-order-nonscalar','[] < []'],
+ ['collection-null-arithmetic','[1,2]+NULL'],
+ ['collection-arithmetic-error','[1,2]+1'],
+ ['collection-case-final','CASE WHEN TRUE THEN [1,2] ELSE NULL END'],
+ ['collection-case-is-null','(CASE WHEN TRUE THEN [1] END) IS NULL'],
+ ['contains-literal','[1,2,3] @> [2,1]'],
+ ['contained-by-literal','[1,2] <@ [2,1,3]'],
+ ['contains-miss','[1,2] @> [3]'],
+ ['contains-duplicates-set','[1] @> [1,1,1]'],
+ ['contains-strict-types','[1] @> ["1"]'],
+ ['contains-null-member','[1,NULL] @> [NULL]'],
+ ['contains-signed-zero','[-0] @> [0]'],
+ ['contains-not-bool-number','[0] @> [FALSE]'],
+ ['contains-empty-both','[] @> []'],
+ ['contains-empty-required','[1,NULL] @> []'],
+ ['contains-empty-available','[] @> [NULL]'],
+ ['contains-null-subject','NULL @> [1]'],
+ ['contains-null-right','[1] @> NULL'],
+ ['contains-missing','missing @> [1]'],
+ ['contains-null-not-lazy','NULL @> (1/0)'],
+ ['contained-by-null-not-lazy','(1/0) <@ NULL'],
+ ['contains-null-skips-invalid-member','NULL @> [a]',{a:{x:1}}],
+ ['contains-row-array','tags @> [2,1]',{tags:[1,2,3]}],
+ ['contained-by-row-array','[a,2] <@ tags',{tags:[1,2,3],a:1}],
+ ['contains-both-row-arrays','a @> b',{a:[1,2],b:[2]}],
+ ['contains-invalid-scalar','1 @> []'],
+ ['contains-invalid-object','a @> [1]',{a:{x:1}}],
+ ['contains-invalid-string','[1] <@ "1"'],
+ ['contains-invalid-element-empty-required','a @> []',{a:[[]]}],
+ ['contains-invalid-element-after-miss','[1] @> [2,a]',{a:{x:1}}],
+ ['contains-invalid-available-after-match','[1,a] @> [1]',{a:[2]}],
+ ['contains-type-check-before-element-check','a @> b',{a:[[]],b:{x:1}}],
+ ['contains-case-array','(CASE WHEN TRUE THEN a END) @> [2]',{a:[1,2,3]}],
+ ['contains-case-list','(CASE WHEN TRUE THEN [1,2] END) @> [2]'],
+ ['contains-indexed-types','a @> [NULL,0,TRUE,FALSE,"1"]',{a:[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,null,true,false,'1']}],
+ ['contains-indexed-signed-zero','[-0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15] @> [0,15]'],
+ ['contains-indexed-strict-types','a @> [0,"1"]',{a:Array.from({length:20},(_,i)=>i)}],
+ ['contains-indexed-invalid-after-miss','a @> [99,b]',{a:Array.from({length:20},(_,i)=>i),b:{x:1}}],
+
 
 
 ];
@@ -209,14 +260,14 @@ const expected=result=>{
     const code={nonscalar:'.LowerNonFinite','unsupported-function':'.LowerUnsupported','length-arity':'.LowerArity'}[result.errorKind];
     assert(code);return code;
    }
-   const code={arithmetic:'Arithmetic',nonboolean:'NonBoolean',nonscalar:'NonScalar',incomparable:'Incomparable','like-operand':'LikeOperand','length-operand':'LengthOperand'}[result.errorKind];
+   const code={arithmetic:'Arithmetic',nonboolean:'NonBoolean',nonscalar:'NonScalar',incomparable:'Incomparable','like-operand':'LikeOperand','length-operand':'LengthOperand','containment-operand':'ContainmentOperand'}[result.errorKind];
    assert(code);return `.${code}`;
   }
   default:throw new Error('unhandled expected outcome');
  }
 };
 let blood='// Generated from pinned Wode actual parser/evaluator; do not hand edit.\nnamespace wood.lang.miniquery\n\n';
-blood+='priv enum SharedValueExpected{Null,Bool{value:bool},Number{bits:u64},Text{value:str},Document,LowerNonFinite,LowerUnsupported,LowerArity,Arithmetic,NonBoolean,NonScalar,Incomparable,LikeOperand,LengthOperand}\n';
+blood+='priv enum SharedValueExpected{Null,Bool{value:bool},Number{bits:u64},Text{value:str},Document,LowerNonFinite,LowerUnsupported,LowerArity,Arithmetic,NonBoolean,NonScalar,Incomparable,LikeOperand,LengthOperand,ContainmentOperand}\n';
 blood+='priv struct SharedValueCase{id:str,source:str,row:str,expression:SharedValueExpected,predicate:SharedValueExpected}\n';
 const groups=[];for(let i=0;i<rows.length;i+=16)groups.push(rows.slice(i,i+16));
 blood+='priv fn shared_value_groups()->u64{'+groups.length+'u64}\n';

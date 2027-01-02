@@ -62,7 +62,15 @@ priv fn lower_expression_value(expr:wood.lang.miniquery.ast.Expr,depth:u64,mut b
         .Case{condition,clauses,otherwise}=>lower_case_value(condition,clauses,otherwise,depth+1u64,mut budget)?,
         .Compare{..}|.Logic{..}|.Unary{..}=>.Predicate{expression:Box.new(lower_expression_predicate(expr,depth,mut budget)?)},
         .Function{name,args}=>lower_builtin(name,args,depth+1u64,mut budget)?,
-        .List{..}=>fail .Unsupported{feature:"list-valued expression"},
+        .List{items}=>{
+            if items.len()>4096u64{fail .Limit}
+            let values=Vec.new<wood.query.expr.Operand>()
+            for item in items{
+                value_lower_charge(depth+1u64,mut budget)?
+                values.push(lower_value(item)?)
+            }
+            .Collection{items:move values}
+        },
     }
 }
 priv fn lower_membership_values(items:Vec<wood.lang.miniquery.ast.Value>,move lhs:wood.query.expr.Operand,negate:bool,depth:u64,mut budget:u64)->wood.query.expr.Expr fails {LowerError}{
@@ -116,6 +124,10 @@ priv fn lower_expression_compare(operator:wood.lang.miniquery.ast.CompareOp,left
             let pattern=value.to_utf8() catch {_=>fail .UnrepresentableText}
             .Like{operand:move lhs,pattern:move pattern,negate:operator==.NotLike}
         },
+        .Contains|.ContainedBy=>{
+            let op:wood.query.expr.ContainmentOp=if operator==.Contains{.Contains}else{.ContainedBy}
+            .Containment{op,left:move lhs,right:lower_expression_value(right,depth,mut budget)?}
+        },
         _=>fail .Unsupported{feature:"computed comparison operator"},
     }
 }
@@ -137,7 +149,8 @@ priv fn lower_expression_predicate(expr:wood.lang.miniquery.ast.Expr,depth:u64,m
 /// No evaluator or parser dependency is introduced into wood.query.expr.
 /// Arithmetic, CASE, basic comparisons, IN, BETWEEN, LIKE and strict
 /// boolean logic are supported.
-/// LENGTH is the only built-in function; lists, unknown functions and
+/// LENGTH is the only built-in function. Collection subexpressions support
+/// containment and type-aware predicates. Unknown functions and
 /// unimplemented computed comparisons are explicit
 /// refusals. Use lower_predicate for the existing document/predicate subset.
 pub fn lower_expression(expr:wood.lang.miniquery.ast.Expr)->wood.query.expr.Operand fails {LowerError}{

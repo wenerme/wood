@@ -13,6 +13,7 @@ priv fn shared_value_result(actual:Result<wood.query.expr.Scalar,wood.query.eval
         .Incomparable=>actual is .Err(.Incomparable),
         .LikeOperand=>actual is .Err(.LikeOperand),
         .LengthOperand=>actual is .Err(.LengthOperand),
+        .ContainmentOperand=>actual is .Err(.ContainmentOperand),
         _=>false,
     }
 }
@@ -25,6 +26,7 @@ priv fn shared_predicate_result(actual:Result<bool,wood.query.eval.Error>,expect
         .Incomparable=>actual is .Err(.Incomparable),
         .LikeOperand=>actual is .Err(.LikeOperand),
         .LengthOperand=>actual is .Err(.LengthOperand),
+        .ContainmentOperand=>actual is .Err(.ContainmentOperand),
         _=>false,
     }
 }
@@ -81,5 +83,14 @@ test "legacy predicate projection still refuses LENGTH and canonical formatter r
     let new_operand=lower_expression(parse_ast("LENGTH(a)")?)?
     let predicate:wood.query.expr.Expr=.TruthValue{operand:new_operand}
     let result:Result<str,FormatError> =try format(predicate)
+    assert result is .Err(.ComputedOperand)
+}
+
+test "legacy predicate projection and canonical formatter still refuse containment" {
+    let expr=parse_ast("a @> [1]")?
+    let old:Result<wood.query.expr.Expr,LowerError> =try lower_predicate(expr)
+    assert old is .Err{error:.Unsupported{feature:"containment"}}
+    let value:wood.query.expr.Expr=.Containment{op:.Contains,left:.Literal{value:.Null},right:.Collection{items:[]}}
+    let result:Result<str,FormatError> =try format(value)
     assert result is .Err(.ComputedOperand)
 }

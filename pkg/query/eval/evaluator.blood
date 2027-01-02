@@ -16,6 +16,7 @@ pub enum Error {
     Arithmetic
     InvalidCase
     LengthOperand
+    ContainmentOperand
 }
 
 /// Distinguishes own-property absence from explicit null before evaluation.
@@ -74,6 +75,7 @@ priv fn check_operand(v: wood.query.expr.Operand, depth:u64, mut patterns:Map<st
         .Literal {value} => validate_scalar(value)?,
         .Arithmetic{left,right,..}=>{check_operand(left.view(),depth+1u64,mut patterns)?;check_operand(right.view(),depth+1u64,mut patterns)?},
         .Length{operand}=>check_operand(operand.view(),depth+1u64,mut patterns)?,
+        .Collection{items}=>{for item in items{check_operand(item,depth+1u64,mut patterns)?}},
         .Predicate{expression}=>check_expr(expression.view(),depth+1u64,mut patterns)?,
         .SearchedCase{branches,otherwise}=>{
             if branches.is_empty(){fail .InvalidCase}
@@ -110,6 +112,7 @@ priv fn check_expr(v: wood.query.expr.Expr, depth: u64, mut patterns: Map<str,Li
             check_operand(low,depth,mut patterns)?
             check_operand(high,depth,mut patterns)?
         },
+        .Containment{left,right,..}=>{check_operand(left,depth,mut patterns)?;check_operand(right,depth,mut patterns)?},
         .Like {operand,pattern,..} => {
             check_operand(operand,depth,mut patterns)?
             if !patterns.contains(pattern) {patterns.insert(pattern.clone(),LikePattern.compile(pattern))}
@@ -256,6 +259,11 @@ priv fn evaluate(v: wood.query.expr.Expr,row: std.json.Value,patterns: Map<str,L
         },
         .DynamicIn{operand,values,negate}=>read_dynamic_membership(operand,values,negate,row,patterns)?,
         .Between{operand,low,high,negate}=>read_between(operand,low,high,negate,row,patterns)?,
+        .Containment{op,left,right}=>{
+            let a=read_value(left,row,patterns)?
+            let b=read_value(right,row,patterns)?
+            if op==.Contains{read_containment(a,b)?}else{read_containment(b,a)?}
+        },
         .Like {operand,pattern,negate} => {
             let text:Option<str>=if value_mode||operand_computed(operand){read_like_text(read_value(operand,row,patterns)?)?}else{
                 let value=read_operand(operand,row,patterns)?
