@@ -1,0 +1,192 @@
+namespace wood.req.http
+
+@derive(Copy,std.Eq)
+priv enum Stop {Never,Head,Chunk}
+priv struct Capture {
+    heads:u64
+    status:u16
+    headers:Vec<wood.req.Field>
+    chunks:u64
+    bytes:Vec<u8>
+}
+priv service StreamCapture {
+    fn snapshot()->Capture;
+}
+priv layer wood.req.StreamSink.Capture(stop:Stop):wood.req.StreamSink,StreamCapture {
+    let state:std.sync.Shared<std.sync.Mutex<Capture>>=std.sync.Shared.new_mutex<Capture>(Capture{heads:0u64,status:0u16,headers:[],chunks:0u64,bytes:[]})
+    fn head(head:wood.req.ResponseHead)->bool {
+        std.sync.Shared.with_mutex<Capture,()>(state,|mut s:Capture|{
+            s.heads=s.heads+1u64
+            s.status=head.status
+            s.headers=head.headers.clone()
+        })
+        stop!=.Head
+    }
+    fn chunk(bytes:Vec<u8>)->bool {
+        assert bytes.len()>0u64 && bytes.len()<=http.CLIENT_READ_CHUNK_BYTES
+        std.sync.Shared.with_mutex<Capture,()>(state,|mut s:Capture|{
+            s.chunks=s.chunks+1u64
+            s.bytes.push_bytes(bytes.view_of())
+        })
+        stop!=.Chunk
+    }
+    fn snapshot()->Capture {std.sync.Shared.with_mutex<Capture,Capture>(state,|mut s:Capture|->Capture{s.clone()})}
+}
+priv fn stream_request(path:str)->wood.req.Request fails {wood.req.RequestError} {
+    let declaration=wood.req.Declaration.get(path)
+    declaration.response_format=.Stream
+    declaration.resolve(wood.req.Client.new("http://127.0.0.1:8080"))?
+}
+priv fn fixture()->http.ClientStubConfig {
+    http.ClientStubConfig{routes:[
+        http.StubRoute.text(.Get,.Exact{path:"/bytes"},200,"abcdef"),
+        http.StubRoute.text(.Get,.Exact{path:"/empty"},204,""),
+    ],chunk_size:2u64}
+}
+
+test "streaming adapter exposes raw non-success head and repeated headers in bounded chunks without following redirects" {
+    let headers=http.ClientHeaders.new()
+    headers.append("Location","http://127.0.0.1:8080/never")?
+    headers.append("Set-Cookie","a=1")?
+    headers.append("Set-Cookie","b=2")?
+    let c=http.ClientStubConfig{routes:[http.StubRoute.ok(.Get,.Exact{path:"/redir"},307,move headers,[1u8,2u8,3u8])],chunk_size:2u64}
+    provide {http.Client.Stub(move c),wood.req.StreamSink.Capture(.Never),wood.req.StreamTransport.DirectHttpStream(3u64,5000u64)} {
+        let request=stream_request("/redir")?
+        wood.req.stream(request)?
+        let got=StreamCapture.snapshot()
+        assert got.heads==1u64 && got.status==307u16
+        assert got.headers.len()==3u64 && got.headers[1].value=="a=1" && got.headers[2].value=="b=2"
+        assert got.chunks==2u64 && got.bytes==[1u8,2u8,3u8]
+        assert http.ClientStubCtrl.request_count()==1u64 && http.ClientStubCtrl.open_body_count()==0u64
+    }
+}
+
+test "stream head and first chunk cancellation each close body before reporting Cancelled" {
+    for stop in [Stop.Head,Stop.Chunk] {
+        provide {http.Client.Stub(fixture()),wood.req.StreamSink.Capture(stop),wood.req.StreamTransport.DirectHttpStream(16u64,5000u64)} {
+            let request=stream_request("/bytes")?
+            assert (try {wood.req.stream(request)?;false} catch {wood.req.TransportError.Cancelled=>true,_=>?})
+            let got=StreamCapture.snapshot()
+            assert got.heads==1u64
+            if stop==.Head {assert got.chunks==0u64 && got.bytes.is_empty()}
+            else {assert got.chunks==1u64 && got.bytes==[97u8,98u8]}
+            assert http.ClientStubCtrl.request_count()==1u64 && http.ClientStubCtrl.open_body_count()==0u64
+        }
+    }
+}
+
+test "stream total cap never exposes an excess chunk and detects empty or exact EOF" {
+    provide {http.Client.Stub(fixture()),wood.req.StreamSink.Capture(.Never),wood.req.StreamTransport.DirectHttpStream(3u64,5000u64)} {
+        let request=stream_request("/bytes")?
+        assert (try {wood.req.stream(request)?;false} catch {
+            wood.req.TransportError.Failed{message}=>message=="HTTP response exceeded body limit",
+            _=>?,
+        })
+        let got=StreamCapture.snapshot()
+        assert got.heads==1u64 && got.chunks==1u64 && got.bytes==[97u8,98u8]
+        assert http.ClientStubCtrl.open_body_count()==0u64 && http.ClientStubCtrl.request_count()==1u64
+    }
+    provide {http.Client.Stub(fixture()),wood.req.StreamSink.Capture(.Never),wood.req.StreamTransport.DirectHttpStream(6u64,5000u64)} {
+        wood.req.stream(stream_request("/bytes")?)?
+        let got=StreamCapture.snapshot()
+        assert got.chunks==3u64 && got.bytes==std.bytes.of_str("abcdef")
+        assert http.ClientStubCtrl.open_body_count()==0u64
+    }
+    // Streaming total bound is independent of the buffered cap; the
+    // caller can opt into a large stream without allocating that buffer.
+    provide {http.Client.Stub(fixture()),wood.req.StreamSink.Capture(.Never),wood.req.StreamTransport.DirectHttpStream(http.MAX_REPLY_BODY+1u64,5000u64)} {
+        wood.req.stream(stream_request("/empty")?)?
+        let got=StreamCapture.snapshot()
+        assert got.heads==1u64 && got.status==204u16 && got.chunks==0u64
+        assert http.ClientStubCtrl.open_body_count()==0u64
+    }
+}
+
+test "stream timeout and mid-body error stop delivery, close resources and redact provider detail" {
+    let c=http.ClientStubConfig{routes:[
+        http.StubRoute.err(.Get,.Exact{path:"/timeout"},.Timeout{phase:.Header}),
+        http.StubRoute.any(.Exact{path:"/mid"},http.StubReply.BodyErr{status:200u16,prefix:std.bytes.of_str("part"),kind:.BodyRead{detail:"fixture-private-detail"}}),
+    ],chunk_size:2u64}
+    provide {http.Client.Stub(move c),wood.req.StreamSink.Capture(.Never),wood.req.StreamTransport.DirectHttpStream(16u64,5000u64)} {
+        let request=stream_request("/timeout")?
+        assert (try {wood.req.stream(request)?;false} catch {wood.req.TransportError.Timeout=>true,_=>?})
+        assert StreamCapture.snapshot().heads==0u64 && http.ClientStubCtrl.open_body_count()==0u64
+        let mid=stream_request("/mid")?
+        assert (try {wood.req.stream(mid)?;false} catch {
+            wood.req.TransportError.Failed{message}=>message=="HTTP request failed",
+            _=>?,
+        })
+        let got=StreamCapture.snapshot()
+        assert got.heads==1u64 && got.bytes==std.bytes.of_str("part")
+        assert http.ClientStubCtrl.open_body_count()==0u64 && http.ClientStubCtrl.request_count()==2u64
+    }
+}
+
+test "streaming and buffered request validation share origin framing and timeout restrictions" {
+    provide {http.Client.Stub(fixture()),wood.req.StreamSink.Capture(.Never),wood.req.StreamTransport.DirectHttpStream(16u64,5000u64)} {
+        let request=stream_request("/bytes")?
+        request.response_format=.Json
+        assert (try wood.req.stream(request)).is_err()
+        request.response_format=.Stream
+        request.timeout_ms=.Some(0u64)
+        assert (try wood.req.stream(request)).is_err()
+        request.timeout_ms=.None
+        request.headers=[wood.req.Field{name:"Host",value:"outside.invalid"}]
+        assert (try wood.req.stream(request)).is_err()
+        request.headers=[]
+        request.url="http://outside.invalid/"
+        assert (try wood.req.stream(request)).is_err()
+        assert StreamCapture.snapshot().heads==0u64
+        assert http.ClientStubCtrl.request_count()==0u64 && http.ClientStubCtrl.open_body_count()==0u64
+    }
+}
+
+test "stream malformed UTF8 response headers never reach sink and body handle closes" {
+    let headers=http.ClientHeaders.new()
+    headers.append_bytes("X-Fixture",[255u8])?
+    let fixture=http.ClientStubConfig{routes:[http.StubRoute.ok(.Get,.Exact{path:"/header"},200,move headers,[1u8])]}
+    provide {http.Client.Stub(move fixture),wood.req.StreamSink.Capture(.Never),wood.req.StreamTransport.DirectHttpStream(8u64,5000u64)} {
+        let request=stream_request("/header")?
+        assert (try {wood.req.stream(request)?;false} catch {
+            wood.req.TransportError.Failed{message}=>message=="Non-UTF8 HTTP response header unsupported",
+            _=>?,
+        })
+        assert StreamCapture.snapshot().heads==0u64
+        assert http.ClientStubCtrl.open_body_count()==0u64 && http.ClientStubCtrl.request_count()==1u64
+    }
+}
+
+// Fixture layer releases the actual underlying handle, then reports a
+// synthetic secondary close failure. This tests primary error priority
+// without allowing leaked resources or secret upstream detail.
+priv layer CloseFailure: http.Client needs {http.Client} {
+    fn open(request:http.ClientRequest)->http.OpenedResponse fails {http.ClientError} {
+        http.Client.open(request)?
+    }
+    fn read_body(mut handle:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError} {
+        http.Client.read_body(mut handle,max_bytes)?
+    }
+    fn close_body(move handle:http.BodyHandle) fails {http.ClientError} {
+        http.Client.close_body(move handle)?
+        fail .Request{method:.Get,url:"https://fixture.invalid/private",kind:.Transport{detail:"private fixture"}}
+    }
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>> {
+        http.Client.execute_all(reqs,max_in_flight)
+    }
+}
+
+test "successful stream reports close error while cancellation remains primary" {
+    for stop in [Stop.Never,Stop.Head] {
+        provide {http.Client.Stub(fixture()),CloseFailure,wood.req.StreamSink.Capture(stop),wood.req.StreamTransport.DirectHttpStream(16u64,5000u64)} {
+            let request=stream_request("/bytes")?
+            let result:Result<(),wood.req.TransportError>=try wood.req.stream(request)
+            if stop==.Never{
+                let assert .Err(wood.req.TransportError.Failed{message})=result
+                assert message=="HTTP request failed"
+            } else {
+                assert result is .Err(wood.req.TransportError.Cancelled)
+            }
+            assert http.ClientStubCtrl.open_body_count()==0u64 && http.ClientStubCtrl.request_count()==1u64
+        }
+    }
+}

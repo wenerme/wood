@@ -28,9 +28,9 @@ priv fn forbidden_header(name:str)->bool {
       _=>false,
     }
 }
-pub fn prepare(r:wood.req.Request,max_response_bytes:u64,default_timeout_ms:u64)->http.ClientRequest fails {wood.req.TransportError} {
-    if r.response_format==.Stream {fail .StreamingRequired}
-    limit(max_response_bytes)?
+// Shared admission and encoding for buffered and incremental requests.
+// The caller sets the response cap appropriate to its execution mode.
+priv fn prepare_request(r:wood.req.Request,max_response_bytes:u64,default_timeout_ms:u64)->http.ClientRequest fails {wood.req.TransportError} {
     if default_timeout_ms==0{fail .Failed{message:"HTTP timeout must be positive"}}
     let timeout=match r.timeout_ms {.Some(n)=>n,.None=>default_timeout_ms}
     if timeout==0{fail .Failed{message:"HTTP timeout must be positive"}}
@@ -43,27 +43,44 @@ pub fn prepare(r:wood.req.Request,max_response_bytes:u64,default_timeout_ms:u64)
     let body=match r.body {.Some(data)=>http.ClientBody.Bytes{data:data.clone()},.None=>http.ClientBody.Empty}
     http.ClientRequest{method:method(r.method)?,url:r.url.clone(),headers:move headers,body:move body,timeout:http.ClientTimeout{connect_ms:timeout,headers_ms:timeout,total_ms:timeout,idle_ms:timeout},max_response_bytes:max_response_bytes}
 }
-priv fn response(r:http.ClientResponse)->wood.req.Response fails {wood.req.TransportError} {
+pub fn prepare(r:wood.req.Request,max_response_bytes:u64,default_timeout_ms:u64)->http.ClientRequest fails {wood.req.TransportError} {
+    if r.response_format==.Stream {fail .StreamingRequired}
+    limit(max_response_bytes)?
+    prepare_request(r,max_response_bytes,default_timeout_ms)?
+}
+
+priv fn response_headers(source:http.ClientHeaders)->Vec<wood.req.Field> fails {wood.req.TransportError} {
     let headers=Vec.new<wood.req.Field>()
-    for h in r.headers.entries() {
+    for h in source.entries() {
         let value=std.text.from_utf8_slice(h.value.view_of()) catch {_=>fail .Failed{message:"Non-UTF8 HTTP response header unsupported"}}
         headers.push(wood.req.Field{name:h.name.clone(),value:move value})
     }
-    wood.req.Response{status:r.status,headers:move headers,body:r.body.clone()}
+    headers
 }
-pub fn send(r:wood.req.Request,max_response_bytes:u64,default_timeout_ms:u64)->wood.req.Response needs {http.Client} fails {wood.req.TransportError} {
-    let request=prepare(r,max_response_bytes,default_timeout_ms)?
-    let reply=http.Client.execute(request) catch {
+
+priv fn response(r:http.ClientResponse)->wood.req.Response fails {wood.req.TransportError} {
+    wood.req.Response{status:r.status,headers:response_headers(r.headers)?,body:r.body.clone()}
+}
+
+// Do not include upstream URL, headers, response body or low-level detail
+// in a portable transport error (these may contain credentials).
+priv fn client_error(err:http.ClientError)->wood.req.TransportError {
+    match err {
         http.ClientError.Request{kind,..}=>match kind {
-            http.RequestError.Timeout{..}=>fail .Timeout,
-            http.RequestError.Cancelled=>fail .Cancelled,
-            _=>fail .Failed{message:"HTTP request failed"},
+            http.RequestError.Timeout{..}=>.Timeout,
+            http.RequestError.Cancelled=>.Cancelled,
+            _=>.Failed{message:"HTTP request failed"},
         },
         http.ClientError.Response{kind,..}=>match kind {
-            http.ResponseError.BodyTooLarge{..}=>fail .Failed{message:"HTTP response exceeded body limit"},
-            _=>fail .Failed{message:"HTTP response failed"},
+            http.ResponseError.BodyTooLarge{..}=>.Failed{message:"HTTP response exceeded body limit"},
+            _=>.Failed{message:"HTTP response failed"},
         },
     }
+}
+
+pub fn send(r:wood.req.Request,max_response_bytes:u64,default_timeout_ms:u64)->wood.req.Response needs {http.Client} fails {wood.req.TransportError} {
+    let request=prepare(r,max_response_bytes,default_timeout_ms)?
+    let reply=http.Client.execute(request) catch {err=>fail client_error(err)}
     response(reply)?
 }
 pub layer wood.req.Transport.DirectHttp(max_response_bytes:u64,default_timeout_ms:u64): wood.req.Transport needs {http.Client} {

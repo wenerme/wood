@@ -1,0 +1,50 @@
+namespace wood.examples.req_http_stream
+
+// This example is a local fixture runner only: no TLS bypass for remote
+// endpoints, credentials, redirects, automatic replay or live provider.
+priv layer wood.req.StreamSink.FixtureStdout(mode:str):wood.req.StreamSink needs {std.sys.Stdio} {
+    fn head(head:wood.req.ResponseHead)->bool {
+        let written:Option<bool>=try {std.sys.Stdio.write_out("HEAD ${head.status}\n")?;true}
+        written==.Some(true) && mode!="head-stop"
+    }
+    fn chunk(bytes:Vec<u8>)->bool {
+        let written:Option<bool>=try {std.sys.Stdio.write_out_no_sigpipe(bytes.view_of())?;true}
+        written==.Some(true) && mode!="chunk-stop"
+    }
+}
+
+pub fn main()->u8 needs {std.sys.Stdio,std.sys.Env,std.sys.Net,std.sys.Clock,std.sys.Poll,std.sys.Random,std.sys.TlsRoots} {
+    let args=std.os.args()
+    if args.len()!=4u64{return 2u8}
+    let parsed:Option<http.Url>=try http.parse_url(args[0])
+    let .Some(url)=parsed else{return 2u8}
+    if url.scheme!=http.Scheme.Http || url.host!="127.0.0.1"{return 2u8}
+    let mode=args[1]
+    if mode!="complete" && mode!="head-stop" && mode!="chunk-stop"{return 2u8}
+    let limit:Option<u64>=try std.text.parse_u64(args[2])
+    let timeout:Option<u64>=try std.text.parse_u64(args[3])
+    let .Some(cap)=limit else{return 2u8}
+    let .Some(ms)=timeout else{return 2u8}
+    if cap==0u64 || ms==0u64{return 2u8}
+    let declaration=wood.req.Declaration.get(args[0])
+    declaration.response_format=.Stream
+    let request=declaration.resolve(wood.req.Client.empty()) catch {_=>{std.sys.Stdio.eprintln("invalid fixture request");return 2u8}}
+    // ClientFetch.open buffers entirely. Use the official incremental
+    // Reactor with idle pooling disabled (no stale pooled-socket retry).
+    let config=http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true).with_max_idle_per_host(0u64)
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,http.LiteralLookup,tls.Disabled,http.Client.Reactor(config),
+        wood.req.StreamSink.FixtureStdout(mode),wood.req.StreamTransport.DirectHttpStream(cap,ms)}{
+        let result:Result<(),wood.req.TransportError>=try wood.req.stream(request)
+        let bodies=http.ClientReactorCtrl.open_body_count()
+        let dials=http.ClientReactorCtrl.dials()
+        std.sys.Stdio.eprintln("open_bodies=$bodies dials=$dials")
+        if bodies!=0u64 || dials!=1u64{return 5u8}
+        match result {
+            .Ok(_)=>0u8,
+            .Err(wood.req.TransportError.Cancelled)=>{std.sys.Stdio.eprintln("cancelled");3u8},
+            .Err(wood.req.TransportError.Timeout)=>{std.sys.Stdio.eprintln("timeout");4u8},
+            .Err(wood.req.TransportError.Failed{message})=>{std.sys.Stdio.eprintln(message);4u8},
+            .Err(_)=>{std.sys.Stdio.eprintln("transport failed");4u8},
+        }
+    }
+}

@@ -1,0 +1,97 @@
+namespace wood.examples.search_schema_contract
+
+priv layer wood.service.search.Engine.Result:wood.service.search.Engine {
+    fn search(request:wood.service.search.Request)->wood.service.search.Response fails {wood.service.Error} {
+        wood.service.search.Response{items:[
+            wood.service.search.Item{url:"https://fixture.test/search",title:.Set(request.query.clone()),summary:.Set("offline")},
+        ]}
+    }
+}
+
+test "independent search consumer sees refined metadata and local typed dynamic parity" {
+    provide {wood.service.search.Engine.Result,wood.service.Runtime.Search("fixture")} {
+        let description=wood.service.describe("fixture")?
+        let .Some(operation)=description.find("search") else {assert false;return}
+        let separately=wood.service.search.operation()?
+        assert operation.input_schema.encode()==separately.input_schema.encode()
+        let .Some(output)=operation.output_schema else {assert false;return}
+        let .Some(separate_output)=separately.output_schema else {assert false;return}
+        assert output.encode()==separate_output.encode()
+        assert operation.read_only
+        wood.jsonschema.check_schema(operation.input_schema,1000000u64)?
+        wood.jsonschema.check_schema(output,1000000u64)?
+        let request=wood.service.search.Request{query:"雪",limit:1u64,offset:0u64}
+        let input=wood.service.encode_input(request)?
+        wood.jsonschema.validate(operation.input_schema,input,100000u64)?
+        let typed=wood.service.invoke_typed<wood.service.search.Request,wood.service.search.Response>("fixture","search",request)?
+        let dynamic=wood.service.invoke(wood.service.Call{service:"fixture",operation:"search",input:move input})?
+        assert dynamic.encode()==wood.service.encode_output(typed)?.encode()
+        assert typed.items[0].title==.Set("雪")
+        assert dynamic.encode()==r#"{"items":[{"url":"https://fixture.test/search","title":"雪","summary":"offline"}]}"#
+        wood.jsonschema.validate(output,dynamic,1000000u64)?
+    }
+}
+
+priv fn input_case(schema:wood.jsonschema.Schema,raw:str,expected:bool) fails {std.json.Bad,wood.jsonschema.ValidationError,wood.service.Error} {
+    let value=wood.json.parse(raw)?
+    let structural=try {wood.jsonschema.validate(schema,value,1000000u64)?;true} catch {wood.jsonschema.ValidationError.Mismatch{..}=>false,_=>?}
+    let typed=try {
+        let request=wood.service.decode_input<wood.service.search.Request>(value)?
+        request.validate()?
+        true
+    } catch {wood.service.Error.InvalidInput=>false,_=>?}
+    assert structural==expected && typed==expected
+}
+
+test "request metadata matches typed Search validity for safe integer and ECMAScript query boundaries" {
+    let operation=wood.service.search.operation()?
+    let schema=operation.input_schema
+    input_case(schema,r#"{"query":"","limit":1,"offset":0}"#,false)?
+    input_case(schema,r#"{"query":" \t\n\r\f\u000b","limit":1,"offset":0}"#,false)?
+    input_case(schema,r#"{"query":"\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff","limit":1,"offset":0}"#,false)?
+    input_case(schema,r#"{"query":"\u0085","limit":1,"offset":0}"#,true)?
+    input_case(schema,r#"{"query":"\u180e","limit":1,"offset":0}"#,true)?
+    input_case(schema,r#"{"query":"\u200b","limit":1,"offset":0}"#,true)?
+    input_case(schema,r#"{"query":"\u00a0雪\ufeff","limit":1,"offset":0}"#,true)?
+    input_case(schema,r#"{"query":"q","limit":0,"offset":0}"#,false)?
+    input_case(schema,r#"{"query":"q","limit":9007199254740991,"offset":9007199254740991}"#,true)?
+    input_case(schema,r#"{"query":"q","limit":9007199254740992,"offset":0}"#,false)?
+    input_case(schema,r#"{"query":"q","limit":1,"offset":9007199254740992}"#,false)?
+    input_case(schema,r#"{"query":"q","limit":1,"offset":-1}"#,false)?
+    input_case(schema,r#"{"query":"q","limit":1.5,"offset":0}"#,false)?
+    input_case(schema,r#"{"query":"q","limit":1}"#,false)?
+    input_case(schema,r#"{"query":"q","limit":1,"offset":0,"extra":false}"#,false)?
+    // JSON Schema describes the numeric value, not the precise lexical
+    // restriction of pinned u64 decoding. Keep this distinction explicit.
+    let exponent=wood.json.parse(r#"{"query":"q","limit":1e0,"offset":0}"#)?
+    wood.jsonschema.validate(schema,exponent,1000000u64)?
+    let refused=try {let _=wood.service.decode_input<wood.service.search.Request>(exponent)?;false} catch {wood.service.Error.InvalidInput=>true,_=>?}
+    assert refused
+}
+
+priv fn output_case(schema:wood.jsonschema.Schema,raw:str,expected:bool) fails {std.json.Bad,wood.jsonschema.ValidationError,wood.service.Error} {
+    let value=wood.json.parse(raw)?
+    let structural=try {wood.jsonschema.validate(schema,value,1000000u64)?;true} catch {wood.jsonschema.ValidationError.Mismatch{..}=>false,_=>?}
+    let admitted=try {wood.service.search.validate_response(value)?;true} catch {wood.service.Error.InvalidOutput=>false,_=>?}
+    assert structural==expected && admitted==expected
+}
+
+test "advertised open result schema agrees with existing raw field admission" {
+    let operation=wood.service.search.operation()?
+    let .Some(schema)=operation.output_schema else {assert false;return}
+    output_case(schema,r#"{"items":[]}"#,true)?
+    output_case(schema,r#"{"items":[{"url":"fixture","title":"title","summary":"summary","text":"text","highlights":["line"],"score":1.00e+2,"publishedAt":"now","metadata":{"n":9007199254740993},"supplier":null}],"metadata":{},"nextCursor":"next","raw":null,"future":false}"#,true)?
+    output_case(schema,r#"{}"#,false)?
+    output_case(schema,r#"{"items":null}"#,false)?
+    output_case(schema,r#"{"items":[{}]}"#,false)?
+    output_case(schema,r#"{"items":[{"url":null}]}"#,false)?
+    output_case(schema,r#"{"items":[{"url":"fixture","title":null}]}"#,false)?
+    output_case(schema,r#"{"items":[{"url":"fixture","summary":false}]}"#,false)?
+    output_case(schema,r#"{"items":[{"url":"fixture","text":0}]}"#,false)?
+    output_case(schema,r#"{"items":[{"url":"fixture","publishedAt":null}]}"#,false)?
+    output_case(schema,r#"{"items":[{"url":"fixture","score":"1"}]}"#,false)?
+    output_case(schema,r#"{"items":[{"url":"fixture","highlights":[1]}]}"#,false)?
+    output_case(schema,r#"{"items":[{"url":"fixture","metadata":[]}]}"#,false)?
+    output_case(schema,r#"{"items":[],"metadata":null}"#,false)?
+    output_case(schema,r#"{"items":[],"nextCursor":null}"#,false)?
+}

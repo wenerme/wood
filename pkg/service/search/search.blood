@@ -25,9 +25,24 @@ pub struct Item {
 @derive(std.Json,std.JsonSchema)
 pub struct Response {pub items:Vec<Item>}
 
+priv const MIN_LIMIT:u64=1u64
 priv const MAX_SAFE_INTEGER:u64=9007199254740991u64
+
+// Wode's query predicate is ECMAScript /\S/, not ASCII trim or Unicode
+// White_Space (the ECMAScript set includes BOM but excludes NEL).
+priv fn nonblank(query:str)->bool {
+    for c in query.chars() {
+        let n:u32=c
+        let space=(n>=9u32&&n<=13u32)||n==32u32||n==160u32||n==5760u32||
+            (n>=8192u32&&n<=8202u32)||n==8232u32||n==8233u32||
+            n==8239u32||n==8287u32||n==12288u32||n==65279u32
+        if !space{return true}
+    }
+    false
+}
+
 pub fn Request.validate(request:Request) fails {wood.service.Error} {
-    if request.query.trim().is_empty() || request.limit==0u64 ||
+    if !nonblank(request.query) || request.limit<MIN_LIMIT ||
         request.limit>MAX_SAFE_INTEGER || request.offset>MAX_SAFE_INTEGER {fail .InvalidInput}
 }
 
@@ -52,6 +67,38 @@ priv fn optional_kind(raw:std.json.Value,name:str,kind:std.json.Kind)->Option<st
     }
 }
 
+// The raw normalized response preserves supplier extensions. Share the
+// known optional-field contract between admission and published metadata;
+// it is local to Search, not a second generic DTO or codec framework.
+@derive(Copy)
+priv enum OptionalShape { Text, Number, Object, TextArray }
+priv struct OptionalField { priv name:str, priv shape:OptionalShape }
+priv fn response_fields()->Vec<OptionalField> {
+    [OptionalField{name:"nextCursor",shape:.Text},OptionalField{name:"metadata",shape:.Object}]
+}
+priv fn item_fields()->Vec<OptionalField> {
+    [
+        OptionalField{name:"title",shape:.Text},OptionalField{name:"text",shape:.Text},
+        OptionalField{name:"summary",shape:.Text},OptionalField{name:"publishedAt",shape:.Text},
+        OptionalField{name:"score",shape:.Number},OptionalField{name:"metadata",shape:.Object},
+        OptionalField{name:"highlights",shape:.TextArray},
+    ]
+}
+
+priv fn optional_fields(raw:std.json.Value,fields:Vec<OptionalField>) fails {wood.service.Error} {
+    for field in fields {
+        let kind:std.json.Kind=match field.shape{
+            .Text=>.Str,.Number=>.Number,.Object=>.Object,.TextArray=>.Array,
+        }
+        if optional_kind(raw,field.name,kind)? is .Some(value) {
+            if field.shape is .TextArray {
+                let .List{items}=value else {fail .InvalidOutput}
+                for i in 0u64..items.len(){if items.get(i).kind()!=.Str{fail .InvalidOutput}}
+            }
+        }
+    }
+}
+
 /// Admit known Wode normalized response fields without discarding the
 /// original JSON or open extensions. The score's original number token
 /// remains intact; this is structural JSON validation, not JS conversion.
@@ -59,18 +106,12 @@ pub fn validate_response(value:std.json.Value) fails {wood.service.Error} {
     wood.service.validate_result(value)?
     let .Some(raw_items)=optional_kind(value,"items",.Array)? else {fail .InvalidOutput}
     let .List{items}=raw_items else {fail .InvalidOutput}
-    let _=optional_kind(value,"nextCursor",.Str)?
-    let _=optional_kind(value,"metadata",.Object)?
+    optional_fields(value,response_fields())?
+    let item_contract=item_fields()
     for i in 0u64..items.len() {
         let item=items.get(i)
         let .Some(_url)=optional_kind(item,"url",.Str)? else {fail .InvalidOutput}
-        for field in ["title","text","summary","publishedAt"] {let _=optional_kind(item,field,.Str)?}
-        let _=optional_kind(item,"score",.Number)?
-        let _=optional_kind(item,"metadata",.Object)?
-        if optional_kind(item,"highlights",.Array)? is .Some(highlights) {
-            let .List{items:parts}=highlights else {fail .InvalidOutput}
-            for j in 0u64..parts.len() {if parts.get(j).kind()!=.Str {fail .InvalidOutput}}
-        }
+        optional_fields(item,item_contract)?
     }
 }
 
@@ -87,8 +128,56 @@ pub service Engine {
     fn search(request:Request)->Response fails {wood.service.Error};
 }
 
+// Retain the compiler-owned DTO object shape, required field names and
+// closed-object policy. Refine only constraints not expressible by the
+// pinned derive; the same numeric bounds govern Request.validate.
+priv fn derived_property(schema:wood.jsonschema.Schema,name:str)->wood.jsonschema.Schema fails {wood.jsonschema.Error} {
+    let .Some(properties)=schema.keyword("properties") else {fail .ExpectedObject}
+    let value=properties.get(name) catch {_=>fail .ExpectedObject}
+    wood.jsonschema.Schema.from_value(value)?
+}
+
+priv fn refine_request(move schema:wood.jsonschema.Schema)->wood.jsonschema.Schema fails {wood.jsonschema.Error} {
+    let query=derived_property(schema,"query")?
+    let query=wood.jsonschema.Schema.with_keyword(move query,"pattern",.Str{value:"\\S"})?
+    let with_query=wood.jsonschema.Schema.with_property(move schema,"query",move query)?
+    let limit=derived_property(with_query,"limit")?
+    let limit=wood.jsonschema.Schema.with_minimum(move limit,std.json.Number{text:std.text.show(MIN_LIMIT)})?
+    let limit=wood.jsonschema.Schema.with_maximum(move limit,std.json.Number{text:std.text.show(MAX_SAFE_INTEGER)})?
+    let with_limit=wood.jsonschema.Schema.with_property(move with_query,"limit",move limit)?
+    let offset=derived_property(with_limit,"offset")?
+    let offset=wood.jsonschema.Schema.with_maximum(move offset,std.json.Number{text:std.text.show(MAX_SAFE_INTEGER)})?
+    wood.jsonschema.Schema.with_property(move with_limit,"offset",move offset)?
+}
+
+priv fn refine_optional_fields(move schema:wood.jsonschema.Schema,fields:Vec<OptionalField>)->wood.jsonschema.Schema fails {wood.jsonschema.Error} {
+    let current=move schema
+    for field in fields {
+        let nested=match field.shape {
+            .Text=>wood.jsonschema.Schema.typed(.String),
+            .Number=>wood.jsonschema.Schema.typed(.Number),
+            .Object=>wood.jsonschema.Schema.typed(.Object),
+            .TextArray=>wood.jsonschema.Schema.with_items(wood.jsonschema.Schema.typed(.Array),wood.jsonschema.Schema.typed(.String))?,
+        }
+        current=wood.jsonschema.Schema.with_property(move current,field.name,move nested)?
+    }
+    move current
+}
+
+priv fn refine_response(move schema:wood.jsonschema.Schema)->wood.jsonschema.Schema fails {wood.jsonschema.Error} {
+    let array=derived_property(schema,"items")?
+    let .Some(item)=array.keyword("items") else {fail .ExpectedObject}
+    let item=refine_optional_fields(wood.jsonschema.Schema.from_value(item)?,item_fields())?
+    let array=wood.jsonschema.Schema.with_items(move array,move item)?
+    let with_items=wood.jsonschema.Schema.with_property(move schema,"items",move array)?
+    refine_optional_fields(move with_items,response_fields())?
+}
+
 pub fn operation()->wood.service.Operation fails {wood.service.Error} {
     let result=wood.service.Operation.typed<Request,Response>("search",.Some("Search through a selected service"),true)?
+    result.input_schema=refine_request(result.input_schema.clone()) catch {_=>fail .InvalidDefinition}
+    let .Some(output)=result.output_schema else {fail .InvalidDefinition}
+    result.output_schema=.Some(refine_response(output.clone()) catch {_=>fail .InvalidDefinition})
     result.annotations=.Some(wood.service.OperationAnnotations{read_only_hint:.Some(true),destructive_hint:.Some(false)})
     move result
 }
