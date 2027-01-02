@@ -1,0 +1,94 @@
+namespace wood.service.remote
+
+/// Select the HTTP route which the host actually admitted. Do not infer it
+/// from an untrusted body or silently substitute the ordinary call route.
+@derive(Copy,std.Eq)
+pub enum CallRoute { Ordinary, Bound }
+
+@derive(Copy,std.Show)
+pub enum CallEnvelopeError {
+    InvalidBody
+    InvalidSelector
+    PrincipalRequired
+    UnexpectedPrincipal
+}
+
+/// An admitted Wode call body and its requested context, not verified caller
+/// identity or authority. Consumers must authenticate and enforce provider
+/// identity/principal policy before any execution.
+pub struct CallEnvelope {
+    priv body: wood.service.Call
+    priv requested: Context
+}
+
+pub fn CallEnvelope.call(envelope:CallEnvelope) -> wood.service.Call {
+    envelope.body.clone()
+}
+pub fn CallEnvelope.requested_context(envelope:CallEnvelope) -> Context {
+    envelope.requested.clone()
+}
+
+/// ECMAScript String.trim whitespace/line-terminator set, used only to
+/// reject a blank requested principal. Preserve every nonblank scalar
+/// exactly: normalization would alter the provider's opaque caller value.
+priv fn blank_principal(value:str) -> bool {
+    for cp:u32 in value.chars() {
+        let whitespace=(cp>=9u32 && cp<=13u32) || cp==32u32 ||
+            cp==160u32 || cp==5760u32 || (cp>=8192u32 && cp<=8202u32) ||
+            cp==8232u32 || cp==8233u32 || cp==8239u32 || cp==8287u32 ||
+            cp==12288u32 || cp==65279u32
+        if !whitespace {return false}
+    }
+    true
+}
+
+/// Decode the stable Wode body without HTTP/credentials, discovery or
+/// invocation. Route and service ID are host arguments, not body fields.
+/// This owned service contract rejects unknown top-level keys and duplicate
+/// fields (including inside input) rather than forwarding ambiguous values.
+pub fn CallEnvelope.from_value(service:str, route:CallRoute, raw:std.json.Value) -> CallEnvelope fails { CallEnvelopeError } {
+    validate_selector(service) catch {_=>fail .InvalidSelector}
+    wood.json.validate_dom(raw) catch {_=>fail .InvalidBody}
+    let .Object{keys,..}=raw else {fail .InvalidBody}
+    for i in 0u64..keys.len() {
+        let key=keys.get(i)
+        if key!="toolName" && key!="input" && key!="identity" && key!="principal" {fail .InvalidBody}
+    }
+    let method=optional_string(raw,"toolName") catch {_=>fail .InvalidBody}
+    let .Some(tool)=method else {fail .InvalidBody}
+    validate_selector(tool) catch {_=>fail .InvalidSelector}
+    let field=wood.api.wire.wire_field(raw,"input") catch {_=>fail .InvalidBody}
+    let input:std.json.Value=match field {
+        .Set{value}=>value,
+        .Clear=>.Null,
+        .Unchanged=>fail .InvalidBody,
+    }
+    let identity=optional_string(raw,"identity") catch {_=>fail .InvalidBody}
+    let principal=optional_string(raw,"principal") catch {_=>fail .InvalidBody}
+    match route {
+        .Ordinary=>{if principal.is_some(){fail .UnexpectedPrincipal}},
+        .Bound=>{
+            let .Some(value)=principal else {fail .PrincipalRequired}
+            if blank_principal(value){fail .PrincipalRequired}
+        },
+    }
+    let body=wood.service.Call{service:service.clone(),operation:tool.clone(),input:move input}
+    wood.service.validate_call(body) catch {_=>fail .InvalidBody}
+    CallEnvelope{body:move body,requested:Context{identity,principal}}
+}
+
+/// The client and server share the canonical representation of known wire
+/// fields. This helper accepts only a separately admitted common call.
+priv fn call_payload_value(body:wood.service.Call,ctx:Context)->std.json.Value {
+    let obj=std.json.object()
+    obj.push("toolName",.Str{value:body.operation.clone()})
+    obj.push("input",body.input)
+    if ctx.identity is .Some(value){obj.push("identity",.Str{value:value.clone()})}
+    if ctx.principal is .Some(value){obj.push("principal",.Str{value:value.clone()})}
+    obj.finish()
+}
+
+/// Semantic wire representation, not preservation of original object order.
+pub fn CallEnvelope.to_value(envelope:CallEnvelope)->std.json.Value {
+    call_payload_value(envelope.body,envelope.requested)
+}

@@ -34,6 +34,10 @@ woctl service.
   Wode-shaped fixture verifies the exact tool schema, with no inferred service
   identity or principal binding; the same publication is checked by the
   native and freestanding WASM smoke.
+- A separate incoming-call fixture uses `CallEnvelope.from_value` to admit
+  an ordinary Wode payload, verifies the absence of requested context,
+  explicitly selects the local service layer, and checks the same typed
+  operation's exact result. This is not a server authentication adapter.
 
 Run with the pinned compiler installed:
 

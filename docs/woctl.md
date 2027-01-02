@@ -511,6 +511,28 @@ lossless reconstruction of provider-native discovery; use the explicit
 `Discovery.wire()` on an original admitted native document for its raw
 fields. The generated publication provides no access or identity grants.
 
+Server adapters may independently decode a Wode-style call body with
+`wood.service.remote.CallEnvelope.from_value(service, route, raw)`. Pass
+the service ID and ordinary/bound route admitted by the actual host; the
+body cannot override them. The decoding maintains exact JSON number lexemes,
+requires `toolName` and `input` (including explicit null), and deliberately
+rejects unknown top-level fields, duplicate fields, malformed values and
+wrong optional field types. This strict owned-contract admission does not
+preserve arbitrary call-envelope extensions. The bound route requires a
+nonblank string principal, while the ordinary route rejects a supplied
+principal rather than permitting downgrade. Nonblank principal bytes are
+retained unchanged.
+
+`call()` and `requested_context()` expose the admitted request and
+**requested**, not verified, context independently. Direct decoding does not
+verify authentication, provider identity, principal bindings, service
+permissions, selected method schemas, read-only hints or dry-run safety.
+Hosts must enforce those separately before explicitly invoking an
+implementation. The existing client request builder shares the known-field
+serializer but its explicit discovery/preflight and route-selection behavior
+is unchanged. No server transport, new network action or automatic dispatch
+is introduced. See Wode's pinned [remote host contract](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/docs/woctl/patterns.md#流与宿主).
+
 Native remote invocation and the stepped host return the same fixed
 diagnostics for invalid admitted output DOM and failed common schema
 projection. Malformed wire, HTTP status, transport and failed preflight

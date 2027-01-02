@@ -114,3 +114,18 @@ pub fn publication_fixture()->bool fails {std.json.Bad,wood.service.Error} {
     let actual=discovery.wire().get("tools") catch {_=>fail .InvalidDefinition}
     wanted.encode()==actual.encode()
 }
+
+/// A host can admit an ordinary Wode request independently of HTTP and
+/// then explicitly select the local implementation. Only this synthetic
+/// context-free fixture is executed; real hosts own authorization.
+pub fn incoming_call_fixture()->bool fails {std.json.Bad,wood.service.Error} {
+    let wire=std.json.Value.parse(r#"{"toolName":"window","input":{"offset":18446744073709551613,"limit":1000,"total":18446744073709551615}}"#)?
+    let incoming=wood.service.remote.CallEnvelope.from_value("page",.Ordinary,wire) catch {_=>fail .InvalidInput}
+    let requested=incoming.requested_context()
+    if requested.identity.is_some() || requested.principal.is_some(){return false}
+    if incoming.to_value().encode()!=wire.encode(){return false}
+    provide {Window.Standard,wood.service.Runtime.PageWindow} {
+        let result=wood.service.invoke(incoming.call())?
+        result.encode()==r#"{"start":18446744073709551613,"end_exclusive":18446744073709551615,"has_more":false}"#
+    }
+}
