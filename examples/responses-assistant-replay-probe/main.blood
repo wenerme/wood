@@ -1,0 +1,62 @@
+namespace wood.examples.responses_assistant_replay_probe
+
+priv fn prior()->str {
+    r#"{"id":"resp_fixture","object":"response","output":[{"type":"message","id":"msg_fixture","role":"assistant","status":"completed","phase":"commentary","content":[{"type":"output_text","text":"Fixture note.","annotations":[],"vendor":1.00e50}]}],"status":"completed"}"#
+}
+priv fn expected()->str {
+    r#"{"input":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Fixture note.","annotations":[],"vendor":1.00e50}],"phase":"commentary","id":"msg_fixture","status":"completed"},{"type":"item_reference","id":"ref_fixture"},{"role":"user","content":"A fixed follow-up."}],"model":"fixture","stream":false}"#
+}
+priv fn reply()->str {
+    r#"{"id":"final_fixture","object":"response","output":[{"type":"message","id":"answer_fixture","role":"assistant","status":"completed","phase":"final_answer","content":[{"type":"output_text","text":"Fixture answer.","annotations":[]}]}],"usage":{"input_tokens":5,"output_tokens":2,"total_tokens":7},"status":"completed"}"#
+}
+/// Fixed synthetic history composition; no fetching, inference or tool use.
+priv fn bind()->wood.req.Request fails {std.json.Bad,wood.api.wire.WireError,wood.req.RequestError} {
+    let response=wood.api.openai.responses.Response.decode(prior())?
+    let .Message{value:assistant}=response.output[0] else {fail .WrongProtocol{expected:"fixture assistant message"}}
+    let history=assistant.to_input_message()?
+    let reference=wood.api.openai.responses.ContextItemReference.new("ref_fixture")
+    reference.item_type=.Set{value:"item_reference"}
+    let request=wood.api.openai.responses.CreateRequest.new()
+    request.model=.Set{value:"fixture"}
+    request.stream=.Set{value:false}
+    request.input=.Set{value:.Items{items:[
+        .Message{value:history},
+        .Reference{value:reference},
+        .Message{value:wood.api.openai.responses.InputMessage.new("user",.Text{text:"A fixed follow-up."})},
+    ]}}
+    wood.api.openai.operations.prepare_typed_responses(wood.req.Client.new("https://fixture.invalid/v1"),wood.req.Options.new(),request)?
+}
+priv fn request_matches(request:wood.req.Request)->bool {
+    let .Some(body)=request.body else {return false}
+    let text:Option<str> = try body.clone().into_str()
+    request.method=="POST" && request.url=="https://fixture.invalid/v1/responses" && request.response_format==.Json && text==.Some(expected())
+}
+priv fn fixture_response()->wood.req.Response {
+    wood.req.Response{status:200u16,headers:[],body:std.text.into_bytes(reply()).into_vec()}
+}
+priv fn reply_matches(raw:wood.req.Response)->bool {
+    let .Success{value,..}=wood.api.openai.operations.decode_typed_responses(raw) else {return false}
+    let .Message{value:message}=value.output[0] else {return false}
+    let .Text{value:text}=message.content[0] else {return false}
+    let .Set{value:usage}=value.usage else {return false}
+    message.phase==.Set{value:.FinalAnswer} && text.text=="Fixture answer." && usage.total_tokens==7u64
+}
+@export("wood_responses_assistant_replay_probe")
+pub fn wood_responses_assistant_replay_probe()->u32 {
+    let request:Option<wood.req.Request> = try bind()
+    let .Some(bound)=request else {return 0u32}
+    if request_matches(bound) && reply_matches(fixture_response()){1u32}else{0u32}
+}
+priv layer wood.req.Transport.AssistantReplayFixture:wood.req.Transport {
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError} {
+        if !request_matches(request){fail .Unavailable}
+        fixture_response()
+    }
+}
+test "assistant history and typed item reference bind exact fixed offline response operation" {
+    let request=bind()?
+    assert request_matches(request)
+    provide {wood.req.Transport.AssistantReplayFixture} {
+        assert reply_matches(wood.req.execute(request)?)
+    }
+}

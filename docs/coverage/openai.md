@@ -260,8 +260,17 @@ Native Responses output-text annotations and final token log probabilities now
 have typed representations, with four annotation kinds and preserved future
 opaque tags. Separate stream logprob shapes do not fabricate final byte data.
 Typed standalone text delta/done/annotation-added events preserve exact fields;
-assistant replay gains typed output-text and refusal alternatives. Existing
-sparse tolerant decoding is separate from opt-in strict shape validation.
+assistant replay has typed output-text/refusal alternatives. Create input
+item references reuse the same ContextItemReference DTO as Count/Compact;
+unambiguous absent/null and explicit discriminator are preserved. Input
+and output messages use open phase/status values, and the explicit
+OutputMessage.to_input_message conversion retains supplied IDs, typed
+annotations, refusal content, status, phase and extensions without
+synthesizing omitted fields. An independent mock continuation proves the
+typed operation and final usage; 21 canonical coverage positions gain
+typed construction/read evidence, not actual reference resolution or
+automatic history retrieval. Existing sparse tolerant decoding is
+separate from opt-in strict shape validation.
 No URL/file access, provider inference, full aggregate event dispatcher or
 GenMsg collector completion claim. The 135 additional reviewed SDK sites
 exclude duplicated annotation aliases and rely on actual native/portable tests.

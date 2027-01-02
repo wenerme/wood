@@ -1,0 +1,17 @@
+namespace wood.examples.grafana_dashboard_wasm
+
+@export("wood_grafana_dashboard_smoke")
+pub fn wood_grafana_dashboard_smoke() -> u32 {
+    let doc: Option<std.json.Value> = try wood.api.wire.parse_object("{\"kind\":\"Dashboard\",\"apiVersion\":\"dashboard.grafana.app/v2beta1\",\"metadata\":{\"name\":\"cpu\",\"namespace\":\"default\"},\"spec\":{},\"status\":{\"conversion\":{\"failed\":false,\"storedVersion\":\"v1\"}}}")
+    let .Some(body) = doc else { return 0u32 }
+    let read = wood.api.grafana.dashboard.detect(.V2Beta1,"default","cpu",.Unknown,200,body)
+    if !(read is .Read { .. }) { return 0u32 }
+    if wood.api.grafana.dashboard.choose_read(.Auto, read) != .RequireExplicit { return 0u32 }
+    if wood.api.grafana.dashboard.detect(.V2Beta1,"default","cpu",.Unknown,404,body) != .AmbiguousNotFound {return 0u32}
+    if wood.api.grafana.dashboard.choose_read(.Explicit {target: .Legacy}, read) != (.ExplicitRead {target: .Legacy}) {return 0u32}
+    1u32
+}
+
+test "imported dashboard classifier" {
+    assert wood_grafana_dashboard_smoke() == 1u32
+}
