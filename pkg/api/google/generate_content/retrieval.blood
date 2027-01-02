@@ -1,0 +1,35 @@
+namespace wood.api.google.generate_content
+
+/// SDK-observed Vertex retrieval declaration. The stable v1 proto omits
+/// externalApi, which remains an opaque SDK-observed object here. The RAG
+/// subtree also remains named DOM. No authentication, retrieval, or search.
+pub struct Retrieval {
+    /// Deprecated upstream; preservation is not a claim of current effect.
+    pub disable_attribution:std.FieldPatch<bool> = .Unchanged
+    pub external_api:std.FieldPatch<std.json.Value> = .Unchanged
+    pub vertex_ai_search:std.FieldPatch<VertexAISearch> = .Unchanged
+    pub vertex_rag_store:std.FieldPatch<std.json.Value> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn Retrieval.new()->Retrieval{Retrieval{}}
+pub fn Retrieval.from_value(v:std.json.Value)->Retrieval fails {wood.api.wire.WireError}{
+    Retrieval{
+        disable_attribution:wood.api.wire.field_bool(v,"disableAttribution")?,
+        external_api:read_shape(v,"externalApi",.Object)?,
+        vertex_ai_search:match wood.api.wire.wire_field(v,"vertexAiSearch")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:VertexAISearch.from_value(value)?}
+        },
+        vertex_rag_store:read_shape(v,"vertexRagStore",.Object)?,
+        extensions:wood.api.wire.Extensions.from_object(v,["disableAttribution","externalApi","vertexAiSearch","vertexRagStore"])?
+    }
+}
+pub fn Retrieval.to_value(v:Retrieval)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_bool(mut b,"disableAttribution",v.disable_attribution)
+    emit_shape(mut b,"externalApi",v.external_api,.Object)?
+    match v.vertex_ai_search{.Unchanged=>{},.Clear=>{b.push("vertexAiSearch",.Null)},.Set{value}=>{b.push("vertexAiSearch",value.to_value()?)}}
+    emit_shape(mut b,"vertexRagStore",v.vertex_rag_store,.Object)?
+    v.extensions.merge(b.finish(),["disableAttribution","externalApi","vertexAiSearch","vertexRagStore"])?
+}
+pub fn Retrieval.decode(text:str)->Retrieval fails {std.json.Bad,wood.api.wire.WireError}{Retrieval.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Retrieval.encode(v:Retrieval)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
