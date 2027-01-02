@@ -26,7 +26,7 @@ pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError} {
 pub fn wood_google_generation_config_probe()->u32 {let ok:Option<bool> = try all_probes();if ok==.Some(true){1u32}else{0u32}}
 test "external typed generationConfig authored native and decoded" {assert probe()?}
 
-priv fn all_probes()->bool fails {std.json.Bad,wood.api.wire.WireError}{probe()? && thinking_probe()?}
+priv fn all_probes()->bool fails {std.json.Bad,wood.api.wire.WireError}{probe()? && thinking_probe()? && routing_probe()?}
 priv fn thinking_probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
     let thinking=wood.api.google.generate_content.ThinkingConfig{include_thoughts:.Set{value:false},thinking_budget:.Set{value:-1},thinking_level:.Set{value:.XHigh}}
     let config=wood.api.google.generate_content.GenerationConfig.new()
@@ -38,3 +38,18 @@ priv fn thinking_probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
     config.encode()?==expected && round.encode()?==expected && t.thinking_level is .Set{value:.XHigh}
 }
 test "external typed generationConfig thinking controls declaration only" {assert thinking_probe()?}
+
+priv fn routing_probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let manual=wood.api.google.generate_content.ManualRoutingMode{model_name:.Set{value:"fixture-model"}}
+    let routing=wood.api.google.generate_content.RoutingConfig{manual_mode:.Set{value:move manual}}
+    routing.validate_choice()?
+    let config=wood.api.google.generate_content.GenerationConfig.new()
+    config.routing_config=.Set{value:move routing}
+    config.validate_mode(.Vertex)?
+    let expected=r#"{"routingConfig":{"manualMode":{"modelName":"fixture-model"}}}"#
+    let round=wood.api.google.generate_content.GenerationConfig.decode(expected)?
+    let .Set{value:r}=round.routing_config else {return false}
+    let .Set{value:m}=r.manual_mode else {return false}
+    config.encode()?==expected && round.encode()?==expected && m.model_name==.Set{value:"fixture-model"}
+}
+test "external typed Vertex generationConfig routing declaration" {assert routing_probe()?}

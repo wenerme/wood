@@ -1,0 +1,62 @@
+namespace wood.api.google.generate_content
+
+test "typed routing config declares manual and auto modes and preserves mode rejection" {
+    let auto=RoutingConfig{auto_mode:.Set{value:AutoRoutingMode{model_routing_preference:.Set{value:.PrioritizeQuality}}}}
+    auto.validate_choice()?
+    let config=GenerationConfig.new()
+    config.routing_config=.Set{value:move auto}
+    let request=Request{contents:[Content.new([Part.new_text("fixture")])],generation_config:.Set{value:move config},extensions:wood.api.wire.Extensions.empty()}
+    request.validate_mode(.Vertex)?
+    assert (try request.validate_mode(.Mldev)).is_err()
+    let expected=r#"{"contents":[{"parts":[{"text":"fixture"}]}],"generationConfig":{"routingConfig":{"autoMode":{"modelRoutingPreference":"PRIORITIZE_QUALITY"}}}}"#
+    assert request.encode()?==expected
+    let parsed=Request.decode(expected)?
+    let .Set{value:cfg}=parsed.generation_config else {assert false;return}
+    let .Set{value:routing}=cfg.routing_config else {assert false;return}
+    let .Set{value:auto_mode}=routing.auto_mode else {assert false;return}
+    assert auto_mode.model_routing_preference is .Set{value:.PrioritizeQuality}
+    assert routing.manual_mode is .Unchanged
+    assert parsed.to_wire_request()?.encode()==expected
+    let manual=RoutingConfig{manual_mode:.Set{value:ManualRoutingMode{model_name:.Set{value:"fixture-model"}}}}
+    manual.validate_choice()?
+    assert manual.encode()?==r#"{"manualMode":{"modelName":"fixture-model"}}"#
+}
+test "routing config tolerantly preserves mixed modes and unknown nested values" {
+    let raw=r#"{"autoMode":{"modelRoutingPreference":"future_preference","extra":1.00e99,"extra":false},"manualMode":{"modelName":"","vendor":null},"futureMode":{}}"#
+    let cfg=RoutingConfig.decode(raw)?
+    assert cfg.encode()?==raw
+    let .Set{value:auto}=cfg.auto_mode else {assert false;return}
+    let .Set{value:.Unknown{wire}}=auto.model_routing_preference else {assert false;return}
+    let .Set{value:manual}=cfg.manual_mode else {assert false;return}
+    assert wire=="future_preference" && manual.model_name==.Set{value:""}
+    assert auto.extensions.wire().encode()==r#"{"extra":1.00e99,"extra":false}"#
+    assert (try cfg.validate_choice()).is_err()
+    cfg.manual_mode=.Clear
+    cfg.validate_choice()?
+    assert cfg.encode()?==r#"{"autoMode":{"modelRoutingPreference":"future_preference","extra":1.00e99,"extra":false},"manualMode":null,"futureMode":{}}"#
+    assert RoutingConfig.new().encode()?=="{}"
+    assert AutoRoutingMode.new().encode()?=="{}" && ManualRoutingMode.new().encode()?=="{}"
+    assert RoutingConfig.decode(r#"{"autoMode":null,"manualMode":null}"#)?.encode()?==r#"{"autoMode":null,"manualMode":null}"#
+    assert AutoRoutingMode.decode(r#"{"modelRoutingPreference":null}"#)?.model_routing_preference is .Clear
+    assert ManualRoutingMode.decode(r#"{"modelName":null}"#)?.model_name is .Clear
+    let nullable=GenerationConfig.decode(r#"{"routingConfig":null}"#)?
+    nullable.validate_mode(.Mldev)?;nullable.validate_mode(.Vertex)?
+}
+test "routing config open preferences and known field structure" {
+    let known:Vec<ModelRoutingPreference>=[.Unspecified,.PrioritizeQuality,.Balanced,.PrioritizeCost]
+    let names=["UNKNOWN","PRIORITIZE_QUALITY","BALANCED","PRIORITIZE_COST"]
+    for i in 0u64..known.len(){
+        let mode=AutoRoutingMode{model_routing_preference:.Set{value:known[i].clone()}}
+        let decoded=AutoRoutingMode.decode(mode.encode()?)?
+        let .Set{value:p}=decoded.model_routing_preference else {assert false;return}
+        assert p.wire()==names[i] && ModelRoutingPreference.from_wire(names[i]).wire()==names[i]
+    }
+    for raw in [r#"{"autoMode":[]}"#,r#"{"manualMode":false}"#,r#"{"autoMode":{"modelRoutingPreference":0}}"#,r#"{"manualMode":{"modelName":[]}}"#,r#"{"manualMode":null,"manualMode":{}}"#,r#"{"autoMode":{"modelRoutingPreference":null,"modelRoutingPreference":"BALANCED"}}"#]{
+        let bad:Option<RoutingConfig> = try RoutingConfig.decode(raw);assert bad is .None
+    }
+    let bad:Option<GenerationConfig> = try GenerationConfig.decode(r#"{"routingConfig":[]}"#)
+    assert bad is .None
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"modelName":"shadow"}"#)?,[])?
+    let shadow=ManualRoutingMode{extensions:move ext}
+    let collision:Option<str> = try shadow.encode();assert collision is .None
+}

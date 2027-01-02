@@ -1,0 +1,110 @@
+namespace wood.api.google.generate_content
+
+/// Vertex native preference spellings; unknown future values are retained.
+pub enum ModelRoutingPreference {
+    Unspecified,PrioritizeQuality,Balanced,PrioritizeCost,Unknown{wire:str}
+}
+pub fn ModelRoutingPreference.from_wire(s:str)->ModelRoutingPreference{
+    match s{
+        "UNKNOWN"=>.Unspecified,
+        "PRIORITIZE_QUALITY"=>.PrioritizeQuality,
+        "BALANCED"=>.Balanced,
+        "PRIORITIZE_COST"=>.PrioritizeCost,
+        _=>.Unknown{wire:s.clone()}
+    }
+}
+pub fn ModelRoutingPreference.wire(v:ModelRoutingPreference)->str{
+    match v{
+        .Unspecified=>"UNKNOWN",
+        .PrioritizeQuality=>"PRIORITIZE_QUALITY",
+        .Balanced=>"BALANCED",
+        .PrioritizeCost=>"PRIORITIZE_COST",
+        .Unknown{wire}=>wire.clone()
+    }
+}
+
+/// Model selection preference sent to Vertex without local route selection.
+pub struct AutoRoutingMode {
+    pub model_routing_preference:std.FieldPatch<ModelRoutingPreference> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn AutoRoutingMode.new()->AutoRoutingMode{AutoRoutingMode{}}
+pub fn AutoRoutingMode.from_value(v:std.json.Value)->AutoRoutingMode fails {wood.api.wire.WireError}{
+    AutoRoutingMode{
+        model_routing_preference:match wood.api.wire.field_string(v,"modelRoutingPreference")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,
+            .Set{value}=>.Set{value:ModelRoutingPreference.from_wire(value)}
+        },
+        extensions:wood.api.wire.Extensions.from_object(v,["modelRoutingPreference"])?
+    }
+}
+pub fn AutoRoutingMode.to_value(v:AutoRoutingMode)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.model_routing_preference{
+        .Unchanged=>{},.Clear=>{b.push("modelRoutingPreference",.Null)},
+        .Set{value}=>{b.push("modelRoutingPreference",.Str{value:value.wire()})}
+    }
+    v.extensions.merge(b.finish(),["modelRoutingPreference"])?
+}
+pub fn AutoRoutingMode.decode(text:str)->AutoRoutingMode fails {std.json.Bad,wood.api.wire.WireError}{AutoRoutingMode.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn AutoRoutingMode.encode(v:AutoRoutingMode)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Caller-supplied target model identifier; never resolves or validates it
+/// against an available-model catalog.
+pub struct ManualRoutingMode {
+    pub model_name:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ManualRoutingMode.new()->ManualRoutingMode{ManualRoutingMode{}}
+pub fn ManualRoutingMode.from_value(v:std.json.Value)->ManualRoutingMode fails {wood.api.wire.WireError}{
+    ManualRoutingMode{
+        model_name:wood.api.wire.field_string(v,"modelName")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["modelName"])?
+    }
+}
+pub fn ManualRoutingMode.to_value(v:ManualRoutingMode)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_string(mut b,"modelName",v.model_name)
+    v.extensions.merge(b.finish(),["modelName"])?
+}
+pub fn ManualRoutingMode.decode(text:str)->ManualRoutingMode fails {std.json.Bad,wood.api.wire.WireError}{ManualRoutingMode.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ManualRoutingMode.encode(v:ManualRoutingMode)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Vertex generationConfig.routingConfig. The native proto defines a
+/// oneof; tolerant reading retains both known mode members for inspection,
+/// and validate_choice optionally enforces at most one concrete mode.
+pub struct RoutingConfig {
+    pub auto_mode:std.FieldPatch<AutoRoutingMode> = .Unchanged
+    pub manual_mode:std.FieldPatch<ManualRoutingMode> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn RoutingConfig.new()->RoutingConfig{RoutingConfig{}}
+pub fn RoutingConfig.from_value(v:std.json.Value)->RoutingConfig fails {wood.api.wire.WireError}{
+    RoutingConfig{
+        auto_mode:match wood.api.wire.wire_field(v,"autoMode")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,
+            .Set{value}=>.Set{value:AutoRoutingMode.from_value(value)?}
+        },
+        manual_mode:match wood.api.wire.wire_field(v,"manualMode")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,
+            .Set{value}=>.Set{value:ManualRoutingMode.from_value(value)?}
+        },
+        extensions:wood.api.wire.Extensions.from_object(v,["autoMode","manualMode"])?
+    }
+}
+pub fn RoutingConfig.to_value(v:RoutingConfig)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.auto_mode{.Unchanged=>{},.Clear=>{b.push("autoMode",.Null)},.Set{value}=>{b.push("autoMode",value.to_value()?)}}
+    match v.manual_mode{.Unchanged=>{},.Clear=>{b.push("manualMode",.Null)},.Set{value}=>{b.push("manualMode",value.to_value()?)}}
+    v.extensions.merge(b.finish(),["autoMode","manualMode"])?
+}
+pub fn RoutingConfig.decode(text:str)->RoutingConfig fails {std.json.Bad,wood.api.wire.WireError}{RoutingConfig.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn RoutingConfig.encode(v:RoutingConfig)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Opt-in native oneof check, separate from SDK mode validation and
+/// tolerant wire codecs. Missing, null and future mode fields are retained.
+pub fn RoutingConfig.validate_choice(v:RoutingConfig) fails {wood.api.wire.WireError}{
+    if v.auto_mode is .Set{..} && v.manual_mode is .Set{..}{
+        fail .WrongProtocol{expected:"at most one known routing mode"}
+    }
+}

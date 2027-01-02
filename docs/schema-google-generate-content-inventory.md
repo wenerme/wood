@@ -299,3 +299,15 @@ also lists all six SDK enum values including XHIGH. The structural codec
 preserves null/absent, false, explicit 0 and SDK-documented -1, without
 SDK case coercion, inferring a default, attempting reasoning, or claiming
 a model accepts a particular combination of controls.
+
+Vertex generationConfig.routingConfig now has typed RoutingConfig,
+AutoRoutingMode and ManualRoutingMode, with an open modelRoutingPreference
+and an opaque modelName identifier. Pinned SDK bbd1aae3 types.py
+GenerationConfigRoutingConfig declarations agree with native Vertex
+content.proto blob 8896ce3e1fad4e0599f05ba5e7db1403dc8f1406. The
+pinned SDK Mldev converter rejects non-null routing_config at line 1321;
+Vertex maps it through at line 1541. The native proto models its two mode
+members as a oneof; tolerant decoding retains both, and the explicit
+validate_choice checks at most one known concrete mode without changing
+existing mode validation. No model lookup, route selection, execution,
+default preference or provider model admission is inferred.
