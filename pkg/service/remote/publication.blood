@@ -6,6 +6,19 @@ namespace wood.service.remote
 /// principal binding, and is deliberately excluded. No Runtime effects,
 /// authentication or invocation occur here.
 pub fn Discovery.from_operations(schema:wood.service.Schema) -> Discovery fails { Error, wood.api.wire.WireError, wood.service.Error } {
+    publish_discovery(schema,.None)?
+}
+
+/// Construct provider-native discovery from operation contracts plus an
+/// explicit, caller-authored metadata declaration. The common Schema name
+/// and reduced metadata never supply fields, identities or binding claims.
+/// Admission applies the exact same Wode wire checks as received discovery.
+/// This publishes data only; a host owns enforcement of any declared claim.
+pub fn Discovery.from_declaration(schema:wood.service.Schema,metadata:DiscoveryMetadata)->Discovery fails { Error, wood.api.wire.WireError, wood.service.Error } {
+    publish_discovery(schema,.Some(metadata.clone()))?
+}
+
+priv fn publish_discovery(schema:wood.service.Schema,metadata:Option<DiscoveryMetadata>)->Discovery fails { Error,wood.api.wire.WireError,wood.service.Error } {
     schema.validate()?
     let tools = std.json.object()
     for operation in schema.operations {
@@ -52,5 +65,14 @@ pub fn Discovery.from_operations(schema:wood.service.Schema) -> Discovery fails 
     }
     let root = std.json.object()
     root.push("tools", tools.finish())
+    if metadata is .Some(declared) {
+        // Reuse the native metadata serializer. The result is an object of
+        // known non-tool fields; explicit empty objects and lists survive.
+        let document=declared.to_value()
+        let .Object{keys,values}=document else {fail .InvalidSchema}
+        for i in 0u64..keys.len() {
+            root.push(keys.get(i).clone(),values.get(i).clone())
+        }
+    }
     Discovery.from_value(root.finish())?
 }
