@@ -1,0 +1,98 @@
+namespace wood.jsonschema
+
+priv fn disjunction_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+test "pinned official successful anyOf and oneOf array coverage vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/unevaluatedItems.json.
+    // Nine modern raw vectors: nested items, anyOf and oneOf prefix.
+    // MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE.
+    disjunction_case(r#"{"unevaluatedItems":{"type":"boolean"},"anyOf":[{"items":{"type":"string"}},true]}"#,r#"[true,false]"#,true)?
+    disjunction_case(r#"{"unevaluatedItems":{"type":"boolean"},"anyOf":[{"items":{"type":"string"}},true]}"#,r#"["yes","no"]"#,true)?
+    disjunction_case(r#"{"unevaluatedItems":{"type":"boolean"},"anyOf":[{"items":{"type":"string"}},true]}"#,r#"["yes",false]"#,false)?
+    disjunction_case(r#"{"prefixItems":[{"const":"foo"}],"anyOf":[{"prefixItems":[true,{"const":"bar"}]},{"prefixItems":[true,true,{"const":"baz"}]}],"unevaluatedItems":false}"#,r#"["foo","bar"]"#,true)?
+    disjunction_case(r#"{"prefixItems":[{"const":"foo"}],"anyOf":[{"prefixItems":[true,{"const":"bar"}]},{"prefixItems":[true,true,{"const":"baz"}]}],"unevaluatedItems":false}"#,r#"["foo","bar",42]"#,false)?
+    disjunction_case(r#"{"prefixItems":[{"const":"foo"}],"anyOf":[{"prefixItems":[true,{"const":"bar"}]},{"prefixItems":[true,true,{"const":"baz"}]}],"unevaluatedItems":false}"#,r#"["foo","bar","baz"]"#,true)?
+    disjunction_case(r#"{"prefixItems":[{"const":"foo"}],"anyOf":[{"prefixItems":[true,{"const":"bar"}]},{"prefixItems":[true,true,{"const":"baz"}]}],"unevaluatedItems":false}"#,r#"["foo","bar","baz",42]"#,false)?
+    disjunction_case(r#"{"prefixItems":[{"const":"foo"}],"oneOf":[{"prefixItems":[true,{"const":"bar"}]},{"prefixItems":[true,{"const":"baz"}]}],"unevaluatedItems":false}"#,r#"["foo","bar"]"#,true)?
+    disjunction_case(r#"{"prefixItems":[{"const":"foo"}],"oneOf":[{"prefixItems":[true,{"const":"bar"}]},{"prefixItems":[true,{"const":"baz"}]}],"unevaluatedItems":false}"#,r#"["foo","bar",42]"#,false)?
+}
+
+test "pinned official successful anyOf and oneOf object coverage vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/unevaluatedProperties.json.
+    // Six modern raw vectors: anyOf and oneOf.
+    disjunction_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"anyOf":[{"properties":{"bar":{"const":"bar"}},"required":["bar"]},{"properties":{"baz":{"const":"baz"}},"required":["baz"]},{"properties":{"quux":{"const":"quux"}},"required":["quux"]}],"unevaluatedProperties":false}"#,r#"{"foo":"foo","bar":"bar"}"#,true)?
+    disjunction_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"anyOf":[{"properties":{"bar":{"const":"bar"}},"required":["bar"]},{"properties":{"baz":{"const":"baz"}},"required":["baz"]},{"properties":{"quux":{"const":"quux"}},"required":["quux"]}],"unevaluatedProperties":false}"#,r#"{"foo":"foo","bar":"bar","baz":"not-baz"}"#,false)?
+    disjunction_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"anyOf":[{"properties":{"bar":{"const":"bar"}},"required":["bar"]},{"properties":{"baz":{"const":"baz"}},"required":["baz"]},{"properties":{"quux":{"const":"quux"}},"required":["quux"]}],"unevaluatedProperties":false}"#,r#"{"foo":"foo","bar":"bar","baz":"baz"}"#,true)?
+    disjunction_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"anyOf":[{"properties":{"bar":{"const":"bar"}},"required":["bar"]},{"properties":{"baz":{"const":"baz"}},"required":["baz"]},{"properties":{"quux":{"const":"quux"}},"required":["quux"]}],"unevaluatedProperties":false}"#,r#"{"foo":"foo","bar":"bar","baz":"baz","quux":"not-quux"}"#,false)?
+    disjunction_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"oneOf":[{"properties":{"bar":{"const":"bar"}},"required":["bar"]},{"properties":{"baz":{"const":"baz"}},"required":["baz"]}],"unevaluatedProperties":false}"#,r#"{"foo":"foo","bar":"bar"}"#,true)?
+    disjunction_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"oneOf":[{"properties":{"bar":{"const":"bar"}},"required":["bar"]},{"properties":{"baz":{"const":"baz"}},"required":["baz"]}],"unevaluatedProperties":false}"#,r#"{"foo":"foo","bar":"bar","quux":"quux"}"#,false)?
+}
+
+test "disjunction coverage includes all relevant successes and discards failed branches" {
+    disjunction_case(r#"{"anyOf":[{"properties":{"a":true}},{"properties":{"b":true}}],"unevaluatedProperties":false}"#,r#"{"a":0,"b":1}"#,true)?
+    disjunction_case(r#"{"unevaluatedProperties":false,"anyOf":[{"properties":{"b":true}},{"properties":{"a":true}}]}"#,r#"{"a":0,"b":1}"#,true)?
+    disjunction_case(r#"{"anyOf":[{"properties":{"a":true}},{"properties":{"b":true},"required":["missing"]}],"unevaluatedProperties":false}"#,r#"{"a":0,"b":1}"#,false)?
+    disjunction_case(r#"{"anyOf":[{"properties":{"b":true},"required":["missing"]},{"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"a":0,"b":1}"#,false)?
+    disjunction_case(r#"{"anyOf":[{"properties":{"a":true}},{"properties":{"b":true},"required":["missing"]}],"unevaluatedProperties":false}"#,r#"{"a":0}"#,true)?
+    disjunction_case(r#"{"anyOf":[{"prefixItems":[true]},{"prefixItems":[true,true]}],"unevaluatedItems":false}"#,r#"[0,1]"#,true)?
+    disjunction_case(r#"{"unevaluatedItems":false,"anyOf":[{"prefixItems":[true,true]},{"prefixItems":[true]}]}"#,r#"[0,1]"#,true)?
+    disjunction_case(r#"{"anyOf":[{"prefixItems":[true]},{"prefixItems":[true,{"const":9}]}],"unevaluatedItems":false}"#,r#"[0,1]"#,false)?
+    disjunction_case(r#"{"anyOf":[{"prefixItems":[true,{"const":9}]},{"prefixItems":[true]}],"unevaluatedItems":false}"#,r#"[0,1]"#,false)?
+    disjunction_case(r#"{"oneOf":[{"properties":{"a":true},"required":["a"]},{"properties":{"b":true},"required":["b"]}],"unevaluatedProperties":false}"#,r#"{"a":0,"b":1}"#,false)?
+    disjunction_case(r#"{"oneOf":[{"properties":{"a":true},"required":["a"]},{"properties":{"b":true},"required":["b"]}],"unevaluatedProperties":false}"#,r#"{"a":0}"#,true)?
+    disjunction_case(r#"{"oneOf":[{"properties":{"a":true},"required":["a"]},{"properties":{"b":true},"required":["missing"]}],"unevaluatedProperties":false}"#,r#"{"a":0,"b":1}"#,false)?
+    disjunction_case(r#"{"anyOf":[{"properties":{"a":true}},{"unevaluatedProperties":true,"required":["missing"]}],"unevaluatedProperties":false}"#,r#"{"a":0,"b":1}"#,false)?
+    disjunction_case(r#"{"anyOf":[{"properties":{"a":true}},{"unevaluatedProperties":true}],"unevaluatedProperties":false}"#,r#"{"a":0,"b":1}"#,true)?
+}
+
+test "allOf and successful disjunction groups compose locally" {
+    disjunction_case(r#"{"allOf":[{"anyOf":[{"properties":{"a":true}},{"properties":{"b":true}}]}],"unevaluatedProperties":false}"#,r#"{"a":1,"b":2}"#,true)?
+    disjunction_case(r#"{"allOf":[{"anyOf":[{"properties":{"a":true}},{"properties":{"b":true}}]}],"unevaluatedProperties":false}"#,r#"{"a":1,"b":2,"c":3}"#,false)?
+    disjunction_case(r#"{"anyOf":[{"allOf":[{"prefixItems":[true]},{"contains":{"type":"string"},"minContains":0}]}],"unevaluatedItems":false}"#,r#"[0,"x","y"]"#,true)?
+    disjunction_case(r#"{"anyOf":[{"allOf":[{"prefixItems":[true]},{"contains":{"type":"string"},"minContains":0}]}],"unevaluatedItems":false}"#,r#"[0,"x",1]"#,false)?
+    disjunction_case(r#"{"allOf":[{"properties":{"a":true}}],"anyOf":[{"properties":{"b":true}}],"oneOf":[{"properties":{"c":true}}],"unevaluatedProperties":false}"#,r#"{"a":0,"b":0,"c":0}"#,true)?
+    disjunction_case(r#"{"allOf":[{"properties":{"a":true}}],"anyOf":[{"properties":{"b":true}}],"oneOf":[{"properties":{"c":true}}],"unevaluatedProperties":false}"#,r#"{"a":0,"d":0}"#,false)?
+    disjunction_case(r#"{"anyOf":[{"properties":{"a":{"properties":{"b":true}}}}],"unevaluatedProperties":false}"#,r#"{"a":{"b":0},"b":1}"#,false)?
+    disjunction_case(r#"{"anyOf":[{"prefixItems":[{"contains":{"type":"string"}}]}],"unevaluatedItems":false}"#,r#"[[0,"x"],"y"]"#,false)?
+    disjunction_case(r#"{"anyOf":[{"not":{"not":{"properties":{"b":true}}}}],"unevaluatedProperties":false}"#,r#"{"b":1}"#,false)?
+    disjunction_case(r#"{"anyOf":[{"not":{"not":{"prefixItems":[true]}}}],"unevaluatedItems":false}"#,r#"[1]"#,false)?
+}
+
+test "refusal on unsupported same-instance branch coverage is deterministic" {
+    for pair in [
+        (r#"{"anyOf":[{"$ref":"\u0023/$defs/x"}],"$defs":{"x":true},"unevaluatedProperties":false}"#,"/anyOf/0/$$ref"),
+        (r#"{"oneOf":[{"allOf":[{"if":true}]}],"unevaluatedItems":false}"#,"/oneOf/0/allOf/0/if"),
+        (r#"{"allOf":[{"anyOf":[{"dependentSchemas":{"x":true}}]}],"unevaluatedProperties":false}"#,"/allOf/0/anyOf/0/dependentSchemas"),
+        (r#"{"anyOf":[true,{"oneOf":[{"then":true}]}],"unevaluatedItems":false}"#,"/anyOf/1/oneOf/0/then"),
+    ] {
+        let (source,path)=pair
+        let unsupported=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {ValidationError.Unsupported{schema_path}=>schema_path==path,_=>?}
+        assert unsupported
+    }
+}
+
+test "disjunction rechecks propagate Limit rather than treating failed execution as nonmatch" {
+    let schema=Schema.parse(r#"{"anyOf":[{"properties":{"a":true}},{"properties":{"b":{"$ref":"\u0023/$defs/loop"}}}],"$defs":{"loop":{"$ref":"\u0023/$defs/loop"}},"unevaluatedProperties":false}"#)?
+    // First branch succeeds immediately. To determine b's coverage the
+    // second branch must be checked against this same object, causing a
+    // bounded recursion error, not a normal disjunction nonmatch.
+    let value=wood.json.parse(r#"{"a":0,"b":1}"#)?
+    let exhausted=try {validate(schema,value,1000000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert exhausted
+    let prepared=prepare_schema(schema,100000u64)?
+    let exhausted=try {validate_prepared(prepared,value,1000000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert exhausted
+    let finite=Schema.parse(r#"{"anyOf":[{"properties":{"a":true}},{"properties":{"b":true}}],"unevaluatedProperties":{"type":"integer"}}"#)?
+    let bad=wood.json.parse(r#"{"a":0,"b":null,"~/":false}"#)?
+    let diagnostic=try {validate(finite,bad,100000u64)?;false} catch {
+        ValidationError.Mismatch{schema_path,instance_path,keyword}=>schema_path=="/unevaluatedProperties/type"&&instance_path=="/~0~1"&&keyword=="type",_=>?,
+    }
+    assert diagnostic
+}

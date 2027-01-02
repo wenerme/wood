@@ -1,0 +1,16 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn disjunction_coverage_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let success=wood.jsonschema.Schema.parse(r#"{"anyOf":[{"properties":{"a":true}},{"properties":{"b":true}}],"unevaluatedProperties":false}"#)?
+    wood.jsonschema.validate(success,std.json.Value.parse(r#"{"a":0,"b":1}"#)?,100000u64)?
+    let schema=wood.jsonschema.Schema.parse(r#"{"anyOf":[{"properties":{"a":true}},{"properties":{"b":true},"required":["missing"]}],"unevaluatedProperties":false}"#)?
+    let prepared=wood.jsonschema.prepare_schema(move schema,100000u64)?
+    let failure=try {wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"{"a":0,"b":1}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/b"&&schema_path=="/unevaluatedProperties"&&keyword=="false",_=>?,
+    }
+    let one=wood.jsonschema.Schema.parse(r#"{"oneOf":[{"prefixItems":[true,{"const":1}]},{"prefixItems":[true,{"const":2}]}],"unevaluatedItems":false}"#)?
+    wood.jsonschema.validate(one,std.json.Value.parse(r#"[0,1]"#)?,100000u64)?
+    failure
+}
+
+test "portable disjunction coverage excludes unsuccessful branches" {assert disjunction_coverage_fixture()?}

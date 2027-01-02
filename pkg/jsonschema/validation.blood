@@ -256,6 +256,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
     let .Object{keys,values}=schema else { fail .InvalidSchema{schema_path:sp.clone()} }
     let has_unevaluated_items=false
     let has_all_of=false
+    let has_disjunction=false
     let has_unevaluated_properties=false
     for i in 0u64..keys.len() {
         let k=keys.get(i)
@@ -421,6 +422,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                 }
             },
             "anyOf" => {
+                has_disjunction=true
                 let matched=false
                 if x is .List{items} {
                     for j in 0u64..items.len() {
@@ -435,6 +437,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                 if !matched {return mismatch(ip,p,k)}
             },
             "oneOf" => {
+                has_disjunction=true
                 let matches=0u64
                 if x is .List{items} {
                     for j in 0u64..items.len() {
@@ -486,7 +489,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
     if has_unevaluated_items {
         lookup_cost(schema,"unevaluatedItems",mut budget)?
         if schema.get_view("unevaluatedItems") is .Some(nested) {
-            if evaluate_local_unevaluated(root,schema,nested,value,sp,ip,depth,has_all_of,mut budget)? is .Some(f) {
+            if evaluate_local_unevaluated(root,schema,nested,value,sp,ip,depth,has_all_of,has_disjunction,mut budget)? is .Some(f) {
                 return .Some(f)
             }
         }
@@ -494,7 +497,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
     if has_unevaluated_properties {
         lookup_cost(schema,"unevaluatedProperties",mut budget)?
         if schema.get_view("unevaluatedProperties") is .Some(nested) {
-            if evaluate_local_unevaluated_properties(root,schema,nested,value,sp,ip,depth,has_all_of,mut budget)? is .Some(f) {
+            if evaluate_local_unevaluated_properties(root,schema,nested,value,sp,ip,depth,has_all_of,has_disjunction,mut budget)? is .Some(f) {
                 return .Some(f)
             }
         }
