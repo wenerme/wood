@@ -35,31 +35,44 @@ pub fn TextResponseFormat.to_value(v:TextResponseFormat)->std.json.Value fails {
     b.push("type",.Str{value:"text"})
     v.extensions.merge(b.finish(),["mime_type","schema","type"])?
 }
-/// Native ResponseFormat has a text/audio/video/image union and plain
-/// arbitrary schema dictionary fallback. Only text is typed here; other
-/// objects (including schemas whose type is "object" or an array) stay raw.
+/// All four native formats; arbitrary schema dictionary fallback stays raw.
+/// Known media discriminators take precedence over the fallback, so malformed
+/// known fields cannot silently be accepted as untyped schema dictionaries.
 pub enum ResponseFormat {
     Text{value:TextResponseFormat}
+    Audio{value:AudioResponseFormat}
+    Image{value:ImageResponseFormat}
+    Video{value:VideoResponseFormat}
     Opaque{wire:std.json.Value}
 }
-priv fn is_text_format(v:std.json.Value)->bool fails {wood.api.wire.WireError}{
+priv fn response_format_tag(v:std.json.Value)->str fails {wood.api.wire.WireError}{
     match wood.api.wire.wire_field(v,"type")?{
-        .Set{value}=>value.as_str()==.Some("text"),
-        _=>false
+        .Set{value}=>{if value.as_str() is .Some(tag){tag}else{""}},
+        _=>""
     }
 }
 pub fn ResponseFormat.from_value(v:std.json.Value)->ResponseFormat fails {wood.api.wire.WireError}{
     if !v.is_object(){fail .WrongType{field:"response_format",expected:"object"}}
-    if is_text_format(v)?{return .Text{value:TextResponseFormat.from_value(v)?}}
-    .Opaque{wire:v.clone()}
+    match response_format_tag(v)?{
+        "text"=>.Text{value:TextResponseFormat.from_value(v)?},
+        "audio"=>.Audio{value:AudioResponseFormat.from_value(v)?},
+        "image"=>.Image{value:ImageResponseFormat.from_value(v)?},
+        "video"=>.Video{value:VideoResponseFormat.from_value(v)?},
+        _=>.Opaque{wire:v.clone()}
+    }
 }
 pub fn ResponseFormat.to_value(v:ResponseFormat)->std.json.Value fails {wood.api.wire.WireError}{
     match v{
         .Text{value}=>value.to_value()?,
+        .Audio{value}=>value.to_value()?,
+        .Image{value}=>value.to_value()?,
+        .Video{value}=>value.to_value()?,
         .Opaque{wire}=>{
             if !wire.is_object(){fail .WrongType{field:"response_format",expected:"object"}}
-            if is_text_format(wire)?{fail .WrongProtocol{expected:"opaque non-text format"}}
-            wire.clone()
+            match response_format_tag(wire)?{
+                "text" | "audio" | "image" | "video"=>fail .WrongProtocol{expected:"opaque non-native format"},
+                _=>wire.clone()
+            }
         }
     }
 }

@@ -1,0 +1,150 @@
+namespace wood.jsonschema
+
+priv fn numeric_escape_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+test "numeric escapes preserve ECMAScript Unicode scalar and UTF-16 pair semantics" {
+    // Independent Node /u vectors on strict Unicode scalar inputs.
+    numeric_escape_case(r#"{"pattern":"^\\x41$"}"#,r#""A""#,true)?
+    numeric_escape_case(r#"{"pattern":"^\\x41$"}"#,r#""a""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\x41$"}"#,r#""AA""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\u0041$"}"#,r#""A""#,true)?
+    numeric_escape_case(r#"{"pattern":"^\\u0041$"}"#,r#""u0041""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\u{41}$"}"#,r#""A""#,true)?
+    numeric_escape_case(r#"{"pattern":"^\\u{41}$"}"#,r#""a""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\x2d$"}"#,r#""-""#,true)?
+    numeric_escape_case(r#"{"pattern":"^\\x2d$"}"#,r#""x""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\u002D$"}"#,r#""-""#,true)?
+    numeric_escape_case(r#"{"pattern":"^\\u002D$"}"#,r#""\\-""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\u{2d}$"}"#,r#""-""#,true)?
+    numeric_escape_case(r#"{"pattern":"^\\x00$"}"#,r#""\u0000""#,true)?
+    numeric_escape_case(r#"{"pattern":"^\\x00$"}"#,r#""""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\0$"}"#,r#""\u0000""#,true)?
+    numeric_escape_case(r#"{"pattern":"^\\0$"}"#,r#""0""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\0a$"}"#,r#""\u0000a""#,true)?
+    numeric_escape_case(r#"{"pattern":"^\\0a$"}"#,r#""0a""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\u{000000000000000000000000000000000000001}$"}"#,r#""\u0001""#,true)?
+    numeric_escape_case(r#"{"pattern":"^\\u{000000000000000000000000000000000000001}$"}"#,r#""1""#,false)?
+    numeric_escape_case(r#"{"pattern":"^[\\b]$"}"#,r#""\b""#,true)?
+    numeric_escape_case(r#"{"pattern":"^[\\b]$"}"#,r#""b""#,false)?
+    numeric_escape_case(r#"{"pattern":"^[\\b]$"}"#,r#""""#,false)?
+    numeric_escape_case(r#"{"pattern":"^[\\b-\\r]$"}"#,r#""\b""#,true)?
+    numeric_escape_case(r#"{"pattern":"^[\\b-\\r]$"}"#,r#""\n""#,true)?
+    numeric_escape_case(r#"{"pattern":"^[\\b-\\r]$"}"#,r#""\r""#,true)?
+    numeric_escape_case(r#"{"pattern":"^[\\b-\\r]$"}"#,r#""\u000e""#,false)?
+    numeric_escape_case(r#"{"pattern":"^[\\x41-\\u005A]+$"}"#,r#""AZZ""#,true)?
+    numeric_escape_case(r#"{"pattern":"^[\\x41-\\u005A]+$"}"#,r#""Az""#,false)?
+    numeric_escape_case(r#"{"pattern":"^[\\x41-\\u005A]+$"}"#,r#""""#,false)?
+    numeric_escape_case(r#"{"pattern":"^[\\x2D]$"}"#,r#""-""#,true)?
+    numeric_escape_case(r#"{"pattern":"^[\\x2D]$"}"#,r#""x""#,false)?
+    numeric_escape_case(r#"{"pattern":"^[\\u{1F600}-\\u{1F64F}]$"}"#,r#""😀""#,true)?
+    numeric_escape_case(r#"{"pattern":"^[\\u{1F600}-\\u{1F64F}]$"}"#,r#""🙏""#,true)?
+    numeric_escape_case(r#"{"pattern":"^[\\u{1F600}-\\u{1F64F}]$"}"#,r#""🚀""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\u{1F600}$"}"#,r#""😀""#,true)?
+    numeric_escape_case(r#"{"pattern":"^\\u{1F600}$"}"#,r#""😃""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\uD83D\\uDE00$"}"#,r#""😀""#,true)?
+    numeric_escape_case(r#"{"pattern":"^\\uD83D\\uDE00$"}"#,r#""😃""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\uD83D\\uDE00{2}$"}"#,r#""😀😀""#,true)?
+    numeric_escape_case(r#"{"pattern":"^\\uD83D\\uDE00{2}$"}"#,r#""😀""#,false)?
+    numeric_escape_case(r#"{"pattern":"^[\\uD83D\\uDE00]$"}"#,r#""😀""#,true)?
+    numeric_escape_case(r#"{"pattern":"^[\\uD83D\\uDE00]$"}"#,r#""😃""#,false)?
+    numeric_escape_case(r#"{"pattern":"^[\\uD83D\\uDE00-\\uD83D\\uDE03]$"}"#,r#""😀""#,true)?
+    numeric_escape_case(r#"{"pattern":"^[\\uD83D\\uDE00-\\uD83D\\uDE03]$"}"#,r#""😃""#,true)?
+    numeric_escape_case(r#"{"pattern":"^[\\uD83D\\uDE00-\\uD83D\\uDE03]$"}"#,r#""😄""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\uD83D\\u{DE00}$"}"#,r#""😀""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\uD83D\\u{DE00}$"}"#,r#""""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\u{D83D}\\uDE00$"}"#,r#""😀""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\u{D83D}\\u{DE00}$"}"#,r#""😀""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\uD800$"}"#,r#""""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\uD800$"}"#,r#""😀""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\uD800$"}"#,r#""x""#,false)?
+    numeric_escape_case(r#"{"pattern":"^[^\\uD800]$"}"#,r#""x""#,true)?
+    numeric_escape_case(r#"{"pattern":"^[^\\uD800]$"}"#,r#""😀""#,true)?
+    numeric_escape_case(r#"{"pattern":"^[^\\uD800]$"}"#,r#""""#,false)?
+    numeric_escape_case(r#"{"pattern":"^[\\uD7FF-\\uE000]$"}"#,r#""퟿""#,true)?
+    numeric_escape_case(r#"{"pattern":"^[\\uD7FF-\\uE000]$"}"#,r#""""#,true)?
+    numeric_escape_case(r#"{"pattern":"^[\\uD7FF-\\uE000]$"}"#,r#""😀""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\uD800?\\u0041$"}"#,r#""A""#,true)?
+    numeric_escape_case(r#"{"pattern":"^\\uD800?\\u0041$"}"#,r#""""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\uD800\\u0041$"}"#,r#""A""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\u{10FFFF}$"}"#,r#""􏿿""#,true)?
+    numeric_escape_case(r#"{"pattern":"^\\u{10FFFF}$"}"#,r#""😀""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\uFFFF$"}"#,r#""￿""#,true)?
+    numeric_escape_case(r#"{"pattern":"^\\uFFFF$"}"#,r#""x""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\u{0}$"}"#,r#""\u0000""#,true)?
+    numeric_escape_case(r#"{"pattern":"^\\u{0}$"}"#,r#""""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\x5E$"}"#,r#""^""#,true)?
+    numeric_escape_case(r#"{"pattern":"^\\x5E$"}"#,r#""""#,false)?
+    numeric_escape_case(r#"{"pattern":"^\\u{24}$"}"#,r#""$""#,true)?
+    numeric_escape_case(r#"{"pattern":"^\\u{24}$"}"#,r#""""#,false)?
+    numeric_escape_case(r#"{"pattern":"\\u005B"}"#,r#""[""#,true)?
+    numeric_escape_case(r#"{"pattern":"\\u005B"}"#,r#""a[b""#,true)?
+    numeric_escape_case(r#"{"pattern":"\\u005B"}"#,r#""ab""#,false)?
+    numeric_escape_case(r#"{"patternProperties":{"^\\u{1F600}$":{"type":"integer"}},"additionalProperties":false}"#,r#"{"😀":1}"#,true)?
+    numeric_escape_case(r#"{"patternProperties":{"^\\uD83D\\uDE00$":{"type":"integer"}},"additionalProperties":false}"#,r#"{"😀":"x"}"#,false)?
+    numeric_escape_case(r#"{"patternProperties":{"^\\x2d$":true},"unevaluatedProperties":false}"#,r#"{"-":1}"#,true)?
+    numeric_escape_case(r#"{"propertyNames":{"pattern":"^[\\x41-\\u005A]+$"}}"#,r#"{"AZ":1}"#,true)?
+    numeric_escape_case(r#"{"propertyNames":{"pattern":"^[\\x41-\\u005A]+$"}}"#,r#"{"Az":1}"#,false)?
+}
+
+test "malformed numeric escapes reject schema admission" {
+    for source in [
+        r#"{"pattern":"\\x"}"#,
+        r#"{"pattern":"\\x4"}"#,
+        r#"{"pattern":"\\x4G"}"#,
+        r#"{"pattern":"\\u"}"#,
+        r#"{"pattern":"\\u123"}"#,
+        r#"{"pattern":"\\u12G4"}"#,
+        r#"{"pattern":"\\u{}"}"#,
+        r#"{"pattern":"\\u{110000}"}"#,
+        r#"{"pattern":"\\u{ABCDEFABCDEF}"}"#,
+        r#"{"pattern":"\\u{1"}"#,
+        r#"{"pattern":"\\u{+1}"}"#,
+        r#"{"pattern":"\\u{ 1}"}"#,
+        r#"{"pattern":"\\00"}"#,
+        r#"{"pattern":"\\01"}"#,
+        r#"{"pattern":"\\09"}"#,
+        r#"{"pattern":"[\\01]"}"#,
+        r#"{"pattern":"[\\x5A-\\u0041]"}"#,
+        r#"{"pattern":"\\uD800\\u12GG"}"#,
+    ] {
+        let invalid=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path=="/pattern",_=>?,
+        }
+        assert invalid
+    }
+}
+
+test "numeric escapes do not admit assertions or backreferences and charge shared limits" {
+    for source in [
+        r#"{"pattern":"\\b"}"#,
+        r#"{"pattern":"\\B"}"#,
+        r#"{"pattern":"\\1"}"#,
+        r#"{"pattern":"(a)\\1"}"#,
+    ] {
+        let refused=try {validate(Schema.parse(source)?,.Null,100000u64)?;false} catch {
+            ValidationError.Unsupported{schema_path}=>schema_path=="/pattern",_=>?,
+        }
+        assert refused
+    }
+    let hidden=Schema.parse(r#"{"anyOf":[true,{"patternProperties":{"\\u{110000}":true}}]}"#)?
+    let invalid=try {validate(hidden,.Null,100000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/anyOf/1/patternProperties/\\u{110000}",_=>?,
+    }
+    assert invalid
+    let budget=0u64
+    let offset=0u64
+    let tokens=Vec.new<u32>()
+    tokens.push(65u32)
+    tokens.push(66u32)
+    let limit=try {let _=pattern_fixed_hex(tokens,"/pattern",2u64,mut offset,mut budget)?;false} catch {
+        ValidationError.Limit=>true,_=>?,
+    }
+    assert limit
+}

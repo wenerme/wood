@@ -1,0 +1,39 @@
+namespace wood.api.google.operations
+
+test "interaction operation declarations preserve pinned route IDs methods and response modes" {
+    let create=interaction_create_operation(true)
+    let get=interaction_get_operation(false)
+    let delete=interaction_delete_operation()
+    let cancel=interaction_cancel_operation()
+    assert create.id=="CreateInteraction" && create.method==.Some("POST") && create.response_format==.Stream && create.replay==.NonIdempotent
+    assert get.id=="getInteractionById" && get.method==.Some("GET") && get.response_format==.Json
+    assert delete.id=="deleteInteraction" && delete.method==.Some("DELETE") && delete.response_format==.Bytes && delete.path.len()==3u64
+    assert cancel.id=="cancelInteractionById" && cancel.method==.Some("POST") && cancel.response_format==.Json && cancel.path.len()==4u64
+}
+test "typed create request is pure and streaming follows native body" {
+    let client=wood.req.Client.new("https://offline.example.test")
+    let options=wood.req.Options.new()
+    options.method=.Set{value:"GET"}
+    let body=wood.api.google.interactions.CreateModelRequest.new("fixture")
+    body.stream=.Set{value:true}
+    let r=prepare_interaction_create(client,options,"v1beta",.Model{value:body})?
+    assert r.url=="https://offline.example.test/v1beta/interactions" && r.method=="POST" && r.response_format==.Stream
+    let .Some(bytes)=r.body else {assert false;return}
+    assert bytes.into_str()?==r#"{"model":"fixture","stream":true}"#
+    let agent=wood.api.google.interactions.CreateAgentRequest.new("fixture")
+    let a=prepare_interaction_create(client,options,"v1beta",.Agent{value:agent})?
+    assert a.response_format==.Json && a.replay==.NonIdempotent
+}
+test "get query binds absent false cursor and explicit stream separately without HTTP call" {
+    let client=wood.req.Client.new("https://offline.example.test")
+    client.defaults.query=[.Set{name:"include_input",value:"true"},.Set{name:"stream",value:"true"},.Set{name:"last_event_id",value:"inherited"}]
+    let options=wood.req.Options.new()
+    let query=GetInteractionQuery{include_input:.Some(false),stream:.Some(true),last_event_id:.Some("a b")}
+    let r=prepare_interaction_get(client,options,"v1beta","fixture",query)?
+    assert r.url=="https://offline.example.test/v1beta/interactions/fixture?include_input=false&last_event_id=a%20b&stream=true"
+    assert r.body is .None && r.response_format==.Stream
+    let clean=prepare_interaction_get(client,options,"v1beta","fixture",GetInteractionQuery.new())?
+    assert clean.url=="https://offline.example.test/v1beta/interactions/fixture" && clean.response_format==.Json
+    let bad:Option<wood.req.Request> = try prepare_interaction_get(client,options,"v1beta","fixture",GetInteractionQuery{last_event_id:.Some("cursor"),stream:.Some(false)})
+    assert bad is .None
+}

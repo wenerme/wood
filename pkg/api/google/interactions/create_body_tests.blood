@@ -1,0 +1,17 @@
+namespace wood.api.google.interactions
+
+test "native create body union identity is unambiguous" {
+    let model=CreateBody.decode(r#"{"model":"fixture","stream":false,"future":1.00e99}"#)?
+    assert model is .Model{..} && !model.streaming()
+    assert model.encode()?==r#"{"model":"fixture","stream":false,"future":1.00e99}"#
+    let agent=CreateBody.decode(r#"{"agent":"fixture","stream":true}"#)?
+    assert agent is .Agent{..} && agent.streaming()
+    for raw in [r#"{}"#,r#"{"agent":null}"#,r#"{"model":"m","agent":"a"}"#,r#"{"model":"m","agent":null}"#]{
+        let bad:Option<CreateBody> = try CreateBody.decode(raw)
+        assert bad is .None
+    }
+    let standalone=CreateModelRequest.decode(r#"{"model":"fixture","agent":"conflict"}"#)?
+    let explicit=CreateBody.Model{value:standalone}
+    let bad:Option<str> = try explicit.encode()
+    assert bad is .None
+}

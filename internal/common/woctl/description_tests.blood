@@ -156,3 +156,23 @@ test "Wode tools export is explicit, refuses unsupported boolean contracts and d
         assert std.bytes.to_str(captured.stderr.view_of())?==expected
     }
 }
+
+test "explicit read-only operations view discovers once, never invokes and refuses conflicts before discovery" {
+    let environment=std.sys.EnvMap.empty_in(.Exact)
+    provide {wood.cli.io.Stdio.Buffered(description_buffer()),wood.config.Store.DescriptionFixture,wood.service.Runtime.OperationsOnlyFixture} {
+        assert run(["service","describe","demo","--operations","--read-only"],environment,local_catalog(),"local")?==0u8
+        let output=wood.cli.io.Capture.snapshot()
+        let expected=r#"{"name":"demo","operations":[{"name":"dynamic","description":"Declared only","required":["n","a/b",""],"readOnly":true,"title":"Fixture method","annotations":{"readOnlyHint":true,"destructiveHint":false,"supportsDryRun":true}}]}"#
+        expected.push("\n")
+        assert std.bytes.to_str(output.stdout.view_of())?==expected
+        assert output.stderr.is_empty() && OperationsCount.count()==1u64
+    }
+    provide {wood.cli.io.Stdio.Buffered(description_buffer()),wood.config.Store.DescriptionFixture,wood.service.Runtime.NoDiscoveryFixture} {
+        assert run(["service","describe","demo","--read-only"],environment,local_catalog(),"local")?==2u8
+        assert run(["service","describe","demo","--read-only","--metadata"],environment,local_catalog(),"local")?==2u8
+        assert run(["service","describe","demo","--read-only","--operations","--method","dynamic"],environment,local_catalog(),"local")?==2u8
+        let output=wood.cli.io.Capture.snapshot()
+        assert output.stdout.is_empty()
+        assert std.bytes.to_str(output.stderr.view_of())?=="invalid service description selection\ninvalid service description selection\ninvalid service description selection\n"
+    }
+}

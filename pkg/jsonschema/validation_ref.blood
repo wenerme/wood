@@ -7,6 +7,7 @@ priv struct LocalReference {
     pub target_path: str
     pub anchor: Option<str> = .None
     pub resource: Option<StaticResource> = .None
+    pub dynamic: bool = false
 }
 priv fn hex_digit(c:u8)->Option<u8> {
     if c>=48u8 && c<=57u8 {return .Some(c-48u8)}
@@ -173,8 +174,11 @@ priv fn canonical_local_reference(root:std.json.Value,move reference:LocalRefere
         } else {
             locate_anchor(root,name,ref_path,StaticResource{path:"",identity:""},depth,mut budget)?
         }
-        spend(mut budget,target.len()+1u64)?
-        return parse_pointer_fragment(target,ref_path,mut budget)?
+        if reference.dynamic&&target.dynamic {
+            prove_unique_dynamic_anchor(root,name,ref_path,depth,mut budget)?
+        }
+        spend(mut budget,target.path.len()+1u64)?
+        return parse_pointer_fragment(target.path,ref_path,mut budget)?
     }
     if reference.resource is .Some(scope) {
         if !scope.path.is_empty() {
@@ -200,4 +204,10 @@ priv fn resolve_local_reference(root:std.json.Value,move reference:LocalReferenc
 
 priv fn check_target(root:std.json.Value,move reference:LocalReference,path:str,mut budget:u64) fails {ValidationError} {
     let _=resolve_local_reference(root,move reference,path,.Null,"",0u64,true,mut budget)?
+}
+
+priv fn parse_reference_keyword(root:std.json.Value,raw:std.json.Value,path:str,keyword:str,depth:u64,mut budget:u64)->LocalReference fails {ValidationError} {
+    let reference=parse_schema_reference(root,raw,path,depth,mut budget)?
+    reference.dynamic=keyword=="$$dynamicRef"
+    move reference
 }

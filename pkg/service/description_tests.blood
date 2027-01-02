@@ -46,3 +46,15 @@ test "saved portable description admission rejects ambiguous incomplete or misle
     let empty=wood.json.parse(r#"{"name":"fixture","operations":[]}"#)?
     assert Schema.from_operation_descriptions(empty)?.operation_descriptions(.Full).encode()==empty.encode()
 }
+
+test "read-only operation view is explicit and preserves full or compact declaration semantics" {
+    let read=Operation{name:"declared",description:.None,input_schema:wood.jsonschema.Schema.parse(r#"{"type":"object","required":["id"],"x-number":1.00e+2}"#)?,output_schema:.None,read_only:true}
+    let unknown=Operation{name:"unknown",description:.None,input_schema:wood.jsonschema.Schema.any(),output_schema:.None,read_only:false}
+    let writable=Operation{name:"writable",description:.None,input_schema:wood.jsonschema.Schema.any(),output_schema:.None,read_only:false,annotations:.Some(OperationAnnotations{read_only_hint:.Some(false)})}
+    let schema=Schema.new("fixture",[read,unknown.clone(),writable])?
+    assert schema.read_only_operation_descriptions(.Compact).encode()==r#"{"name":"fixture","operations":[{"name":"declared","required":["id"],"readOnly":true}]}"#
+    assert schema.read_only_operation_descriptions(.Full).encode()==r#"{"name":"fixture","operations":[{"name":"declared","inputSchema":{"type":"object","required":["id"],"x-number":1.00e+2},"readOnly":true}]}"#
+    assert schema.operations.len()==3u64
+    let empty=Schema.new("empty",[unknown])?
+    assert empty.read_only_operation_descriptions(.Compact).encode()==r#"{"name":"empty","operations":[]}"#
+}

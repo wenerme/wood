@@ -38,7 +38,7 @@ pub struct Response{
     pub service_tier:std.FieldPatch<str> = .Unchanged
     pub status:std.FieldPatch<ResponseStatus> = .Unchanged
     pub text:std.FieldPatch<ResponseTextConfig> = .Unchanged
-    pub tool_usage:std.FieldPatch<std.json.Value> = .Unchanged
+    pub tool_usage:std.FieldPatch<ToolUsage> = .Unchanged
     pub top_logprobs:std.FieldPatch<u64> = .Unchanged
     pub truncation:std.FieldPatch<str> = .Unchanged
     pub user:std.FieldPatch<str> = .Unchanged
@@ -95,7 +95,7 @@ pub fn Response.from_value(v:std.json.Value)->Response fails {wood.api.wire.Wire
         service_tier:wood.api.wire.field_string(v,"service_tier")?,
         status:read_response_status(v)?,
         text:read_response_text(v)?,
-        tool_usage:read_shape(v,"tool_usage",.Object)?,
+        tool_usage:match read_shape(v,"tool_usage",.Object)?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ToolUsage.from_value(value)?}},
         top_logprobs:wood.api.wire.field_u64(v,"top_logprobs")?,
         truncation:wood.api.wire.field_string(v,"truncation")?,
         user:wood.api.wire.field_string(v,"user")?,
@@ -146,7 +146,7 @@ pub fn Response.to_value(x:Response)->std.json.Value fails {wood.api.wire.WireEr
     emit_str(mut b,"service_tier",x.service_tier)
     emit_response_status(mut b,x.status)
     emit_response_text(mut b,x.text)?
-    emit_shape(mut b,"tool_usage",x.tool_usage,.Object)?
+    match x.tool_usage{.Unchanged=>{},.Clear=>{b.push("tool_usage",.Null)},.Set{value}=>{b.push("tool_usage",value.to_value()?)}}
     emit_count(mut b,"top_logprobs",x.top_logprobs)
     emit_str(mut b,"truncation",x.truncation)
     emit_str(mut b,"user",x.user)

@@ -1,5 +1,11 @@
 # Exact SQLite TypeName and context-sensitive TypeWord
 
+**Current generator:** this typed facade opts into [static private
+start entries](static-starts.md), retaining exact original six-start dynamic
+source as the prefix and all previous behavior. The following original
+size/verification receipt describes the dynamic baseline; the static
+receipt records the subsequent measured NamePath and TypeName savings.
+
 `wood.lang.sqlite.lex.identifier.parse_type_name` / `_units` returns a
 parser-produced typed `TypeName`: names in original quote modes, optional
 one/two raw signed size strings, optional source UTF-16 only when the

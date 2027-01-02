@@ -6,9 +6,12 @@ pub enum DescriptionMode { Full, Compact }
 // Shared operation serialization for configured service schemas and static
 // registered-type method contracts, without pretending a type is an instance.
 priv fn operation_description_values(declared:Vec<Operation>,mode:DescriptionMode)->std.json.Value {
+    operation_description_values_selected(declared,mode,false)
+}
+priv fn operation_description_values_selected(declared:Vec<Operation>,mode:DescriptionMode,read_only:bool)->std.json.Value {
     let operations=std.buf.new<std.json.Value>()
     for operation in declared {
-        operations.push(operation.description_value(mode))
+        if !read_only || operation.read_only {operations.push(operation.description_value(mode))}
     }
     .List{items:move operations}
 }
@@ -43,9 +46,20 @@ pub fn Operation.description_value(operation:Operation,mode:DescriptionMode)->st
 /// and intentionally excluded in both modes. Project an admitted Schema:
 /// this function itself does not validate or infer permission.
 pub fn Schema.operation_descriptions(schema:Schema,mode:DescriptionMode)->std.json.Value {
+    schema_description_projection(schema,mode,false)
+}
+
+/// Read-only declaration view of an admitted service schema. The flag is
+/// descriptive, not proof of side effects, caller authority or safety.
+/// Undeclared remote hints conservatively project as false and are omitted.
+pub fn Schema.read_only_operation_descriptions(schema:Schema,mode:DescriptionMode)->std.json.Value {
+    schema_description_projection(schema,mode,true)
+}
+
+priv fn schema_description_projection(schema:Schema,mode:DescriptionMode,read_only:bool)->std.json.Value {
     let object=std.json.object()
     object.push("name",.Str{value:schema.name.clone()})
-    object.push("operations",operation_description_values(schema.operations,mode))
+    object.push("operations",operation_description_values_selected(schema.operations,mode,read_only))
     object.finish()
 }
 

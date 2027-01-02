@@ -1,0 +1,80 @@
+namespace wood.api.google.operations
+
+/// Explicit endpoint version is a path parameter, not baked into a host.
+/// These operation declarations contain no transport, credentials or calls.
+pub fn interaction_create_operation(stream:bool)->wood.req.Operation{
+    wood.req.Operation{
+        id:"CreateInteraction",method:.Some("POST"),
+        path:[.Parameter{name:"api_version"},.Literal{value:"interactions"}],
+        response_format:if stream{.Stream}else{.Json},replay:.NonIdempotent
+    }
+}
+pub fn interaction_get_operation(stream:bool)->wood.req.Operation{
+    wood.req.Operation{
+        id:"getInteractionById",method:.Some("GET"),
+        path:[.Parameter{name:"api_version"},.Literal{value:"interactions"},.Parameter{name:"interactionsId"}],
+        response_format:if stream{.Stream}else{.Json},replay:.Unknown
+    }
+}
+/// Declaration only: pinned SDK accepts 200 with any media and returns no typed body.
+pub fn interaction_delete_operation()->wood.req.Operation{
+    wood.req.Operation{
+        id:"deleteInteraction",method:.Some("DELETE"),
+        path:[.Parameter{name:"api_version"},.Literal{value:"interactions"},.Parameter{name:"interactionsId"}],
+        response_format:.Bytes,replay:.Unknown
+    }
+}
+/// Declaration only: cancellation response is a unary Interaction resource.
+pub fn interaction_cancel_operation()->wood.req.Operation{
+    wood.req.Operation{
+        id:"cancelInteractionById",method:.Some("POST"),
+        path:[.Parameter{name:"api_version"},.Literal{value:"interactions"},.Parameter{name:"interactionsId"},.Literal{value:"cancel"}],
+        response_format:.Json,replay:.Unknown
+    }
+}
+/// Query binding metadata for GET. Missing differs from explicit false.
+pub struct GetInteractionQuery {
+    pub include_input:Option<bool> = .None
+    pub last_event_id:Option<str> = .None
+    pub stream:Option<bool> = .None
+}
+pub fn GetInteractionQuery.new()->GetInteractionQuery{GetInteractionQuery{}}
+pub fn GetInteractionQuery.streaming(v:GetInteractionQuery)->bool{v.stream==.Some(true)}
+/// A cursor is resume metadata, never followed automatically.
+pub fn GetInteractionQuery.validate(v:GetInteractionQuery) fails {wood.api.wire.WireError}{
+    if !(v.last_event_id is .None) && !v.streaming(){
+        fail .WrongProtocol{expected:"last_event_id requires stream=true"}
+    }
+}
+priv fn interaction_accept(stream:bool)->str{
+    if stream{"text/event-stream"}else{"application/json"}
+}
+/// Resolve declaration only; no HTTP effects. The native union owns stream
+/// body semantics, method and Accept; no stream query is invented.
+pub fn prepare_interaction_create(client:wood.req.Client,options:wood.req.Options,api_version:str,body:wood.api.google.interactions.CreateBody)->wood.req.Request fails {wood.req.RequestError,wood.api.wire.WireError}{
+    let stream=body.streaming()
+    let configured=options.clone()
+    configured.method=.Set{value:"POST"}
+    configured.body=.Set{value:.Json{value:body.to_value()?}}
+    configured.headers.push(.Set{name:"accept",value:interaction_accept(stream)})
+    configured.headers.push(.Set{name:"content-type",value:"application/json"})
+    wood.req.resolve(client,interaction_create_operation(stream),configured,[wood.req.Field{name:"api_version",value:api_version.clone()}])?
+}
+priv fn interaction_bool(v:bool)->str{if v{"true"}else{"false"}}
+/// Resolve GET request data only. Remove inherited owned query values;
+/// explicit false/empty values remain represented. No retries or resume.
+pub fn prepare_interaction_get(client:wood.req.Client,options:wood.req.Options,api_version:str,id:str,query:GetInteractionQuery)->wood.req.Request fails {wood.req.RequestError,wood.api.wire.WireError}{
+    query.validate()?
+    let stream=query.streaming()
+    let configured=options.clone()
+    configured.method=.Set{value:"GET"}
+    configured.body=.Clear
+    configured.headers.push(.Set{name:"accept",value:interaction_accept(stream)})
+    configured.query.push(.Remove{name:"include_input"})
+    configured.query.push(.Remove{name:"last_event_id"})
+    configured.query.push(.Remove{name:"stream"})
+    if query.include_input is .Some(value){configured.query.push(.Set{name:"include_input",value:interaction_bool(value)})}
+    if query.last_event_id is .Some(value){configured.query.push(.Set{name:"last_event_id",value:value.clone()})}
+    if query.stream is .Some(value){configured.query.push(.Set{name:"stream",value:interaction_bool(value)})}
+    wood.req.resolve(client,interaction_get_operation(stream),configured,[wood.req.Field{name:"api_version",value:api_version.clone()},wood.req.Field{name:"interactionsId",value:id.clone()}])?
+}

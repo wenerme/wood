@@ -1,0 +1,28 @@
+namespace wood.api.google.interactions
+
+test "all four native response formats and plain schema fallback stay distinct" {
+    let raw=r#"{"response_format":[{"mime_type":"application/json","schema":{"type":"object"},"type":"text"},{"bit_rate":0,"delivery":"inline","mime_type":"audio/ogg_opus","sample_rate":null,"type":"audio","unknown":1.00e99},{"aspect_ratio":"4:3","background":"transparent","delivery":"inline","gcs_uri":null,"image_size":"8K","mime_type":"image/png","type":"image"},{"aspect_ratio":"16:9","delivery":"inline","duration":"","gcs_uri":null,"resolution":"4k","type":"video"},{"type":["object","null"],"vendor":1.00e99}],"status":"completed"}"#
+    let v=Interaction.decode(raw)?
+    let .Set{value:f}=v.response_format else {assert false;return}
+    let .List{value:items}=f else {assert false;return}
+    assert items[0] is .Text{..} && items[1] is .Audio{..} && items[2] is .Image{..} && items[3] is .Video{..} && items[4] is .Opaque{..}
+    assert v.encode()?==raw
+}
+test "direct typed media response declarations encode without any media action" {
+    let r=CreateModelRequest.new("fixture")
+    r.response_format=.Set{value:.Single{value:.Image{value:ImageResponseFormat{image_size:.Set{value:.K8},aspect_ratio:.Set{value:.R1x1}}}}}
+    assert r.encode()?==r#"{"model":"fixture","response_format":{"aspect_ratio":"1:1","image_size":"8K","type":"image"}}"#
+    let raw=r#"{"delivery":"future","mime_type":"future","type":"audio","x":1.00e99}"#
+    let audio=AudioResponseFormat.decode(raw)?
+    let .Set{value:mime}=audio.mime_type else {assert false;return}
+    assert mime is .Unknown{..} && audio.encode()?==raw
+}
+test "known native response format errors do not go through arbitrary schema fallback" {
+    for raw in [r#"{"model":"fixture","response_format":{"type":"audio","sample_rate":false}}"#,r#"{"model":"fixture","response_format":{"type":"image","image_size":0}}"#,r#"{"model":"fixture","response_format":{"type":"video","duration":0}}"#,r#"{"model":"fixture","response_format":{"type":"audio","type":"future"}}"#]{
+        let bad:Option<CreateModelRequest> = try CreateModelRequest.decode(raw)
+        assert bad is .None
+    }
+    for raw in [r#"{"model":"fixture","response_format":{"type":"object","properties":{}}}"#,r#"{"model":"fixture","response_format":{"type":"future","x":null}}"#,r#"{"model":"fixture","response_format":{}}"#]{
+        assert CreateModelRequest.decode(raw)?.encode()?==raw
+    }
+}

@@ -1,0 +1,49 @@
+namespace wood.api.openai.responses
+
+/// Provider-reported billable request count, not total search actions.
+pub struct WebSearchToolUsage {
+    pub num_requests:u64
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn WebSearchToolUsage.new(num_requests:u64)->WebSearchToolUsage{WebSearchToolUsage{num_requests}}
+pub fn WebSearchToolUsage.from_value(v:std.json.Value)->WebSearchToolUsage fails {wood.api.wire.WireError}{
+    WebSearchToolUsage{
+        num_requests:wood.api.wire.required_u64(v,"num_requests")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["num_requests"])?,
+    }
+}
+pub fn WebSearchToolUsage.to_value(v:WebSearchToolUsage)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("num_requests",count_json(v.num_requests))
+    v.extensions.merge(b.finish(),["num_requests"])?
+}
+
+pub fn WebSearchToolUsage.decode(v:str)->WebSearchToolUsage fails {std.json.Bad,wood.api.wire.WireError}{
+    WebSearchToolUsage.from_value(wood.api.wire.parse_object(v)?)?
+}
+pub fn WebSearchToolUsage.encode(v:WebSearchToolUsage)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Independent hosted-tool accounting envelope, never folded into base
+/// model Usage or multiplied by prices. Other tool families remain extensions.
+pub struct ToolUsage {
+    pub image_gen:ImageToolUsage
+    pub web_search:WebSearchToolUsage
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ToolUsage.from_value(v:std.json.Value)->ToolUsage fails {wood.api.wire.WireError}{
+    ToolUsage{
+        image_gen:ImageToolUsage.from_value(wood.api.wire.required_kind(v,"image_gen",.Object)?)?,
+        web_search:WebSearchToolUsage.from_value(wood.api.wire.required_kind(v,"web_search",.Object)?)?,
+        extensions:wood.api.wire.Extensions.from_object(v,["image_gen","web_search"])?,
+    }
+}
+pub fn ToolUsage.to_value(v:ToolUsage)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("image_gen",v.image_gen.to_value()?)
+    b.push("web_search",v.web_search.to_value()?)
+    v.extensions.merge(b.finish(),["image_gen","web_search"])?
+}
+pub fn ToolUsage.decode(v:str)->ToolUsage fails {std.json.Bad,wood.api.wire.WireError}{
+    ToolUsage.from_value(wood.api.wire.parse_object(v)?)?
+}
+pub fn ToolUsage.encode(v:ToolUsage)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

@@ -251,7 +251,7 @@ test('explicit remote structural validation discovers once and never sends input
   await diagnostic(validate('{"n":1,"query":"private-value","id":1}'),2,
     {code:'schema_mismatch',instancePath:'',schemaPath:'/oneOf',keyword:'oneOf'});
   await diagnostic(validate('{}','missing'),2,{code:'unknown_operation'});
-  inputSchema='{"anyOf":[true,{"pattern":"x"}]}';
+  inputSchema='{"anyOf":[true,{"pattern":"(x)"}]}';
   await diagnostic(validate(),1,{code:'unsupported_schema',schemaPath:'/anyOf/1/pattern'});
   inputSchema='{"not":null}';
   await diagnostic(validate(),1,{code:'invalid_schema',schemaPath:'/not'});
@@ -280,14 +280,18 @@ test('compact remote operations discovers one dynamic contract without schema pa
     {name:'empty',required:[],readOnly:false},{name:'conditional',readOnly:false},{name:'malformed',readOnly:false},{name:'duplicate',readOnly:false},
   ]});
   assert.deepEqual(methods,['GET']);
+  const selected=JSON.parse(success(await remote.run([...describe,'--operations','--read-only'],{config:config()})));
+  assert.deepEqual(selected,{name:'fixture',operations:[compact.operations[0]]});
+  assert.deepEqual(methods,['GET','GET']);
+  assert.equal((await remote.run([...describe,'--read-only'],{config:config()})).abiError,'unsupported-command');
   for(const extra of [['--method',tool],['--schema','input']]){
     assert.equal((await remote.run([...describe,'--operations',...extra],{config:config()})).abiError,'unsupported-command');
   }
-  assert.deepEqual(methods,['GET']);
+  assert.deepEqual(methods,['GET','GET']);
   const full=JSON.parse(success(await remote.run(describe,{config:config()})));
   assert.deepEqual(full.operations[0].inputSchema,wire.tools[tool].inputSchema);
   assert.deepEqual(full.operations[0].outputSchema,wire.tools[tool].outputSchema);
-  assert.deepEqual(methods,['GET','GET']);
+  assert.deepEqual(methods,['GET','GET','GET']);
 });
 
 test('stepped remote reports known result and schema projection errors without leaking provider data',async()=>{
@@ -369,7 +373,7 @@ test('output sample validation selects only the discovered output contract; no s
   await diag(validate('"private-output-value"'),2,{code:'schema_mismatch',instancePath:'',schemaPath:'/type',keyword:'type'});
   await diag(validate('null','legacy'),2,{code:'missing_output_schema'});
   await diag(validate('null','missing'),2,{code:'unknown_operation'});
-  outputSchema='{"pattern":"a"}';
+  outputSchema='{"pattern":"(a)"}';
   await diag(validate('null'),1,{code:'unsupported_schema',schemaPath:'/pattern'});
   assert.deepEqual(methods,Array(7).fill('GET'));
   for(const [args,stdin] of [[validate('{'),undefined],[validate('-'),Buffer.from('{} {}')],[validate('1e1000001'),undefined],[validate('{"a":1,"a":2}'),undefined],[[...validate('-'),'--input','-'],Buffer.from('null')]]){
@@ -398,4 +402,25 @@ test('explicit Wode tools export projects operation declarations only and never 
     assert.equal((await remote.run([...args,...conflict],{config:config()})).abiError,'unsupported-command');
   }
   assert.deepEqual(methods,['GET']);
+});
+
+test('supported bounded patterns validate remote samples locally with discovery-only GETs',async()=>{
+  const methods=[];
+  const remote=await loadWoodCliRemote(module,{endpoint,fetchImpl:async(url,options)=>{
+    methods.push(options.method);
+    assert.equal(url,endpoint+'/service/fixture/schema');
+    assert.equal(options.method,'GET');assert.equal(options.body,undefined);
+    return response(JSON.stringify({tools:{[tool]:{
+      inputSchema:{type:'string',pattern:'^x+$'},outputSchema:{type:'string',pattern:'^a+$'}
+    }}}));
+  }});
+  const args=(flag,value)=>['service','validate','fixture',tool,flag,JSON.stringify(value)];
+  assert.equal(success(await remote.run(args('--input','xxx'),{config:config()})),'{"valid":true}\n');
+  assert.equal(success(await remote.run(args('--output','aaa'),{config:config()})),'{"valid":true}\n');
+  for(const [flag,value] of [['--input','xxY'],['--output','aaY']]){
+    const fail=await remote.run(args(flag,value),{config:config()});
+    assert.equal(fail.exitCode,2);assert.equal(text(fail.stdout),'');
+    assert.deepEqual(JSON.parse(text(fail.stderr)),{code:'schema_mismatch',instancePath:'',schemaPath:'/pattern',keyword:'pattern'});
+  }
+  assert.deepEqual(methods,Array(4).fill('GET'));
 });

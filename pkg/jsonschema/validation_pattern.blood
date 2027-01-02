@@ -84,7 +84,61 @@ priv fn pattern_property_escape(tokens:Vec<u32>,path:str,mut offset:u64,mut budg
     fail .Unsupported{schema_path:path.clone()}
 }
 
-priv fn pattern_escape(tokens:Vec<u32>,path:str,mut offset:u64,mut budget:u64)->PatternEscape fails {ValidationError} {
+// ECMAScript Unicode-mode hexadecimal escapes. Every consumed or
+// inspected digit charges the caller's existing work budget.
+priv fn pattern_hex_digit(c:u32)->Option<u32> {
+    if c>=48u32&&c<=57u32{return .Some(c-48u32)}
+    if c>=65u32&&c<=70u32{return .Some(c-65u32+10u32)}
+    if c>=97u32&&c<=102u32{return .Some(c-97u32+10u32)}
+    .None
+}
+priv fn pattern_fixed_hex(tokens:Vec<u32>,path:str,count:u64,mut offset:u64,mut budget:u64)->u32 fails {ValidationError} {
+    let value=0u32
+    for _ in 0u64..count {
+        if offset>=tokens.len(){fail .InvalidSchema{schema_path:path.clone()}}
+        spend(mut budget,1u64)?
+        let .Some(digit)=pattern_hex_digit(tokens[offset]) else {fail .InvalidSchema{schema_path:path.clone()}}
+        value=value*16u32+digit
+        offset=offset+1u64
+    }
+    value
+}
+priv fn pattern_unicode_escape(tokens:Vec<u32>,path:str,mut offset:u64,mut budget:u64)->u32 fails {ValidationError} {
+    if offset<tokens.len()&&tokens[offset]==123u32 {
+        offset=offset+1u64
+        let start=offset
+        let value=0u32
+        while offset<tokens.len()&&tokens[offset]!=125u32 {
+            spend(mut budget,1u64)?
+            let .Some(digit)=pattern_hex_digit(tokens[offset]) else {fail .InvalidSchema{schema_path:path.clone()}}
+            if value>69631u32{fail .InvalidSchema{schema_path:path.clone()}}
+            value=value*16u32+digit
+            offset=offset+1u64
+        }
+        if offset==start||offset>=tokens.len(){fail .InvalidSchema{schema_path:path.clone()}}
+        offset=offset+1u64
+        return value
+    }
+    let value=pattern_fixed_hex(tokens,path,4u64,mut offset,mut budget)?
+    // Only two adjacent fixed-width Unicode escapes form a UTF-16
+    // surrogate pair. A braced escape remains a separate atom.
+    if value>=55296u32&&value<=56319u32&&offset+6u64<=tokens.len() {
+        spend(mut budget,3u64)?
+        if tokens[offset]==92u32&&tokens[offset+1u64]==117u32&&tokens[offset+2u64]!=123u32 {
+            let next=offset+2u64
+            let low=pattern_fixed_hex(tokens,path,4u64,mut next,mut budget)?
+            if low>=56320u32&&low<=57343u32 {
+                offset=next
+                return 65536u32+(value-55296u32)*1024u32+(low-56320u32)
+            }
+        }
+    }
+    // Unpaired escaped surrogate values are valid regex literals but
+    // cannot occur in the admitted strict Unicode scalar input domain.
+    value
+}
+
+priv fn pattern_escape(tokens:Vec<u32>,path:str,in_class:bool,mut offset:u64,mut budget:u64)->PatternEscape fails {ValidationError} {
     if offset>=tokens.len(){fail .InvalidSchema{schema_path:path.clone()}}
     spend(mut budget,1u64)?
     let scalar=tokens[offset]
@@ -95,6 +149,16 @@ priv fn pattern_escape(tokens:Vec<u32>,path:str,mut offset:u64,mut budget:u64)->
         116u32=>.Literal{scalar:9u32}, // t
         118u32=>.Literal{scalar:11u32}, // v
         102u32=>.Literal{scalar:12u32}, // f
+        48u32=>{ // zero, not an octal escape/backreference.
+            if offset<tokens.len()&&tokens[offset]>=48u32&&tokens[offset]<=57u32 {fail .InvalidSchema{schema_path:path.clone()}}
+            .Literal{scalar:0u32}
+        },
+        98u32=>{ // backspace only within a character class.
+            if !in_class{fail .Unsupported{schema_path:path.clone()}}
+            .Literal{scalar:8u32}
+        },
+        120u32=>.Literal{scalar:pattern_fixed_hex(tokens,path,2u64,mut offset,mut budget)?},
+        117u32=>.Literal{scalar:pattern_unicode_escape(tokens,path,mut offset,mut budget)?},
         99u32=>{ // c: ECMAScript /u ControlLetter, ASCII A-Z or a-z.
             if offset>=tokens.len(){fail .InvalidSchema{schema_path:path.clone()}}
             spend(mut budget,1u64)?
@@ -112,8 +176,8 @@ priv fn pattern_escape(tokens:Vec<u32>,path:str,mut offset:u64,mut budget:u64)->
             let kind=pattern_property_escape(tokens,path,mut offset,mut budget)?
             .Builtin{kind,inverted:scalar==80u32}
         },
-        // Escaped ECMAScript SyntaxCharacter or slash. Numeric escapes
-        // and every other unimplemented escape remain unsupported.
+        // Escaped ECMAScript SyntaxCharacter or slash. Other numeric
+        // escapes and unimplemented assertions remain unsupported.
         94u32 | 36u32 | 92u32 | 46u32 | 42u32 | 43u32 | 63u32 | 40u32 | 41u32 |
         91u32 | 93u32 | 123u32 | 125u32 | 124u32 | 47u32 | 45u32=>.Literal{scalar},
         _=>fail .Unsupported{schema_path:path.clone()},
@@ -126,7 +190,7 @@ priv fn pattern_class_operand(tokens:Vec<u32>,path:str,mut offset:u64,mut budget
     let scalar=tokens[offset]
     if scalar==93u32{fail .InvalidSchema{schema_path:path.clone()}}
     offset=offset+1u64
-    if scalar==92u32{return pattern_escape(tokens,path,mut offset,mut budget)?}
+    if scalar==92u32{return pattern_escape(tokens,path,true,mut offset,mut budget)?}
     .Literal{scalar}
 }
 
@@ -199,13 +263,11 @@ priv fn compile_pattern(text:str,path:str,mut budget:u64)->PatternPlan fails {Va
             46u32=>.Dot,
             91u32=>pattern_class(tokens,path,mut offset,mut budget)?,
             92u32=>{
-                match pattern_escape(tokens,path,mut offset,mut budget)? {
-                    .Literal{scalar:literal}=>{
-                        // Escaped hyphen outside a class is not a
-                        // SyntaxCharacter escape in Unicode mode.
-                        if literal==45u32{fail .Unsupported{schema_path:path.clone()}}
-                        .Literal{scalar:literal}
-                    },
+                // Escaped hyphen outside a class is invalid in Unicode
+                // mode; its numeric literal spelling is valid.
+                if offset<tokens.len()&&tokens[offset]==45u32{fail .Unsupported{schema_path:path.clone()}}
+                match pattern_escape(tokens,path,false,mut offset,mut budget)? {
+                    .Literal{scalar:literal}=>.Literal{scalar:literal},
                     .Builtin{kind,inverted}=>.Builtin{kind,inverted},
                 }
             },

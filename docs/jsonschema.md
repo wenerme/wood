@@ -162,7 +162,7 @@ All schema positions are preflighted **before** instance evaluation; even an
 unsupported keyword inside an absent property fails with `Unsupported`. This
 is deliberately stricter than a general dialect implementation that can treat
 unknown vocabulary as annotations. External and non-schema-location references,
-relative resource IDs without an admitted hierarchical base, dynamic anchors/references,
+relative resource IDs without an admitted hierarchical base, dynamic-reference overrides (see bounded static fallback below),
 legacy dependencies, format assertions, general regex beyond the bounded
 sequence pattern subset (including patternProperties keys), legacy
 array-form items, additionalItems, and unknown keywords are currently
@@ -1465,7 +1465,7 @@ Admitted syntax:
   lazy modifier is admitted because no capture or match position
   is returned and greediness does not change sequence recognition.
 
-Grouping, alternation, lookaround, backreferences, numeric escapes
+Grouping, alternation, lookaround, backreferences, unadmitted numeric escapes
 and interior assertions remain unsupported. The following Unicode17
 section adds the exact admitted shorthand predicates and a single
 named Unicode property; other Unicode property escapes remain Unsupported. Unsupported constructs fail
@@ -1618,7 +1618,7 @@ Digit is ASCII 0–9. Word is ASCII letters, digits and underscore
 (no ignoreCase option). Space follows ECMAScript WhiteSpace and
 LineTerminator, including BOM, excluding NEL and U+180E.
 Other Unicode properties beyond the admitted categories, scripts,
-binary Unicode properties, numeric escapes, assertions, groups and
+binary Unicode properties, unadmitted numeric escapes, assertions, groups and
 arbitrary regex remain explicitly unsupported. This is not a general Unicode property
 registry. Pattern matching and patternProperties share the same
 predicates, reachability algorithm and caller-owned budget.
@@ -1672,8 +1672,8 @@ The exact admitted sequence syntax additionally supports ECMAScript
 control scalars 1 through 26. A following ASCII letter is required
 in Unicode mode, including inside a character class. These escapes
 are literal scalars, so valid ranges such as `[\cA-\cC]` work.
-Malformed control escapes fail InvalidSchema; numeric/hex Unicode
-escapes, word-boundary assertions, groups and unsupported property
+Malformed control escapes fail InvalidSchema; the later numeric literal
+section extends hexadecimal escapes. Word-boundary assertions, groups and unsupported property
 names still fail closed.
 
 From the same pinned Unicode17 DerivedGeneralCategory source we
@@ -1707,3 +1707,88 @@ code, regex backtracking or external resource retrieval is used.
 Native tests separately check Decimal_Number interval boundaries,
 malformed control and property-range syntax, unsupported properties
 in unvisited branches, shared work limits and portable execution.
+
+
+### Bounded numeric literal escapes
+
+The sequence matcher additionally recognizes ECMAScript Unicode-mode
+literal escapes: two hexadecimal digits after `\x`, four after `\u`,
+braced code points `\u{...}` up to U+10FFFF, and `\0` only when
+not followed by a decimal digit. Class-only `\b` represents U+0008;
+word-boundary assertions outside classes remain unsupported. These
+forms work as individual predicates and character-class range endpoints.
+Numeric spellings of syntax characters are literal, never operators.
+
+Adjacent fixed-width high/low surrogate escapes form one non-BMP
+scalar predicate; braced escapes do not participate in this pairing.
+A standalone escaped surrogate is a valid regex literal that cannot
+match any strict admitted JSON string scalar. A class range may span
+surrogate code units, but only actual Unicode scalars can match.
+Raw unpaired JSON surrogates are still rejected at DOM admission.
+Invalid hex digits, truncated escapes, empty or out-of-range braced
+code points, and decimal digits following `\0` fail InvalidSchema.
+Backreferences, octal escape behavior, assertions, groups and
+alternation remain unsupported, not silently ignored.
+
+All escape parsing, including inspected surrogate-pair digits, shares
+the caller's work budget and the existing 4,096-byte pattern bound.
+Accumulation checks the code point ceiling before multiplication.
+The same matcher serves pattern, propertyNames, and patternProperties;
+there is no new engine or runtime dependency.
+
+Reference: [ECMA-262 RegExp pattern syntax](https://tc39.es/ecma262/#sec-patterns),
+Unicode-mode RegExpUnicodeEscapeSequence, CharacterEscape and ClassEscape.
+The independent Node /u verifier
+`scripts/check-jsonschema-numeric-escape-reference.mjs` checks 80
+static schema/instance goldens and 18 invalid-pattern syntax vectors,
+including astral pairing, literal delimiters, Unicode ranges, class
+backspace, NUL, and object selectors. These are additional Wood
+goldens, not new claims of official test-suite coverage.
+
+
+### Bounded local dynamic-reference static fallback
+
+Draft 2020-12 [Core §8.2.3.2](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.3.2)
+defines dynamic references in terms of an initial static resolution and a
+potential dynamic-scope override. Wood now admits only the cases whose
+result is independent of the runtime resource evaluation path:
+
+- `$dynamicAnchor` declares a named anchor in the same static resource
+  namespace as `$anchor`. Both share name validation and duplicate
+  detection. Ordinary `$ref` always stays static.
+- `$dynamicRef` without a plain-name fragment (including JSON Pointers),
+  or initially resolving to a plain `$anchor`, is the corresponding static
+  reference, even if other dynamic anchors have the same name.
+- A dynamic reference initially resolving to a `$dynamicAnchor` is
+  admitted only when its name occurs exactly once among dynamic anchors
+  throughout the admitted document's schema locations. A dynamic override
+  is then impossible. Ordinary static anchors and literal instance data do
+  not participate in this proof.
+
+If another dynamic anchor has that name, admission fails at the
+dynamic-reference keyword with Unsupported, even when the competing
+resource is unreachable for the particular instance. This is deliberately
+conservative: both true override cases and paths that would not enter the
+competing resource are refused. No dynamic scope stack, external resource
+retrieval, dynamic recursion override or general dynamic-reference
+compliance is claimed. Missing static targets still fail InvalidSchema.
+All traversals share the existing depth, pointer and work limits,
+including annotation coverage for adjacent `unevaluatedProperties` and
+`unevaluatedItems`. Both reference keywords can coexist and contribute
+annotations only after their assertions succeed.
+
+Evidence: pinned JSON Schema Test Suite 8f7e745
+[dynamicRef.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/dynamicRef.json)
+(blob 0e7c0ebd3a28b313f269a64dd24403340cd44812) contains 23 modern
+Draft 2020-12 groups / 48 cases. Of 18 local groups / 35 cases, this
+subset admits 11 groups / 18 cases, rejects the seven remaining groups
+requiring dynamic scope or an ambiguity proof, and intentionally excludes
+all five external-schema groups. The independent jsonschema 4.26.0
+oracle checks the 18 admitted official cases plus seven Wood cases
+covering sibling annotation union, recursion and opaque literal data.
+It agrees directly on 23/25 cases; the reference library incorrectly
+uses dynamic resolution for the two official ordinary-$ref-to-dynamic-anchor
+cases. Both divergences are asserted explicitly, and the equivalent
+static-`$anchor` schema is independently checked against the official
+goldens (25/25).
+The full suite remains a future target, not a compliance claim.

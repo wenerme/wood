@@ -1,0 +1,63 @@
+namespace wood.lang.postgres.lex
+
+test "PostgreSQL semantic name paths match independent exact Peggy matrices"{
+    let rules:Vec<QualifiedRule>=[.Identifier,.TargetAlias,.Relation,.Column,.Function]
+    let counts=Vec.filled<u64>(5u64,0u64)
+    let total=0u64
+    for group in 0u64..qualified_case_groups(){
+        for c in qualified_cases(group){
+            for i in 0u64..rules.len(){
+                let result=parse_qualified_units(c.input,rules[i])?
+                match c.results[i]{
+                    .None=>assert result.is_none(),
+                    .Some(expected)=>{
+                        let .Some(value)=result else{assert false;return}
+                        assert value.rule==rules[i]&&value.utf16()==expected
+                        counts[i]=counts[i]+1u64
+                    },
+                }
+                total=total+1u64
+            }
+        }
+    }
+    assert total==4660u64&&counts==[262u64,503u64,535u64,536u64,495u64]
+}
+
+test "PostgreSQL name contexts preserve different keyword classes and exact path bounds"{
+    assert parse_qualified("SELECT",.Identifier)?.is_none()
+    let .Some(quoted)=parse_qualified("\"SELECT\"",.Identifier)? else{assert false;return}
+    assert quoted.to_utf8()?==["SELECT"]
+    assert parse_qualified("BINARY",.Identifier)?.is_none()
+    assert parse_qualified("BINARY",.Function)?.is_some()
+    assert parse_qualified("INTEGER",.Identifier)?.is_some()
+    assert parse_qualified("INTEGER",.Function)?.is_none()
+    assert parse_qualified("INTEGER.fn",.Function)?.is_some()
+    assert parse_qualified("BINARY.fn",.Function)?.is_none()
+    assert parse_qualified("FROM",.TargetAlias)?.is_none()
+    let .Some(alias)=parse_qualified("AS/*nested /* c */ x*/FROM",.TargetAlias)? else{assert false;return}
+    assert alias.to_utf8()?==["from"]
+    let .Some(path)=parse_qualified("A. /* c */ SELECT.\"X.Y\"",.Relation)? else{assert false;return}
+    assert path.to_utf8()?==["a","select","X.Y"]
+    assert parse_qualified("a.b.c.d",.Relation)?.is_none()
+    assert parse_qualified("a.b.c.d",.Column)?.is_some()
+    assert parse_qualified("a.b.c.d.e",.Column)?.is_none()
+    assert parse_qualified("a.b.c.d",.Function)?.is_none()
+    assert parse_qualified("a..b",.Column)?.is_none()
+    let .Some(raw)=parse_qualified_units([65u16,46u16,34u16,55296u16,34u16],.Column)? else{assert false;return}
+    assert raw.utf16()==[[97u16],[55296u16]]&&(try raw.to_utf8()).is_err()
+}
+
+test "PostgreSQL semantic name path resource refusal is distinct from syntax mismatch"{
+    let low=Limits{max_steps:0,max_depth:256,max_input_units:1048576}
+    let stepped:Result<Option<QualifiedName>,Error> =try parse_qualified_units_with([65u16],.Identifier,low)
+    assert stepped is .Err(.StepLimit)
+    let depth=Limits{max_steps:1000000,max_depth:0,max_input_units:1048576}
+    let deep:Result<Option<QualifiedName>,Error> =try parse_qualified_units_with([65u16],.Identifier,depth)
+    assert deep is .Err(.DepthLimit)
+    let short=Limits{max_steps:1000000,max_depth:256,max_input_units:1}
+    let large:Result<Option<QualifiedName>,Error> =try parse_qualified_units_with([65u16,66u16],.Identifier,short)
+    assert large is .Err(.InputLimit)
+    let invalid=Limits{max_steps:1000001,max_depth:256,max_input_units:1048576}
+    let bad:Result<Option<QualifiedName>,Error> =try parse_qualified_units_with([65u16],.Identifier,invalid)
+    assert bad is .Err(.InvalidLimits)
+}

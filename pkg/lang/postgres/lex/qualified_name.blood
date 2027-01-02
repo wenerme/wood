@@ -1,0 +1,45 @@
+namespace wood.lang.postgres.lex
+
+/// Exact Wode rule for the name context. Identifier excludes reserved and
+/// type/function words, target alias has a separate exclusion set unless AS
+/// is present, and unqualified function names have their own keyword rules.
+@derive(Copy,Eq,Show)
+pub enum QualifiedRule { Identifier, TargetAlias, Relation, Column, Function }
+
+/// Ordered decoded name parts. These are Wode's actual semantic results,
+/// not a reconstructed SQL spelling or a resolved catalog path. A single
+/// lexical name has one part. Quoting is decoded and raw spelling is not
+/// represented; retain the caller's input if source spelling is needed.
+pub struct QualifiedName { pub rule:QualifiedRule, priv parts:Vec<Vec<u16>> }
+
+pub fn QualifiedName.utf16(value:QualifiedName)->Vec<Vec<u16>>{value.parts.clone()}
+
+/// Converts each decoded part independently, rejecting malformed UTF16.
+pub fn QualifiedName.to_utf8(value:QualifiedName)->Vec<str> fails {std.Malformed}{
+    let result=Vec.new<str>()
+    for part in value.parts{result.push(std.utf16.utf16_to_utf8_strict(part)?)}
+    move result
+}
+
+/// Whole-input rule, with exact original trivia, quoting, bounded path
+/// length and context-specific keyword semantics. No SQL parser or catalog
+/// resolution implied. Resource/hook errors remain distinct from syntax.
+pub fn parse_qualified_units_with(input:Vec<u16>,rule:QualifiedRule,limits:Limits)->Option<QualifiedName> fails {Error}{
+    let start=match rule{
+        .Identifier=>"identifier",
+        .TargetAlias=>"target_alias",
+        .Relation=>"relation_name",
+        .Column=>"column_name",
+        .Function=>"function_name",
+    }
+    let .Some(parts)=wood.lang.postgres.lex.qualified_generated.decode_qualified(input,start,limits)? else{return .None}
+    let max_parts=match rule{.Identifier=>1u64,.TargetAlias=>1u64,.Relation=>3u64,.Column=>4u64,.Function=>3u64}
+    if parts.is_empty()||parts.len()>max_parts{fail .Invariant}
+    .Some(QualifiedName{rule,parts:move parts})
+}
+pub fn parse_qualified_units(input:Vec<u16>,rule:QualifiedRule)->Option<QualifiedName> fails {Error}{
+    parse_qualified_units_with(input,rule,Limits.defaults())?
+}
+pub fn parse_qualified(input:str,rule:QualifiedRule)->Option<QualifiedName> fails {Error}{
+    parse_qualified_units(std.utf16.utf8_to_utf16(input),rule)?
+}

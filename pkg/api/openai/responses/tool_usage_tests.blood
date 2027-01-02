@@ -1,0 +1,62 @@
+namespace wood.api.openai.responses
+
+test "native hosted tool usage retains exact independent counts and nested breakdowns" {
+    let details=ImageTokenDetails.new(9007199254740993u64,0)
+    details.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"vendor":1.00e99}"#)?,[])?
+    let cached=ImageCachedTokenDetails.new(0,1)
+    cached.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"future":false}"#)?,[])?
+    let image=ImageToolUsage{
+        input_tokens:9007199254740993,
+        input_tokens_details:details,
+        output_tokens:7,
+        total_tokens:9007199254741000,
+        cached_tokens:.Set{value:0},
+        cached_tokens_details:.Set{value:cached},
+        output_tokens_details:.Set{value:ImageTokenDetails.new(5,2)},
+    }
+    let web=WebSearchToolUsage.new(0)
+    let tool=ToolUsage{image_gen:image,web_search:web,extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"future_tool":{"n":9007199254740993},"future_tool":null}"#)?,[])?}
+    let golden=r#"{"image_gen":{"input_tokens":9007199254740993,"input_tokens_details":{"image_tokens":9007199254740993,"text_tokens":0,"vendor":1.00e99},"output_tokens":7,"total_tokens":9007199254741000,"cached_tokens":0,"cached_tokens_details":{"cached_image_tokens":0,"cached_text_tokens":1,"future":false},"output_tokens_details":{"image_tokens":5,"text_tokens":2}},"web_search":{"num_requests":0},"future_tool":{"n":9007199254740993},"future_tool":null}"#
+    assert tool.encode()?==golden
+    let reply=Response.new("fixture",[])
+    reply.usage=.Set{value:Usage.new(1,2,3)}
+    reply.tool_usage=.Set{value:tool}
+    let response_gold="{\"id\":\"fixture\",\"object\":\"response\",\"output\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":2,\"total_tokens\":3},\"tool_usage\":${golden}}"
+    assert reply.encode()?==response_gold
+    let decoded=Response.decode(response_gold)?
+    let .Set{value:reported}=decoded.tool_usage else{assert false;return}
+    let .Set{value:base}=decoded.usage else{assert false;return}
+    assert base.total_tokens==3u64&&reported.image_gen.total_tokens==9007199254741000u64
+    assert reported.image_gen.input_tokens==9007199254740993u64&&reported.image_gen.output_tokens==7u64&&reported.web_search.num_requests==0u64
+    assert reported.image_gen.input_tokens_details.image_tokens==9007199254740993u64&&reported.image_gen.input_tokens_details.text_tokens==0u64
+    assert reported.image_gen.cached_tokens==.Set{value:0u64}
+    let .Set{value:cache}=reported.image_gen.cached_tokens_details else{assert false;return}
+    let .Set{value:output}=reported.image_gen.output_tokens_details else{assert false;return}
+    assert cache.cached_image_tokens==0u64&&cache.cached_text_tokens==1u64&&output.image_tokens==5u64&&output.text_tokens==2u64
+    assert reported.encode()?==golden&&decoded.encode()?==response_gold
+    let event=LifecycleEvent.new(.Completed,1,decoded)
+    let .Set{value:inside}=LifecycleEvent.decode(event.encode()?)?.response.tool_usage else{assert false;return}
+    assert inside.encode()?==golden
+}
+test "native hosted usage preserves missing null zero and opaque nested fields" {
+    assert Response.new("fixture",[]).tool_usage is .Unchanged
+    let raw=r#"{"id":"fixture","object":"response","output":[],"tool_usage":null}"#
+    assert Response.decode(raw)?.tool_usage is .Clear&&Response.decode(raw)?.encode()?==raw
+    let minimal=r#"{"image_gen":{"input_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"total_tokens":0},"web_search":{"num_requests":0}}"#
+    let m=ToolUsage.decode(minimal)?
+    assert m.image_gen.cached_tokens is .Unchanged&&m.image_gen.cached_tokens_details is .Unchanged&&m.image_gen.output_tokens_details is .Unchanged&&m.encode()?==minimal
+    let clear=r#"{"image_gen":{"input_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"total_tokens":0,"cached_tokens":null,"cached_tokens_details":null,"output_tokens_details":null},"web_search":{"num_requests":9007199254740993,"vendor":null}}"#
+    let c=ToolUsage.decode(clear)?
+    assert c.image_gen.cached_tokens is .Clear&&c.image_gen.cached_tokens_details is .Clear&&c.image_gen.output_tokens_details is .Clear&&c.web_search.num_requests==9007199254740993u64&&c.encode()?==clear
+}
+test "native hosted usage rejects malformed required counts and duplicate known fields" {
+    for raw in [
+        r#"{}"#,
+        r#"{"image_gen":null,"web_search":{"num_requests":0}}"#,
+        r#"{"image_gen":{"input_tokens":0,"output_tokens":0,"total_tokens":0},"web_search":{"num_requests":0}}"#,
+        r#"{"image_gen":{"input_tokens":-1,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"total_tokens":0},"web_search":{"num_requests":0}}"#,
+        r#"{"image_gen":{"input_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":false},"output_tokens":0,"total_tokens":0},"web_search":{"num_requests":0}}"#,
+        r#"{"image_gen":{"input_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"total_tokens":0,"cached_tokens_details":{}},"web_search":{"num_requests":0}}"#,
+        r#"{"image_gen":{"input_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"total_tokens":0},"web_search":{"num_requests":0,"num_requests":1}}"#,
+    ] {let rejected:Option<ToolUsage> = try ToolUsage.decode(raw);assert rejected.is_none()}
+}

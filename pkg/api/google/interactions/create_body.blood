@@ -1,0 +1,41 @@
+namespace wood.api.google.interactions
+
+/// Native untagged create body with precisely one branch identity.
+/// Standalone DTOs remain useful for tolerant inspection; this union checks
+/// ambiguity before binding a create operation.
+pub enum CreateBody {
+    Model{value:CreateModelRequest}
+    Agent{value:CreateAgentRequest}
+}
+priv fn create_body_has(v:std.json.Value,key:str)->bool fails {wood.api.wire.WireError}{
+    !(wood.api.wire.wire_field(v,key)? is .Unchanged)
+}
+pub fn CreateBody.from_value(v:std.json.Value)->CreateBody fails {wood.api.wire.WireError}{
+    let model=create_body_has(v,"model")?
+    let agent=create_body_has(v,"agent")?
+    if model==agent{fail .WrongProtocol{expected:"exactly one create body identity (model or agent)"}}
+    if model{return .Model{value:CreateModelRequest.from_value(v)?}}
+    .Agent{value:CreateAgentRequest.from_value(v)?}
+}
+pub fn CreateBody.to_value(v:CreateBody)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Model{value}=>{
+            let raw=value.to_value()?
+            if create_body_has(raw,"agent")?{fail .WrongProtocol{expected:"model create body without agent identity"}}
+            raw
+        },
+        .Agent{value}=>{
+            let raw=value.to_value()?
+            if create_body_has(raw,"model")?{fail .WrongProtocol{expected:"agent create body without model identity"}}
+            raw
+        }
+    }
+}
+pub fn CreateBody.streaming(v:CreateBody)->bool{
+    match v{
+        .Model{value}=>value.stream==.Set{value:true},
+        .Agent{value}=>value.stream==.Set{value:true}
+    }
+}
+pub fn CreateBody.decode(text:str)->CreateBody fails {std.json.Bad,wood.api.wire.WireError}{CreateBody.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CreateBody.encode(v:CreateBody)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

@@ -56,32 +56,43 @@ priv fn hook_column_single(input:Vec<u16>,start:u64,end:u64,move labels:Vec<Name
     let .Some(label)=popped else{return .None}
     .Some(.List{items:[move label.value]})
 }
-priv fn parse_name_capture(input:Vec<u16>,rule:str)->Option<Capture> fails {Error}{
-    parse_capture_with(input,.Some(std.utf16.utf8_to_utf16(rule)),peg_limits_defaults()) catch{
-        RecognitionError.StepLimit=>fail .StepLimit,
-        RecognitionError.DepthLimit=>fail .DepthLimit,
-        RecognitionError.InputLimit=>fail .InputLimit,
-        _=>fail .Invariant,
+// Compile-time start selection in the canonical private generated program.
+// Allowed order: Identifier(0), ObjectIdentifier(1), QualifiedName(2),
+// ColumnPath(3), TypeWord(4), TypeName(5).
+priv fn name_capture_error(error:RecognitionError)->Error{
+    match error{
+        .StepLimit=>.StepLimit,
+        .DepthLimit=>.DepthLimit,
+        .InputLimit=>.InputLimit,
+        _=>.Invariant,
     }
 }
 /// Exact ObjectIdentifier admits singular single-quoted names unlike Identifier.
 pub fn parse_object_units(input:Vec<u16>)->Option<Token> fails {Error}{
-    let .Some(capture)=parse_name_capture(input,"ObjectIdentifier")? else{return .None}
+    let result=peg_parse_entry_1(input,peg_limits_defaults()) catch {error=>fail name_capture_error(error)}
+    let .Some(capture)=result else{return .None}
     .Some(token_from_capture(move capture)?)
 }
 pub fn parse_object(input:str)->Option<Token> fails {Error}{parse_object_units(std.utf16.utf8_to_utf16(input))?}
-priv fn parse_name_path_units(input:Vec<u16>,rule:str,max_parts:u64)->Option<NamePath> fails {Error}{
-    let .Some(capture)=parse_name_capture(input,rule)? else{return .None}
+priv fn decode_name_path(move capture:Capture,max_parts:u64)->NamePath fails {Error}{
     let .List{items}=capture else{fail .Invariant}
     if items.is_empty()||items.len()>max_parts{fail .Invariant}
     let parts=Vec.new<Token>()
     for item in move items{parts.push(token_from_capture(move item)?)}
-    .Some(NamePath{parts:move parts})
+    NamePath{parts:move parts}
 }
 /// QualifiedName admits one or two ObjectIdentifier components.
-pub fn parse_qualified_units(input:Vec<u16>)->Option<NamePath> fails {Error}{parse_name_path_units(input,"QualifiedName",2u64)?}
+pub fn parse_qualified_units(input:Vec<u16>)->Option<NamePath> fails {Error}{
+    let result=peg_parse_entry_2(input,peg_limits_defaults()) catch {error=>fail name_capture_error(error)}
+    let .Some(capture)=result else{return .None}
+    .Some(decode_name_path(move capture,2u64)?)
+}
 pub fn parse_qualified(input:str)->Option<NamePath> fails {Error}{parse_qualified_units(std.utf16.utf8_to_utf16(input))?}
 /// ColumnPath admits a lone Identifier, or two/three ObjectIdentifiers.
 /// A lone single-quoted object name is therefore not a ColumnPath.
-pub fn parse_column_units(input:Vec<u16>)->Option<NamePath> fails {Error}{parse_name_path_units(input,"ColumnPath",3u64)?}
+pub fn parse_column_units(input:Vec<u16>)->Option<NamePath> fails {Error}{
+    let result=peg_parse_entry_3(input,peg_limits_defaults()) catch {error=>fail name_capture_error(error)}
+    let .Some(capture)=result else{return .None}
+    .Some(decode_name_path(move capture,3u64)?)
+}
 pub fn parse_column(input:str)->Option<NamePath> fails {Error}{parse_column_units(std.utf16.utf8_to_utf16(input))?}

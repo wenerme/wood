@@ -159,15 +159,15 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
                 let .Object{keys:ks,values:vs}=x else {fail .InvalidSchema{schema_path:p}}
                 for j in 0u64..ks.len() {preflight(root,vs.get(j),pointer(p,ks.get(j)),mut budget)?}
             },
-            "$$anchor" => {
+            "$$anchor" | "$$dynamicAnchor" => {
                 let .Str{value:name}=x else {fail .InvalidSchema{schema_path:p}}
                 validate_anchor_name(name,p,mut budget)?
                 // Even unreferenced duplicate declarations fail closed.
                 let scope=nearest_static_resource(root,p,0u64,mut budget)?
                 let _=locate_anchor(root,name,p,scope,0u64,mut budget)?
             },
-            "$$ref" => {
-                let reference=parse_schema_reference(root,x,p,0u64,mut budget)?
+            "$$ref" | "$$dynamicRef" => {
+                let reference=parse_reference_keyword(root,x,p,k,0u64,mut budget)?
                 check_target(root,move reference,p,mut budget)?
             },
             "contentEncoding" | "contentMediaType" => {
@@ -500,9 +500,9 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
             },
             "then" | "else" => {}, // Assertions apply only via adjacent if.
 
-            "$$ref" => {
+            "$$ref" | "$$dynamicRef" => {
                 has_reference=true
-                let reference=parse_schema_reference(root,x,p,depth+1u64,mut budget)?
+                let reference=parse_reference_keyword(root,x,p,k,depth+1u64,mut budget)?
                 if resolve_local_reference(root,move reference,p,value,ip,depth+1u64,false,mut budget)? is .Some(f) {return .Some(f)}
             },
             // These are Draft 2020-12 annotations only. Do not decode or
