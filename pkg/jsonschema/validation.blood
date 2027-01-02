@@ -113,6 +113,7 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
             "prefixItems" => preflight_choices(root,x,p,mut budget)?,
             "items" => preflight(root,x,p,mut budget)?,
             "contains" => preflight(root,x,p,mut budget)?,
+            "unevaluatedItems" => preflight_local_unevaluated(root,v,x,p,mut budget)?,
             "additionalProperties" => preflight(root,x,p,mut budget)?,
             "propertyNames" => preflight(root,x,p,mut budget)?,
             "minimum" | "maximum" | "exclusiveMinimum" | "exclusiveMaximum" => {
@@ -252,6 +253,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
         return .None
     }
     let .Object{keys,values}=schema else { fail .InvalidSchema{schema_path:sp.clone()} }
+    let has_unevaluated_items=false
     for i in 0u64..keys.len() {
         let k=keys.get(i)
         let x=values.get(i)
@@ -359,6 +361,10 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                 }
             },
             "minContains" | "maxContains" => {}, // Applied only with adjacent contains.
+            // Local remaining-item coverage requires successful sibling
+            // assertions, independent of JSON member order.
+            "unevaluatedItems" => {has_unevaluated_items=true},
+
             "minimum" | "maximum" | "exclusiveMinimum" | "exclusiveMaximum" => {
                 if value is .Number{value:n} {
                     if x is .Number{value:b} {
@@ -470,6 +476,14 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
             "format" | "deprecated" | "readOnly" | "writeOnly" => {},
 
             _ => {}, // Preflight has already admitted only understood keywords.
+        }
+    }
+    if has_unevaluated_items {
+        lookup_cost(schema,"unevaluatedItems",mut budget)?
+        if schema.get_view("unevaluatedItems") is .Some(nested) {
+            if evaluate_local_unevaluated(root,schema,nested,value,sp,ip,depth,mut budget)? is .Some(f) {
+                return .Some(f)
+            }
         }
     }
     .None
