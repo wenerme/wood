@@ -29,6 +29,11 @@ woctl service.
   including the u64 boundary, unknown-field rejection and invalid output.
   No discovery is needed for an ordinary ungated invocation; discovery
   metadata never grants permissions.
+- `Discovery.from_operations(page_schema())` publishes the local typed
+  contract in Wode's operation-only discovery format. An independent
+  Wode-shaped fixture verifies the exact tool schema, with no inferred service
+  identity or principal binding; the same publication is checked by the
+  native and freestanding WASM smoke.
 
 Run with the pinned compiler installed:
 

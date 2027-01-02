@@ -1,0 +1,56 @@
+namespace wood.service.remote
+
+/// Publish only the operation contracts of a portable service as Wode's
+/// native discovery shape. The configured service name is a routing selector,
+/// not a declaration. Reduced metadata cannot recreate source identities or
+/// principal binding, and is deliberately excluded. No Runtime effects,
+/// authentication or invocation occur here.
+pub fn Discovery.from_operations(schema:wood.service.Schema) -> Discovery fails { Error, wood.api.wire.WireError, wood.service.Error } {
+    schema.validate()?
+    let tools = std.json.object()
+    for operation in schema.operations {
+        let object = std.json.object()
+        if operation.title is .Some(value) {
+            object.push("title", .Str{value:value.clone()})
+        }
+        if operation.description is .Some(value) {
+            object.push("description", .Str{value:value.clone()})
+        }
+        let input = operation.input_schema.as_value()
+        // JSON Schema allows boolean documents, but Wode's ServiceTool
+        // contract requires objects. Do not silently substitute alternatives.
+        if !input.is_object() { fail .InvalidSchema }
+        object.push("inputSchema", input.clone())
+        if operation.output_schema is .Some(output_schema) {
+            let output = output_schema.as_value()
+            if !output.is_object() { fail .InvalidSchema }
+            object.push("outputSchema", output.clone())
+        }
+        // False is a conservative common summary; when no hint was declared,
+        // do not invent an explicit false. Explicit local read-only=true is
+        // an authored contract and can be carried as a descriptive hint.
+        let annotations = match operation.annotations {
+            .Some(value) => value,
+            .None => wood.service.OperationAnnotations{},
+        }
+        if operation.annotations.is_some() || operation.read_only {
+            let hints = std.json.object()
+            if annotations.read_only_hint is .Some(value) {
+                hints.push("readOnlyHint", .Bool{value})
+            } else if operation.read_only {
+                hints.push("readOnlyHint", .Bool{value:true})
+            }
+            if annotations.destructive_hint is .Some(value) {
+                hints.push("destructiveHint", .Bool{value})
+            }
+            if annotations.supports_dry_run is .Some(value) {
+                hints.push("supportsDryRun", .Bool{value})
+            }
+            object.push("annotations", hints.finish())
+        }
+        tools.push(operation.name, object.finish())
+    }
+    let root = std.json.object()
+    root.push("tools", tools.finish())
+    Discovery.from_value(root.finish())?
+}

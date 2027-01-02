@@ -489,6 +489,28 @@ browser paths use the same single discovery, with no new invocation.
 This view cannot be combined with --operations, --method or --schema and
 does not change the default full or compact operation outputs.
 
+Use `woctl service describe NAME --wode-tools` to export portable operation
+contracts in Wode's `ServiceSchema.tools` discovery shape. Unlike full
+description, it is a protocol publication projection: no configured ID,
+declared service metadata, identities, principal binding, credentials or
+unknown operation-level extensions are synthesized or exported. Known schema
+objects (including their extension keywords and exact numeric lexemes),
+optional title, description, output schema and annotations are retained.
+An explicit local read-only summary of true becomes `readOnlyHint:true`;
+a default false does not invent an explicit false annotation. A valid
+portable boolean JSON Schema cannot be published through this Wode
+contract, which requires object schemas; export fails with fixed stderr
+and no stdout. This is a discovery-only view (one GET in remote mode),
+mutually exclusive with `--metadata`, `--operations`, `--method` and
+`--schema`.
+
+Library/server adapters may use
+`wood.service.remote.Discovery.from_operations(schema)` to publish this
+same operation-only contract without any host effects. This is not a
+lossless reconstruction of provider-native discovery; use the explicit
+`Discovery.wire()` on an original admitted native document for its raw
+fields. The generated publication provides no access or identity grants.
+
 Native remote invocation and the stepped host return the same fixed
 diagnostics for invalid admitted output DOM and failed common schema
 projection. Malformed wire, HTTP status, transport and failed preflight

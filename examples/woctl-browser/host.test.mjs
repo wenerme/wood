@@ -19,6 +19,8 @@ test('native and freestanding WebAssembly execute the same Blood command definit
     ['service','describe','retry'], ['service','describe','retry','--method','delay'],
     ['service','describe','retry','--operations'],
     ['service','describe','retry','--metadata'],
+    ['service','describe','retry','--wode-tools'],
+    ['service','describe','retry','--wode-tools','--metadata'],
     ['service','describe','retry','--metadata','--operations'],
     ['service','describe','retry','--operations','--method','delay'],
     ['service','describe','retry','--operations','--schema','input'],
@@ -54,6 +56,12 @@ test('native and freestanding WebAssembly execute the same Blood command definit
   assert.deepEqual(checked.stdout,new Uint8Array(nativeChecked.stdout));
   assert.equal(text(checked.stdout),'{"valid":true}\n');
   assert.equal(text(checked.stderr),'');
+  const wode=cli.run(['service','describe','retry','--wode-tools'],{env});
+  assert.equal(wode.exitCode,0);assert.equal(text(wode.stderr),'');
+  const wodeContract=JSON.parse(text(wode.stdout));
+  assert.deepEqual(Object.keys(wodeContract),['tools']);
+  assert.deepEqual(wodeContract.tools.delay.inputSchema,{type:'object',properties:{attempt:{type:'integer',minimum:0}},required:['attempt']});
+  assert.deepEqual(wodeContract.tools.delay.annotations,{readOnlyHint:true});
   const metadata=cli.run(['service','describe','retry','--metadata'],{env});
   assert.equal(metadata.exitCode,0);assert.equal(text(metadata.stderr),'');
   assert.equal(text(metadata.stdout),'{"configuredId":"retry"}\n');

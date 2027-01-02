@@ -6,6 +6,7 @@ pub enum DescriptionView {
     All
     Operations
     Metadata
+    WodeTools
     Method { name:str, part:DescriptionPart }
     Validate { name:str, part:ValidationPart, instance:wood.jsonschema.AdmittedInstance }
 }
@@ -18,7 +19,11 @@ priv fn description_view(method:Option<str>,schema:Option<str>)->Option<Descript
     }
     .Some(.Method{name:name.clone(),part})
 }
-priv fn description_view_with_options(method:Option<str>,schema:Option<str>,operations:bool,metadata:bool)->Option<DescriptionView> {
+priv fn description_view_with_options(method:Option<str>,schema:Option<str>,operations:bool,metadata:bool,wode_tools:bool)->Option<DescriptionView> {
+    if wode_tools {
+        if operations || metadata || method.is_some() || schema.is_some() {return .None}
+        return .Some(.WodeTools)
+    }
     if metadata {
         if operations || method.is_some() || schema.is_some() {return .None}
         return .Some(.Metadata)
@@ -46,6 +51,13 @@ priv fn describe_output(schema:wood.service.Schema,presentation:DescriptionView)
         .All=>description_json(service_schema_json(schema)),
         .Operations=>description_json(service_description_json(schema,false)),
         .Metadata=>description_json(service_metadata_json(schema)),
+        .WodeTools=>{
+            let exported:Option<wood.service.remote.Discovery>=try wood.service.remote.Discovery.from_operations(schema)
+            let .Some(discovery)=exported else {
+                return RemoteOutput{code:1u8,stdout:"",stderr:"service discovery failed: cannot export Wode tools\n"}
+            }
+            description_json(discovery.wire())
+        },
         .Validate{name,part,instance}=>validate_discovered(schema,name,part,instance),
         .Method{name,part}=>{
             let .Some(operation)=schema.find(name) else {

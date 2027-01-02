@@ -155,6 +155,20 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
         assert run(*describe,'--operations')==operations_without_metadata
         assert requests[begin:]==[('GET','/service/demo/schema',secret)]*3
         begin=len(requests)
+        exported=run(*describe,'--wode-tools')
+        assert json.loads(exported)=={'tools':{method:{
+          'title':'Fixture method','description':'Added after executable was built',
+          'inputSchema':input_schema[0],'outputSchema':{'type':'integer'},
+          'annotations':{'readOnlyHint':True,'destructiveHint':False,'supportsDryRun':True}},
+          'legacy':{'inputSchema':{}}}}
+        for withheld in [identity,second_identity,principal,credential,'declared-provider-id']:
+            assert withheld.encode() not in exported
+        assert requests[begin:]==[('GET','/service/demo/schema',secret)]
+        begin=len(requests)
+        for conflict in [('--metadata',),('--operations',),('--method',method),('--schema','input')]:
+            run(*describe,'--wode-tools',*conflict,code=2)
+        assert len(requests)==begin
+        begin=len(requests)
         for conflict in [('--operations',),('--method',method),('--schema','input')]:
             run(*describe,'--metadata',*conflict,code=2)
         assert len(requests)==begin

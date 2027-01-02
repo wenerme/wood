@@ -1,0 +1,42 @@
+namespace wood.service.remote
+
+test "portable operation publication preserves documented Wode fields without routing or identity declarations" {
+    let input=wood.jsonschema.Schema.parse(r#"{"type":"object","x-number":1.00e+2}"#)?
+    let output=wood.jsonschema.Schema.parse(r#"{"type":"integer","x-max":9007199254740993}"#)?
+    let schema=wood.service.Schema.new("configured-alias",[
+        wood.service.Operation{name:"withHints",title:.Some(""),description:.Some("fixture"),input_schema:input,output_schema:.Some(output),read_only:false,
+            annotations:.Some(wood.service.OperationAnnotations{read_only_hint:.Some(false),destructive_hint:.Some(true),supports_dry_run:.Some(false)})},
+        wood.service.Operation{name:"localRead",description:.None,input_schema:wood.jsonschema.Schema.any(),output_schema:.None,read_only:true},
+        wood.service.Operation{name:"legacy",description:.None,input_schema:wood.jsonschema.Schema.any(),output_schema:.None,read_only:false},
+        wood.service.Operation{name:"emptyHints",description:.None,input_schema:wood.jsonschema.Schema.any(),output_schema:.None,read_only:false,annotations:.Some(wood.service.OperationAnnotations{})},
+    ])?
+    schema.metadata=.Some(wood.service.SchemaMetadata{declared_service:.Some(wood.service.ServiceDeclaration{id:.Some("remote-private-claim")}),identity_count:.Some(2u64),principal_binding:.Some(true)})
+    let discovery=Discovery.from_operations(schema)?
+    assert discovery.metadata().is_none()
+    assert discovery.wire().encode()==r#"{"tools":{"withHints":{"title":"","description":"fixture","inputSchema":{"type":"object","x-number":1.00e+2},"outputSchema":{"type":"integer","x-max":9007199254740993},"annotations":{"readOnlyHint":false,"destructiveHint":true,"supportsDryRun":false}},"localRead":{"inputSchema":{},"annotations":{"readOnlyHint":true}},"legacy":{"inputSchema":{}},"emptyHints":{"inputSchema":{},"annotations":{}}}}"#
+    let decoded=discovery.to_service_schema("other-route")?
+    assert decoded.name=="other-route" && decoded.metadata.is_none()
+    let .Some(with_hints)=decoded.find("withHints") else {assert false;return}
+    let .Some(hints)=with_hints.annotations else {assert false;return}
+    assert hints.read_only_hint==.Some(false) && hints.destructive_hint==.Some(true) && hints.supports_dry_run==.Some(false)
+    let .Some(read)=decoded.find("localRead") else {assert false;return}
+    assert read.read_only
+    let .Some(legacy)=decoded.find("legacy") else {assert false;return}
+    assert !legacy.read_only && legacy.annotations.is_none() && legacy.output_schema.is_none()
+    assert Discovery.from_operations(decoded)?.wire().encode()==discovery.wire().encode()
+}
+test "publication rejects nonrepresentable boolean schemas and invalid common operation metadata" {
+    let boolean_input=wood.service.Operation{name:"bad",description:.None,input_schema:wood.jsonschema.Schema.boolean(false),output_schema:.None,read_only:false}
+    let boolean_output=wood.service.Operation{name:"bad",description:.None,input_schema:wood.jsonschema.Schema.any(),output_schema:.Some(wood.jsonschema.Schema.boolean(true)),read_only:false}
+    for operation in [boolean_input,boolean_output] {
+        let schema=wood.service.Schema.new("fixture",[operation.clone()])?
+        assert (try {let _=Discovery.from_operations(schema)?;false} catch {Error.InvalidSchema=>true,_=>?})
+    }
+    let op=wood.service.Operation{name:"duplicate",description:.None,input_schema:wood.jsonschema.Schema.any(),output_schema:.None,read_only:false}
+    let duplicate=wood.service.Schema{name:"fixture",operations:[op.clone(),op.clone()]}
+    assert (try {let _=Discovery.from_operations(duplicate)?;false} catch {wood.service.Error.InvalidDefinition=>true,_=>?})
+    op.annotations=.Some(wood.service.OperationAnnotations{read_only_hint:.Some(true)})
+    let inconsistent=wood.service.Schema{name:"fixture",operations:[op]}
+    assert (try {let _=Discovery.from_operations(inconsistent)?;false} catch {wood.service.Error.InvalidDefinition=>true,_=>?})
+    assert Discovery.from_operations(wood.service.Schema.new("fixture",[])?)?.wire().encode()==r#"{"tools":{}}"#
+}

@@ -127,3 +127,32 @@ test "metadata projection is opt-in, omits absent metadata and refuses conflicti
         assert std.bytes.to_str(captured.stderr.view_of())?=="invalid service description selection\ninvalid service description selection\ninvalid service description selection\n"
     }
 }
+
+test "Wode tools export is explicit, refuses unsupported boolean contracts and does not discover on conflict" {
+    let local=description_fixture()?
+    let enriched=local.clone()
+    enriched.metadata=.Some(wood.service.SchemaMetadata{declared_service:.Some(wood.service.ServiceDeclaration{id:.Some("private-declaration")}),identity_count:.Some(9u64),principal_binding:.Some(true)})
+    let output=describe_output(enriched,.WodeTools)
+    assert output.code==0u8 && output.stderr==""
+    let expected=r#"{"tools":{"serverOnly":{"title":"Fixture","inputSchema":{"type":"object","x-number":1.00e+2},"outputSchema":{"type":"integer","x-max":9007199254740993},"annotations":{"readOnlyHint":false,"supportsDryRun":true}},"legacy":{"inputSchema":{}}}}"#
+    expected.push("\n")
+    assert output.stdout==expected
+    assert describe_output(local,.All).stdout==describe_output(enriched,.All).stdout
+    assert describe_output(local,.Operations).stdout==describe_output(enriched,.Operations).stdout
+    let boolean=wood.service.Schema.new("fixture",[wood.service.Operation{name:"unsupported",description:.None,input_schema:wood.jsonschema.Schema.boolean(false),output_schema:.None,read_only:false}])?
+    let rejected=describe_output(boolean,.WodeTools)
+    assert rejected.code==1u8 && rejected.stdout.is_empty() && rejected.stderr=="service discovery failed: cannot export Wode tools\n"
+    let environment=std.sys.EnvMap.empty_in(.Exact)
+    provide {wood.cli.io.Stdio.Buffered(description_buffer()),wood.config.Store.DescriptionFixture,wood.service.Runtime.NoDiscoveryFixture} {
+        assert run(["service","describe","demo","--wode-tools","--operations"],environment,local_catalog(),"local")?==2u8
+        assert run(["service","describe","demo","--wode-tools","--metadata"],environment,local_catalog(),"local")?==2u8
+        assert run(["service","describe","demo","--wode-tools","--method","serverOnly"],environment,local_catalog(),"local")?==2u8
+        assert run(["service","describe","demo","--wode-tools","--schema","input"],environment,local_catalog(),"local")?==2u8
+        let captured=wood.cli.io.Capture.snapshot()
+        assert captured.stdout.is_empty()
+        let message="invalid service description selection\n"
+        let expected=message.clone()
+        expected.push(message);expected.push(message);expected.push(message)
+        assert std.bytes.to_str(captured.stderr.view_of())?==expected
+    }
+}

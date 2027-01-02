@@ -377,3 +377,25 @@ test('output sample validation selects only the discovered output contract; no s
   }
   assert.deepEqual(methods,Array(7).fill('GET'));
 });
+
+test('explicit Wode tools export projects operation declarations only and never invokes',async()=>{
+  const methods=[];const wire={service:{id:'private-declaration'},identities:['private-selector'],principalBinding:true,tools:{
+    [tool]:{title:'',description:'Fixture',inputSchema:{type:'object'},outputSchema:{type:'integer'},annotations:{readOnlyHint:false,supportsDryRun:false},future:'private-tool-extension'},
+    legacy:{inputSchema:{}},empty:{inputSchema:{},annotations:{}},
+  }};
+  const remote=await loadWoodCliRemote(module,{endpoint,fetchImpl:async(url,options)=>{
+    methods.push(options.method);assert.equal(options.method,'GET');assert.equal(url,endpoint+'/service/fixture/schema');assert.equal(options.body,undefined);
+    return response(JSON.stringify(wire));
+  }});
+  const args=[...describe,'--wode-tools'];
+  const exported=success(await remote.run(args,{config:config()}));
+  assert.deepEqual(JSON.parse(exported),{tools:{
+    [tool]:{title:'',description:'Fixture',inputSchema:{type:'object'},outputSchema:{type:'integer'},annotations:{readOnlyHint:false,supportsDryRun:false}},
+    legacy:{inputSchema:{}},empty:{inputSchema:{},annotations:{}},
+  }});
+  assert.ok(!exported.includes('private-'));assert.deepEqual(methods,['GET']);
+  for(const conflict of [['--metadata'],['--operations'],['--method',tool],['--schema','input']]){
+    assert.equal((await remote.run([...args,...conflict],{config:config()})).abiError,'unsupported-command');
+  }
+  assert.deepEqual(methods,['GET']);
+});
