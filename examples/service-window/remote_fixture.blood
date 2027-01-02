@@ -222,3 +222,22 @@ pub fn typed_response_fixture()->bool fails {wood.service.Error} {
 test "portable typed result publication and admission distinguish no-content from explicit JSON" {
     assert typed_response_fixture()?
 }
+
+/// Explicit, synthetic request context composition is reusable without
+/// a transport or Runtime. Agreement does not authorize a call.
+pub fn requested_context_fixture()->bool fails {wood.service.Error,wood.service.remote.ContextConflict,wood.service.remote.CallEnvelopeError} {
+    let wider=wood.service.remote.Context{identity:.Some("fixture-scope"),principal:.None}
+    let per_call=wood.service.remote.Context{identity:.None,principal:.Some("fixture-subject")}
+    let selected=wood.service.remote.Context.merge(wider,per_call)?
+    let input=wood.service.encode_input(Input{offset:2u64,limit:3u64,total:10u64})?
+    let body=wood.service.Call{service:"page",operation:"window",input:move input}
+    let envelope=wood.service.remote.CallEnvelope.new(body,.Bound,selected)?
+    if envelope.route()!=.Bound{return false}
+    let request=envelope.requested_context()
+    if request.identity!=wider.identity || request.principal!=per_call.principal{return false}
+    try {let _=envelope.context_free_call()?;false} catch {wood.service.remote.CallEnvelopeError.ContextRequired=>true,_=>?}
+}
+
+test "portable consumer composes caller-supplied context without implicit invocation or authority" {
+    assert requested_context_fixture()?
+}

@@ -1,0 +1,20 @@
+namespace wood.examples.postgres_lex
+
+priv fn smoke()->bool fails {wood.lang.postgres.lex.Error} {
+    let .Some(number)=wood.lang.postgres.lex.parse_token("1.2e-3",.Numeric)? else{return false}
+    if number.kind!=.Numeric||number.utf16()!=[49u16,46u16,50u16,101u16,45u16,51u16]{return false}
+    if wood.lang.postgres.lex.parse_token("1.2e-3",.Integer)?.is_some(){return false}
+    let .Some(tag)=wood.lang.postgres.lex.parse_token_units([36u16,55296u16,36u16],.DollarTag)? else{return false}
+    if !(try tag.to_utf8()).is_err(){return false}
+    if !wood.lang.postgres.lex.recognize_trivia("/*a/*b*/c*/",.BlockComment)?{return false}
+    if wood.lang.postgres.lex.recognize_trivia("/*a*/\n",.StringContinuation)?{return false}
+    if !wood.lang.postgres.lex.recognize_trivia("--a\r\n",.StringContinuation)?{return false}
+    let low=wood.lang.postgres.lex.Limits{max_steps:0,max_depth:256,max_input_units:1048576}
+    let refused:Result<bool,wood.lang.postgres.lex.Error> =try wood.lang.postgres.lex.recognize_trivia_units_with([], .EndOfInput,low)
+    refused is .Err(.StepLimit)
+}
+
+@export("wood_postgres_lex_smoke")
+pub fn wood_postgres_lex_smoke()->u32{let result:Option<bool> =try smoke();if result==.Some(true){1u32}else{0u32}}
+pub fn main()->u8{let result:Option<bool> =try smoke();if result==.Some(true){0u8}else{1u8}}
+test "independent PostgreSQL lexical consumer"{assert smoke()?}

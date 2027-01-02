@@ -383,3 +383,15 @@ barrier admits the previously refused choice without broadening unknown
 Unicode semantics. 300 independent tagged capture cases, eight preserved
 unsafe guard refusals and byte-identical prior numeric generation are
 verified; the standalone Native/WASM parser is a lexical slice only.
+
+[SQLite identifiers](../tools/peg-wode-sqlite-identifier/README.md) preserve the
+four-rule original closure through five reviewed semantic actions and one
+predicate. Independent Peggy comparison covers 1,272 cases, including
+reserved words, quoting and exact decoded UTF-16. Native and freestanding
+WASM importing consumers execute this lexical component.
+
+[PostgreSQL lexical facade](../tools/peg-wode-pg-lex/README.md) exposes eight
+verified starts for numeric tokens, dollar tags, whitespace and continuation
+trivia through a capability-free standalone package. Its independently
+generated reference includes 1,053 outcomes; there is no runtime dependency
+on the PEG compiler and no claim of full SQL recognition.

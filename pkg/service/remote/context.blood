@@ -1,0 +1,43 @@
+namespace wood.service.remote
+
+/// Requested (not verified) Wode call context. The strings are opaque to
+/// Wood and do not imply authority, permission or authenticated identity.
+pub struct Context {
+    pub identity:Option<str>
+    pub principal:Option<str>
+}
+pub fn Context.new()->Context {Context{identity:.None,principal:.None}}
+
+/// Fixed conflict categories only. Never include either conflicting value.
+@derive(Copy,std.Show)
+pub enum ContextConflict { Identity, Principal }
+
+priv fn conflicting_context_value(base:Option<str>,per_call:Option<str>)->bool {
+    if base is .Some(previous) {
+        if per_call is .Some(requested) {return previous!=requested}
+    }
+    false
+}
+
+priv fn explicit_context_value(base:Option<str>,per_call:Option<str>)->Option<str> {
+    match per_call {
+        .Some(value)=>.Some(value.clone()),
+        .None=>base.clone(),
+    }
+}
+
+/// Explicitly combine caller-supplied wider and per-invocation requests.
+/// Wode allows two supplied values only if they agree; absence never clears
+/// an inherited request, even an explicitly empty string. Identity conflicts
+/// are reported before principal conflicts, as in the pinned Wode client.
+/// This does not normalize values, select a route, discover, authenticate,
+/// validate provider support or execute anything. Existing client APIs still
+/// accept one explicitly chosen Context; no automatic merge is introduced.
+pub fn Context.merge(base:Context,per_call:Context)->Context fails {ContextConflict} {
+    if conflicting_context_value(base.identity,per_call.identity){fail .Identity}
+    if conflicting_context_value(base.principal,per_call.principal){fail .Principal}
+    Context{
+        identity:explicit_context_value(base.identity,per_call.identity),
+        principal:explicit_context_value(base.principal,per_call.principal),
+    }
+}

@@ -1,0 +1,65 @@
+namespace wood.lang.postgres.lex
+
+test "public PostgreSQL lexical facade matches both pinned Peggy matrices" {
+    let total=0u64
+    let accepted=0u64
+    for group in 0u64..reference_group_count(){
+        for c in reference_cases(group){
+            let actual=if c.start<3u8 {
+                let kind:TokenKind=match c.start{0u8=>.Numeric,1u8=>.Integer,_=>.DollarTag}
+                let result=parse_token_units(c.input,kind)?
+                if result is .Some(token){assert token.kind==kind&&token.utf16()==c.input}
+                result.is_some()
+            }else{
+                let rule:TriviaRule=match c.start{3u8=>.StringContinuation,4u8=>.OptionalSequence,5u8=>.LineComment,6u8=>.BlockComment,_=>.EndOfInput}
+                recognize_trivia_units(c.input,rule)?
+            }
+            assert actual==c.accepted
+            total=total+1u64
+            if actual{accepted=accepted+1u64}
+        }
+    }
+    assert total==1053u64&&accepted==219u64
+}
+
+test "PostgreSQL token kinds are requested rules not numeric conversion or token scanning" {
+    let .Some(n)=parse_token("01.0e-2",.Numeric)? else{assert false;return}
+    assert n.kind==.Numeric&&n.to_utf8()?=="01.0e-2"
+    assert parse_token("01.0e-2",.Integer)?.is_none()
+    assert parse_token("01",.Integer)?.is_some()&&parse_token("01",.Numeric)?.is_some()
+    assert parse_token("+1",.Numeric)?.is_none()&&parse_token("1..2",.Numeric)?.is_none()
+    assert parse_token(" 1",.Integer)?.is_none()&&parse_token("1a",.Integer)?.is_none()
+    let .Some(tag)=parse_token("$$雪$$",.DollarTag)? else{assert false;return}
+    assert tag.kind==.DollarTag&&tag.to_utf8()?=="$$雪$$"
+    assert parse_token("$$1$$",.DollarTag)?.is_none()
+    let .Some(raw)=parse_token_units([36u16,55296u16,36u16],.DollarTag)? else{assert false;return}
+    assert raw.utf16()==[36u16,55296u16,36u16]&&(try raw.to_utf8()).is_err()
+}
+
+test "PostgreSQL trivia nests and string continuation excludes blocks" {
+    assert recognize_trivia("/*outer/*inner*/tail*/",.BlockComment)?
+    assert !recognize_trivia("/*outer/*inner*/",.BlockComment)?
+    assert recognize_trivia(" --comment\r\n \t",.StringContinuation)?
+    assert !recognize_trivia("/*comment*/\n",.StringContinuation)?
+    assert recognize_trivia("/*comment*/\n",.OptionalSequence)?
+    assert !recognize_trivia(" --comment",.StringContinuation)?
+    assert recognize_trivia("",.EndOfInput)?&&!recognize_trivia("\n",.EndOfInput)?
+    assert recognize_trivia_units([45u16,45u16,55296u16],.LineComment)?
+}
+
+test "public lexical resource refusals stay distinct from syntax mismatch" {
+    let no_steps=Limits{max_steps:0,max_depth:256,max_input_units:1048576}
+    let stepped:Result<Option<Token>,Error> =try parse_token_units_with([49u16],.Integer,no_steps)
+    assert stepped is .Err(.StepLimit)
+    let no_depth=Limits{max_steps:1000000,max_depth:0,max_input_units:1048576}
+    let deep:Result<bool,Error> =try recognize_trivia_units_with([], .EndOfInput,no_depth)
+    assert deep is .Err(.DepthLimit)
+    let short=Limits{max_steps:1000000,max_depth:256,max_input_units:1}
+    let large:Result<Option<Token>,Error> =try parse_token_units_with([49u16,50u16],.Integer,short)
+    assert large is .Err(.InputLimit)
+    let invalid=Limits{max_steps:1000001,max_depth:256,max_input_units:1048576}
+    let bad:Result<bool,Error> =try recognize_trivia_units_with([], .EndOfInput,invalid)
+    assert bad is .Err(.InvalidLimits)
+    assert parse_token("broken",.Numeric)?.is_none()
+    assert !recognize_trivia("broken",.OptionalSequence)?
+}

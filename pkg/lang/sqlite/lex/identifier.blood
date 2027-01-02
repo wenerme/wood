@@ -1,0 +1,87 @@
+namespace wood.lang.sqlite.lex.identifier
+
+/// Original Wode identifier quoting kind, with absent quote represented Bare.
+@derive(Copy,Eq,Show)
+pub enum Quote { Bare, Double, Backtick, Bracket }
+pub struct Token { pub quote:Quote, priv units:Vec<u16> }
+pub fn Token.utf16(token:Token)->Vec<u16>{token.units.clone()}
+pub fn Token.to_utf8(token:Token)->str fails {std.Malformed}{std.utf16.utf16_to_utf8_strict(token.units)?}
+@derive(Copy,Eq,Show)
+pub enum Error { StepLimit, DepthLimit, InputLimit, Invariant }
+
+priv fn one_text(move labels:Vec<NamedCapture>,name:Vec<u16>)->Option<Vec<u16>>{
+    if labels.len()!=1u64||labels[0].name!=name{return .None}
+    let popped:Option<NamedCapture> =try labels.pop()
+    let .Some(label)=popped else{return .None}
+    let .Text{units}=label.value else{return .None}
+    .Some(move units)
+}
+priv fn hook_identifier_name(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(units)=one_text(move labels,[110u16,97u16,109u16,101u16]) else{return .None}
+    .Some(.Text{units:move units})
+}
+priv fn identifier_value(move units:Vec<u16>,kind:i64)->Option<Capture>{
+    .Some(.List{items:[.Integer{value:kind},.Text{units:move units}]})
+}
+priv fn hook_identifier_bare(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(units)=one_text(move labels,[110u16,97u16,109u16,101u16]) else{return .None}
+    identifier_value(move units,0i64)
+}
+priv fn hook_identifier_bracket(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(units)=one_text(move labels,[110u16,97u16,109u16,101u16]) else{return .None}
+    identifier_value(move units,3i64)
+}
+priv fn quoted_identifier(move labels:Vec<NamedCapture>,quote:u16,kind:i64)->Option<Capture>{
+    let .Some(units)=one_text(move labels,[99u16,111u16,110u16,116u16,101u16,110u16,116u16]) else{return .None}
+    let decoded=Vec.new<u16>()
+    let i=0u64
+    while i<units.len(){
+        let unit=units[i]
+        if unit==quote{
+            if i+1u64>=units.len()||units[i+1u64]!=quote{return .None}
+            i=i+1u64
+        }
+        decoded.push(unit)
+        i=i+1u64
+    }
+    identifier_value(move decoded,kind)
+}
+priv fn hook_identifier_double(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{quoted_identifier(move labels,34u16,1i64)}
+priv fn hook_identifier_backtick(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{quoted_identifier(move labels,96u16,2i64)}
+
+/// The preceding exact grammar establishes the lexical regular expression's
+/// shape; this hook preserves the pinned helper's BOM and ASCII reserved-word
+/// checks. Non-ASCII input cannot be an ASCII reserved word.
+priv fn hook_identifier_allowed(input:Vec<u16>,position:u64,labels:Vec<NamedCapture>)->bool{
+    if labels.len()!=1u64||labels[0].name!=[110u16,97u16,109u16,101u16]{return false}
+    let .Text{units}=labels[0].value else{return false}
+    if units.is_empty()||units[0]==65279u16{return false}
+    if units.len()>13u64{return true}
+    let bytes=std.bytes.Bytes.with_capacity(units.len())
+    for unit in units{
+        if unit>127u16{return true}
+        let upper=if unit>=97u16&&unit<=122u16{unit-32u16}else{unit}
+        bytes.push_byte(upper.to_u8())
+    }
+    let folded=bytes.into_str() catch {std.Malformed{..}=>return false}
+    !reserved_identifier(folded)
+}
+
+/// Exact one full input Wode Identifier; ObjectIdentifier's single-quote
+/// extension, qualified names, SQL tokenization, and alias context are separate.
+pub fn parse_units(input:Vec<u16>)->Option<Token> fails {Error}{
+    let result=parse_capture_with(input,.None,peg_limits_defaults()) catch{
+        RecognitionError.StepLimit=>fail .StepLimit,
+        RecognitionError.DepthLimit=>fail .DepthLimit,
+        RecognitionError.InputLimit=>fail .InputLimit,
+        _=>fail .Invariant,
+    }
+    let .Some(capture)=result else{return .None}
+    let .List{items}=capture else{fail .Invariant}
+    if items.len()!=2u64{fail .Invariant}
+    let .Integer{value}=items[0] else{fail .Invariant}
+    let .Text{units}=items[1] else{fail .Invariant}
+    let quote:Quote=match value{0i64=>.Bare,1i64=>.Double,2i64=>.Backtick,3i64=>.Bracket,_=>fail .Invariant}
+    .Some(Token{quote,units:units.clone()})
+}
+pub fn parse(input:str)->Option<Token> fails {Error}{parse_units(std.utf16.utf8_to_utf16(input))?}
