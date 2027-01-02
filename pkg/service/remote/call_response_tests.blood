@@ -1,0 +1,48 @@
+namespace wood.service.remote
+
+test "admitted Wode response keeps explicit JSON null distinct from no-content" {
+    let explicit=CallResponse.json(200u16,.Null)?
+    assert explicit.status()==200u16 && explicit.body() is .Json{..}
+    assert explicit.value().is_null()
+    let response=explicit.to_response()
+    assert response.status==200u16 && response.body.clone().into_str()?=="null"
+    assert response.headers.len()==1u64 && response.headers[0].name=="content-type"
+    assert response.headers[0].value=="application/json"
+    let decoded=CallResponse.from_response(response)?
+    assert decoded.status()==200u16 && decoded.body() is .Json{..}
+
+    let no_content=CallResponse.no_content()
+    let absent=no_content.to_response()
+    assert absent.status==204u16 && absent.body.is_empty() && absent.headers.is_empty()
+    let read=CallResponse.from_response(absent)?
+    assert read.status()==204u16 && read.body() is .NoContent
+    assert read.value().is_null() && decode_call_response(absent)?.is_null()
+    let malformed=wood.req.Response{status:204u16,headers:[],body:[255u8]}
+    assert CallResponse.from_response(malformed)?.body() is .NoContent
+}
+
+test "typed call response publication preserves status and exact JSON tokens without copying host headers" {
+    let wire=r#"{"n":9007199254740993,"decimal":1.00e+2,"explicit":false,"nil":null}"#
+    for status in [200u16,201u16,202u16,206u16,299u16] {
+        let inbound=wood.req.Response{status,headers:[wood.req.Field{name:"x-private-host-fixture",value:"private"}],body:std.bytes.of_str("  $wire")}
+        let decoded=CallResponse.from_response(inbound)?
+        assert decoded.status()==status && decoded.value().encode()==wire
+        let canonical=decoded.to_response()
+        assert canonical.status==status && canonical.body.clone().into_str()?==wire
+        assert canonical.headers.len()==1u64 && canonical.headers[0].name=="content-type"
+        let built=CallResponse.json(status,std.json.Value.parse(wire)?)?
+        assert built.to_response().body.clone().into_str()?==wire
+        assert decode_call_response(canonical)?.encode()==wire
+    }
+}
+
+test "typed invocation response refuses unsuitable status and ambiguous JSON without publishing data" {
+    for status in [199u16,302u16,429u16,503u16] {
+        assert (try {let _=CallResponse.json(status,.Null)?;false} catch {wood.req.ResponseError.HttpStatus{status:rejected}=>rejected==status,_=>?})
+    }
+    assert (try {let _=CallResponse.json(204u16,.Null)?;false} catch {wood.service.Error.InvalidOutput=>true,_=>?})
+    let ambiguous=std.json.Value.parse(r#"{"nested":{"a":0,"a":1}}"#)?
+    assert (try {let _=CallResponse.json(200u16,ambiguous)?;false} catch {wood.service.Error.InvalidOutput=>true,_=>?})
+    let invalid:std.json.Value=.Number{value:std.json.Number{text:"1e"}}
+    assert (try {let _=CallResponse.json(200u16,invalid)?;false} catch {wood.service.Error.InvalidOutput=>true,_=>?})
+}
