@@ -225,8 +225,8 @@ numeric null/error order and exact signed-zero semantics from pinned Wode.
 The independent fixture compares 67 expressions as value and predicate
 (134 expected outcomes); raw object/array final results are outside the
 scalar-only result API, explicitly refused. Unsupported functions, standalone
-lists and computed membership/LIKE/BETWEEN remain outside this additive
-frontend. Existing `lower_predicate` and legacy formatter preserve accepted
+lists remain outside this additive frontend; computed IN, LIKE and BETWEEN
+now use the shared value evaluator. Existing `lower_predicate` and legacy formatter preserve accepted
 behavior; shared predicate formatting refuses new computed operands.
 Exhaustive consumers of public Operand need to handle the new variants.
 
@@ -236,3 +236,17 @@ successful private capture, while equivalent flat OR passes projection and
 lowering. This confirms frame depth, AST projection depth and lowering depth
 are different limits; no defaults are relaxed or fake diagnostics added.
 See `tools/miniquery-shared-value` and `tools/miniquery-resource-boundary`.
+
+
+The computed comparison extension evaluates `IN`/`NOT IN` with ordered,
+short-circuit dynamic members, empty and null subject semantics; BETWEEN
+computes the subject once and evaluates its lower bound first, skipping the
+upper when decisive. LIKE reuses the compiled shared pattern implementation
+and explicitly rejects nontext/raw object values in the computed path.
+The independently replayed Wode corpus grows from 67 to 104 source cases
+(original 67 unchanged), 208 exact value/predicate results. The parser-free
+portable smoke exercises lazy skip of a failing unused bound and Unicode
+LIKE. Unsupported functions, standalone lists, containment and regex remain
+explicit refusals. The old `lower_predicate` and canonical formatter semantics
+stay separate, with the latter refusing computed expression shapes it cannot
+round-trip. No runtime or parser limits are relaxed.

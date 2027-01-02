@@ -1,15 +1,17 @@
 // Generated from pinned Wode actual parser/evaluator; do not hand edit.
 namespace wood.lang.miniquery
 
-priv enum SharedValueExpected{Null,Bool{value:bool},Number{bits:u64},Text{value:str},Document,LowerNonFinite,LowerUnsupported,Arithmetic,NonBoolean,NonScalar,Incomparable}
+priv enum SharedValueExpected{Null,Bool{value:bool},Number{bits:u64},Text{value:str},Document,LowerNonFinite,LowerUnsupported,Arithmetic,NonBoolean,NonScalar,Incomparable,LikeOperand}
 priv struct SharedValueCase{id:str,source:str,row:str,expression:SharedValueExpected,predicate:SharedValueExpected}
-priv fn shared_value_groups()->u64{5u64}
+priv fn shared_value_groups()->u64{7u64}
 priv fn shared_value_cases(group:u64)->Vec<SharedValueCase>{match group{
     0u64=>shared_value_group_0(),
     1u64=>shared_value_group_1(),
     2u64=>shared_value_group_2(),
     3u64=>shared_value_group_3(),
     4u64=>shared_value_group_4(),
+    5u64=>shared_value_group_5(),
+    6u64=>shared_value_group_6(),
     _=>[],
 }}
 priv fn shared_value_group_0()->Vec<SharedValueCase>{[
@@ -88,4 +90,45 @@ priv fn shared_value_group_4()->Vec<SharedValueCase>{[
     SharedValueCase{id:"raw-case-is-null",source:"(CASE WHEN TRUE THEN a ELSE NULL END) IS NULL",row:"{\"a\":{\"x\":1}}",expression:.Bool{value:false},predicate:.Bool{value:false}},
     SharedValueCase{id:"raw-case-is-true",source:"(CASE WHEN TRUE THEN a ELSE NULL END) IS TRUE",row:"{\"a\":[1,2]}",expression:.Bool{value:false},predicate:.Bool{value:false}},
     SharedValueCase{id:"raw-case-simple-error",source:"CASE a WHEN 1 THEN 2 ELSE 3 END",row:"{\"a\":[1]}",expression:.NonScalar,predicate:.NonScalar},
+    SharedValueCase{id:"static-in-hit",source:"(a+1) IN (2,3)",row:"{\"a\":2}",expression:.Bool{value:true},predicate:.Bool{value:true}},
+    SharedValueCase{id:"static-in-null-miss",source:"(a+1) IN (1,NULL)",row:"{\"a\":2}",expression:.Null,predicate:.Bool{value:false}},
+    SharedValueCase{id:"static-not-in-null-miss",source:"(a+1) NOT IN (1,NULL)",row:"{\"a\":2}",expression:.Null,predicate:.Bool{value:false}},
+    SharedValueCase{id:"static-in-empty-lazy",source:"(1/0) IN ()",row:"{}",expression:.Bool{value:false},predicate:.Bool{value:false}},
+    SharedValueCase{id:"static-not-in-empty-lazy",source:"(1/0) NOT IN ()",row:"{}",expression:.Bool{value:true},predicate:.Bool{value:true}},
+    SharedValueCase{id:"static-in-runtime-error",source:"(1/0) IN (1)",row:"{}",expression:.Arithmetic,predicate:.Arithmetic},
+    SharedValueCase{id:"static-in-null-subject",source:"(missing+1) IN (1,2)",row:"{}",expression:.Null,predicate:.Bool{value:false}},
+    SharedValueCase{id:"dynamic-in-ref-hit",source:"(a+1) IN (b,2)",row:"{\"a\":2,\"b\":3}",expression:.Bool{value:true},predicate:.Bool{value:true}},
+    SharedValueCase{id:"dynamic-in-ref-null-miss",source:"(a+1) IN (b,2)",row:"{\"a\":2}",expression:.Null,predicate:.Bool{value:false}},
+    SharedValueCase{id:"dynamic-not-in-ref-miss",source:"(a+1) NOT IN (b,2)",row:"{\"a\":2,\"b\":1}",expression:.Bool{value:true},predicate:.Bool{value:true}},
+    SharedValueCase{id:"dynamic-in-lazy-member",source:"(a+1) IN (2,b)",row:"{\"a\":1,\"b\":[1]}",expression:.Bool{value:true},predicate:.Bool{value:true}},
+    SharedValueCase{id:"dynamic-in-invalid-member",source:"(a+1) IN (b,2)",row:"{\"a\":1,\"b\":[1]}",expression:.NonScalar,predicate:.NonScalar},
+    SharedValueCase{id:"dynamic-in-null-skips-member",source:"(missing+1) IN (b,2)",row:"{\"b\":[1]}",expression:.Null,predicate:.Bool{value:false}},
+]}
+priv fn shared_value_group_5()->Vec<SharedValueCase>{[
+    SharedValueCase{id:"dynamic-in-strict-mixed",source:"(CASE WHEN TRUE THEN a END) IN (b,2)",row:"{\"a\":\"2\",\"b\":2}",expression:.Bool{value:false},predicate:.Bool{value:false}},
+    SharedValueCase{id:"dynamic-in-null-then-hit",source:"(a+1) IN (b,2)",row:"{\"a\":1}",expression:.Bool{value:true},predicate:.Bool{value:true}},
+    SharedValueCase{id:"between-computed-hit",source:"(a+1) BETWEEN 2 AND 4",row:"{\"a\":2}",expression:.Bool{value:true},predicate:.Bool{value:true}},
+    SharedValueCase{id:"between-low-lazy-high",source:"(a+1) BETWEEN low AND high",row:"{\"a\":0,\"low\":2,\"high\":[1]}",expression:.Bool{value:false},predicate:.Bool{value:false}},
+    SharedValueCase{id:"not-between-low-lazy-high",source:"(a+1) NOT BETWEEN low AND high",row:"{\"a\":0,\"low\":2,\"high\":[1]}",expression:.Bool{value:true},predicate:.Bool{value:true}},
+    SharedValueCase{id:"between-high-needed-invalid",source:"(a+1) BETWEEN low AND high",row:"{\"a\":2,\"low\":2,\"high\":[1]}",expression:.Incomparable,predicate:.Incomparable},
+    SharedValueCase{id:"between-low-null-high-excludes",source:"(a+1) BETWEEN NULL AND 2",row:"{\"a\":2}",expression:.Bool{value:false},predicate:.Bool{value:false}},
+    SharedValueCase{id:"between-low-null-high-inside",source:"(a+1) BETWEEN NULL AND 4",row:"{\"a\":2}",expression:.Null,predicate:.Bool{value:false}},
+    SharedValueCase{id:"between-not-low-null-high-excludes",source:"(a+1) NOT BETWEEN NULL AND 2",row:"{\"a\":2}",expression:.Bool{value:true},predicate:.Bool{value:true}},
+    SharedValueCase{id:"between-subject-null",source:"(missing+1) BETWEEN low AND high",row:"{\"low\":[1],\"high\":{\"x\":1}}",expression:.Null,predicate:.Bool{value:false}},
+    SharedValueCase{id:"between-mixed-types",source:"(a+1) BETWEEN low AND high",row:"{\"a\":2,\"low\":\"2\",\"high\":4}",expression:.Incomparable,predicate:.Incomparable},
+    SharedValueCase{id:"between-computed-string",source:"(CASE WHEN TRUE THEN a END) BETWEEN low AND high",row:"{\"a\":\"😀\",\"low\":\"a\",\"high\":\"\"}",expression:.Bool{value:true},predicate:.Bool{value:true}},
+    SharedValueCase{id:"like-computed-text",source:"(CASE WHEN TRUE THEN a END) LIKE \"a_\"",row:"{\"a\":\"a😀\"}",expression:.Bool{value:true},predicate:.Bool{value:true}},
+    SharedValueCase{id:"like-computed-not-text",source:"(CASE WHEN TRUE THEN a END) NOT LIKE \"a_\"",row:"{\"a\":\"a😀\"}",expression:.Bool{value:false},predicate:.Bool{value:false}},
+    SharedValueCase{id:"like-computed-null",source:"(CASE WHEN FALSE THEN a END) LIKE \"%\"",row:"{\"a\":\"x\"}",expression:.Null,predicate:.Bool{value:false}},
+    SharedValueCase{id:"like-computed-number",source:"(a+1) LIKE \"%\"",row:"{\"a\":1}",expression:.LikeOperand,predicate:.LikeOperand},
+]}
+priv fn shared_value_group_6()->Vec<SharedValueCase>{[
+    SharedValueCase{id:"like-computed-object",source:"(CASE WHEN TRUE THEN a END) LIKE \"%\"",row:"{\"a\":{\"x\":1}}",expression:.LikeOperand,predicate:.LikeOperand},
+    SharedValueCase{id:"like-computed-array",source:"(CASE WHEN TRUE THEN a END) LIKE \"%\"",row:"{\"a\":[1]}",expression:.LikeOperand,predicate:.LikeOperand},
+    SharedValueCase{id:"like-computed-empty",source:"(CASE WHEN TRUE THEN a END) LIKE \"\"",row:"{\"a\":\"\"}",expression:.Bool{value:true},predicate:.Bool{value:true}},
+    SharedValueCase{id:"like-computed-backslash",source:"(CASE WHEN TRUE THEN a END) LIKE \"a\\_\"",row:"{\"a\":\"a\\\\z\"}",expression:.Bool{value:true},predicate:.Bool{value:true}},
+    SharedValueCase{id:"case-membership-condition",source:"CASE WHEN a+1 IN (b,2) THEN 1 ELSE 0 END",row:"{\"a\":1,\"b\":3}",expression:.Number{bits:4607182418800017408u64},predicate:.NonBoolean},
+    SharedValueCase{id:"like-lazy-logic",source:"TRUE OR ((1/0) LIKE \"%\")",row:"{}",expression:.Bool{value:true},predicate:.Bool{value:true}},
+    SharedValueCase{id:"between-low-null-high-invalid",source:"(a+1) BETWEEN NULL AND high",row:"{\"a\":2,\"high\":[1]}",expression:.Incomparable,predicate:.Incomparable},
+    SharedValueCase{id:"static-in-empty-validates-literal",source:"(CASE WHEN FALSE THEN 999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999 ELSE 1 END) IN ()",row:"{}",expression:.LowerNonFinite,predicate:.LowerNonFinite},
 ]}

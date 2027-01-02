@@ -11,6 +11,7 @@ priv fn shared_value_result(actual:Result<wood.query.expr.Scalar,wood.query.eval
         .Arithmetic=>actual is .Err(.Arithmetic),
         .NonBoolean=>actual is .Err(.NonBoolean),
         .Incomparable=>actual is .Err(.Incomparable),
+        .LikeOperand=>actual is .Err(.LikeOperand),
         _=>false,
     }
 }
@@ -21,10 +22,11 @@ priv fn shared_predicate_result(actual:Result<bool,wood.query.eval.Error>,expect
         .NonBoolean=>actual is .Err(.NonBoolean),
         .NonScalar=>actual is .Err(.NonScalar),
         .Incomparable=>actual is .Err(.Incomparable),
+        .LikeOperand=>actual is .Err(.LikeOperand),
         _=>false,
     }
 }
-test "actual pinned Wode arithmetic and CASE scalar and predicate result contracts" {
+test "actual pinned Wode computed scalar and predicate result contracts" {
     for group in 0u64..shared_value_groups(){
         for c in shared_value_cases(group){
             let native=parse_ast(c.source)?
@@ -51,4 +53,12 @@ test "legacy shared canonical formatter refuses computed operands explicitly" {
     let expr:wood.query.expr.Expr=.TruthValue{operand}
     let result:Result<str,FormatError> =try format(expr)
     assert result is .Err(.ComputedOperand)
+}
+
+test "legacy shared formatter refuses new dynamic membership and native bounds" {
+    let membership:wood.query.expr.Expr=.DynamicIn{operand:.Literal{value:.Null},values:[],negate:false}
+    let bounds:wood.query.expr.Expr=.Between{operand:.Literal{value:.Number{value:1.0}},low:.Literal{value:.Number{value:0.0}},high:.Literal{value:.Number{value:2.0}},negate:false}
+    let first:Result<str,FormatError> =try format(membership)
+    let second:Result<str,FormatError> =try format(bounds)
+    assert first is .Err(.ComputedOperand)&&second is .Err(.ComputedOperand)
 }

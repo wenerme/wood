@@ -131,3 +131,54 @@ SHA-256 `6280658c3c138715713099b45b4825c78b90e6ef293aa67c722383df33847a1e`;
 zero imports, Wasmtime 52.0.1 and Node WebAssembly each returned 1. The smoke
 executes arithmetic, CASE lazy fallback, strict predicate and signed-zero
 remainder, without any parser dependency.
+
+## Computed comparison extension
+
+The previously verified independent fixture included 67 source cases and 134
+value/predicate outputs. The extension increases it to 104 cases and 208
+outputs (original 67 rows unchanged), with 37 actual Wode source cases for
+computed membership, bounds and LIKE. Regeneration is byte-identical:
+
+- JSON SHA-256 `ad96870066228d4f541901f93884b33d7dc9b25e1751a7561b65cfb128c5b735`.
+- Blood fixture SHA-256 `f72f18065a435e11ff7fb7605d78d7f5ca34dff5b1a374c2716d9faa7f7e2095`.
+
+The new `Expr.DynamicIn` represents mixed literal/ref membership and reads its
+subject once. Empty list does not evaluate the subject; null subject skips
+members; members are evaluated in order, stopping on first equal scalar;
+NULL member without match produces unknown. Constant literal lists keep the
+existing `Expr.In` representation. The native frontend retains its 4096
+membership limit and charges each list item to the lowering work budget.
+
+`Expr.Between` computes its subject once and resolves the lower bound before
+the upper; a lower comparison that decisively excludes the subject skips
+upper bound evaluation. If lower is unknown, upper may still decisively
+exclude; otherwise unknown is retained. Reuse shared `read_compare` for each
+comparison, preserving exact scalar/nullable/ordering behavior. Preserve old
+`lower_predicate` BETWEEN normalization and predicate implementation.
+
+Computed LIKE reuses the existing compiled LikePattern and work budget; raw
+arrays/objects and nontext values are typed LikeOperand failures. NULL matches
+remain unknown. Preserve legacy direct-field failure behavior in the older
+predicate path. Unpaired UTF-16 pattern/text is still outside the shared
+UTF-8 scalar representation (explicit refusal at lowering for literal input).
+
+`lower_expression` now admits native IN/NOT IN, BETWEEN/NOT BETWEEN and
+LIKE/NOT LIKE in addition to previous scalar operations. Functions, standalone
+lists, containment, regex, and other unimplemented features remain explicit
+refusals. The shared canonical formatter refuses DynamicIn and Between rather
+than implying round-trip support in the older predicate parser; use the
+native AST formatter for syntax. The existing public Expr enum now has two
+more exhaustive-match cases. No existing parser/resource limits are changed.
+
+Actual verification on Blood 0.0.30 (#b47e811c), source base 53d42604:
+check accepted, lint zero findings, Native MiniQuery 23/23 (all 208 reference
+expectations plus explicit legacy formatter refusal), shared eval 13/13
+(including direct computed compile validation for unreachable invalid
+members/bounds), Document Query 5/5, parser-free importing example 1/1.
+Final freestanding `wasm32-unknown-unknown` release importer 163,640 bytes,
+SHA-256 `18f2374a49deb363d1c08fb9b158ffd6280caa025b690330fe6409c423005cf9`;
+zero imports, Wasmtime 52.0.1 and Node WebAssembly returned 1. It exercises
+lazy dynamic membership and bounds (deliberate skipped division by zero),
+Unicode LIKE in addition to prior arithmetic, CASE and signed-zero remainder.
+No complete 104-case WASM or hosted browser evidence and no performance timing.
+Original 67 Wode rows remain unchanged.

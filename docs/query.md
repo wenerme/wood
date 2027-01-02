@@ -154,3 +154,11 @@ The MiniQuery native AST offers separate opt-in lowering via
 `lower_expression`; legacy `lower_predicate` is unchanged. Raw final arrays
 and objects, arbitrary functions and other unsupported value constructs
 fail explicitly. There is no universal dynamic runtime or new host effect.
+
+
+Computed membership/bounds share the same scalar evaluator: `DynamicIn`
+checks members lazily in order, `Between` evaluates a single subject and
+lower-first bounds, and computed LIKE uses the existing prepared pattern and
+strict typed input. Existing static membership and legacy predicate forms
+remain supported. See the independent 104-case Wode value fixture for
+reference results and explicit limitations.

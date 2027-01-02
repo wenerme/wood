@@ -50,6 +50,26 @@ priv fn lower_expression_value(expr:wood.lang.miniquery.ast.Expr,depth:u64,mut b
         .List{..}=>fail .Unsupported{feature:"list-valued expression"},
     }
 }
+priv fn lower_membership_values(items:Vec<wood.lang.miniquery.ast.Value>,move lhs:wood.query.expr.Operand,negate:bool,depth:u64,mut budget:u64)->wood.query.expr.Expr fails {LowerError}{
+    if items.len()>4096u64{fail .Limit}
+    let all_literals=true
+    for item in items{if !(item is .Literal{..}){all_literals=false}}
+    if all_literals{
+        let values=Vec.new<wood.query.expr.Scalar>()
+        for item in items{
+            value_lower_charge(depth,mut budget)?
+            let .Literal{value}=item else{fail .InvalidShape}
+            values.push(lower_literal(value)?)
+        }
+        return .In{operand:move lhs,values:move values,negate}
+    }
+    let values=Vec.new<wood.query.expr.Operand>()
+    for item in items{
+        value_lower_charge(depth,mut budget)?
+        values.push(lower_value(item)?)
+    }
+    .DynamicIn{operand:move lhs,values:move values,negate}
+}
 priv fn lower_expression_compare(operator:wood.lang.miniquery.ast.CompareOp,left:wood.lang.miniquery.ast.Expr,right:wood.lang.miniquery.ast.Expr,depth:u64,mut budget:u64)->wood.query.expr.Expr fails {LowerError}{
     let lhs=lower_expression_value(left,depth,mut budget)?
     match operator{
@@ -62,6 +82,24 @@ priv fn lower_expression_compare(operator:wood.lang.miniquery.ast.CompareOp,left
                 .Bool{value}=>.IsBoolean{operand:move lhs,value,negate},
                 _=>fail .InvalidShape,
             }
+        },
+        .In|.NotIn=>{
+            let .List{items}=right else{fail .InvalidShape}
+            lower_membership_values(items,move lhs,operator==.NotIn,depth,mut budget)?
+        },
+        .Between|.NotBetween=>{
+            let .List{items}=right else{fail .InvalidShape}
+            if items.len()!=2u64{fail .InvalidShape}
+            value_lower_charge(depth,mut budget)?
+            let low=lower_value(items[0])?
+            value_lower_charge(depth,mut budget)?
+            let high=lower_value(items[1])?
+            .Between{operand:move lhs,low:move low,high:move high,negate:operator==.NotBetween}
+        },
+        .Like|.NotLike=>{
+            let .Value{value:.Literal{value:.Text{value}}}=right else{fail .InvalidShape}
+            let pattern=value.to_utf8() catch {_=>fail .UnrepresentableText}
+            .Like{operand:move lhs,pattern:move pattern,negate:operator==.NotLike}
         },
         _=>fail .Unsupported{feature:"computed comparison operator"},
     }
@@ -82,7 +120,8 @@ priv fn lower_expression_predicate(expr:wood.lang.miniquery.ast.Expr,depth:u64,m
 }
 /// Project portable scalar expressions into the existing shared query model.
 /// No evaluator or parser dependency is introduced into wood.query.expr.
-/// Arithmetic, CASE, comparisons and strict boolean logic are supported.
+/// Arithmetic, CASE, basic comparisons, IN, BETWEEN, LIKE and strict
+/// boolean logic are supported.
 /// Lists, functions and unimplemented computed comparisons are explicit
 /// refusals. Use lower_predicate for the existing document/predicate subset.
 pub fn lower_expression(expr:wood.lang.miniquery.ast.Expr)->wood.query.expr.Operand fails {LowerError}{

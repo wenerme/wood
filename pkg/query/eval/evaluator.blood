@@ -99,6 +99,15 @@ priv fn check_expr(v: wood.query.expr.Expr, depth: u64, mut patterns: Map<str,Li
         .Compare {left,right,..} => {check_operand(left,depth,mut patterns)?;check_operand(right,depth,mut patterns)?},
         .IsNull {operand,..} | .IsBoolean {operand,..} | .TruthValue {operand} => check_operand(operand,depth,mut patterns)?,
         .In {operand,values,..} => {check_operand(operand,depth,mut patterns)?;for n in values {validate_scalar(n)?}},
+        .DynamicIn {operand,values,..}=>{
+            check_operand(operand,depth,mut patterns)?
+            for item in values{check_operand(item,depth,mut patterns)?}
+        },
+        .Between {operand,low,high,..}=>{
+            check_operand(operand,depth,mut patterns)?
+            check_operand(low,depth,mut patterns)?
+            check_operand(high,depth,mut patterns)?
+        },
         .Like {operand,pattern,..} => {
             check_operand(operand,depth,mut patterns)?
             if !patterns.contains(pattern) {patterns.insert(pattern.clone(),LikePattern.compile(pattern))}
@@ -243,10 +252,14 @@ priv fn evaluate(v: wood.query.expr.Expr,row: std.json.Value,patterns: Map<str,L
             let truth:wood.query.expr.Truth=if values.is_empty() {.False} else {membership(read_operand(operand,row,patterns)?,values)}
             if negate {truth.not()} else {truth}
         },
+        .DynamicIn{operand,values,negate}=>read_dynamic_membership(operand,values,negate,row,patterns)?,
+        .Between{operand,low,high,negate}=>read_between(operand,low,high,negate,row,patterns)?,
         .Like {operand,pattern,negate} => {
-            let value=read_operand(operand,row,patterns)?
-            if value is .Null {return .Unknown}
-            let .Text{value:value_text}=value else {fail .LikeOperand}
+            let text:Option<str>=if value_mode||operand_computed(operand){read_like_text(read_value(operand,row,patterns)?)?}else{
+                let value=read_operand(operand,row,patterns)?
+                match value{.Null=>.None,.Text{value:value_text}=>.Some(value_text),_=>fail .LikeOperand}
+            }
+            let .Some(value_text)=text else{return .Unknown}
             let .Some(prepared)=patterns.get_view(pattern) else {fail .UnpreparedPattern}
             wood.query.expr.Truth.of(prepared.matches(value_text)?!=negate)
         },

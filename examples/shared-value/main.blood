@@ -2,6 +2,27 @@ namespace wood.examples.shared_value
 
 // No MiniQuery/PEG dependency: construct the same shared contracts directly.
 priv fn literal(value:f64)->wood.query.expr.Operand{.Literal{value:.Number{value}}}
+priv fn comparison_smoke(input:std.json.Value)->bool{
+    let error_value:wood.query.expr.Operand=.Arithmetic{op:.Divide,left:Box.new(literal(1.0)),right:Box.new(literal(0.0))}
+    let dynamic:wood.query.expr.Expr=.DynamicIn{operand:literal(4.0),values:[literal(4.0),error_value.clone()],negate:false}
+    let prepared:Option<wood.query.eval.Predicate> =try wood.query.eval.compile(dynamic)
+    let .Some(member)=prepared else{return false}
+    let matched:Option<bool> =try member.matches(input)
+    if matched!=.Some(true){return false}
+    let bound:wood.query.expr.Expr=.Between{operand:literal(1.0),low:literal(2.0),high:move error_value,negate:false}
+    let checked:Option<wood.query.eval.Predicate> =try wood.query.eval.compile(bound)
+    let .Some(between)=checked else{return false}
+    let inside:Option<bool> =try between.matches(input)
+    if inside!=.Some(false){return false}
+    let text:wood.query.expr.Operand=.SearchedCase{branches:[wood.query.expr.SearchedBranch{
+        condition:Box.new(.Constant{value:true}),result:Box.new(.Literal{value:.Text{value:"a😀"}}),
+    }],otherwise:.None}
+    let like:wood.query.expr.Expr=.Like{operand:move text,pattern:"a_",negate:false}
+    let pattern:Option<wood.query.eval.Predicate> =try wood.query.eval.compile(like)
+    let .Some(pattern_program)=pattern else{return false}
+    let result:Option<bool> =try pattern_program.matches(input)
+    result==.Some(true)
+}
 priv fn smoke()->bool{
     let row:Option<std.json.Value> =try std.json.Value.parse(r#"{"n":4,"enabled":true}"#)
     let .Some(input)=row else{return false}
@@ -29,7 +50,7 @@ priv fn smoke()->bool{
     let .Some(rem_program)=compiled_rem else{return false}
     let rem:Option<wood.query.expr.Scalar> =try rem_program.evaluate(input)
     let .Some(.Number{value:rem_value})=rem else{return false}
-    rem_value.to_bits()==9223372036854775808u64
+    rem_value.to_bits()==9223372036854775808u64&&comparison_smoke(input)
 }
 pub fn main()->u8{if smoke(){0u8}else{1u8}}
 @export("wood_shared_value_smoke")

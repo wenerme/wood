@@ -48,6 +48,7 @@ function failure(error,stage){
   message.includes('logical operands must be boolean or NULL')?'nonboolean':
   message.includes('requires a scalar value')?'nonscalar':
   message.includes('ordering requires')?'incomparable':
+  message.includes('LIKE requires a string operand')?'like-operand':
   message.includes('Unsupported MiniQuery function')?'unsupported-function':null;
  assert(errorKind,'unclassified '+message);
  return {kind:'error',stage,errorKind};
@@ -108,6 +109,45 @@ const cases=[
  ['raw-case-is-null','(CASE WHEN TRUE THEN a ELSE NULL END) IS NULL',{a:{x:1}}],
  ['raw-case-is-true','(CASE WHEN TRUE THEN a ELSE NULL END) IS TRUE',{a:[1,2]}],
  ['raw-case-simple-error','CASE a WHEN 1 THEN 2 ELSE 3 END',{a:[1]}],
+ // Computed membership, BETWEEN and LIKE use actual pinned Wode execution.
+ ['static-in-hit','(a+1) IN (2,3)',{a:2}],
+ ['static-in-null-miss','(a+1) IN (1,NULL)',{a:2}],
+ ['static-not-in-null-miss','(a+1) NOT IN (1,NULL)',{a:2}],
+ ['static-in-empty-lazy','(1/0) IN ()'],
+ ['static-not-in-empty-lazy','(1/0) NOT IN ()'],
+ ['static-in-runtime-error','(1/0) IN (1)'],
+ ['static-in-null-subject','(missing+1) IN (1,2)'],
+ ['dynamic-in-ref-hit','(a+1) IN (b,2)',{a:2,b:3}],
+ ['dynamic-in-ref-null-miss','(a+1) IN (b,2)',{a:2}],
+ ['dynamic-not-in-ref-miss','(a+1) NOT IN (b,2)',{a:2,b:1}],
+ ['dynamic-in-lazy-member','(a+1) IN (2,b)',{a:1,b:[1]}],
+ ['dynamic-in-invalid-member','(a+1) IN (b,2)',{a:1,b:[1]}],
+ ['dynamic-in-null-skips-member','(missing+1) IN (b,2)',{b:[1]}],
+ ['dynamic-in-strict-mixed','(CASE WHEN TRUE THEN a END) IN (b,2)',{a:'2',b:2}],
+ ['dynamic-in-null-then-hit','(a+1) IN (b,2)',{a:1}],
+ ['between-computed-hit','(a+1) BETWEEN 2 AND 4',{a:2}],
+ ['between-low-lazy-high','(a+1) BETWEEN low AND high',{a:0,low:2,high:[1]}],
+ ['not-between-low-lazy-high','(a+1) NOT BETWEEN low AND high',{a:0,low:2,high:[1]}],
+ ['between-high-needed-invalid','(a+1) BETWEEN low AND high',{a:2,low:2,high:[1]}],
+ ['between-low-null-high-excludes','(a+1) BETWEEN NULL AND 2',{a:2}],
+ ['between-low-null-high-inside','(a+1) BETWEEN NULL AND 4',{a:2}],
+ ['between-not-low-null-high-excludes','(a+1) NOT BETWEEN NULL AND 2',{a:2}],
+ ['between-subject-null','(missing+1) BETWEEN low AND high',{low:[1],high:{x:1}}],
+ ['between-mixed-types','(a+1) BETWEEN low AND high',{a:2,low:'2',high:4}],
+ ['between-computed-string','(CASE WHEN TRUE THEN a END) BETWEEN low AND high',{a:'😀',low:'a',high:'\ue000'}],
+ ['like-computed-text','(CASE WHEN TRUE THEN a END) LIKE "a_"',{a:'a😀'}],
+ ['like-computed-not-text','(CASE WHEN TRUE THEN a END) NOT LIKE "a_"',{a:'a😀'}],
+ ['like-computed-null','(CASE WHEN FALSE THEN a END) LIKE "%"',{a:'x'}],
+ ['like-computed-number','(a+1) LIKE "%"',{a:1}],
+ ['like-computed-object','(CASE WHEN TRUE THEN a END) LIKE "%"',{a:{x:1}}],
+ ['like-computed-array','(CASE WHEN TRUE THEN a END) LIKE "%"',{a:[1]}],
+ ['like-computed-empty','(CASE WHEN TRUE THEN a END) LIKE ""',{a:''}],
+ ['like-computed-backslash','(CASE WHEN TRUE THEN a END) LIKE "a\\_"',{a:'a\\z'}],
+ ['case-membership-condition','CASE WHEN a+1 IN (b,2) THEN 1 ELSE 0 END',{a:1,b:3}],
+ ['like-lazy-logic','TRUE OR ((1/0) LIKE "%")'],
+ ['between-low-null-high-invalid','(a+1) BETWEEN NULL AND high',{a:2,high:[1]}],
+ ['static-in-empty-validates-literal','(CASE WHEN FALSE THEN '+huge+' ELSE 1 END) IN ()'],
+
 ];
 const rows=cases.map(([id,source,row={}])=>{const expr=parse(source);return {id,source,row,expression:evaluate(compileExpression,expr,row),predicate:evaluate(compilePredicate,expr,row)}});
 const result=JSON.stringify({revision:rev,blobs,rows},null,2)+'\n';
@@ -122,14 +162,14 @@ const expected=result=>{
   case 'document':return '.Document';
   case 'error':{
    if(result.stage==='compile')return result.errorKind==='nonscalar'?'.LowerNonFinite':'.LowerUnsupported';
-   const code={arithmetic:'Arithmetic',nonboolean:'NonBoolean',nonscalar:'NonScalar',incomparable:'Incomparable'}[result.errorKind];
+   const code={arithmetic:'Arithmetic',nonboolean:'NonBoolean',nonscalar:'NonScalar',incomparable:'Incomparable','like-operand':'LikeOperand'}[result.errorKind];
    assert(code);return `.${code}`;
   }
   default:throw new Error('unhandled expected outcome');
  }
 };
 let blood='// Generated from pinned Wode actual parser/evaluator; do not hand edit.\nnamespace wood.lang.miniquery\n\n';
-blood+='priv enum SharedValueExpected{Null,Bool{value:bool},Number{bits:u64},Text{value:str},Document,LowerNonFinite,LowerUnsupported,Arithmetic,NonBoolean,NonScalar,Incomparable}\n';
+blood+='priv enum SharedValueExpected{Null,Bool{value:bool},Number{bits:u64},Text{value:str},Document,LowerNonFinite,LowerUnsupported,Arithmetic,NonBoolean,NonScalar,Incomparable,LikeOperand}\n';
 blood+='priv struct SharedValueCase{id:str,source:str,row:str,expression:SharedValueExpected,predicate:SharedValueExpected}\n';
 const groups=[];for(let i=0;i<rows.length;i+=16)groups.push(rows.slice(i,i+16));
 blood+='priv fn shared_value_groups()->u64{'+groups.length+'u64}\n';

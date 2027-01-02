@@ -58,6 +58,41 @@ priv fn read_compare(op:wood.query.expr.CompareOp,a:ReadValue,b:ReadValue)->wood
     let right=read_scalar(b) catch {_=>fail .Incomparable}
     compare(op,left,right)?
 }
+// Wode's dynamic membership is ordered, type-strict, and lazy after a
+// match. An empty list does not evaluate its subject; NULL skips members.
+priv fn read_dynamic_membership(operand:wood.query.expr.Operand,values:Vec<wood.query.expr.Operand>,negate:bool,row:std.json.Value,patterns:Map<str,LikePattern>)->wood.query.expr.Truth fails {Error}{
+    if values.is_empty(){return wood.query.expr.Truth.of(negate)}
+    let subject=read_scalar(read_value(operand,row,patterns)?)?
+    if subject is .Null{return .Unknown}
+    let saw_null=false
+    for value in values{
+        let item=read_scalar(read_value(value,row,patterns)?)?
+        if item is .Null{saw_null=true}
+        else if equal(subject,item){return wood.query.expr.Truth.of(!negate)}
+    }
+    if saw_null{.Unknown}else{wood.query.expr.Truth.of(negate)}
+}
+// Compare the subject once against the lower bound first. A decisive
+// lower failure skips upper bound resolution, even if that bound is invalid.
+priv fn read_between(operand:wood.query.expr.Operand,low:wood.query.expr.Operand,high:wood.query.expr.Operand,negate:bool,row:std.json.Value,patterns:Map<str,LikePattern>)->wood.query.expr.Truth fails {Error}{
+    let subject=read_value(operand,row,patterns)?
+    let lower=read_compare(.Lt,subject,read_value(low,row,patterns)?)?
+    if lower==wood.query.expr.Truth.True{return wood.query.expr.Truth.of(negate)}
+    let upper=read_compare(.Gt,subject,read_value(high,row,patterns)?)?
+    if upper==wood.query.expr.Truth.True{return wood.query.expr.Truth.of(negate)}
+    if lower==wood.query.expr.Truth.Unknown||upper==wood.query.expr.Truth.Unknown{.Unknown}else{wood.query.expr.Truth.of(!negate)}
+}
+// A raw object/array is not a LIKE operand: do not conflate the operation's
+// string-domain error with generic scalar conversion. Retain the old legacy
+// read path in evaluate where value_mode is false and the operand is simple.
+priv fn read_like_text(v:ReadValue)->Option<str> fails {Error}{
+    if read_is_null(v){return .None}
+    match v{
+        .Scalar{value:.Text{value}}=>.Some(value.clone()),
+        .Raw{value:.Str{value}}=>.Some(value.clone()),
+        _=>fail .LikeOperand,
+    }
+}
 priv fn operand_computed(value:wood.query.expr.Operand)->bool{
     !(value is .Field{..}||value is .Literal{..})
 }
