@@ -1,0 +1,27 @@
+namespace wood.wkt
+
+/// Caller-owned value with an explicit deadline. This is a value contract,
+/// not a cache or loader: no refresh, wall-clock sampling, persistence, or
+/// automatic invalidation. It deliberately has no generic JSON/Show codec.
+pub struct Expiring<T> {
+    pub value:T
+    pub deadline:TimePoint
+}
+
+/// Transfer ownership into the record without requiring a clone of T.
+pub fn Expiring.new<T>(move value:T,deadline:TimePoint)->Expiring<T>{
+    Expiring<T>{value:move value,deadline:deadline}
+}
+
+/// Live strictly before its deadline; equality means expired. The caller
+/// supplies now, and compares monotonic observations separately when needed.
+pub fn Expiring.is_valid_at<T>(entry:Expiring<T>,now:TimePoint)->bool fails {TimeError}{
+    now.before(entry.deadline)?
+}
+
+/// Move the value out regardless of expiry. This does not grant freshness;
+/// callers must check their validity policy before using the extracted value.
+pub fn Expiring.into_value<T>(move entry:Expiring<T>)->T{
+    let Expiring{value,..}=move entry
+    move value
+}

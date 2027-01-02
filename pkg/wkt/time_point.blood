@@ -1,0 +1,57 @@
+namespace wood.wkt
+
+/// Explicit expiry observation/deadline domains. Use standard native time
+/// for nanosecond wall and monotonic time. MonotonicSeconds preserves the
+/// full u64 range of an existing seconds clock without scaling to nanos.
+/// Monotonic values must originate from the same caller-owned clock.
+@derive(Copy)
+pub enum TimePoint {
+    Wall { at:std.time.Timestamp }
+    Monotonic { at:std.time.Instant }
+    MonotonicSeconds { seconds:u64 }
+}
+
+@derive(Copy)
+pub enum TimeError {
+    DomainMismatch
+    NotMonotonic
+    ClockMovedBackward
+}
+
+/// Strict ordering within one domain, including its unit. Never coerce a
+/// wall timestamp into a monotonic time or silently rescale clock ticks.
+pub fn TimePoint.before(left:TimePoint,right:TimePoint)->bool fails {TimeError}{
+    match left{
+        .Wall{at:a}=>{
+            let .Wall{at:b}=right else{fail .DomainMismatch}
+            a.ns<b.ns
+        },
+        .Monotonic{at:a}=>{
+            let .Monotonic{at:b}=right else{fail .DomainMismatch}
+            a.ns<b.ns
+        },
+        .MonotonicSeconds{seconds:a}=>{
+            let .MonotonicSeconds{seconds:b}=right else{fail .DomainMismatch}
+            a<b
+        },
+    }
+}
+
+/// Saturating seconds deadline; a zero lifetime expires immediately.
+/// Saturation can shorten, but never extend, the representable lifetime.
+/// The caller owns any refresh skew or other policy applied to lifetime.
+pub fn TimePoint.monotonic_seconds_after(start:u64,lifetime:u64)->TimePoint{
+    let seconds=if lifetime>std.u64.MAX-start{std.u64.MAX}else{start+lifetime}
+    .MonotonicSeconds{seconds:seconds}
+}
+
+/// Verify nondecreasing observations from the same monotonic clock.
+/// Equal ticks are valid. Wall clocks are intentionally not treated as
+/// monotonic. No last-observation state is retained by this function.
+pub fn TimePoint.require_monotonic(previous:TimePoint,current:TimePoint) fails {TimeError}{
+    if previous is .Wall{..}{
+        if current is .Wall{..}{fail .NotMonotonic}
+        fail .DomainMismatch
+    }
+    if current.before(previous)?{fail .ClockMovedBackward}
+}

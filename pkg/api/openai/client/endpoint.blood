@@ -5,7 +5,7 @@ namespace wood.api.openai.client
 /// an inspectable Declaration. The supplied transport remains explicit.
 pub struct Endpoint {
     priv base: str
-    priv bearer: Option<str>
+    priv bearer: Option<wood.auth.BearerToken>
 }
 
 /// A credential-free, endpoint-bound request. Callers can inspect it,
@@ -72,7 +72,16 @@ priv fn valid_bearer(token:str)->bool {
 pub fn Endpoint.with_bearer(move endpoint:Endpoint,token:str)->Endpoint fails {Error} {
     if !endpoint.base.starts_with("https://"){fail .InsecureBearerEndpoint}
     if !valid_bearer(token){fail .InvalidBearer}
-    endpoint.bearer=.Some(token.clone())
+    endpoint.bearer=.Some(wood.auth.BearerToken.new(token))
+    move endpoint
+}
+
+/// Bind an explicitly supplied credential snapshot. Provider validation
+/// and endpoint checks remain unchanged; no generic credential application.
+pub fn Endpoint.with_bearer_token(move endpoint:Endpoint,move token:wood.auth.BearerToken)->Endpoint fails {Error} {
+    if !endpoint.base.starts_with("https://"){fail .InsecureBearerEndpoint}
+    if !valid_bearer(token.reveal()){fail .InvalidBearer}
+    endpoint.bearer=.Some(move token)
     move endpoint
 }
 
@@ -134,7 +143,7 @@ priv fn request_for(endpoint:Endpoint,declaration:Declaration,streaming:bool)->w
         // Inject only after the immutable declaration and actual endpoint
         // have matched. Never mutate the inspectable original declaration.
         let value="Bearer "
-        value.push(token)
+        value.push(token.reveal())
         request.headers.push(wood.req.Field{name:"authorization",value:move value})
     }
     move request
