@@ -55,15 +55,46 @@ priv fn hook_space(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture
     if labels.len()!=0u64{return .None}
     .Some(.Text{units:[]})
 }
+priv fn reserved_ascii_keyword(units:Vec<u16>)->bool{
+    // Every upstream reserved keyword is ASCII and at most seven units.
+    // A leading sentinel keeps different lengths distinct, including NUL.
+    // Packing seven folded bytes plus that sentinel fits u64 without overflow.
+    if units.len()<2u64||units.len()>7u64{return false}
+    let key=1u64
+    for unit in units{
+        if unit>127u16{return false}
+        let upper=if unit>=97u16&&unit<=122u16{unit-32u16}else{unit}
+        key=(key<<8u64)|upper.to_u64()
+    }
+    // Pinned Wode KEYWORDS Set, deduplicated. Decimal packing is reproducible
+    // from each adjacent ASCII word using the sentinel+bytes rule above.
+    match key{
+        1401254859589u64=>true, // FALSE
+        5609180236u64=>true, // NULL
+        5709649221u64=>true, // TRUE
+        21057092u64=>true, // AND
+        82259u64=>true, // AS
+        90711171044558158u64=>true, // BETWEEN
+        5423321925u64=>true, // CASE
+        5457597253u64=>true, // ELSE
+        21319236u64=>true, // END
+        1414324112197u64=>true, // ILIKE
+        84302u64=>true, // IN
+        84307u64=>true, // IS
+        5574839109u64=>true, // LIKE
+        21909332u64=>true, // NOT
+        85842u64=>true, // OR
+        1452978817861u64=>true, // RLIKE
+        5708989774u64=>true, // THEN
+        5759321422u64=>true, // WHEN
+        _=>false,
+    }
+}
 priv fn hook_reserved(input:Vec<u16>,position:u64,labels:Vec<NamedCapture>)->bool{
-    // ASCII bare_name guarantees JS uppercase has one-to-one code units here.
+    // Keep the pinned grammar's lexical shape checks exactly as before.
     if labels.len()!=1u64||labels[0].name!=[110u16,97u16,109u16,101u16]{return true}
     let .Text{units}=labels[0].value else {return true}
-    let upper=Vec.new<u16>()
-    for unit in units{upper.push(if unit>=97u16&&unit<=122u16{unit-32u16}else{unit})}
-    let words:Vec<Vec<u16>>=[[70u16,65u16,76u16,83u16,69u16],[78u16,85u16,76u16,76u16],[84u16,82u16,85u16,69u16],[65u16,78u16,68u16],[65u16,83u16],[66u16,69u16,84u16,87u16,69u16,69u16,78u16],[67u16,65u16,83u16,69u16],[69u16,76u16,83u16,69u16],[69u16,78u16,68u16],[73u16,76u16,73u16,75u16,69u16],[73u16,78u16],[73u16,83u16],[76u16,73u16,75u16,69u16],[78u16,79u16,84u16],[79u16,82u16],[82u16,76u16,73u16,75u16,69u16],[84u16,72u16,69u16,78u16],[87u16,72u16,69u16,78u16]]
-    for reserved in words{if upper==reserved{return true}}
-    false
+    reserved_ascii_keyword(units)
 }
 
 priv fn hook_alias(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
