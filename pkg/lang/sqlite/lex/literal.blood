@@ -1,0 +1,58 @@
+namespace wood.lang.sqlite.lex.literal
+
+@derive(Copy,Eq,Show)
+pub enum Error { StepLimit, DepthLimit, InputLimit, Invariant }
+/// Full-input Wode range() offsets in UTF-16 code units.
+@derive(Copy,Eq,Show)
+pub struct Span { pub start:u64, pub end:u64 }
+/// Wode BlobLiteral value with original hex spelling and optional range.
+pub struct BlobToken { pub hex:str, pub loc:Option<Span> }
+@derive(Copy,Eq,Show)
+pub enum KeywordKind { Date, Time, Timestamp }
+/// Exact CURRENT_DATE_TIME capture; raw spelling retains case.
+pub struct KeywordToken { pub kind:KeywordKind, pub raw:str }
+
+/// The reviewed action produces a literal node with a fixed type/kind and
+/// value capture, optionally wrapped in at(). The typed facade represents
+/// the range only for a successful full-input parse, with the caller's flag.
+priv fn hook_blob_literal(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=1u64||labels[0].name!=[118u16,97u16,108u16,117u16,101u16]{return .None}
+    let popped:Option<NamedCapture> =try labels.pop()
+    let .Some(label)=popped else{return .None}
+    let .Text{units}=label.value else{return .None}
+    if end>input.len()||end-start<3u64||units.len()!=end-start-3u64{return .None}
+    .Some(.Text{units:move units})
+}
+priv fn decode_capture(input:Vec<u16>,rule:str)->Option<Vec<u16>> fails {Error}{
+    let result=parse_capture_with(input,.Some(std.utf16.utf8_to_utf16(rule)),peg_limits_defaults()) catch{
+        RecognitionError.StepLimit=>fail .StepLimit,
+        RecognitionError.DepthLimit=>fail .DepthLimit,
+        RecognitionError.InputLimit=>fail .InputLimit,
+        _=>fail .Invariant,
+    }
+    let .Some(capture)=result else{return .None}
+    let .Text{units}=capture else{fail .Invariant}
+    .Some(move units)
+}
+pub fn parse_blob_units(input:Vec<u16>,locations:bool)->Option<BlobToken> fails {Error}{
+    let .Some(units)=decode_capture(input,"BlobLiteral")? else{return .None}
+    let hex=std.utf16.utf16_to_utf8_strict(units) catch {std.Malformed{..}=>fail .Invariant}
+    let loc:Option<Span> =if locations{.Some(Span{start:0u64,end:input.len()})}else{.None}
+    .Some(BlobToken{hex,loc})
+}
+pub fn parse_blob(input:str,locations:bool)->Option<BlobToken> fails {Error}{parse_blob_units(std.utf16.utf8_to_utf16(input),locations)?}
+
+pub fn parse_keyword_units(input:Vec<u16>)->Option<KeywordToken> fails {Error}{
+    let .Some(units)=decode_capture(input,"CURRENT_DATE_TIME")? else{return .None}
+    let raw=std.utf16.utf16_to_utf8_strict(units) catch {std.Malformed{..}=>fail .Invariant}
+    let bytes=std.bytes.Bytes.with_capacity(units.len())
+    for unit in units{
+        if unit>127u16{fail .Invariant}
+        let upper=if unit>=97u16&&unit<=122u16{unit-32u16}else{unit}
+        bytes.push_byte(upper.to_u8())
+    }
+    let folded=bytes.into_str() catch {std.Malformed{..}=>fail .Invariant}
+    let kind:KeywordKind=match folded{"CURRENT_DATE"=>.Date,"CURRENT_TIME"=>.Time,"CURRENT_TIMESTAMP"=>.Timestamp,_=>fail .Invariant}
+    .Some(KeywordToken{kind,raw})
+}
+pub fn parse_keyword(input:str)->Option<KeywordToken> fails {Error}{parse_keyword_units(std.utf16.utf8_to_utf16(input))?}
