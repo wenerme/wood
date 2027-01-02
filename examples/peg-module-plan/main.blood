@@ -1,0 +1,20 @@
+namespace wood.examples.peg_module_plan
+
+priv fn fixture()->bool {
+    let parsed:Result<wood.peg.Grammar,wood.peg.ParseError> =try wood.peg.parse("import def, {First as alias} from './lib.js'\nimport * as lib from './lib.js'\nStart=def alias lib.Second Local\nLocal='x'")
+    let .Ok{value:root}=parsed else{return false}
+    let input=wood.peg.ModuleInput{specifier:wood.peg.utf16_units("./lib.js"),source_name:"library.peggy",text:"First='a'\nSecond='b'\nHidden='c'",starts:[wood.peg.utf16_units("Second"),wood.peg.utf16_units("First")]}
+    let linked:Result<wood.peg.ModulePlan,wood.peg.ModuleLinkError> =try wood.peg.resolve_modules(root,[input])
+    let .Ok{value:plan}=linked else{return false}
+    if plan.references.len()!=4u64||plan.declarations!=[0u64,0u64]{return false}
+    if !(plan.references[0].target is .External{declaration_index:0u64,module_index:0u64,rule_index:1u64}){return false}
+    if !(plan.references[1].target is .External{declaration_index:0u64,module_index:0u64,rule_index:0u64}){return false}
+    if !(plan.references[2].target is .External{declaration_index:1u64,module_index:0u64,rule_index:1u64}){return false}
+    if !(plan.references[3].target is .Local{rule_index:1u64}){return false}
+    let absent:Result<wood.peg.ModulePlan,wood.peg.ModuleLinkError> =try wood.peg.resolve_modules(root,[])
+    absent is .Err{error:.MissingModule{declaration_index:0u64,..}}
+}
+
+@export("wood_peg_module_plan_smoke")
+pub fn wood_peg_module_plan_smoke()->u32 { if fixture(){1u32}else{0u32} }
+test "external consumer resolves explicit parser module exports" { assert fixture() }

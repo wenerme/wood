@@ -342,3 +342,9 @@ Original source coordinates are preserved for diagnostics; only explicit
 bounded regular files are admitted. Single-source commands remain unchanged.
 See [bundle CLI evidence](../tools/peg-bundle-cli/README.md) for the four
 actual Wode profiles, generated-source identity and negative controls.
+
+The [direct parser-module export plan](../tools/peg-module/README.md)
+resolves explicit supplied UTF-16 module identities and ordered exports
+against used local/named/renamed/wildcard references with source spans.
+It never loads a module or executes imported parser code. Nested imports
+are explicitly refused and this is not executable module generation.
