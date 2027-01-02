@@ -144,6 +144,10 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
                 let .Str{value:dialect}=x else {fail .InvalidSchema{schema_path:p}}
                 if dialect!="https://json-schema.org/draft/2020-12/schema" {fail .Unsupported{schema_path:p}}
             },
+            "$$id" => {
+                if !path.is_empty(){fail .Unsupported{schema_path:p}}
+                let _=root_identifier(x,p,mut budget)?
+            },
             "$$defs" => {
                 // Definitions may appear at any admitted schema location.
                 // Without resource IDs every ref remains relative to root.
@@ -157,7 +161,7 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
                 let _=locate_anchor(root,name,p,0u64,mut budget)?
             },
             "$$ref" => {
-                let reference=parse_reference(x,p,mut budget)?
+                let reference=parse_schema_reference(root,x,p,mut budget)?
                 check_target(root,move reference,p,mut budget)?
             },
             "contentEncoding" | "contentMediaType" => {
@@ -481,7 +485,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
 
             "$$ref" => {
                 has_reference=true
-                let reference=parse_reference(x,p,mut budget)?
+                let reference=parse_schema_reference(root,x,p,mut budget)?
                 if resolve_local_reference(root,move reference,p,value,ip,depth+1u64,false,mut budget)? is .Some(f) {return .Some(f)}
             },
             // These are Draft 2020-12 annotations only. Do not decode or
