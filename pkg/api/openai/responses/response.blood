@@ -21,7 +21,7 @@ pub struct Response{
     pub top_p:std.FieldPatch<std.json.Number> = .Unchanged
     pub background:std.FieldPatch<bool> = .Unchanged
     pub completed_at:std.FieldPatch<std.json.Number> = .Unchanged
-    pub conversation:std.FieldPatch<std.json.Value> = .Unchanged
+    pub conversation:std.FieldPatch<ConversationReference> = .Unchanged
     pub image:std.FieldPatch<std.json.Value> = .Unchanged
     pub input_transformations:std.FieldPatch<std.json.Value> = .Unchanged
     pub max_output_tokens:std.FieldPatch<u64> = .Unchanged
@@ -76,7 +76,9 @@ pub fn Response.from_value(v:std.json.Value)->Response fails {wood.api.wire.Wire
         top_p:read_number(v,"top_p")?,
         background:wood.api.wire.field_bool(v,"background")?,
         completed_at:read_number(v,"completed_at")?,
-        conversation:read_shape(v,"conversation",.Object)?,
+        conversation:match read_shape(v,"conversation",.Object)?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ConversationReference.from_value(value)?},
+        },
         image:read_shape(v,"image",.Object)?,
         input_transformations:read_shape(v,"input_transformations",.Array)?,
         max_output_tokens:wood.api.wire.field_u64(v,"max_output_tokens")?,
@@ -125,7 +127,9 @@ pub fn Response.to_value(x:Response)->std.json.Value fails {wood.api.wire.WireEr
     emit_number(mut b,"top_p",x.top_p)
     emit_bool(mut b,"background",x.background)
     emit_number(mut b,"completed_at",x.completed_at)
-    emit_shape(mut b,"conversation",x.conversation,.Object)?
+    match x.conversation{
+        .Unchanged=>{},.Clear=>{b.push("conversation",.Null)},.Set{value}=>{b.push("conversation",value.to_value()?)},
+    }
     emit_shape(mut b,"image",x.image,.Object)?
     emit_shape(mut b,"input_transformations",x.input_transformations,.Array)?
     emit_count(mut b,"max_output_tokens",x.max_output_tokens)

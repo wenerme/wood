@@ -1,0 +1,25 @@
+namespace wood.examples.responses_conversation_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let ref=wood.api.openai.responses.ConversationReference.new("fixture")
+    let request=wood.api.openai.responses.CreateRequest.new()
+    request.conversation=.Set{value:.Reference{value:ref.clone()}}
+    let count=wood.api.openai.responses.InputTokenCountRequest.new()
+    count.conversation=.Set{value:.Reference{value:ref.clone()}}
+    let response=wood.api.openai.responses.Response.new("reply",[])
+    response.conversation=.Set{value:ref}
+    let golden=r#"{"conversation":{"id":"fixture"}}"#
+    let reply_gold=r#"{"id":"reply","object":"response","output":[],"conversation":{"id":"fixture"}}"#
+    if request.encode()?!=golden||count.encode()?!=golden||response.encode()?!=reply_gold{return false}
+    let read=wood.api.openai.responses.Response.decode(reply_gold)?
+    let .Set{value:returned}=read.conversation else{return false}
+    let replay=wood.api.openai.responses.CreateRequest.new()
+    replay.conversation=.Set{value:.Reference{value:returned}}
+    replay.encode()?==golden
+}
+@export("wood_responses_conversation_probe")
+pub fn wood_responses_conversation_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native shared conversation reference probe" {assert probe()?}

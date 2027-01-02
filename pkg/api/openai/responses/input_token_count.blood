@@ -8,26 +8,13 @@ pub struct CountAccessPrograms {
 pub fn CountAccessPrograms.new()->CountAccessPrograms{CountAccessPrograms{extensions:wood.api.wire.Extensions.empty()}}
 pub fn CountAccessPrograms.from_value(v:std.json.Value)->CountAccessPrograms fails {wood.api.wire.WireError}{CountAccessPrograms{cyber:wood.api.wire.field_string(v,"cyber")?,extensions:wood.api.wire.Extensions.from_object(v,["cyber"])?}}
 pub fn CountAccessPrograms.wire(v:CountAccessPrograms)->std.json.Value fails {wood.api.wire.WireError}{let b=std.json.object();emit_str(mut b,"cyber",v.cyber);v.extensions.merge(b.finish(),["cyber"])?}
-pub struct CountConversationReference {
-    pub id:str
-    pub extensions:wood.api.wire.Extensions
-}
-pub fn CountConversationReference.new(id:str)->CountConversationReference{CountConversationReference{id:id.clone(),extensions:wood.api.wire.Extensions.empty()}}
-pub enum CountConversation { Id{value:str}, Reference{value:CountConversationReference} }
-pub fn CountConversation.from_value(v:std.json.Value)->CountConversation fails {wood.api.wire.WireError}{
-    if v.as_str() is .Some(id){return .Id{value:id.clone()}}
-    .Reference{value:CountConversationReference{id:wood.api.wire.required_string(v,"id")?,extensions:wood.api.wire.Extensions.from_object(v,["id"])?}}
-}
-pub fn CountConversation.wire(v:CountConversation)->std.json.Value fails {wood.api.wire.WireError}{
-    match v{.Id{value}=>.Str{value:value.clone()},.Reference{value}=>{let b=std.json.object();b.push("id",.Str{value:value.id.clone()});value.extensions.merge(b.finish(),["id"])?}}
-}
 pub enum CountTruncation { Auto, Disabled, Unknown{wire:str} }
 pub fn CountTruncation.from_wire(v:str)->CountTruncation{if v=="auto"{return .Auto};if v=="disabled"{return .Disabled};.Unknown{wire:v.clone()}}
 pub fn CountTruncation.wire(v:CountTruncation)->str{match v{.Auto=>"auto",.Disabled=>"disabled",.Unknown{wire}=>wire.clone()}}
 /// Count-only route has independent 13-field request contract.
 pub struct InputTokenCountRequest {
     pub access_programs:std.FieldPatch<CountAccessPrograms> = .Unchanged
-    pub conversation:std.FieldPatch<CountConversation> = .Unchanged
+    pub conversation:std.FieldPatch<ConversationInput> = .Unchanged
     pub input:std.FieldPatch<ContextInput> = .Unchanged
     pub instructions:std.FieldPatch<str> = .Unchanged
     pub model:std.FieldPatch<str> = .Unchanged
@@ -45,13 +32,13 @@ pub fn InputTokenCountRequest.new()->InputTokenCountRequest{InputTokenCountReque
 priv fn count_request_keys()->Vec<str>{["access_programs","conversation","input","instructions","model","parallel_tool_calls","personality","previous_response_id","reasoning","text","tool_choice","tools","truncation"]}
 pub fn decode_input_token_count_request_value(v:std.json.Value)->InputTokenCountRequest fails {wood.api.wire.WireError}{
     InputTokenCountRequest{access_programs:match wood.api.wire.wire_field(v,"access_programs")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CountAccessPrograms.from_value(value)?}},
-        conversation:match wood.api.wire.wire_field(v,"conversation")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CountConversation.from_value(value)?}},
+        conversation:read_conversation_input(v)?,
         input:read_context_input(v)?,instructions:wood.api.wire.field_string(v,"instructions")?,model:wood.api.wire.field_string(v,"model")?,parallel_tool_calls:wood.api.wire.field_bool(v,"parallel_tool_calls")?,personality:wood.api.wire.field_string(v,"personality")?,previous_response_id:wood.api.wire.field_string(v,"previous_response_id")?,reasoning:read_reasoning(v)?,text:read_request_text(v)?,tool_choice:read_tool_choice(v)?,tools:read_context_tools(v)?,
         truncation:match wood.api.wire.field_string(v,"truncation")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CountTruncation.from_wire(value)}},extensions:wood.api.wire.Extensions.from_object(v,count_request_keys().view_of())?}
 }
 pub fn decode_input_token_count_request(text:str)->InputTokenCountRequest fails {std.json.Bad,wood.api.wire.WireError}{decode_input_token_count_request_value(wood.api.wire.parse_object(text)?)?}
 pub fn InputTokenCountRequest.wire(v:InputTokenCountRequest)->std.json.Value fails {wood.api.wire.WireError}{
-    let b=std.json.object();match v.access_programs{.Unchanged=>{},.Clear=>{b.push("access_programs",.Null)},.Set{value}=>{b.push("access_programs",value.wire()?)}};match v.conversation{.Unchanged=>{},.Clear=>{b.push("conversation",.Null)},.Set{value}=>{b.push("conversation",value.wire()?)}}
+    let b=std.json.object();match v.access_programs{.Unchanged=>{},.Clear=>{b.push("access_programs",.Null)},.Set{value}=>{b.push("access_programs",value.wire()?)}};emit_conversation_input(mut b,v.conversation)?
     emit_context_input(mut b,v.input)?;emit_str(mut b,"instructions",v.instructions);emit_str(mut b,"model",v.model);emit_bool(mut b,"parallel_tool_calls",v.parallel_tool_calls);emit_str(mut b,"personality",v.personality);emit_str(mut b,"previous_response_id",v.previous_response_id);emit_reasoning(mut b,v.reasoning)?;emit_request_text(mut b,v.text)?;emit_tool_choice(mut b,v.tool_choice)?;emit_context_tools(mut b,v.tools)?
     match v.truncation{.Unchanged=>{},.Clear=>{b.push("truncation",.Null)},.Set{value}=>{b.push("truncation",.Str{value:value.wire()})}};v.extensions.merge(b.finish(),count_request_keys().view_of())?
 }

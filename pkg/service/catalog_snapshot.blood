@@ -1,0 +1,71 @@
+namespace wood.service
+
+/// Portable caller-visible catalog snapshot. Provenance strings describe
+/// where a view originated; importing one never selects that context,
+/// backend, instance or transport. Static method snapshots remain separate.
+pub struct CatalogSnapshot {
+    pub context:str
+    pub backend:str
+    pub source:str
+    pub catalog:Catalog
+}
+
+/// Canonical public metadata projection, also used by woctl detailed listing.
+/// It does not register or authorize any described service. Use from_value
+/// to admit a serialized snapshot before consuming externally supplied data.
+pub fn CatalogSnapshot.to_value(snapshot:CatalogSnapshot)->std.json.Value {
+    let instances=std.buf.new<std.json.Value>()
+    for instance in snapshot.catalog.instances {instances.push(instance.to_value())}
+    let types=std.buf.new<std.json.Value>()
+    for registered in snapshot.catalog.types {types.push(registered.to_value())}
+    let document=std.json.object()
+    document.push("context",.Str{value:snapshot.context.clone()})
+    document.push("backend",.Str{value:snapshot.backend.clone()})
+    document.push("source",.Str{value:snapshot.source.clone()})
+    document.push("instances",.List{items:move instances})
+    document.push("types",.List{items:move types})
+    document.finish()
+}
+
+/// Exact Wode catalog uniqueness semantics without owning registration or
+/// lifecycle state. Instance IDs, optional short keys and registered type
+/// IDs are separate sets. Unknown/unregistered instance types are allowed.
+priv fn catalog_snapshot_ids(catalog:Catalog) fails {Error} {
+    let ids=std.Map.new<str,bool>()
+    let keys=std.Map.new<str,bool>()
+    let types=std.Map.new<str,bool>()
+    for instance in catalog.instances {
+        if ids.contains_str(instance.id){fail .InvalidDefinition}
+        ids.insert(instance.id.clone(),true)
+        if instance.key is .Some(key) {
+            if keys.contains_str(key){fail .InvalidDefinition}
+            keys.insert(key.clone(),true)
+        }
+    }
+    for registered in catalog.types {
+        if types.contains_str(registered.id){fail .InvalidDefinition}
+        types.insert(registered.id.clone(),true)
+    }
+}
+
+/// Strictly admit the portable public metadata envelope. Reuse the instance
+/// and registered-type codecs without loading credentials, configuration,
+/// runtime, registry state or transport. Provenance is retained as data only.
+pub fn CatalogSnapshot.from_value(document:std.json.Value)->CatalogSnapshot fails {Error} {
+    wood.json.validate_unique_dom(document) catch {_=>fail .InvalidDefinition}
+    description_keys(document,["context","backend","source","instances","types"])?
+    let .Some(context)=description_string(document,"context")? else {fail .InvalidDefinition}
+    let .Some(backend)=description_string(document,"backend")? else {fail .InvalidDefinition}
+    let .Some(source)=description_string(document,"source")? else {fail .InvalidDefinition}
+    let raw_instances=description_required(document,"instances")?
+    let .List{items:instances}=raw_instances else {fail .InvalidDefinition}
+    let raw_types=description_required(document,"types")?
+    let .List{items:types}=raw_types else {fail .InvalidDefinition}
+    let admitted_instances=Vec.new<Instance>()
+    for i in 0u64..instances.len() {admitted_instances.push(Instance.from_value(instances.get(i))?)}
+    let admitted_types=Vec.new<ServiceType>()
+    for i in 0u64..types.len() {admitted_types.push(ServiceType.from_value(types.get(i))?)}
+    let catalog=Catalog{instances:move admitted_instances,types:move admitted_types}
+    catalog_snapshot_ids(catalog)?
+    CatalogSnapshot{context:context.clone(),backend:backend.clone(),source:source.clone(),catalog:move catalog}
+}
