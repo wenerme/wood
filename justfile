@@ -151,6 +151,7 @@ jsonschema-reference:
     python3 scripts/check-jsonschema-property-names.py
     python3 scripts/check-jsonschema-content.py
     python3 scripts/check-jsonschema-pointers.py
+    python3 scripts/check-jsonschema-annotations.py
     node scripts/check-jsonschema-regex-reference.mjs
 
 # Optional pinned Wode format/optimizer references. Pass the verified
@@ -170,3 +171,12 @@ search-host-byte-accounting:
 
 miniquery-value-reference wode peggy:
     node tools/peg-wode-miniquery-value/oracle.cjs "{{wode}}" "{{peggy}}" --check
+
+peg-named-pluck-reference peggy:
+    node tools/peg-named-pluck/oracle.cjs "{{peggy}}" --check
+
+miniquery-wrapper-reference wode peggy:
+    node tools/peg-wode-miniquery-wrapper/oracle.cjs "{{wode}}" "{{peggy}}" --check
+
+miniquery-values-reference wode peggy:
+    node tools/peg-wode-miniquery-values/oracle.cjs "{{wode}}" "{{peggy}}" --check
