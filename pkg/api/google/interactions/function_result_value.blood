@@ -1,0 +1,59 @@
+namespace wood.api.google.interactions
+
+/// Native function result subcontent is distinct from ordinary Content:
+/// it also permits a function-declaration block (e.g. tool discovery).
+pub enum ResultSubcontent {
+    Content{value:Content}
+    Function{value:FunctionDefinition}
+}
+pub fn ResultSubcontent.from_value(v:std.json.Value)->ResultSubcontent fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?=="function"{
+        return .Function{value:FunctionDefinition.from_value(v)?}
+    }
+    .Content{value:Content.from_value(v)?}
+}
+pub fn ResultSubcontent.to_value(v:ResultSubcontent)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Function{value}=>value.to_value()?,
+        .Content{value}=>{
+            let raw=value.to_value()?
+            if wood.api.wire.required_string(raw,"type")?=="function"{fail .WrongProtocol{expected:"function declaration must use ResultSubcontent.Function"}}
+            raw
+        }
+    }
+}
+/// The pinned SDK uses the same union in step and delta: arbitrary object,
+/// ordered subcontent list, or text string. No scalar-number/bool coercion,
+/// no parsing string content as JSON, no dropping arbitrary object members.
+pub enum ResultValue {
+    Object{value:std.json.Value}
+    Items{value:Vec<ResultSubcontent>}
+    Text{value:str}
+}
+pub fn ResultValue.from_value(v:std.json.Value)->ResultValue fails {wood.api.wire.WireError}{
+    if v.is_object(){return .Object{value:v.clone()}}
+    if v.is_array(){
+        let entries=Vec.new<ResultSubcontent>()
+        for i in 0u64..v.len(){
+            let .Some(entry)=v.at_view(i) else {fail .OutOfRange{field:"result"}}
+            entries.push(ResultSubcontent.from_value(entry.to_owned())?)
+        }
+        return .Items{value:move entries}
+    }
+    if v.as_str() is .Some(text){return .Text{value:text}}
+    fail .WrongType{field:"result",expected:"object, subcontent array or string"}
+}
+pub fn ResultValue.to_value(v:ResultValue)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Object{value}=>{
+            if !value.is_object(){fail .WrongType{field:"result",expected:"object"}}
+            value.clone()
+        },
+        .Items{value}=>{
+            let entries=std.buf.new<std.json.Value>()
+            for item in value{entries.push(item.to_value()?)}
+            .List{items:move entries}
+        },
+        .Text{value}=>.Str{value:value.clone()}
+    }
+}
