@@ -149,8 +149,8 @@ match or a structured `ValidationError`. The supported constraints are:
 - Logical applicators `allOf`, `anyOf`, `oneOf`, `not` and conditional
   `if`, `then`, `else`.
 - Bounded same-document `$ref` via root (`#`), recognized schema-location JSON
-  Pointers and static anchors; optional single absolute root `$id` permits
-  exact same-resource absolute references without retrieval or normalization.
+  Pointers and static anchors; absolute root/nested `$id` names static
+  document-local resources with exact identity, no retrieval or normalization.
 - Non-asserting `title`, `description`, `$comment`, `default`, `examples`,
   `deprecated`, `readOnly`, `writeOnly`, `format`,
   `contentMediaType`, `contentEncoding`, and `contentSchema`.
@@ -160,7 +160,7 @@ All schema positions are preflighted **before** instance evaluation; even an
 unsupported keyword inside an absent property fails with `Unsupported`. This
 is deliberately stricter than a general dialect implementation that can treat
 unknown vocabulary as annotations. External and non-schema-location references,
-nested resource IDs, relative URI resolution, dynamic anchors/references,
+relative resource IDs and URI resolution, dynamic anchors/references,
 legacy dependencies, format assertions, regex/patterns, legacy array-form
 items, additionalItems, and unknown keywords are currently
 unsupported. Representation remains able to carry these keywords. Invalid
@@ -171,8 +171,8 @@ retains the existing stricter empty-enum rejection although the general
 2020-12 meta-schema admits it. This is a subset of 2020-12 semantics,
 not a claim of full compliance or meta-schema validation. The incremental
 coverage sections below describe earlier restrictions and their subsequent
-expansion; the latest same-document reference and root identifier sections
-define the current resource boundary.
+expansion; the latest static nested resource section defines the
+current resource boundary.
 
 `Mismatch` identifies the first failing constraint in deterministic document
 order with an instance JSON Pointer, a schema JSON Pointer and the keyword.
@@ -1264,3 +1264,62 @@ URI aliases are deliberately outside this subset, not counted as
 implemented. Native tests exercise invalid identifier shapes,
 unsupported resources, exact reference-prefix boundaries, malformed
 targets, shared work exhaustion and nonterminating self-reference.
+
+
+### Static absolute nested resources
+
+The supplied document can now contain multiple named schema resources:
+a root or nested schema may declare an absolute `$id` in the same
+bounded ASCII syntax as the preceding root-only subset. Distinct
+exact identifiers establish separate local fragment and anchor scopes.
+A local fragment or empty reference starts from the nearest ancestor
+resource, or the anonymous document root if there is none. An exact
+absolute reference selects a resource in the supplied document and
+may address its root, a relative-to-that-resource JSON Pointer or a
+static anchor. No registry outside the document is used.
+
+Resource and anchor lookup scans only admitted schema-valued
+locations, not arbitrary JSON literals. Duplicate exact identity
+strings (including the empty-fragment equivalence) are rejected.
+Anchors are unique within a resource, not across nested resource
+boundaries. The search for an anchor stops at a different named
+resource irrespective of member order. Local resource discovery uses
+the canonical schema path to find the deepest ancestor even when a
+parent's identifier occurs after its child in source order. The
+borrowed resolver still receives a canonical document-root pointer,
+so diagnostics identify the actual schema location. References and
+annotation coverage use the same resolution path.
+
+This is deliberately an exact-identity static subset. RFC3986 URI
+aliases are not normalized or recognized; uniqueness is checked for
+the admitted lexical identities only. Relative identifiers and
+relative references other than an empty or fragment-only reference,
+nested dialect changes, dynamic/recursive URI scopes, arbitrary
+resource registries, and every external resource remain unsupported.
+No URL is retrieved, even for file: or HTTP identifiers.
+
+The new scans share existing work/depth bounds. A local ancestor
+search prunes unrelated subtrees; exact identity lookup checks the
+whole admitted document for duplicates. Full schema preflight still
+validates all resource declarations, including unreachable ones. No
+search follows a reference graph. Reference cycles during evaluation
+and coverage propagate Limit. A large document can exhaust the
+shared budget because searches are not cached or indexed. This
+prioritizes transparent correctness and explicit resource limits
+over an unmeasured performance optimization.
+
+Independent jsonschema 4.26.0 comparison covers four modern raw
+official vectors from pinned Test Suite 8f7e745
+[anchor.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/anchor.json)
+(absolute identifier defining a nested anchor) and
+[id.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/id.json)
+(nested URN pointer reference), plus 24 Wood controls. The controls
+exercise deepest-resource selection independent of source order,
+same-named anchors in separate resources, relative local pointers,
+recursive root/empty references, escaped and empty schema keys,
+reference annotation coverage across local boundaries,
+literal data isolation and cross-resource absolute references.
+The oracle denies every external retrieval. Native refusal tests
+cover duplicate identities/anchors, hidden nested anchors, missing
+resource-local pointers, relative/dynamic/external references,
+canonical paths and resource-limit cycles.

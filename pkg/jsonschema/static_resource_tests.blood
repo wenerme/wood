@@ -1,0 +1,108 @@
+namespace wood.jsonschema
+
+priv fn static_resource_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+test "pinned nested absolute static resource cases" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/anchor.json and id.json.
+    // MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE.
+    static_resource_case(r#"{"$ref":"http://localhost:1234/bar#foo","$defs":{"A":{"$id":"http://localhost:1234/bar","$anchor":"foo","type":"integer"}}}"#,r#"1"#,true)?
+    static_resource_case(r#"{"$ref":"http://localhost:1234/bar#foo","$defs":{"A":{"$id":"http://localhost:1234/bar","$anchor":"foo","type":"integer"}}}"#,r#""a""#,false)?
+    static_resource_case(r#"{"$ref":"urn:uuid:deadbeef-4321-ffff-ffff-1234feebdaed","$defs":{"foo":{"$id":"urn:uuid:deadbeef-4321-ffff-ffff-1234feebdaed","$defs":{"bar":{"type":"string"}},"$ref":"\u0023/$defs/bar"}}}"#,r#""bar""#,true)?
+    static_resource_case(r#"{"$ref":"urn:uuid:deadbeef-4321-ffff-ffff-1234feebdaed","$defs":{"foo":{"$id":"urn:uuid:deadbeef-4321-ffff-ffff-1234feebdaed","$defs":{"bar":{"type":"string"}},"$ref":"\u0023/$defs/bar"}}}"#,r#"12"#,false)?
+}
+
+test "nested static resources isolate pointers and anchor names" {
+    static_resource_case(r#"{"$defs":{"child":{"$id":"urn:wood:child","$defs":{"v":{"const":1}},"$ref":"\u0023/$defs/v"}},"$ref":"urn:wood:child"}"#,r#"1"#,true)?
+    static_resource_case(r#"{"$defs":{"child":{"$id":"urn:wood:child","$defs":{"v":{"const":1}},"$ref":"\u0023/$defs/v"}},"$ref":"urn:wood:child"}"#,r#"2"#,false)?
+    static_resource_case(r#"{"$id":"urn:wood:root","$defs":{"v":{"const":0},"child":{"$defs":{"v":{"const":1}},"$ref":"\u0023/$defs/v","$id":"urn:wood:child"}},"$ref":"urn:wood:child"}"#,r#"1"#,true)?
+    static_resource_case(r#"{"$id":"urn:wood:root","$defs":{"v":{"const":0},"child":{"$defs":{"v":{"const":1}},"$ref":"\u0023/$defs/v","$id":"urn:wood:child"}},"$ref":"urn:wood:child"}"#,r#"0"#,false)?
+    static_resource_case(r#"{"$id":"urn:wood:root","$defs":{"a":{"$anchor":"same","const":1},"child":{"$id":"urn:wood:child","$defs":{"a":{"$anchor":"same","const":2}},"$ref":"\u0023same"}},"$ref":"\u0023same"}"#,r#"1"#,true)?
+    static_resource_case(r#"{"$id":"urn:wood:root","$defs":{"a":{"$anchor":"same","const":1},"child":{"$id":"urn:wood:child","$defs":{"a":{"$anchor":"same","const":2}},"$ref":"\u0023same"}},"$ref":"\u0023same"}"#,r#"2"#,false)?
+    static_resource_case(r#"{"$id":"urn:wood:root","$defs":{"a":{"$anchor":"same","const":1},"child":{"$id":"urn:wood:child","$defs":{"a":{"$anchor":"same","const":2}},"$ref":"\u0023same"}},"$ref":"urn:wood:child#same"}"#,r#"2"#,true)?
+    static_resource_case(r#"{"$id":"urn:wood:root","$defs":{"a":{"$anchor":"same","const":1},"child":{"$id":"urn:wood:child","$defs":{"a":{"$anchor":"same","const":2}},"$ref":"\u0023same"}},"$ref":"urn:wood:child#same"}"#,r#"1"#,false)?
+    static_resource_case(r#"{"$defs":{"a":{"$id":"urn:wood:a#","const":5},"b":{"$id":"urn:wood:b","$ref":"urn:wood:a#"}},"$ref":"urn:wood:b"}"#,r#"5"#,true)?
+    static_resource_case(r#"{"$defs":{"a":{"$id":"urn:wood:a#","const":5},"b":{"$id":"urn:wood:b","$ref":"urn:wood:a#"}},"$ref":"urn:wood:b"}"#,r#"6"#,false)?
+}
+
+test "nested static resource coverage and recursion preserve same-instance semantics" {
+    static_resource_case(r#"{"$defs":{"~/雪":{"$id":"urn:wood:child","$defs":{"":{"properties":{"a":true}}},"$ref":"\u0023/$defs/"}},"$ref":"urn:wood:child","unevaluatedProperties":false}"#,r#"{"a":1}"#,true)?
+    static_resource_case(r#"{"$defs":{"~/雪":{"$id":"urn:wood:child","$defs":{"":{"properties":{"a":true}}},"$ref":"\u0023/$defs/"}},"$ref":"urn:wood:child","unevaluatedProperties":false}"#,r#"{"a":1,"b":2}"#,false)?
+    static_resource_case(r#"{"$defs":{"child":{"$id":"urn:wood:child","$defs":{"i":{"$anchor":"items","prefixItems":[true,true]}},"$ref":"\u0023items"}},"$ref":"urn:wood:child","unevaluatedItems":false}"#,r#"[0,1]"#,true)?
+    static_resource_case(r#"{"$defs":{"child":{"$id":"urn:wood:child","$defs":{"i":{"$anchor":"items","prefixItems":[true,true]}},"$ref":"\u0023items"}},"$ref":"urn:wood:child","unevaluatedItems":false}"#,r#"[0,1,2]"#,false)?
+    static_resource_case(r#"{"$defs":{"child":{"$id":"urn:wood:tree","type":"object","properties":{"node":{"$ref":"\u0023"}}}},"$ref":"urn:wood:tree"}"#,r#"{"node":{"node":{}}}"#,true)?
+    static_resource_case(r#"{"$defs":{"child":{"$id":"urn:wood:tree","type":"object","properties":{"node":{"$ref":"\u0023"}}}},"$ref":"urn:wood:tree"}"#,r#"{"node":1}"#,false)?
+    static_resource_case(r#"{"$defs":{"child":{"$id":"urn:wood:tree","type":"object","properties":{"node":{"$ref":""}}}},"$ref":"urn:wood:tree"}"#,r#"{"node":{}}"#,true)?
+    static_resource_case(r#"{"$defs":{"child":{"$id":"urn:wood:tree","type":"object","properties":{"node":{"$ref":""}}}},"$ref":"urn:wood:tree"}"#,r#"{"node":1}"#,false)?
+    static_resource_case(r#"{"$id":"urn:wood:root","$defs":{"rootValue":{"const":3},"child":{"$id":"urn:wood:child","$ref":"urn:wood:root#/$defs/rootValue"}},"$ref":"urn:wood:child"}"#,r#"3"#,true)?
+    static_resource_case(r#"{"$id":"urn:wood:root","$defs":{"rootValue":{"const":3},"child":{"$id":"urn:wood:child","$ref":"urn:wood:root#/$defs/rootValue"}},"$ref":"urn:wood:child"}"#,r#"4"#,false)?
+    static_resource_case(r#"{"$defs":{"child":{"$id":"urn:wood:child","$defs":{"inner":{"$id":"urn:wood:inner","$defs":{"v":{"const":2}},"$ref":"\u0023/$defs/v"}},"$ref":"urn:wood:inner"}},"$ref":"urn:wood:child"}"#,r#"2"#,true)?
+    static_resource_case(r#"{"$defs":{"child":{"$id":"urn:wood:child","$defs":{"inner":{"$id":"urn:wood:inner","$defs":{"v":{"const":2}},"$ref":"\u0023/$defs/v"}},"$ref":"urn:wood:inner"}},"$ref":"urn:wood:child"}"#,r#"1"#,false)?
+    static_resource_case(r#"{"$defs":{"literal":{"$id":"urn:wood:actual","const":{"$id":"urn:wood:ignored"}}},"$ref":"urn:wood:actual"}"#,r#"{"$id":"urn:wood:ignored"}"#,true)?
+    static_resource_case(r#"{"$defs":{"literal":{"$id":"urn:wood:actual","const":{"$id":"urn:wood:ignored"}}},"$ref":"urn:wood:actual"}"#,r#"{"$id":"urn:wood:actual"}"#,false)?
+}
+
+
+test "static resource admission rejects duplicate identities and anchor collisions within one resource" {
+    for pair in [
+        (r#"{"$defs":{"a":{"$id":"urn:wood:same"},"b":{"$id":"urn:wood:same"}}}"#,"/$$defs/b/$$id"),
+        (r#"{"$defs":{"a":{"$id":"urn:wood:same#"},"b":{"$id":"urn:wood:same"}}}"#,"/$$defs/b/$$id"),
+        (r#"{"$id":"urn:wood:same","$defs":{"a":{"$id":"urn:wood:same"}}}"#,"/$$defs/a/$$id"),
+        (r#"{"$defs":{"child":{"$id":"urn:wood:child","$defs":{"a":{"$anchor":"same"},"b":{"$anchor":"same"}}}}}"#,"/$$defs/child/$$defs/b/$$anchor"),
+    ] {
+        let (source,path)=pair
+        let invalid=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path==path,_=>?,
+        }
+        assert invalid
+    }
+}
+
+test "static resource lookup never follows external relative or dynamic scopes" {
+    for pair in [
+        (r#"{"$defs":{"child":{"$id":"relative.json"}}}"#,"/$$defs/child/$$id"),
+        (r#"{"$defs":{"child":{"$id":"urn:wood:child","$ref":"relative.json"}}}"#,"/$$defs/child/$$ref"),
+        (r#"{"$defs":{"child":{"$id":"urn:wood:child","$ref":"urn:wood:external"}}}"#,"/$$defs/child/$$ref"),
+        (r#"{"$defs":{"child":{"$id":"urn:wood:child","$dynamicAnchor":"x"}}}"#,"/$$defs/child/$$dynamicAnchor"),
+        (r#"{"$defs":{"child":{"$id":"urn:wood:child","$dynamicRef":"\u0023x"}}}"#,"/$$defs/child/$$dynamicRef"),
+        (r#"{"$defs":{"child":{"$id":"urn:wood:child","const":{"$id":"urn:wood:literal"}}},"$ref":"urn:wood:literal"}"#,"/$$ref"),
+    ] {
+        let (source,path)=pair
+        let refused=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {
+            ValidationError.Unsupported{schema_path}=>schema_path==path,_=>?,
+        }
+        assert refused
+    }
+    // Same-named anchors in different resources are not aliases. The
+    // root cannot see a child resource's anchor without its identity.
+    let hidden=Schema.parse(r#"{"$ref":"\u0023child","$defs":{"child":{"$id":"urn:wood:child","$anchor":"child"}}}"#)?
+    let missing=try {check_schema(hidden,100000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/$$ref",_=>?,
+    }
+    assert missing
+    let pointer=Schema.parse(r#"{"$defs":{"v":true,"child":{"$id":"urn:wood:child","$ref":"\u0023/$defs/v"}},"$ref":"urn:wood:child"}"#)?
+    let missing=try {check_schema(pointer,100000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/$$defs/child/$$ref",_=>?,
+    }
+    assert missing
+}
+
+test "static resource paths remain canonical and loops consume the shared limit" {
+    let schema=Schema.parse(r#"{"$defs":{"~/":{"$id":"urn:wood:child","$defs":{"v":{"type":"integer"}},"$ref":"\u0023/$defs/v"}},"$ref":"urn:wood:child"}"#)?
+    let mismatch=try {validate(schema,wood.json.parse("false")?,100000u64)?;false} catch {
+        ValidationError.Mismatch{schema_path,instance_path,keyword}=>schema_path=="/$$defs/~0~1/$$defs/v/type"&&instance_path==""&&keyword=="type",_=>?,
+    }
+    assert mismatch
+    let cyclic=Schema.parse(r#"{"$defs":{"child":{"$id":"urn:wood:loop","$ref":"\u0023"}},"$ref":"urn:wood:loop"}"#)?
+    let prepared=prepare_schema(cyclic,100000u64)?
+    let limit=try {validate_prepared(prepared,wood.json.parse("null")?,1000000u64)?;false} catch {
+        ValidationError.Limit=>true,_=>?,
+    }
+    assert limit
+}

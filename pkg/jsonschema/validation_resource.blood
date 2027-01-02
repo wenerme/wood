@@ -22,11 +22,11 @@ priv fn identifier_component(component:str,path:str,mut budget:u64) fails {Valid
     }
 }
 
-// A single root identifier may name the supplied document. No base URI
-// is supplied by the host, so relative identifiers are unsupported.
+// Every admitted identifier is absolute. Relative resource identifiers
+// remain unsupported even inside a named resource.
 // Retain exact lexical identity, except an optional empty fragment.
 // The RFC3986 parser is std.url.parse_view, not WHATWG parse/resolve.
-priv fn root_identifier(raw:std.json.Value,path:str,mut budget:u64)->str fails {ValidationError} {
+priv fn resource_identifier(raw:std.json.Value,path:str,mut budget:u64)->str fails {ValidationError} {
     let .Str{value:id}=raw else {fail .InvalidSchema{schema_path:path.clone()}}
     spend(mut budget,id.len()+1u64)?
     if id.len()>4096u64{fail .Limit}
@@ -62,21 +62,27 @@ priv fn root_identifier(raw:std.json.Value,path:str,mut budget:u64)->str fails {
     id.clone()
 }
 
-// Match exact authored root identity, never fetch or resolve a URI
-// relative to it. A matching absolute resource name can be reduced to
-// the same fragment parser already used by root-local references.
-priv fn parse_schema_reference(root:std.json.Value,raw:std.json.Value,path:str,mut budget:u64)->LocalReference fails {ValidationError} {
+// Select the active static resource for a fragment-only reference. An
+// absolute reference must identify exactly one admitted resource in
+// the supplied document. Never perform relative URI resolution.
+priv fn parse_schema_reference(root:std.json.Value,raw:std.json.Value,path:str,depth:u64,mut budget:u64)->LocalReference fails {ValidationError} {
     let .Str{value:uri}=raw else {fail .InvalidSchema{schema_path:path.clone()}}
-    if uri.starts_with("#"){return parse_reference(raw,path,mut budget)?}
     spend(mut budget,uri.len()+1u64)?
     if uri.len()>4096u64{fail .Limit}
-    lookup_cost(root,"$$id",mut budget)?
-    let .Some(id)=root.get_view("$$id") else {fail .Unsupported{schema_path:path.clone()}}
-    let base=root_identifier(id,"/$$id",mut budget)?
-    spend(mut budget,uri.len()+base.len()+1u64)?
-    if uri==base{return parse_pointer_fragment("",path,mut budget)?}
-    if uri.len()>base.len()&&uri.starts_with(base)&&uri.byte(base.len())==35u8 {
-        return parse_reference_text(uri[base.len()..uri.len()],path,mut budget)?
+    if uri.starts_with("#")||uri.is_empty(){
+        let scope=nearest_static_resource(root,path,depth,mut budget)?
+        let reference=if uri.is_empty(){parse_pointer_fragment("",path,mut budget)?}
+            else {parse_reference(raw,path,mut budget)?}
+        let LocalReference{tokens,target_path,anchor,..}=move reference
+        return LocalReference{tokens:move tokens,target_path:move target_path,anchor:move anchor,resource_path:move scope}
     }
-    fail .Unsupported{schema_path:path.clone()}
+    let split=uri.len()
+    for i in 0u64..uri.len() {
+        if uri.byte(i)==35u8{split=i;break}
+    }
+    let scope=locate_static_resource(root,uri[0u64..split],path,depth,mut budget)?
+    let reference=if split==uri.len(){parse_pointer_fragment("",path,mut budget)?}
+        else {parse_reference_text(uri[split..uri.len()],path,mut budget)?}
+    let LocalReference{tokens,target_path,anchor,..}=move reference
+    LocalReference{tokens:move tokens,target_path:move target_path,anchor:move anchor,resource_path:move scope}
 }
