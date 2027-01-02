@@ -45,6 +45,7 @@ pub enum HookManifest {
     Simple {bindings:Vec<HookBinding>}
     Scoped {bindings:Vec<ScopedHookBinding>}
     ScopedExactCount {bindings:Vec<ScopedHookBinding>,counts:Vec<ScopedExactCountBinding>}
+    ScopedChecked {bindings:Vec<ScopedHookBinding>,counts:Vec<ScopedExactCountBinding>,checked:Vec<ScopedCheckedPredicateBinding>}
 }
 pub fn decode_any_hook_manifest(text:str)->HookManifest fails {HookManifestError}{
     let value=manifest_document(text)?
@@ -52,6 +53,7 @@ pub fn decode_any_hook_manifest(text:str)->HookManifest fails {HookManifestError
         1u64=>.Simple{bindings:decode_hook_manifest_value(value)?},
         2u64=>.Scoped{bindings:decode_scoped_hook_manifest_value(value)?},
         3u64=>decode_scoped_exact_count_manifest_value(value)?,
+        4u64=>decode_scoped_checked_manifest_value(value)?,
         _=>fail .InvalidValue{field:"version"},
     }
 }
@@ -86,4 +88,50 @@ priv fn decode_scoped_exact_count_manifest_value(value:std.json.Value)->HookMani
     }
     if counts.is_empty(){fail .InvalidValue{field:"bindings"}}
     .ScopedExactCount{bindings:move bindings,counts:move counts}
+}
+
+priv fn manifest_checked_predicate(value:std.json.Value)->ScopedCheckedPredicateBinding fails {HookManifestError}{
+    manifest_object(value,7u64,"checked predicate binding")?
+    let kind=match manifest_text(value,"kind")?{
+        "checked_positive_predicate"=>"positive_predicate",
+        "checked_negative_predicate"=>"negative_predicate",
+        _=>fail .InvalidValue{field:"kind"},
+    }
+    let base=std.json.object()
+    base.push("kind",.Str{value:kind})
+    for field in ["start","end","expected_body","function_name","labels"]{base.push(field,manifest_member(value,field)?)}
+    let binding=manifest_scoped_binding(base.finish())?
+    let cost_label=utf16_units(manifest_text(value,"cost_label")?)
+    if cost_label.is_empty()||cost_label.len()>256u64{fail .InvalidValue{field:"cost_label"}}
+    let found=for name in binding.labels{if name==cost_label{break true}}else{false}
+    if !found{fail .InvalidValue{field:"cost_label"}}
+    ScopedCheckedPredicateBinding{binding:move binding,cost_label:move cost_label}
+}
+priv fn decode_scoped_checked_manifest_value(value:std.json.Value)->HookManifest fails {HookManifestError}{
+    let .List{items}=manifest_member(value,"bindings")? else{fail .InvalidShape{field:"bindings"}}
+    if items.len()>1024u64{fail .Limit}
+    let bindings=Vec.new<ScopedHookBinding>()
+    let counts=Vec.new<ScopedExactCountBinding>()
+    let checked=Vec.new<ScopedCheckedPredicateBinding>()
+    for i in 0u64..items.len(){
+        let item=items.get(i)
+        let kind=manifest_text(item,"kind")?
+        if kind=="exact_count"{
+            let count=manifest_exact_count(item)?
+            for prior in counts{if prior.code_span==count.code_span{fail .DuplicateBinding}}
+            counts.push(move count)
+        }else if kind=="checked_positive_predicate"||kind=="checked_negative_predicate"{
+            let check=manifest_checked_predicate(item)?
+            for prior in checked{if prior.binding.binding.code_span==check.binding.binding.code_span&&prior.binding.binding.kind==check.binding.binding.kind{fail .DuplicateBinding}}
+            for prior in bindings{if prior.binding.code_span==check.binding.binding.code_span&&prior.binding.kind==check.binding.binding.kind{fail .DuplicateBinding}}
+            checked.push(move check)
+        }else{
+            let binding=manifest_scoped_binding(item)?
+            for prior in bindings{if prior.binding.code_span==binding.binding.code_span&&prior.binding.kind==binding.binding.kind{fail .DuplicateBinding}}
+            for prior in checked{if prior.binding.binding.code_span==binding.binding.code_span&&prior.binding.binding.kind==binding.binding.kind{fail .DuplicateBinding}}
+            bindings.push(move binding)
+        }
+    }
+    if checked.is_empty(){fail .InvalidValue{field:"bindings"}}
+    .ScopedChecked{bindings:move bindings,counts:move counts,checked:move checked}
 }

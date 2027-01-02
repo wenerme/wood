@@ -1,0 +1,39 @@
+namespace wood.api.google.interactions
+
+test "native typed transcription and proactivity controls round-trip" {
+    let config=ModelGenerationConfig.new()
+    config.transcription_config=.Set{value:TranscriptionConfig{
+        language_codes:.Set{value:["zh","en"]},
+        mode:.Set{value:.Smart{value:SmartTranscriptionMode{source_text:.Set{value:"offline fixture"}}}}
+    }}
+    config.proactivity_config=.Set{value:ProactivityConfig{proactive_audio:.Set{value:false}}}
+    let golden=r#"{"proactivity_config":{"proactive_audio":false},"transcription_config":{"language_codes":["zh","en"],"mode":{"source_text":"offline fixture","type":"smart"}}}"#
+    assert config.encode()?==golden
+    let parsed=ModelGenerationConfig.decode(golden)?
+    let .Set{value:transcript}=parsed.transcription_config else {assert false;return}
+    let .Set{value:mode}=transcript.mode else {assert false;return}
+    assert mode is .Smart{..} && parsed.encode()?==golden
+}
+test "transcription all seven fields preserve legacy names, null and empty lists separately" {
+    let raw=r#"{"adaptation_phrases":[],"custom_vocabulary":["fixture"],"diarization_mode":null,"language_codes":[],"language_hints":["future"],"mode":{"diarization_mode":"speaker","timestamp_granularities":[],"type":"verbatim","unknown":1.00e99},"timestamp_granularities":null,"vendor":1.00e99}"#
+    let v=TranscriptionConfig.decode(raw)?
+    let .Set{value:mode}=v.mode else {assert false;return}
+    assert mode is .Verbatim{..} && v.encode()?==raw
+}
+test "transcription shorthand and future objects keep distinct native representation" {
+    for raw in [r#""smart""#,r#""verbatim""#,r#""future""#]{
+        let mode=TranscriptionMode.decode(raw)?
+        assert mode is .Name{..} && mode.encode()?==raw
+    }
+    let raw=r#"{"type":"future","x":1.00e99}"#
+    let mode=TranscriptionMode.decode(raw)?
+    assert mode is .Opaque{..} && mode.encode()?==raw
+}
+test "malformed documented transcription and proactivity values rejected" {
+    for raw in [r#"{"transcription_config":{"language_codes":[false]}}"#,r#"{"transcription_config":{"mode":{}}}"#,r#"{"transcription_config":{"mode":{"type":"smart","source_text":false}}}"#,r#"{"proactivity_config":{"proactive_audio":"false"}}"#]{
+        let v:Option<ModelGenerationConfig> = try ModelGenerationConfig.decode(raw)
+        assert v is .None
+    }
+    let raw=r#"{"proactivity_config":{"proactive_audio":false,"proactive_video":null,"other":1.00e99},"transcription_config":null}"#
+    assert ModelGenerationConfig.decode(raw)?.encode()?==raw
+}

@@ -1,0 +1,37 @@
+namespace wood.examples.peg_checked_text_generated
+
+priv fn fixture()->bool {
+    let limits=RecognitionLimits.defaults()
+    for group in 0u64..case_groups(){
+        for c in cases(group){
+            let recognized:Result<bool,RecognitionError> =try recognize_with(c.input,.None,limits)
+            let .Ok{value:yes}=recognized else{return false}
+            if yes!=c.value.is_some(){return false}
+            let parsed:Result<Option<Capture>,RecognitionError> =try parse_capture_with(c.input,.None,limits)
+            let .Ok{value}=parsed else{return false}
+            match c.value{
+                .None=>{if value.is_some(){return false}},
+                .Some(expected)=>{let .Some(.Text{units})=value else{return false};if units!=expected{return false}},
+            }
+        }
+    }
+    // Long tag-prefix near miss: charge the actual predeclared label length
+    // for each attempted predicate, not just one unit per comparison.
+    let input=Vec.new<u16>()
+    input.push(36u16);for _ in 0u64..32u64{input.push(97u16)};input.push(36u16)
+    for _ in 0u64..64u64{input.push(36u16);for _ in 0u64..31u64{input.push(97u16)};input.push(98u16)}
+    input.push(36u16);for _ in 0u64..32u64{input.push(97u16)};input.push(36u16)
+    let full:Result<bool,RecognitionError> =try recognize_with(input,.None,limits)
+    if !(full is .Ok{value:true}){return false}
+    let low=RecognitionLimits{max_steps:15000,max_depth:256,max_input_units:1048576}
+    let refused:Result<bool,RecognitionError> =try recognize_with(input,.None,low)
+    if !(refused is .Err(.StepLimit)){return false}
+    // Invalid trusted hook shape must not be mistaken for predicate false.
+    if hook_pg_tag_matches([36u16,36u16],0u64,[]).is_some(){return false}
+    if hook_pg_tag_units([]).is_some(){return false}
+    true
+}
+@export("wood_peg_checked_text_smoke")
+pub fn wood_peg_checked_text_smoke()->u32{if fixture(){1u32}else{0u32}}
+pub fn main()->u8{if fixture(){0u8}else{1u8}}
+test "checked inherited text predicate and exact Wode PG string literal"{assert fixture()}

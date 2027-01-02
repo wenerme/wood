@@ -1,0 +1,75 @@
+namespace wood.api.google.interactions
+
+/// Open string shorthand for transcription mode.
+pub enum TranscriptionModeName {
+    Verbatim, Smart, Unknown{wire:str}
+}
+pub fn TranscriptionModeName.from_wire(s:str)->TranscriptionModeName{
+    match s{"verbatim"=>.Verbatim,"smart"=>.Smart,_=>.Unknown{wire:s.clone()}}
+}
+pub fn TranscriptionModeName.wire(v:TranscriptionModeName)->str{
+    match v{.Verbatim=>"verbatim",.Smart=>"smart",.Unknown{wire}=>wire.clone()}
+}
+
+pub struct SmartTranscriptionMode {
+    /// Opaque caller-provided text for the provider; never acted on here.
+    pub source_text:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn SmartTranscriptionMode.new()->SmartTranscriptionMode{SmartTranscriptionMode{}}
+pub struct VerbatimTranscriptionMode {
+    pub diarization_mode:std.FieldPatch<str> = .Unchanged
+    pub timestamp_granularities:std.FieldPatch<Vec<str>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn VerbatimTranscriptionMode.new()->VerbatimTranscriptionMode{VerbatimTranscriptionMode{}}
+
+/// Native string shorthand or discriminated option object. Unknown objects
+/// retain all raw fields, independent of unknown shorthand values.
+pub enum TranscriptionMode {
+    Name{value:TranscriptionModeName}
+    Smart{value:SmartTranscriptionMode}
+    Verbatim{value:VerbatimTranscriptionMode}
+    Opaque{wire:std.json.Value}
+}
+pub fn TranscriptionMode.from_value(v:std.json.Value)->TranscriptionMode fails {wood.api.wire.WireError}{
+    if v.as_str() is .Some(name){
+        return .Name{value:TranscriptionModeName.from_wire(name)}
+    }
+    match wood.api.wire.required_string(v,"type")?{
+        "smart"=>.Smart{value:SmartTranscriptionMode{
+            source_text:wood.api.wire.field_string(v,"source_text")?,
+            extensions:wood.api.wire.Extensions.from_object(v,["source_text","type"])?
+        }},
+        "verbatim"=>.Verbatim{value:VerbatimTranscriptionMode{
+            diarization_mode:wood.api.wire.field_string(v,"diarization_mode")?,
+            timestamp_granularities:read_grounding_strings(v,"timestamp_granularities")?,
+            extensions:wood.api.wire.Extensions.from_object(v,["diarization_mode","timestamp_granularities","type"])?
+        }},
+        _=>.Opaque{wire:v.clone()}
+    }
+}
+pub fn TranscriptionMode.to_value(v:TranscriptionMode)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v{
+        .Name{value}=>.Str{value:value.wire()},
+        .Smart{value}=>{
+            emit_string(mut b,"source_text",value.source_text)
+            b.push("type",.Str{value:"smart"})
+            value.extensions.merge(b.finish(),["source_text","type"])?
+        },
+        .Verbatim{value}=>{
+            emit_string(mut b,"diarization_mode",value.diarization_mode)
+            emit_grounding_strings(mut b,"timestamp_granularities",value.timestamp_granularities)
+            b.push("type",.Str{value:"verbatim"})
+            value.extensions.merge(b.finish(),["diarization_mode","timestamp_granularities","type"])?
+        },
+        .Opaque{wire}=>{
+            let tag=wood.api.wire.required_string(wire,"type")?
+            if tag=="smart" || tag=="verbatim"{fail .WrongProtocol{expected:"unknown transcription mode object"}}
+            wire.clone()
+        }
+    }
+}
+pub fn TranscriptionMode.decode(text:str)->TranscriptionMode fails {std.json.Bad,wood.api.wire.WireError}{TranscriptionMode.from_value(wood.json.parse(text)?)?}
+pub fn TranscriptionMode.encode(v:TranscriptionMode)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

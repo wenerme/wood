@@ -48,5 +48,29 @@ four-start grammar, two generated outputs byte-identical90,979 bytes SHA-256
 Existing Identifier generator entry point delegates to this canonical
 four-start generation. The previous snapshot/receipt is historical;
 original oracle/fixtures and default start remain independent. No new
-runtime dependency or capability. Source-only pending pinned compiler,
-Native regression and independent freestanding WASM checks.
+runtime dependency or capability. Pinned compiler, Native regression and independent freestanding WASM verified below.
+
+
+## Verified implementation receipt
+
+Exact Wood candidate `eac95a859599a8af382f17bf124f41a88e12630f` plus this
+isolated overlay, pinned Blood 0.0.30: library and independent importer
+check/lint zero findings, Native lexical suite 17/17 including all original
+1,272 Identifier and 3,525 new path outcomes; old and new external consumers
+1/1 each. Actual compiler required explicit owned iteration over path
+captures (`for item in move items`, transferred via `move item`); no
+additional capture clone or semantic change. Both independent reference
+oracles check byte-identical. Original and D1 Woody regeneration independently
+produce identical canonical source. Lock verifies five dependencies unchanged.
+
+Freestanding release `wasm32-unknown-unknown`, actual Wasmtime/Node return
+1 and zero imports for both independent consumers:
+
+- `wood.examples.sqlite_name_path.wood_sqlite_name_path_smoke`: 70,613 bytes,
+  SHA-256 `028c094c460332f15c4f79260d66e3796c019df3498130ac42956a18271d9c12`.
+- Existing Identifier `wood.examples.sqlite_identifier.wood_sqlite_identifier_smoke`:
+  43,809 bytes, SHA-256 `ceaed8073ee2002c2f83f71ad3dc941e2743877d8abc58de73983db8e78d0803`
+  (previous isolated snapshot 43,269 bytes).
+
+This verifies both typed lexical/path boundaries after consolidation, not
+SQL resolution/execution, a full SQL parser, or browser compatibility.

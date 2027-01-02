@@ -1,0 +1,166 @@
+namespace wood.jsonschema
+
+priv fn unicode_pattern_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+test "pinned official Unicode Letter pattern and patternProperties vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/pattern.json and
+    // patternProperties.json; MIT notice fixtures/reference/jsonschema-test-suite.LICENSE.
+    unicode_pattern_case(r#"{"type":"string","pattern":"^\\p{Letter}+$"}"#,r#""Hello""#,true)?
+    unicode_pattern_case(r#"{"type":"string","pattern":"^\\p{Letter}+$"}"#,r#""π""#,true)?
+    unicode_pattern_case(r#"{"type":"string","pattern":"^\\p{Letter}+$"}"#,r#""123""#,false)?
+    unicode_pattern_case(r#"{"type":"object","patternProperties":{"^\\p{Letter}+$":{"type":"number"}}}"#,r#"{"π":1}"#,true)?
+    unicode_pattern_case(r#"{"type":"object","patternProperties":{"^\\p{Letter}+$":{"type":"number"}}}"#,r#"{"π":"1"}"#,false)?
+    unicode_pattern_case(r#"{"type":"object","patternProperties":{"^\\p{Letter}+$":{"type":"number"}}}"#,r#"{"123":1}"#,true)?
+}
+
+test "ECMAScript Unicode shorthands and Letter category exact recognition" {
+    unicode_pattern_case(r#"{"pattern":"^\\d$"}"#,r#""0""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\d$"}"#,r#""٩""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^\\D$"}"#,r#""٩""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\D$"}"#,r#""0""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^\\w$"}"#,r#""_""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\w$"}"#,r#""Z""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\w$"}"#,r#""9""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\w$"}"#,r#""π""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^\\w$"}"#,r#""ſ""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^\\w$"}"#,r#""K""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^\\W$"}"#,r#""雪""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\s$"}"#,r#""﻿""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\s$"}"#,r#""""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^\\s$"}"#,r#""᠎""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^\\s$"}"#,r#"" ""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\s$"}"#,r#"" ""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\s$"}"#,r#""​""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^\\s$"}"#,r#""\u2028""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\s$"}"#,r#""\u2029""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\s$"}"#,r#"" ""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\s$"}"#,r#"" ""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\s$"}"#,r#""　""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\S$"}"#,r#""﻿""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^\\S$"}"#,r#""""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\S$"}"#,r#""😀""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\p{L}$"}"#,r#""A""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\p{Letter}$"}"#,r#""π""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\p{gc=L}$"}"#,r#""雪""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\p{gc=Letter}$"}"#,r#""𐐀""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\p{General_Category=L}$"}"#,r#""é""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\p{General_Category=Letter}$"}"#,r#""١""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^\\p{Letter}$"}"#,r#""ͅ""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^\\p{Letter}$"}"#,r#""Ⅰ""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^\\p{Letter}$"}"#,r#""𖺠""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\p{Letter}$"}"#,r#""😀""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^\\P{Letter}$"}"#,r#""ͅ""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\P{L}$"}"#,r#""π""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^[\\dA-F]+$"}"#,r#""A0F""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^[\\dA-F]+$"}"#,r#""a0""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^[^\\d]+$"}"#,r#""π٩""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^[^\\d]+$"}"#,r#""π9""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^[\\D0]$"}"#,r#""0""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^[\\D0]$"}"#,r#""1""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^[\\w-]+$"}"#,r#""A-9_""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^[\\w-]+$"}"#,r#""雪""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^[\\p{L}\\d]+$"}"#,r#""π9雪""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^[\\p{L}\\d]+$"}"#,r#""π٩""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^[^\\P{Letter}]+$"}"#,r#""π雪""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^[^\\P{Letter}]+$"}"#,r#""π9""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^[^\\p{Letter}]+$"}"#,r#""١😀""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^[^\\p{Letter}]+$"}"#,r#""A""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^[\\s\\d]+$"}"#,r#""1﻿""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^[\\s\\d]+$"}"#,r#""1""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^\\p{Letter}{2,3}$"}"#,r#""Aπ雪""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\p{Letter}{2,3}$"}"#,r#""A""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^\\p{Letter}*\\d$"}"#,r#""π9""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\p{Letter}*\\d$"}"#,r#""π٩""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^\\d{2,}$"}"#,r#""123""#,true)?
+    unicode_pattern_case(r#"{"pattern":"^\\d{2,}$"}"#,r#""١٢""#,false)?
+    unicode_pattern_case(r#"{"pattern":"^\\P{Letter}*?\\p{Letter}$"}"#,r#""😀π""#,true)?
+}
+
+test "Unicode class predicates select property names with exact coverage" {
+    unicode_pattern_case(r#"{"patternProperties":{"^\\p{Letter}+$":true},"additionalProperties":false}"#,r#"{"π":1,"雪":2}"#,true)?
+    unicode_pattern_case(r#"{"patternProperties":{"^\\p{Letter}+$":true},"additionalProperties":false}"#,r#"{"1":2,"π":1}"#,false)?
+    unicode_pattern_case(r#"{"patternProperties":{"^\\d+$":true},"unevaluatedProperties":false}"#,r#"{"123":1}"#,true)?
+    unicode_pattern_case(r#"{"patternProperties":{"^\\d+$":true},"unevaluatedProperties":false}"#,r#"{"١٢٣":1}"#,false)?
+    unicode_pattern_case(r#"{"patternProperties":{"^\\p{Letter}+$":true,"^\\w+$":false}}"#,r#"{"π":1}"#,true)?
+    unicode_pattern_case(r#"{"patternProperties":{"^\\p{Letter}+$":true,"^\\w+$":false}}"#,r#"{"a":1}"#,false)?
+    unicode_pattern_case(r#"{"patternProperties":{"^\\s+$":true},"additionalProperties":false}"#,r#"{"﻿":1}"#,true)?
+    unicode_pattern_case(r#"{"patternProperties":{"^\\s+$":true},"additionalProperties":false}"#,r#"{"":1}"#,false)?
+    unicode_pattern_case(r#"{"propertyNames":{"pattern":"^\\p{Letter}+$"}}"#,r#"{"雪π":1}"#,true)?
+    unicode_pattern_case(r#"{"propertyNames":{"pattern":"^\\p{Letter}+$"}}"#,r#"{"雪1":1}"#,false)?
+}
+
+
+test "generated Unicode17 Letter intervals have exact searchable boundaries" {
+    let budget=100000u64
+    let count=0u64
+    let previous=0u32
+    for i in 0u64..PATTERN_LETTER_INTERVALS {
+        let lo=PATTERN_LETTER_RANGES[2u64*i]
+        let hi=PATTERN_LETTER_RANGES[2u64*i+1u64]
+        assert lo<=hi
+        if i>0u64{assert previous+1u32<lo}
+        assert pattern_unicode_letter(lo,mut budget)?
+        assert pattern_unicode_letter(hi,mut budget)?
+        if lo>0u32{assert !pattern_unicode_letter(lo-1u32,mut budget)?}
+        if hi<1114111u32{assert !pattern_unicode_letter(hi+1u32,mut budget)?}
+        previous=hi
+        count=count+(hi-lo+1u32).to_u64()
+    }
+    assert PATTERN_LETTER_INTERVALS==684u64
+    assert count==145672u64
+    assert !pattern_unicode_letter(837u32,mut budget)? // U+0345 Alphabetic mark
+    assert !pattern_unicode_letter(8544u32,mut budget)? // U+2160 Letter_Number
+    assert !pattern_unicode_letter(55296u32,mut budget)? // Surrogate
+    let exhausted=0u64
+    let limit=try {let _=pattern_unicode_letter(65u32,mut exhausted)?;false} catch {
+        ValidationError.Limit=>true,_=>?,
+    }
+    assert limit
+}
+
+test "unsupported property escapes and nonliteral class range endpoints fail closed" {
+    for source in [
+        r#"{"pattern":"\\p{Alphabetic}"}"#,
+        r#"{"pattern":"\\p{Number}"}"#,
+        r#"{"pattern":"\\p{Script=Greek}"}"#,
+        r#"{"pattern":"\\p{letter}"}"#,
+        r#"{"pattern":"\\p{White_Space}"}"#,
+        r#"{"pattern":"\\b"}"#,
+    ] {
+        let denied=try {validate(Schema.parse(source)?,.Null,100000u64)?;false} catch {
+            ValidationError.Unsupported{schema_path}=>schema_path=="/pattern",_=>?,
+        }
+        assert denied
+    }
+    for source in [
+        r#"{"pattern":"\\p"}"#,
+        r#"{"pattern":"\\p{}"}"#,
+        r#"{"pattern":"\\p{Letter"}"#,
+        r#"{"pattern":"[\\d-a]"}"#,
+        r#"{"pattern":"[a-\\w]"}"#,
+        r#"{"pattern":"[\\p{Letter}-a]"}"#,
+        r#"{"pattern":"[a-\\P{L}]"}"#,
+    ] {
+        let invalid=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path=="/pattern",_=>?,
+        }
+        assert invalid
+    }
+    let hidden=Schema.parse(r#"{"anyOf":[true,{"patternProperties":{"\\p{Alphabetic}":true}}]}"#)?
+    let denied=try {validate(hidden,.Null,100000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/anyOf/1/patternProperties/\\p{Alphabetic}",_=>?,
+    }
+    assert denied
+    let budget=100000u64
+    let plan=compile_pattern(r#"^\p{Letter}+$"#,"/pattern",mut budget)?
+    let limited=10u64
+    let limit=try {let _=match_pattern(plan,"π",mut limited)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limit
+}

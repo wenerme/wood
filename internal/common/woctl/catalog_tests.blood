@@ -273,3 +273,18 @@ test "static registered method samples validate without a configured instance or
     }
     assert !service_executes_runtime(["service","type","validate","static","sample","--input","-"],environment)
 }
+
+test "catalog query combines exact type filtering without any runtime or stdin" {
+    let environment=std.sys.EnvMap.from_in(.Exact,[])?
+    provide {wood.cli.io.Stdio.Buffered(catalog_buffer()),wood.config.Store.CatalogFixture,wood.service.Runtime.NoCatalogRuntime} {
+        assert run(["service","list","--query","RETRY"],environment,local_catalog(),"local")?==0u8
+        assert run(["service","list","--query","missing"],environment,local_catalog(),"local")?==0u8
+        assert run(["service","list","--type","builtin.retry","--query","POLICY"],environment,local_catalog(),"local")?==0u8
+        assert run(["--context","configured","service","list","--type","remote","--query","FIXTURE"],environment,local_catalog(),"local")?==0u8
+        assert run(["--context","configured","service","list","--query","secret-route"],environment,local_catalog(),"local")?==0u8
+        let result=wood.cli.io.Capture.snapshot()
+        assert std.bytes.to_str(result.stdout.view_of())?=="[\"retry\"]\n[]\n[\"retry\"]\n[\"fixture\"]\n[]\n"
+        assert result.stderr.len()==0u64 && result.stdin_remaining==1u64
+    }
+    assert !service_executes_runtime(["service","list","--query","fixture"],environment)
+}

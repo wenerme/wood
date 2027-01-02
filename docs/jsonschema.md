@@ -1465,9 +1465,10 @@ Admitted syntax:
   lazy modifier is admitted because no capture or match position
   is returned and greediness does not change sequence recognition.
 
-Grouping, alternation, lookaround, backreferences, shorthand
-character classes, Unicode property escapes, numeric escapes and
-interior assertions are unsupported. Unsupported constructs fail
+Grouping, alternation, lookaround, backreferences, numeric escapes
+and interior assertions remain unsupported. The following Unicode17
+section adds the exact admitted shorthand predicates and a single
+named Unicode property; other Unicode property escapes remain Unsupported. Unsupported constructs fail
 as explicit Unsupported at the pattern schema path, even in
 unvisited branches or non-string instances. Malformed syntax
 within the admitted constructs and non-string pattern shapes fail
@@ -1505,8 +1506,8 @@ agrees with the 12 official vectors and denies external retrieval.
 The original modern pinned vectors are from
 [pattern.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/pattern.json)
 and [propertyNames.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/propertyNames.json).
-The 3 newer official Unicode property-escape cases remain
-unsupported. Node recognition controls intentionally include
+The 3 newer official Unicode property-escape cases were excluded
+from this suite and are now checked in the separate Unicode17 suite. Node recognition controls intentionally include
 astral characters, all four dot line terminators, strict end anchor,
 Unicode ranges, escaped literals, empty/inverted classes, bounded
 repetition, competing quantifier paths and lazy modifiers. Native
@@ -1543,9 +1544,10 @@ isolated. A matching pattern does not make its nested validation
 optional; every applicable assertion must succeed.
 
 Pattern syntax, scalar/class matching and repetition limits are
-exactly the previously verified subset. Unsupported grouped,
-alternation, lookaround, shorthand and property-escape patterns
-remain Unsupported during preflight, even inside pattern map keys.
+exactly the previously verified subset. Unsupported grouped, alternation, lookaround and other
+unadmitted property-escape patterns remain Unsupported during
+preflight, even inside pattern map keys. The separate Unicode17
+section defines admitted shorthands and the Letter property.
 No native regex engine, arbitrary regex, external data retrieval
 or dynamic resource scope is introduced.
 
@@ -1577,8 +1579,8 @@ modern official cases from the pinned 8f7e745
 [unevaluatedProperties.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/unevaluatedProperties.json)
 (29), plus 43 Wood controls. This includes all 21 static nested
 reference/disjunction cases previously excluded because they
-contained patternProperties. The 3 official Unicode property-escape
-cases are unsupported and excluded. The oracle denies every
+contained patternProperties. The 3 official Unicode property-escape cases were excluded
+from this suite and are now checked in the separate Unicode17 suite. The oracle denies every
 external retrieval.
 
 A separate Node 24.24.0 ECMAScript /u direct Boolean selection
@@ -1596,3 +1598,67 @@ adjusting expected behavior to match Python. Native tests also
 cover typed replacement, malformed map/key/nested shapes,
 unsupported syntax in unvisited branches, canonical locations,
 limits and portable annotation coverage.
+
+
+### Unicode17 Letter and ECMAScript character-class escapes
+
+The bounded sequence recognizer now admits `\d`, `\D`, `\w`,
+`\W`, `\s`, `\S`, and a single named Unicode General Category:
+Letter, the union of Lu, Ll, Lt, Lm and Lo. Its exact ECMAScript
+case-sensitive aliases are `L`, `Letter`,
+`General_Category=L`, `General_Category=Letter`, `gc=L` and
+`gc=Letter`, with both `\p{...}` and `\P{...}` (complement).
+These escapes are admitted as individual predicates and inside
+character class unions, including inverted classes. A character
+class range still requires two literal scalar endpoints: e.g.
+`[\d-a]` is InvalidSchema in Unicode mode.
+
+Digit is ASCII 0–9. Word is ASCII letters, digits and underscore
+(no ignoreCase option). Space follows ECMAScript WhiteSpace and
+LineTerminator, including BOM, excluding NEL and U+180E.
+Other Unicode properties, scripts, binary Unicode properties,
+numeric escapes, assertions, groups and arbitrary regex remain
+explicitly unsupported. This is not a general Unicode property
+registry. Pattern matching and patternProperties share the same
+predicates, reachability algorithm and caller-owned budget.
+
+The Letter table is pinned to **Unicode 17.0.0**, matching the
+independent Node 24.24.0 ECMAScript /u reference (process Unicode
+17.0). It is generated from the authoritative
+[Unicode17 DerivedGeneralCategory](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt)
+data, vendored unchanged with Unicode License V3 under
+fixtures/reference/unicode/17.0.0. See that directory's provenance
+README for the exact source blob and SHA256. The generated union
+contains 684 disjoint merged intervals and 145,672 letter scalars.
+The pinned Blood standard library's Alphabetic derived property
+is not General_Category Letter and reports a different Unicode
+edition, so it is deliberately not substituted. In particular,
+Alphabetic marks such as U+0345 and Letter_Number U+2160 are not
+General_Category Letter.
+
+The deterministic development generator
+`python3 scripts/generate-jsonschema-unicode-letter.py --check`
+verifies the exact source hash and emitted immutable interval table.
+No Unicode file is parsed or retrieved at runtime. A binary search
+through the immutable table consumes the shared validation budget
+at each probe; shorthand tests also consume work. Existing pattern
+size, scalar, class-part, quantifier and DP bounds remain unchanged.
+Updating the Unicode edition requires explicit source/generation
+and independent differential verification; it is not silently
+upgraded with the compiler.
+
+The independent Node oracle exhaustively agrees for all
+1,112,064 Unicode scalar values for Letter/complement and the six
+digit/word/space predicates (8 predicates total), confirming
+145,672 letter scalars. It also checks 76 schema goldens (6
+previously excluded official Unicode property-escape vectors from
+pinned pattern.json and patternProperties.json plus 70 Wood controls).
+The official pattern/propertyNames and patternProperties suites
+from earlier milestones remain unchanged; the six additions are
+tracked separately because Python regex does not implement this
+ECMAScript property syntax. Native tests additionally inspect every
+generated interval boundary and gap, alias/complement behavior,
+class-range refusal, unsupported properties in unvisited schema
+branches, Unicode-version-specific letters, shared work limits and
+portable execution. No full regex or arbitrary Unicode-property
+coverage is claimed.

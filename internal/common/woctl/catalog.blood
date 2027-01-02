@@ -112,20 +112,25 @@ priv fn show_service_type(catalog:wood.service.Catalog,selected:wood.config.Sele
 }
 
 priv fn list_configured_services(catalog: wood.service.Catalog, selected: wood.config.SelectedContext, environment: std.sys.EnvMap,
-    backend: str, details: bool, type_id:Option<str>) -> u8 needs {wood.cli.io.Stdio} fails {wood.cli.io.Error,wood.config.Error} {
+    backend: str, details: bool, type_id:Option<str>,query:Option<str>) -> u8 needs {wood.cli.io.Stdio} fails {wood.cli.io.Error,wood.config.Error} {
     if type_id is .Some(id) {if id.is_empty(){return usage_error("invalid service type selection")?}}
     let .Some(kind)=selected_catalog_backend(selected,environment,backend)? else {
         return usage_error("selected service backend is not available in this host")?
     }
     if kind==.Remote {
         let configured = configured_remote_catalog(selected)?
-        if type_id is .Some(id) {
-            return emit_catalog(configured.filter_type(id),selected.name,"remote","remote-config",details)?
-        }
-        return emit_catalog(configured,selected.name,"remote","remote-config",details)?
+        return emit_filtered_catalog(configured,selected.name,"remote","remote-config",details,type_id,query)?
     }
+    emit_filtered_catalog(catalog,selected.name,backend,"local-catalog",details,type_id,query)?
+}
+
+priv fn emit_filtered_catalog(catalog:wood.service.Catalog,context:str,backend:str,source:str,details:bool,type_id:Option<str>,query:Option<str>)->u8
+    needs {wood.cli.io.Stdio} fails {wood.cli.io.Error} {
     if type_id is .Some(id) {
-        return emit_catalog(catalog.filter_type(id),selected.name,backend,"local-catalog",details)?
+        let selected=catalog.filter_type(id)
+        if query is .Some(text) {return emit_catalog(selected.filter_query(text),context,backend,source,details)?}
+        return emit_catalog(selected,context,backend,source,details)?
     }
-    emit_catalog(catalog,selected.name,backend,"local-catalog",details)?
+    if query is .Some(text) {return emit_catalog(catalog.filter_query(text),context,backend,source,details)?}
+    emit_catalog(catalog,context,backend,source,details)?
 }

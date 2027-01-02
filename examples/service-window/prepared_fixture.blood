@@ -146,3 +146,16 @@ pub fn catalog_snapshot_fixture()->bool fails {wood.service.Error,std.json.Bad} 
 test "independent portable consumer reads detailed catalog snapshot without selecting a context or runtime" {
     assert catalog_snapshot_fixture()?
 }
+
+/// Catalog query consumes only the saved visible metadata fields.
+pub fn catalog_query_fixture()->bool fails {wood.service.Error,std.json.Bad} {
+    let wire=r#"{"context":"saved-view","backend":"fixture","source":"fixture-catalog","instances":[{"id":"page-route","type":"example.window","readOnly":true,"title":"Page window"}],"types":[{"id":"example.window","title":"Page type"}]}"#
+    let snapshot=wood.service.CatalogSnapshot.from_value(std.json.Value.parse(wire)?)?
+    let first=snapshot.catalog.filter_query("WINDOW")
+    let unmatched=snapshot.catalog.filter_query("saved-view")
+    first.instances.len()==1u64 && first.types.len()==1u64 && unmatched.instances.is_empty() && unmatched.types.is_empty()
+}
+
+test "independent reader filters saved visible catalog metadata without a configured runtime" {
+    assert catalog_query_fixture()?
+}
