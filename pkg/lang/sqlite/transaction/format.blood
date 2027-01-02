@@ -1,0 +1,52 @@
+namespace wood.lang.sqlite.transaction
+
+priv fn append_text(mut out:Vec<u16>,text:str){
+    for unit in std.utf16.utf8_to_utf16(text){out.push(unit)}
+}
+priv fn append_name(mut out:Vec<u16>,token:wood.lang.sqlite.lex.identifier.Token) fails {Error}{
+    let units=token.utf16()
+    let quote:u16=match token.quote{.Bare=>0u16,.Double=>34u16,.Backtick=>96u16,.Bracket=>91u16,.Single=>39u16}
+    if quote==0u16&&!wood.lang.sqlite.lex.identifier.is_bare_units(units){fail .InvalidIdentifier}
+    if quote!=0u16{out.push(quote)}
+    for unit in units{
+        if unit==0u16||(quote==91u16&&unit==93u16){fail .InvalidIdentifier}
+        out.push(unit)
+        if quote!=0u16&&quote!=91u16&&unit==quote{out.push(unit)}
+    }
+    if quote!=0u16{out.push(if quote==91u16{93u16}else{quote})}
+}
+priv fn append_transaction(mut out:Vec<u16>,transaction:Option<TransactionName>) fails {Error}{
+    match transaction{
+        .None=>{},
+        .Some(.Unnamed)=>append_text(mut out," TRANSACTION"),
+        .Some(.Named{token})=>{
+            append_text(mut out," TRANSACTION ")
+            append_name(mut out,token)?
+        },
+    }
+}
+/// Canonical Wode formatting (END becomes COMMIT; optional SAVEPOINT is
+/// rendered explicitly). Quote styles are preserved; no SQL is executed.
+pub fn format_units(statement:Statement)->Vec<u16> fails {Error}{
+    let out=Vec.new<u16>()
+    match statement{
+        .Begin{mode,transaction}=>{
+            append_text(mut out,"BEGIN")
+            match mode{.None=>{},.Some(.Deferred)=>append_text(mut out," DEFERRED"),.Some(.Immediate)=>append_text(mut out," IMMEDIATE"),.Some(.Exclusive)=>append_text(mut out," EXCLUSIVE")}
+            append_transaction(mut out,transaction)?
+        },
+        .Commit{transaction}=>{append_text(mut out,"COMMIT");append_transaction(mut out,transaction)?},
+        .Rollback{transaction,savepoint}=>{
+            append_text(mut out,"ROLLBACK")
+            append_transaction(mut out,transaction)?
+            if savepoint is .Some(token){append_text(mut out," TO SAVEPOINT ");append_name(mut out,token)?}
+        },
+        .Savepoint{name}=>{append_text(mut out,"SAVEPOINT ");append_name(mut out,name)?},
+        .Release{name}=>{append_text(mut out,"RELEASE SAVEPOINT ");append_name(mut out,name)?},
+    }
+    out
+}
+/// Refuses malformed UTF-16 rather than silently replacing lone surrogates.
+pub fn format_utf8(statement:Statement)->str fails {Error,std.Malformed}{
+    std.utf16.utf16_to_utf8_strict(format_units(statement)?)?
+}

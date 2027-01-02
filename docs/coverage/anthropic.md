@@ -1,5 +1,16 @@
 # Anthropic schema track
 
+The native portable MessageStreamReader now separates HTTP media/status
+admission, bounded SSE framing, raw plus typed event decoding, terminal
+and cancellation/error semantics from collection. The actual mixed
+17-event workflow includes supplied thinking/signature, citations, Unicode
+text, tool argument fragments and cumulative usage, followed by explicit
+fixed tool-result history construction and a deterministic mocked response.
+No tool execution, real inference or automatic continuation. Independent
+native/freestanding evidence verifies 31 stream-only coverage dimensions,
+including one partial-to-implemented upgrade.
+
+
 Sources reviewed 2027-01-02: pinned [official Python SDK d95e7cf](https://github.com/anthropics/anthropic-sdk-python/tree/d95e7cfb36b3e0096bb969283ec6e069e849c8b1), [official TypeScript SDK 36669d1](https://github.com/anthropics/anthropic-sdk-typescript/tree/36669d1d1fb1e2fc17c687b97b3cf6291d5ee919), [Messages REST](https://platform.claude.com/docs/en/api/http/messages/create), [streaming](https://platform.claude.com/docs/en/build-with-claude/streaming), [Count Tokens](https://platform.claude.com/docs/en/api/http/messages/count_tokens). See the scoped stable [machine inventory](../../fixtures/schema-inventory/README.md) and [overview](README.md). SDK header parameters `user_profile_id` and `workspace_id` are not request-body controls.
 
 Stable SDK Create includes 17 body names including stream (model, messages, max_tokens required); `temperature`, `top_p`, `top_k` historical/other compatible fields are preserved as opaque extensions rather than interpreted as current stable body fields. The final Message has 11 names including discriminator; Usage 10. The new typed request/response explicitly own those top-level names and selected strongly typed scalar/presence/role/stop/count and message/content fields. Complex named options and usage detail DOM are partial, not full nested DTOs. Text, ToolUse, Thinking, RedactedThinking, ServerToolUse and WebSearchToolResult blocks are typed; unsupported known and future variants remain opaque. Input and output block families retain distinct unions, sharing explicitly compatible replay DTOs; final Usage does not substitute for partial stream usage.

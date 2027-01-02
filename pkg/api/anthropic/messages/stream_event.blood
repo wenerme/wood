@@ -84,7 +84,8 @@ pub enum MessageStreamEvent {
     Error{value:MessageStreamError}
     Unknown{kind:str,extensions:wood.api.wire.Extensions}
 }
-priv fn known_stream_tag(kind:str)->bool{
+/// Recognized provider-native event tags, shared by codecs and SSE binding.
+pub fn is_known_stream_tag(kind:str)->bool{
     kind=="message_start"||kind=="content_block_start"||kind=="content_block_delta"||kind=="content_block_stop"||kind=="message_delta"||kind=="message_stop"||kind=="ping"||kind=="error"
 }
 pub fn MessageStreamEvent.from_value(v:std.json.Value)->MessageStreamEvent fails {wood.api.wire.WireError}{
@@ -105,7 +106,7 @@ pub fn MessageStreamEvent.to_value(v:MessageStreamEvent)->std.json.Value fails {
     match v{
         .Start{value}=>value.to_value()?,.BlockStart{value}=>value.to_value()?,.BlockDelta{value}=>value.to_value()?,.BlockStop{value}=>value.to_value()?,.Delta{value}=>value.to_value()?,.Stop{value}=>value.to_value()?,.Error{value}=>value.to_value()?,
         .Ping{extensions}=>{let b=std.json.object();b.push("type",.Str{value:"ping"});extensions.merge(b.finish(),["type"])?},
-        .Unknown{kind,extensions}=>{if known_stream_tag(kind){fail .WrongProtocol{expected:"unknown event tag"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+        .Unknown{kind,extensions}=>{if is_known_stream_tag(kind){fail .WrongProtocol{expected:"unknown event tag"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
     }
 }
 pub fn MessageStreamEvent.decode(text:str)->MessageStreamEvent fails {std.json.Bad,wood.api.wire.WireError}{MessageStreamEvent.from_value(wood.api.wire.parse_object(text)?)?}

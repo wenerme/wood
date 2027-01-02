@@ -28,7 +28,7 @@ does not establish application-level completeness.
   --input -` compiles once and writes matching raw JSONL records before EOF.
 - Public SQL lexical packages expose verified SQLite and PostgreSQL
   components (names, numbers, strings, paths, operator/type/scalar subsets).
-  These do not constitute full SQL statement parsers or execution.
+  SQLite additionally has a generated typed transaction-control statement family (BEGIN, COMMIT/END, ROLLBACK, SAVEPOINT, RELEASE) with canonical formatting and exact pinned Wode/Peggy reference. These do not constitute full SQL statement parsers or execution.
 - `woody workspace list` and `woody workspace inspect` present native
   Blood package metadata; `woody workspace affected --path ...` computes a
   conservative reverse dependency closure from explicit changed paths.
@@ -50,7 +50,7 @@ preservation, independently tested wire semantics and separate declarative
 operation bindings. Google Interactions has typed model/agent/resource
 contracts, GenerationConfig and native response-format unions, plus pure
 operation bindings and bounded incremental SSE framing. Embedding, rerank
-and further API families are progressively covered. Provider-native DTOs,
+and further API families are progressively covered. Google base Models List/Get now has all 13 documented fields and explicit caller-owned cursor handling; no automatic paging or Vertex/tuned-model support. Anthropic MessageStreamReader admits incremental bounded native SSE independent of collection and validates named events and termination. Provider-native DTOs,
 optional clients and normalized GenMsg are distinct contracts.
 
 No generic coverage percentage is implied; see the current
@@ -78,7 +78,7 @@ request through shared token caching and business-error handling.
 declarations to an explicit endpoint and injects a bearer only at execution.
 Neither is required to consume the native schemas. Anthropic Messages and
 Count Tokens and Google versioned operation bindings remain directly usable.
-No live provider, implicit retry or redirect behavior is claimed.
+No live provider, implicit retry or redirect behavior is claimed. The optional native HTTP StreamTransport over a bare incremental Client.Reactor/Live provides bounded synchronous response delivery and explicit close/cancel. Actual literal-localhost fixture verifies output before EOF and one dial/zero residual handles. See [HTTP adapter](../pkg/req/http/README.md).
 
 The initial `wood.api.grafana.dashboard` prototype classifies dashboard
 representation, reported storage and conversion evidence and supports

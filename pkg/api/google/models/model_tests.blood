@@ -1,0 +1,31 @@
+namespace wood.api.google.models
+
+test "native Model typed fields preserve null, zero, false, empty methods and exact numbers" {
+    let raw=r#"{"name":"models/fixture","baseModelId":"fixture","version":"1","displayName":null,"description":"","inputTokenLimit":0,"supportedGenerationMethods":[],"temperature":1.00e-2,"maxTemperature":null,"topP":0,"topK":0,"thinking":false,"future":{"value":1.00e99}}"#
+    let model=Model.decode(raw)?
+    assert model.name==.Set{value:"models/fixture"} && model.display_name is .Clear
+    assert model.input_token_limit==.Set{value:0} && model.output_token_limit is .Unchanged
+    assert model.thinking==.Set{value:false}
+    let .Set{value:methods}=model.supported_generation_methods else {assert false;return}
+    assert methods.len()==0u64
+    let .Set{value:temperature}=model.temperature else {assert false;return}
+    assert temperature.text=="1.00e-2"
+    model.validate_required()?
+    assert model.encode()?==raw
+    model.description=.Set{value:"updated"}
+    assert model.encode()?.contains(r#""future":{"value":1.00e99}"#)
+    let sparse=Model.new()
+    assert sparse.encode()?=="{}" && (try sparse.validate_required()).is_err()
+}
+test "Model rejects malformed known fields and list page presence remains distinct" {
+    for raw in [r#"{"name":false}"#,r#"{"topK":1.5}"#,r#"{"inputTokenLimit":-1}"#,r#"{"temperature":"0.5"}"#,r#"{"supportedGenerationMethods":[1]}"#,r#"{"thinking":0}"#]{
+        let bad:Option<Model> = try Model.decode(raw)
+        assert bad is .None
+    }
+    assert ListResponse.decode("{}")?.next_page_token is .Unchanged
+    assert ListResponse.decode(r#"{"models":null,"nextPageToken":null}"#)?.models is .Clear
+    let empty=ListResponse.decode(r#"{"models":[],"nextPageToken":""}"#)?
+    assert empty.next_page_token==.Set{value:""} && empty.encode()?==r#"{"models":[],"nextPageToken":""}"#
+    let bad_page:Option<ListResponse> = try ListResponse.decode(r#"{"models":[false]}"#)
+    assert bad_page is .None
+}

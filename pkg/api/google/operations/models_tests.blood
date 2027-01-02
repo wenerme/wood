@@ -1,0 +1,24 @@
+namespace wood.api.google.operations
+
+test "models pure declaration clears inherited body and owned query and escapes new cursor once" {
+    let client=wood.req.Client.new("https://fixture.invalid")
+    client.defaults.query=[.Set{name:"pageSize",value:"42"},.Set{name:"pageToken",value:"old"},.Set{name:"alt",value:"sse"}]
+    let opts=wood.req.Options.new()
+    opts.body=.Set{value:.Json{value:std.json.object().finish()}}
+    let list=prepare_list_models(client,opts,"v1beta",wood.api.google.models.ListQuery{page_size:.Some(0),page_token:.Some("a b/+?")})?
+    assert list.url=="https://fixture.invalid/v1beta/models?pageSize=0&pageToken=a%20b%2F%2B%3F"
+    assert list.method=="GET" && list.body is .None && list.response_format==.Json && list.replay==.Unknown
+    let get=prepare_get_model(client,opts,"v1beta","models/fixture")?
+    assert get.url=="https://fixture.invalid/v1beta/models/fixture" && get.body is .None
+    assert (try prepare_get_model(client,opts,"v1beta","models/nested/path")).is_err()
+    assert (try prepare_get_model(client,opts,"v1beta","")).is_err()
+}
+test "models operation returns typed native errors separately from malformed success" {
+    let bad=wood.req.Response{status:200u16,headers:[],body:std.text.into_bytes(r#"{"models":[1]}"#).into_vec()}
+    assert decode_list_models(bad) is .InvalidBody{reason:.InvalidNativeBody,..}
+    let binary=wood.req.Response{status:200u16,headers:[],body:[255u8]}
+    assert decode_get_model(binary) is .InvalidBody{reason:.InvalidUtf8,..}
+    let denied=wood.req.Response{status:403u16,headers:[],body:std.text.into_bytes(r#"{"error":{"code":403,"message":"fixture denied","status":"PERMISSION_DENIED"}}"#).into_vec()}
+    let .HttpError{raw,native}=decode_get_model(denied) else {assert false;return}
+    assert raw.status==403u16 && native is .Some{..}
+}

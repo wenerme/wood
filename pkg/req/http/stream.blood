@@ -1,0 +1,63 @@
+namespace wood.req.http
+
+/// Deliver the admitted head first, followed by bounded byte chunks.
+/// Synchronous callback return establishes consumer backpressure: this
+/// loop never calls read_body again before the sink accepts the chunk.
+/// The selected native HTTP reactor may maintain its own receive buffers.
+priv fn pump(mut body:http.BodyHandle,status:u16,headers:http.ClientHeaders,max_total_bytes:u64)
+    needs {http.Client,wood.req.StreamSink} fails {wood.req.TransportError} {
+    let head=wood.req.ResponseHead{status,headers:response_headers(headers)?}
+    if !wood.req.StreamSink.head(head){fail .Cancelled}
+    let total=0u64
+    loop {
+        let remaining=max_total_bytes-total
+        // Read at most one past the remaining bound to distinguish an
+        // exact-size stream with pending EOF from a larger body.
+        let ask=if remaining<http.CLIENT_READ_CHUNK_BYTES {remaining+1u64} else {http.CLIENT_READ_CHUNK_BYTES}
+        let chunk=http.Client.read_body(mut body,ask) catch {err=>fail client_error(err)}
+        let size=chunk.data.len()
+        if size>ask {fail .Failed{message:"HTTP response exceeded requested chunk limit"}}
+        if size>remaining {fail .Failed{message:"HTTP response exceeded body limit"}}
+        if size>0u64 {
+            total=total+size
+            if !wood.req.StreamSink.chunk(chunk.data){fail .Cancelled}
+        }
+        if chunk.done {break}
+        // With a positive request size the pinned Reactor/Stub delivers
+        // data or end-of-body. Fail closed instead of busy-looping on
+        // a broken provider that reports neither.
+        if size==0u64 {fail .Failed{message:"HTTP response made no stream progress"}}
+    }
+}
+
+/// Incremental response transport; the caller must provide an
+/// incremental bare official Client (e.g. Reactor, not ClientFetch).
+/// For a strict single physical attempt use Reactor with pooling
+/// disabled; never compose redirect/retry middleware with this adapter.
+/// No automatic status filtering or provider decoding.
+pub fn stream(r:wood.req.Request,max_total_bytes:u64,default_timeout_ms:u64)
+    needs {http.Client,wood.req.StreamSink} fails {wood.req.TransportError} {
+    if r.response_format!=.Stream {fail .Failed{message:"HTTP streaming requires Stream response format"}}
+    if max_total_bytes==0u64 {fail .Failed{message:"Invalid HTTP response body limit"}}
+    // The official open/read streaming path does not use the buffered
+    // cap; bound it separately and never give a buffering client an
+    // unbounded max_response_bytes.
+    let buffered_cap=if max_total_bytes<http.MAX_REPLY_BODY {max_total_bytes} else {http.MAX_REPLY_BODY}
+    let request=prepare_request(r,buffered_cap,default_timeout_ms)?
+    let opened=http.Client.open(request) catch {err=>fail client_error(err)}
+    let (status,headers,body)=http.OpenedResponse.into_parts(move opened)
+    // Consume the handle on all typed outcomes, including refusal at
+    // the head, cancellation after a chunk, non-UTF8 headers, timeout
+    // and overflow. Preserve a primary error; surface a close error
+    // when there was no earlier failure.
+    let result:Result<(),wood.req.TransportError>=try pump(mut body,status,headers,max_total_bytes)
+    let closed:Result<(),http.ClientError>=try http.Client.close_body(move body)
+    if result is .Err(err){fail err}
+    if closed is .Err(err){fail client_error(err)}
+}
+
+pub layer wood.req.StreamTransport.DirectHttpStream(max_total_bytes:u64,default_timeout_ms:u64):wood.req.StreamTransport needs {http.Client,wood.req.StreamSink} {
+    fn stream(request:wood.req.Request) fails {wood.req.TransportError} {
+        wood.req.http.stream(request,max_total_bytes,default_timeout_ms)?
+    }
+}

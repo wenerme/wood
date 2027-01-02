@@ -16,7 +16,7 @@ case "$command" in
  bootstrap) exec "$root/scripts/bootstrap" "$@" ;;
  wasm-plan) wasm_registry_select "$@"; exit $? ;;
  clean) rm -rf "$root/target" "$root/.blood"; exit 0 ;;
- help|-h|--help) echo "Usage: scripts/wood bootstrap|fetch|doctor|check|lint|test|build|build-woody|run|woody|woctl|bench|contracts|wasm|wasm-test|wasm-plan|wasm-browser|clean|ci [args]"; exit 0 ;;
+ help|-h|--help) echo "Usage: scripts/wood bootstrap|fetch|doctor|check|lint|test|build|build-woody|run|woody|woctl|bench|contracts|wasm|wasm-test|wasm-plan|wasm-browser|http-stream-test|clean|ci [args]"; exit 0 ;;
 esac
 local_blood="$root/.wood/toolchains/blood-$version-$blood_host/blood"
 if [ -n "${BLOOD_BIN:-}" ]; then blood_bin=$BLOOD_BIN
@@ -143,6 +143,8 @@ native_test() {
  blood build wood.examples.peg_wode_search_production_probe.main -o target/peg-wode-search-production-probe
  { cat tools/peg-wode-search-grammar/capture.peggy; printf "\0"; cat tools/peg-wode-search-grammar/bindings.json; } | target/peg-wode-search-production-probe > target/peg-wode-search-production-check.blood
  cmp target/peg-wode-search-production-check.blood pkg/lang/search/generated.blood
+ ./tools/peg-wode-sqlite-transaction/generate.sh target/woody target/sqlite-transaction-check.blood
+ cmp target/sqlite-transaction-check.blood pkg/lang/sqlite/transaction/generated.blood
  target/woody api-info openai-responses | grep -F '/{version}/responses' >/dev/null
  status=0
  target/woody retry-delay invalid >/dev/null 2>&1 || status=$?
@@ -169,6 +171,7 @@ case "$command" in
  run|woody) blood run wood.app.woody.main -- "$@" ;;
  woctl) blood run wood.app.woctl.main -- "$@" ;;
  wasm-browser) wasm_browser ;;
+ http-stream-test) mkdir -p target; blood build wood.examples.req_http_stream.main -o target/req-http-stream; python3 scripts/check-http-stream.py target/req-http-stream ;;
  bench) blood bench "$@" ;;
  contracts) build; python3 scripts/check-protocol-fixtures.py target/woody ;;
  wasm) wasm "$@" ;;

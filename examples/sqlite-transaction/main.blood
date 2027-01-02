@@ -1,0 +1,16 @@
+namespace wood.examples.sqlite_transaction
+priv fn smoke()->bool fails {wood.lang.sqlite.transaction.Error,std.Malformed}{
+    let .Some(parsed)=wood.lang.sqlite.transaction.parse("rollback transaction \"tx\" to [save]",true)? else{return false}
+    let .Rollback{transaction,savepoint}=parsed.statement else{return false}
+    let .Some(.Named{token})=transaction else{return false}
+    let .Some(name)=savepoint else{return false}
+    if token.to_utf8()? != "tx"||name.to_utf8()? != "save"{return false}
+    if wood.lang.sqlite.transaction.format_utf8(parsed.statement)? != "ROLLBACK TRANSACTION \"tx\" TO SAVEPOINT [save]"{return false}
+    let .Some(end)=wood.lang.sqlite.transaction.parse("end",false)? else{return false}
+    if wood.lang.sqlite.transaction.format_utf8(end.statement)? != "COMMIT"{return false}
+    wood.lang.sqlite.transaction.parse("BEGIN;",false)? is .None
+}
+@export("wood_sqlite_transaction_smoke")
+pub fn wood_sqlite_transaction_smoke()->u32{let result:Option<bool> =try smoke();if result==.Some(true){1u32}else{0u32}}
+pub fn main()->u8{let result:Option<bool> =try smoke();if result==.Some(true){0u8}else{1u8}}
+test "independent transaction statement consumer"{assert smoke()?}
