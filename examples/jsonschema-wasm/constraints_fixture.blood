@@ -1,0 +1,16 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn constraints_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let item=wood.jsonschema.Schema.with_minimum(wood.jsonschema.Schema.typed(.Integer),std.json.Number{text:"1"})?
+    let item=wood.jsonschema.Schema.with_maximum(move item,std.json.Number{text:"67108864"})?
+    let schema=wood.jsonschema.Schema.with_property(wood.jsonschema.Schema.typed(.Object),"maxResponseBytes",move item)?
+    let schema=wood.jsonschema.Schema.with_dependent_required(move schema,"maxResponseBytes",["id"])?
+    let schema=wood.jsonschema.Schema.with_max_properties(move schema,2u64)?
+    wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"maxResponseBytes":67108864,"id":"a"}"#)?,100000u64)?
+    let missing=try {wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"maxResponseBytes":1}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,keyword,..}=>instance_path=="/id"&&keyword=="dependentRequired",_=>?,
+    }
+    missing && schema.encode()==r#"{"type":"object","properties":{"maxResponseBytes":{"type":"integer","minimum":1,"maximum":67108864}},"dependentRequired":{"maxResponseBytes":["id"]},"maxProperties":2}"#
+}
+
+test "portable typed constraint construction and validation" {assert constraints_fixture()?}

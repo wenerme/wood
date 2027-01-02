@@ -152,6 +152,7 @@ jsonschema-reference:
     python3 scripts/check-jsonschema-content.py
     python3 scripts/check-jsonschema-pointers.py
     python3 scripts/check-jsonschema-annotations.py
+    python3 scripts/check-jsonschema-constraints.py
     node scripts/check-jsonschema-regex-reference.mjs
 
 # Optional pinned Wode format/optimizer references. Pass the verified

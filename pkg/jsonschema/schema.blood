@@ -154,7 +154,7 @@ pub fn Schema.typed(kind: Kind) -> Schema {
     Schema { value: .Object { keys, values } }
 }
 
-priv fn set_nested(move schema: Schema, key: str, name: str, move nested: Schema) -> Schema fails { Error } {
+priv fn set_nested_value(move schema: Schema, key: str, name: str, move nested: std.json.Value) -> Schema fails { Error } {
     let object = match schema.keyword(key) {
         .None => empty_object(),
         .Some(v) => {
@@ -162,8 +162,12 @@ priv fn set_nested(move schema: Schema, key: str, name: str, move nested: Schema
             v
         },
     }
-    let modified = set_member(move object, name, Schema.into_value(move nested))?
+    let modified = set_member(move object, name, move nested)?
     Schema.with_keyword(move schema, key, move modified)?
+}
+
+priv fn set_nested(move schema: Schema, key: str, name: str, move nested: Schema) -> Schema fails { Error } {
+    set_nested_value(move schema, key, name, Schema.into_value(move nested))?
 }
 
 pub fn Schema.with_property(move schema: Schema, name: str, move nested: Schema) -> Schema fails { Error } {
@@ -174,7 +178,7 @@ pub fn Schema.with_definition(move schema: Schema, name: str, move nested: Schem
     set_nested(move schema, "$$defs", name, move nested)?
 }
 
-pub fn Schema.with_required(move schema: Schema, names: [str]) -> Schema fails { Error } {
+priv fn distinct_names(names: [str]) -> std.json.Value fails { Error } {
     let items = std.buf.new<std.json.Value>()
     let seen = std.Map.new<str, bool>()
     for name in names {
@@ -182,15 +186,19 @@ pub fn Schema.with_required(move schema: Schema, names: [str]) -> Schema fails {
         seen.insert(name.clone(), true)
         items.push(.Str { value: name.clone() })
     }
-    Schema.with_keyword(move schema, "required", .List { items })?
+    .List { items }
+}
+
+pub fn Schema.with_required(move schema: Schema, names: [str]) -> Schema fails { Error } {
+    Schema.with_keyword(move schema, "required", distinct_names(names)?)?
 }
 
 pub fn Schema.with_items(move schema: Schema, move nested: Schema) -> Schema fails { Error } {
     Schema.with_keyword(move schema, "items", Schema.into_value(move nested))?
 }
 
-/// Match-count applicator. Optional minContains/maxContains may be authored
-/// with with_keyword; this builder alone requires at least one match.
+/// Match-count applicator. Use with_min_contains/with_max_contains for
+/// overrides; this builder alone requires at least one match.
 pub fn Schema.with_contains(move schema:Schema,move nested:Schema)->Schema fails {Error} {
     Schema.with_keyword(move schema,"contains",Schema.into_value(move nested))?
 }

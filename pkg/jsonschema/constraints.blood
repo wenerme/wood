@@ -1,0 +1,119 @@
+namespace wood.jsonschema
+
+// The portable DOM is still authoritative. These helpers only author known
+// wire shapes; they neither validate instances nor change evaluator policy.
+priv fn count_constraint(move schema: Schema, key: str, count: u64) -> Schema fails { Error } {
+    Schema.with_keyword(move schema, key, std.json.Value.from_u64(count))?
+}
+
+/// Minimum Unicode scalar count, not byte count.
+pub fn Schema.with_min_length(move schema: Schema, count: u64) -> Schema fails { Error } {
+    count_constraint(move schema, "minLength", count)?
+}
+
+/// Maximum Unicode scalar count, not byte count.
+pub fn Schema.with_max_length(move schema: Schema, count: u64) -> Schema fails { Error } {
+    count_constraint(move schema, "maxLength", count)?
+}
+
+pub fn Schema.with_min_items(move schema: Schema, count: u64) -> Schema fails { Error } {
+    count_constraint(move schema, "minItems", count)?
+}
+
+pub fn Schema.with_max_items(move schema: Schema, count: u64) -> Schema fails { Error } {
+    count_constraint(move schema, "maxItems", count)?
+}
+
+pub fn Schema.with_min_properties(move schema: Schema, count: u64) -> Schema fails { Error } {
+    count_constraint(move schema, "minProperties", count)?
+}
+
+pub fn Schema.with_max_properties(move schema: Schema, count: u64) -> Schema fails { Error } {
+    count_constraint(move schema, "maxProperties", count)?
+}
+
+/// Match-count bound. It has no effect in the absence of contains.
+pub fn Schema.with_min_contains(move schema: Schema, count: u64) -> Schema fails { Error } {
+    count_constraint(move schema, "minContains", count)?
+}
+
+/// Match-count bound. It has no effect in the absence of contains.
+pub fn Schema.with_max_contains(move schema: Schema, count: u64) -> Schema fails { Error } {
+    count_constraint(move schema, "maxContains", count)?
+}
+
+/// Whole-array uniqueness; false is explicitly retained.
+pub fn Schema.with_unique_items(move schema: Schema, unique: bool) -> Schema fails { Error } {
+    Schema.with_keyword(move schema, "uniqueItems", .Bool { value: unique })?
+}
+
+priv fn number_constraint(move schema: Schema, key: str, move bound: std.json.Number) -> Schema fails { Error } {
+    Schema.with_keyword(move schema, key, .Number { value: move bound })?
+}
+
+/// Inclusive lower bound; original finite JSON number text is retained.
+pub fn Schema.with_minimum(move schema: Schema, move bound: std.json.Number) -> Schema fails { Error } {
+    number_constraint(move schema, "minimum", move bound)?
+}
+
+/// Inclusive upper bound; original finite JSON number text is retained.
+pub fn Schema.with_maximum(move schema: Schema, move bound: std.json.Number) -> Schema fails { Error } {
+    number_constraint(move schema, "maximum", move bound)?
+}
+
+/// Strict numeric lower bound, not the legacy boolean keyword.
+pub fn Schema.with_exclusive_minimum(move schema: Schema, move bound: std.json.Number) -> Schema fails { Error } {
+    number_constraint(move schema, "exclusiveMinimum", move bound)?
+}
+
+/// Strict numeric upper bound, not the legacy boolean keyword.
+pub fn Schema.with_exclusive_maximum(move schema: Schema, move bound: std.json.Number) -> Schema fails { Error } {
+    number_constraint(move schema, "exclusiveMaximum", move bound)?
+}
+
+/// Requires a strictly positive divisor. Zero with any exponent and negative
+/// numbers are invalid; the exact nonzero coefficient does not need expansion.
+pub fn Schema.with_multiple_of(move schema: Schema, move divisor: std.json.Number) -> Schema fails { Error } {
+    if !wood.json.valid_number_lexeme(divisor.text) { fail .InvalidNumber }
+    let positive = false
+    if !divisor.text.starts_with("-") {
+        for i in 0u64..divisor.text.len() {
+            let byte=divisor.text.byte(i)
+            if byte==101u8 || byte==69u8 { break }
+            if byte>=49u8 && byte<=57u8 { positive=true; break }
+        }
+    }
+    if !positive {
+        fail .InvalidKeyword { key: "multipleOf", expected: "positive number" }
+    }
+    number_constraint(move schema, "multipleOf", move divisor)?
+}
+
+// JSON Schema allows any independent combination of these subschemas.
+// In particular, then/else without if are structurally valid but inert.
+pub fn Schema.with_not(move schema: Schema, move nested: Schema) -> Schema fails { Error } {
+    Schema.with_keyword(move schema, "not", Schema.into_value(move nested))?
+}
+
+pub fn Schema.with_if(move schema: Schema, move nested: Schema) -> Schema fails { Error } {
+    Schema.with_keyword(move schema, "if", Schema.into_value(move nested))?
+}
+
+pub fn Schema.with_then(move schema: Schema, move nested: Schema) -> Schema fails { Error } {
+    Schema.with_keyword(move schema, "then", Schema.into_value(move nested))?
+}
+
+pub fn Schema.with_else(move schema: Schema, move nested: Schema) -> Schema fails { Error } {
+    Schema.with_keyword(move schema, "else", Schema.into_value(move nested))?
+}
+
+/// Replace one trigger's list of required names; preserve other triggers.
+/// Names must be distinct. An empty list is a valid no-op dependency.
+pub fn Schema.with_dependent_required(move schema: Schema, trigger: str, names: [str]) -> Schema fails { Error } {
+    set_nested_value(move schema, "dependentRequired", trigger, distinct_names(names)?)?
+}
+
+/// Replace one trigger's whole-object subschema; preserve other triggers.
+pub fn Schema.with_dependent_schema(move schema: Schema, trigger: str, move nested: Schema) -> Schema fails { Error } {
+    set_nested(move schema, "dependentSchemas", trigger, move nested)?
+}

@@ -644,3 +644,52 @@ Reference: Wode revision [52f5cf4 resource date-time contract](https://github.co
 exports date-time metadata separately from its Zod runtime validation, as
 demonstrated by [wire contract tests](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/resource/schema/wire-contract.test.ts).
 This is metadata compatibility, not Wode date-time validation parity.
+
+### Typed assertion and applicator authoring
+
+Typed helpers now cover the bounded validator's remaining common assertion
+and applicator shapes:
+
+- `with_min_length` / `with_max_length`, `with_min_items` / `with_max_items`,
+  `with_min_properties` / `with_max_properties`, `with_min_contains` /
+  `with_max_contains`, and `with_unique_items`.
+- `with_minimum`, `with_maximum`, `with_exclusive_minimum`,
+  `with_exclusive_maximum`, and `with_multiple_of`.
+- `with_not`, `with_if`, `with_then`, `with_else`,
+  `with_dependent_required`, and `with_dependent_schema`.
+
+For example, an explicitly required response-size field with the numeric
+limits from Wode's [Redis service config at 52f5cf4](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/redis/config.ts)
+can be authored without raw JSON objects:
+
+```blood
+let bytes = Schema.with_minimum(Schema.typed(.Integer), std.json.Number { text: "1" })?
+let bytes = Schema.with_maximum(move bytes, std.json.Number { text: "67108864" })?
+let config = Schema.with_property(Schema.typed(.Object), "maxResponseBytes", move bytes)?
+let config = Schema.with_required(move config, ["maxResponseBytes"])?
+```
+
+Only the numeric bounds correspond to the upstream contract. Wode's optional
+flag, default, string-to-number coercion and its actual service policy are
+not reproduced by this demonstration.
+
+Cardinality helpers take a native `u64` (including zero); callers needing
+larger exact mathematical integers may use `with_keyword` on number values.
+Exact numeric bounds accept the pinned standard library's
+`std.json.Number`. This preserves original decimal or exponent text without
+a floating-point conversion. Ordinary finite floating-point inputs may use
+`wood.json.number_from_f64`, which returns `None` for non-finite values.
+`with_multiple_of` rejects invalid JSON number syntax and nonpositive
+divisors without expanding the exponent; validator-specific work and
+numeric admission limits still apply during later validation.
+
+The distinct-name check is shared with `with_required`. Updating a
+dependency replaces the selected trigger but preserves other trigger entries.
+An empty dependent-required list is allowed. Contradictory constraints
+are valid schema documents, even if they cannot match any instance of the
+relevant type. A conditional branch without `if`, and contains bounds
+without `contains`, remain valid but inert as defined by Draft 2020-12
+[Core §10.2](https://json-schema.org/draft/2020-12/json-schema-core)
+and [Validation §6](https://json-schema.org/draft/2020-12/json-schema-validation).
+No new evaluator semantics, hidden defaults, provider restrictions or
+duplicate typed metadata store are introduced.

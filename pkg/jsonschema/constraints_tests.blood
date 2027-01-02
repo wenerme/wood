@@ -1,0 +1,112 @@
+namespace wood.jsonschema
+
+priv fn constraint_case(schema:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let parsed=Schema.parse(schema)?
+    let actual=try {validate(parsed,wood.json.parse(input)?,1000000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    assert actual==expected
+}
+
+test "typed constraints author Wode-style service config bounds" {
+    let count=Schema.with_minimum(Schema.typed(.Integer),std.json.Number {text:"1"})?
+    let count=Schema.with_maximum(move count,std.json.Number {text:"67108864"})?
+    let service=Schema.with_property(Schema.typed(.Object),"maxResponseBytes",move count)?
+    let service=Schema.with_required(move service,["maxResponseBytes"])?
+    let service=Schema.with_additional_properties(move service,Schema.boolean(false))?
+    assert service.encode()==r#"{"type":"object","properties":{"maxResponseBytes":{"type":"integer","minimum":1,"maximum":67108864}},"required":["maxResponseBytes"],"additionalProperties":false}"#
+    constraint_case(r#"{"type":"object","properties":{"maxResponseBytes":{"type":"integer","minimum":1,"maximum":67108864}},"required":["maxResponseBytes"],"additionalProperties":false}"#,r#"{"maxResponseBytes":1}"#,true)?
+    constraint_case(r#"{"type":"object","properties":{"maxResponseBytes":{"type":"integer","minimum":1,"maximum":67108864}},"required":["maxResponseBytes"],"additionalProperties":false}"#,r#"{"maxResponseBytes":67108864}"#,true)?
+    constraint_case(r#"{"type":"object","properties":{"maxResponseBytes":{"type":"integer","minimum":1,"maximum":67108864}},"required":["maxResponseBytes"],"additionalProperties":false}"#,r#"{"maxResponseBytes":0}"#,false)?
+    constraint_case(r#"{"type":"object","properties":{"maxResponseBytes":{"type":"integer","minimum":1,"maximum":67108864}},"required":["maxResponseBytes"],"additionalProperties":false}"#,r#"{"maxResponseBytes":67108865}"#,false)?
+    constraint_case(r#"{"type":"object","properties":{"maxResponseBytes":{"type":"integer","minimum":1,"maximum":67108864}},"required":["maxResponseBytes"],"additionalProperties":false}"#,r#"{"maxResponseBytes":1.1}"#,false)?
+    constraint_case(r#"{"type":"object","properties":{"maxResponseBytes":{"type":"integer","minimum":1,"maximum":67108864}},"required":["maxResponseBytes"],"additionalProperties":false}"#,r#"{}"#,false)?
+    constraint_case(r#"{"type":"object","properties":{"maxResponseBytes":{"type":"integer","minimum":1,"maximum":67108864}},"required":["maxResponseBytes"],"additionalProperties":false}"#,r#"{"maxResponseBytes":1,"unknown":true}"#,false)?
+}
+
+test "exact numeric authoring preserves coefficients exponent and strict bounds" {
+    let schema=Schema.with_exclusive_minimum(Schema.typed(.Number),std.json.Number{text:"0.00"})?
+    let schema=Schema.with_exclusive_maximum(move schema,std.json.Number{text:"1.00e+2"})?
+    let schema=Schema.with_multiple_of(move schema,std.json.Number{text:"0.010"})?
+    assert schema.encode()==r#"{"type":"number","exclusiveMinimum":0.00,"exclusiveMaximum":1.00e+2,"multipleOf":0.010}"#
+    constraint_case(r#"{"type":"number","exclusiveMinimum":0.00,"exclusiveMaximum":1.00e+2,"multipleOf":0.010}"#,r#"0.01"#,true)?
+    constraint_case(r#"{"type":"number","exclusiveMinimum":0.00,"exclusiveMaximum":1.00e+2,"multipleOf":0.010}"#,r#"0.00"#,false)?
+    constraint_case(r#"{"type":"number","exclusiveMinimum":0.00,"exclusiveMaximum":1.00e+2,"multipleOf":0.010}"#,r#"99.999"#,false)?
+    constraint_case(r#"{"type":"number","exclusiveMinimum":0.00,"exclusiveMaximum":1.00e+2,"multipleOf":0.010}"#,r#"99.99"#,true)?
+    constraint_case(r#"{"type":"number","exclusiveMinimum":0.00,"exclusiveMaximum":1.00e+2,"multipleOf":0.010}"#,r#"100"#,false)?
+    let large=Schema.with_minimum(Schema.any(),std.json.Number{text:"184467440737095516160000"})?
+    assert large.encode()==r#"{"minimum":184467440737095516160000}"#
+    constraint_case(r#"{"minimum":184467440737095516160000}"#,r#"184467440737095516159999"#,false)?
+    constraint_case(r#"{"minimum":184467440737095516160000}"#,r#"184467440737095516160000"#,true)?
+    let .Some(number)=wood.json.number_from_f64(0.5) else {assert false;return}
+    let ordinary=Schema.with_multiple_of(Schema.any(),move number)?
+    validate(ordinary,std.json.Value.from_i64(2),100000u64)?
+    for invalid in ["-1","0","-0.00","0e+5","-1e-10","0.000E+100"] {
+        let failed=try {let _=Schema.with_multiple_of(Schema.any(),std.json.Number{text:invalid.clone()})?;false} catch {Error.InvalidKeyword{key,..}=>key=="multipleOf",_=>?}
+        assert failed
+    }
+    assert (try Schema.with_minimum(Schema.any(),std.json.Number{text:"1e"})).is_err()
+    assert (try Schema.with_multiple_of(Schema.any(),std.json.Number{text:"1e"})).is_err()
+    let tiny=Schema.with_multiple_of(Schema.any(),std.json.Number{text:"1e-999999"})?
+    assert tiny.encode()==r#"{"multipleOf":1e-999999}"#
+}
+
+test "typed cardinality and contains compose" {
+    let item=Schema.with_min_length(Schema.typed(.String),1u64)?
+    let item=Schema.with_max_length(move item,2u64)?
+    let schema=Schema.with_items(Schema.typed(.Array),move item)?
+    let schema=Schema.with_min_items(move schema,1u64)?
+    let schema=Schema.with_max_items(move schema,3u64)?
+    let match_schema=Schema.with_const(Schema.any(),.Str{value:"x"})?
+    let schema=Schema.with_contains(move schema,move match_schema)?
+    let schema=Schema.with_min_contains(move schema,0u64)?
+    let schema=Schema.with_max_contains(move schema,1u64)?
+    let schema=Schema.with_unique_items(move schema,true)?
+    assert schema.encode()==r#"{"type":"array","items":{"type":"string","minLength":1,"maxLength":2},"minItems":1,"maxItems":3,"contains":{"const":"x"},"minContains":0,"maxContains":1,"uniqueItems":true}"#
+    constraint_case(r#"{"type":"array","items":{"type":"string","minLength":1,"maxLength":2},"minItems":1,"maxItems":3,"contains":{"const":"x"},"minContains":0,"maxContains":1,"uniqueItems":true}"#,r#"["😀","ab","x"]"#,true)?
+    constraint_case(r#"{"type":"array","items":{"type":"string","minLength":1,"maxLength":2},"minItems":1,"maxItems":3,"contains":{"const":"x"},"minContains":0,"maxContains":1,"uniqueItems":true}"#,r#"["😀"]"#,true)?
+    constraint_case(r#"{"type":"array","items":{"type":"string","minLength":1,"maxLength":2},"minItems":1,"maxItems":3,"contains":{"const":"x"},"minContains":0,"maxContains":1,"uniqueItems":true}"#,r#"["x","x"]"#,false)?
+    constraint_case(r#"{"type":"array","items":{"type":"string","minLength":1,"maxLength":2},"minItems":1,"maxItems":3,"contains":{"const":"x"},"minContains":0,"maxContains":1,"uniqueItems":true}"#,r#"[""]"#,false)?
+    constraint_case(r#"{"type":"array","items":{"type":"string","minLength":1,"maxLength":2},"minItems":1,"maxItems":3,"contains":{"const":"x"},"minContains":0,"maxContains":1,"uniqueItems":true}"#,r#"[]"#,false)?
+    let schema=Schema.with_unique_items(move schema,false)?
+    assert schema.encode()==r#"{"type":"array","items":{"type":"string","minLength":1,"maxLength":2},"minItems":1,"maxItems":3,"contains":{"const":"x"},"minContains":0,"maxContains":1,"uniqueItems":false}"#
+    constraint_case(r#"{"contains":{"const":"x"},"minContains":0,"maxContains":1,"uniqueItems":false}"#,r#"["x","x"]"#,false)?
+    constraint_case(r#"{"contains":{"const":"x"},"minContains":0,"maxContains":1,"uniqueItems":false}"#,r#"["y","y"]"#,true)?
+}
+
+test "typed object dependencies and conditionals preserve sibling triggers" {
+    let schema=Schema.with_min_properties(Schema.typed(.Object),1u64)?
+    let schema=Schema.with_max_properties(move schema,4u64)?
+    let schema=Schema.with_dependent_required(move schema,"token",["id"])?
+    let schema=Schema.with_dependent_required(move schema,"key",["secret"])?
+    let schema=Schema.with_dependent_required(move schema,"token",["account"])?
+    let schema=Schema.with_dependent_required(move schema,"unused",[])?
+    let dependent=Schema.with_required(Schema.any(),["resource"])?
+    let schema=Schema.with_dependent_schema(move schema,"endpoint",move dependent)?
+    let predicate=Schema.with_required(Schema.any(),["token"])?
+    let schema=Schema.with_if(move schema,move predicate)?
+    let schema=Schema.with_then(move schema,Schema.with_required(Schema.any(),["mode"])?)?
+    let schema=Schema.with_else(move schema,Schema.with_not(Schema.any(),Schema.with_required(Schema.any(),["mode"])?)?)?
+    assert schema.encode()==r#"{"type":"object","minProperties":1,"maxProperties":4,"dependentRequired":{"token":["account"],"key":["secret"],"unused":[]},"dependentSchemas":{"endpoint":{"required":["resource"]}},"if":{"required":["token"]},"then":{"required":["mode"]},"else":{"not":{"required":["mode"]}}}"#
+    constraint_case(r#"{"type":"object","minProperties":1,"maxProperties":4,"dependentRequired":{"token":["account"],"key":["secret"],"unused":[]},"dependentSchemas":{"endpoint":{"required":["resource"]}},"if":{"required":["token"]},"then":{"required":["mode"]},"else":{"not":{"required":["mode"]}}}"#,r#"{"token":null,"account":"a","mode":"m"}"#,true)?
+    constraint_case(r#"{"type":"object","minProperties":1,"maxProperties":4,"dependentRequired":{"token":["account"],"key":["secret"],"unused":[]},"dependentSchemas":{"endpoint":{"required":["resource"]}},"if":{"required":["token"]},"then":{"required":["mode"]},"else":{"not":{"required":["mode"]}}}"#,r#"{"token":false,"mode":"m"}"#,false)?
+    constraint_case(r#"{"type":"object","minProperties":1,"maxProperties":4,"dependentRequired":{"token":["account"],"key":["secret"],"unused":[]},"dependentSchemas":{"endpoint":{"required":["resource"]}},"if":{"required":["token"]},"then":{"required":["mode"]},"else":{"not":{"required":["mode"]}}}"#,r#"{"key":0,"secret":"s"}"#,true)?
+    constraint_case(r#"{"type":"object","minProperties":1,"maxProperties":4,"dependentRequired":{"token":["account"],"key":["secret"],"unused":[]},"dependentSchemas":{"endpoint":{"required":["resource"]}},"if":{"required":["token"]},"then":{"required":["mode"]},"else":{"not":{"required":["mode"]}}}"#,r#"{"key":0}"#,false)?
+    constraint_case(r#"{"type":"object","minProperties":1,"maxProperties":4,"dependentRequired":{"token":["account"],"key":["secret"],"unused":[]},"dependentSchemas":{"endpoint":{"required":["resource"]}},"if":{"required":["token"]},"then":{"required":["mode"]},"else":{"not":{"required":["mode"]}}}"#,r#"{"endpoint":true,"resource":null}"#,true)?
+    constraint_case(r#"{"type":"object","minProperties":1,"maxProperties":4,"dependentRequired":{"token":["account"],"key":["secret"],"unused":[]},"dependentSchemas":{"endpoint":{"required":["resource"]}},"if":{"required":["token"]},"then":{"required":["mode"]},"else":{"not":{"required":["mode"]}}}"#,r#"{"endpoint":true}"#,false)?
+    constraint_case(r#"{"type":"object","minProperties":1,"maxProperties":4,"dependentRequired":{"token":["account"],"key":["secret"],"unused":[]},"dependentSchemas":{"endpoint":{"required":["resource"]}},"if":{"required":["token"]},"then":{"required":["mode"]},"else":{"not":{"required":["mode"]}}}"#,r#"{"mode":"m"}"#,false)?
+    constraint_case(r#"{"type":"object","dependentRequired":{"unused":[]}}"#,r#"{"unused":null}"#,true)?
+    assert (try Schema.with_dependent_required(Schema.any(),"token",["id","id"])).is_err()
+    let malformed=Schema.parse(r#"{"dependentRequired":false}"#)?
+    assert (try Schema.with_dependent_required(move malformed,"token",["id"])).is_err()
+    assert (try Schema.with_not(Schema.boolean(false),Schema.any())).is_err()
+}
+
+test "contradictory bounds remain valid schema documents" {
+    // A false instance set is not a malformed schema. Keep both bounds.
+    let schema=Schema.with_min_items(Schema.typed(.Array),2u64)?
+    let schema=Schema.with_max_items(move schema,1u64)?
+    assert schema.encode()==r#"{"type":"array","minItems":2,"maxItems":1}"#
+    constraint_case(r#"{"type":"array","minItems":2,"maxItems":1}"#,r#"[]"#,false)?
+    constraint_case(r#"{"type":"array","minItems":2,"maxItems":1}"#,r#"[1,2]"#,false)?
+    let exact=Schema.with_max_properties(Schema.typed(.Object),std.u64.MAX)?
+    assert exact.encode()==r#"{"type":"object","maxProperties":18446744073709551615}"#
+}
