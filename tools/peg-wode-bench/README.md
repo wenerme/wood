@@ -353,3 +353,61 @@ source admission/provenance support for the normalized equivalent.
 Strict comparison refuses a different recorded source identity. No
 claim is made about wrapper behavior, other MiniQuery dialects, or
 end-to-end host/browser speed.
+
+## MiniQuery Value closure benchmark (opt-in)
+
+The independent `wode-miniquery-value` suite measures the exact 14-rule
+closure of Wode MiniQuery at revision `52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d`.
+It uses the existing source-pinned grammar, initializer, bindings, generated
+Blood parser, and independently generated Peggy 5.1.1 expectation fixture.
+It does not claim full MiniQuery parity or benchmark parser generation.
+
+The exact corpus contains 481 cases (227 accepted, 254 rejected), with no
+benchmark-only inputs. Its SHA256 is
+`8d3fb32b0a426767cdd585e4cbb3d21f10482a40e9cdaa0402eeeb2fdbfc86b3`.
+Numeric captures preserve IEEE binary64 words, including negative zero and
+overflow; boolean values use explicit tags. Peggy exceptions and Blood
+`None` are different rejection mechanisms. The following grouped counts
+and structural checksums are fixed by the corpus:
+
+| Group | Cases | Checksum per round |
+|---|---:|---:|
+| mixed | 481 | 10451982 |
+| accepted_only | 227 | 10444108 |
+| rejected_only | 254 | 7874 |
+| short_base | 424 | 5603884 |
+| long_base | 57 | 4848098 |
+| value_start | 253 | 10411897 |
+| ref_start | 114 | 26298 |
+| name_start | 114 | 13787 |
+
+For the Value, ref and name start rules respectively, accept/reject counts
+are 170/83, 31/83 and 26/88. Set `PEGGY_MODULE` to the installed Peggy 5.1.1
+module directory and provide a Wode checkout containing the pinned commit.
+Run input oracle and JS preflight, or generate the isolated benchmark source
+without invoking the Blood compiler:
+
+```sh
+python tools/peg-wode-bench/bench.py --suite wode-miniquery-value \
+  --wode "$WODE" --verify-inputs --bun bun
+python tools/peg-wode-bench/bench.py --suite wode-miniquery-value \
+  --wode "$WODE" --prepare-sources-only --scratch /tmp/value-sources
+```
+
+For a coordinated timing run, use a fresh scratch and receipt directory, and
+an initially absent pause-file marker; release it only after the compiled
+Native and zero-import freestanding WASM artifact preflights pass, and other
+compiler jobs stop. The harness does exact capture and checksum verification
+before timing. For example:
+
+```sh
+python tools/peg-wode-bench/bench.py --suite wode-miniquery-value \
+  --wode "$WODE" --scratch /tmp/value-bench --output /tmp/value-receipts \
+  --pause-file /tmp/value-release --blood blood --bun bun
+```
+
+A prior controlled preflight verified all 481 cases across actual Native,
+Node/Bun Peggy and WASM kernels; its timing window was interrupted before a
+complete receipt could be persisted. No performance result is claimed for
+this suite until a new complete receipt is validated. The default historical
+`--suite all` remains unchanged.

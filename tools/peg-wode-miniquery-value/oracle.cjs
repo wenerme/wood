@@ -42,5 +42,18 @@ const groups=[];for(let i=0;i<cases.length;i+=48)groups.push(cases.slice(i,i+48)
 blood+='priv fn expected_groups()->u64{'+groups.length+'u64}\npriv fn expected_cases(group:u64)->Vec<ExpectedCase>{\n    match group{\n';
 groups.forEach((g,i)=>blood+='        '+i+'u64=>expected_group_'+i+'(),\n');blood+='        _=>[],\n    }\n}\n';
 groups.forEach((g,i)=>{blood+='priv fn expected_group_'+i+'()->Vec<ExpectedCase>{[\n';for(const c of g)blood+='    ExpectedCase{start:'+c.start+'u8,input:'+arr(c.units)+',value:'+(c.expected.ok?'.Some('+capture(c.expected.v)+')':'.None')+'},\n';blood+=']}\n';});
-const target=path.join(root,'examples/peg-wode-miniquery-value-generated/expected.blood');if(mode==='--check')assert.equal(fs.readFileSync(target,'utf8'),blood);else fs.writeFileSync(target,blood);
-console.log(JSON.stringify({cases:cases.length,accepted:cases.filter(c=>c.expected.ok).length,rejected:cases.filter(c=>!c.expected.ok).length,groups:groups.length,sha256:sha(blood)}));
+const target=path.join(root,'examples/peg-wode-miniquery-value-generated/expected.blood');if(mode==='--check'||mode==='--corpus')assert.equal(fs.readFileSync(target,'utf8'),blood);else fs.writeFileSync(target,blood);
+if(mode==='--corpus'){
+  // Reuse the exact 481 upstream-vs-closure cases above; no new generated
+  // inputs, no rewrite of expected.blood. Convert fixture-only t/v tags to
+  // the established cross-suite benchmark capture representation.
+  function project(v){switch(v.t){
+    case 'text':return {kind:'text',units:v.v};
+    case 'list':return {kind:'list',items:v.v.map(project)};
+    case 'int':return {kind:'integer',value:v.v};
+    case 'null':return {kind:'null'};
+    default:throw Error('Unexpected capture tag '+v.t);
+  }}
+  console.log(JSON.stringify({peggy:peggy.VERSION,allowedStarts:startRules,baseCount:cases.length,
+    cases:cases.map(c=>({start:c.start,units:c.units,accepted:c.expected.ok,...(c.expected.ok?{value:project(c.expected.v)}:{})}))}));
+}else console.log(JSON.stringify({cases:cases.length,accepted:cases.filter(c=>c.expected.ok).length,rejected:cases.filter(c=>!c.expected.ok).length,groups:groups.length,sha256:sha(blood)}));

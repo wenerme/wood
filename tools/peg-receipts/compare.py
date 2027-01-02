@@ -20,6 +20,7 @@ SCOPES = {
     "exact normalized Wode rule-family capture; same structural checksum; rejected JS exceptions vs Blood None; reduced dependencies for logic/boundary; no full MiniQuery parity": "kernel-wode",
     "exact normalized Wode Search boolean/keyword subset capture; same structural checksum; rejected JS exceptions vs Blood None; ComparisonExpr reduced to KeywordExpr; no full MiniQuery parity": "kernel-wode",
     "exact normalized Wode Search full rule closure capture; same structural checksum incl IEEE f64 words; rejected JS exceptions vs Blood None; no parseSearch wrapper or wider MiniQuery dialect parity": "kernel-wode",
+    "exact normalized Wode MiniQuery Value 14-rule closure capture; same structural checksum incl IEEE f64 words and bool tags; rejected JS exceptions vs Blood None; no full MiniQuery parity": "kernel-wode",
     "action-free same-result capture subset, exact recursive preflight; parse + value traversal checksum; negative cases still JS SyntaxError vs Blood None": "kernel-capture-legacy",
     "recognition-only action-free subset; Peggy returns values/throws SyntaxError; Blood native/WASM bounded bool recognition": "kernel-recognition-legacy",
     "one-query Blood capture + deterministic tagged JSON via explicit wasm ABI; allocation/copy/free and JS decode/checksum included": "host-fresh",
@@ -164,6 +165,16 @@ def corpus_groups(corpus, scope, receipt):
                     require(all(c["accepted"] == (category != "late_rejected") for c in group), f"{category} acceptance")
                     require(all(c["start"] == 0 if category == "realistic_main" else c["start"] in (17,29) for c in group), f"{category} start rules")
                     groups[category] = group
+        if receipt["suite"]=="wode-miniquery-value":
+            equal(len(base),481,"MiniQuery Value corpus count")
+            equal(len(groups["accepted_only"]),227,"MiniQuery Value accepted count")
+            require(not extended,"MiniQuery Value benchmark must not add cases")
+            equal(starts,["Value","ref","name"],"MiniQuery Value start rules")
+            for i,name in enumerate(("value_start","ref_start","name_start")):
+                groups[name]=[c for c in base if c["start"]==i]
+            equal(receipt["start_rule_counts"],[{"start":starts[i],"accepted":len(partition(groups[name],True)),
+                "rejected":len(partition(groups[name],False))} for i,name in enumerate(("value_start","ref_start","name_start"))],
+                "MiniQuery Value start rule inventory")
     else:
         require(not extended, "extended cases outside Wode scope")
     require(all(groups.values()), "empty benchmark group")
@@ -263,17 +274,17 @@ def kernel_rows(receipt, scope, counts, sums):
                 equal({s["rounds"] for s in selected}, {summary["rounds"]}, "summary rounds")
                 check_summary(value, summary, style="kernel")
                 rows.append({"pass": i, "engine": label, "group": group, "order": run.get("order"), **value})
-    if receipt.get("suite") == "wode-search-grammar":
+    if receipt.get("suite") in ("wode-search-grammar","wode-miniquery-value"):
         ready=receipt["before_timing_preflight"]
         expected={"native","node/js","node/wasm"} | ({"bun/js","bun/wasm"} if receipt.get("bun_requested") else set())
-        equal(set(ready),expected,"Search pre-timing engine coverage")
-        require(ready["native"]["exact_capture_and_resource_preflight"] is True and ready["native"]["timed_samples"]==0,"missing Search native pre-timing proof")
+        equal(set(ready),expected,"Wode exact pre-timing engine coverage")
+        require(ready["native"]["exact_capture_and_resource_preflight"] is True and ready["native"]["timed_samples"]==0,"missing Wode native pre-timing proof")
         for name in expected-{"native"}:
             host,mode=name.split("/")
             row=ready[name]
-            require(row["exact_capture_preflight"] is True and row["timed_samples"]==0,"missing Search host pre-timing proof")
+            require(row["exact_capture_preflight"] is True and row["timed_samples"]==0,"missing Wode host pre-timing proof")
             label=host+("/peggy" if mode=="js" else "/wasm-kernel")
-            equal(row["runtime"],versions[label][host],"Search pre-timing runtime version")
+            equal(row["runtime"],versions[label][host],"Wode pre-timing runtime version")
     return rows, versions, exact
 
 
@@ -372,6 +383,12 @@ def inspect(receipt_path, corpus_path, grammar_path=None, bindings_path=None):
         required |= {"wasm_sha256", "fresh_source_sha256", "workspace_source_sha256"}
     if scope == "kernel-wode":
         required |= {"bindings_sha256", "expected_source_sha256", "oracle_source_sha256"}
+        if receipt.get("suite")=="wode-miniquery-value":
+            required |= {"reference_init_sha256","hooks_sha256","oracle_test_source_sha256",
+                         "generated_kernel_sha256","generated_native_sha256"}
+            equal(receipt["generator_benchmark"],"not executed; exact previously admitted generated source hash","MiniQuery Value generator scope")
+            equal(receipt["blood_generation_process_wall_ns"],[],"MiniQuery Value generator timings")
+            equal(receipt["build_wall_ns"]["generator_release"],None,"MiniQuery Value generator compile timing")
     require(required <= hashes.keys(), f"missing hashes: {sorted(required - hashes.keys())}")
     for supplied, field in [(grammar_path, "grammar_sha256"), (bindings_path, "bindings_sha256")]:
         if supplied is not None:

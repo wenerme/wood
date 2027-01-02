@@ -118,6 +118,21 @@ class ReceiptTests(unittest.TestCase):
             with self.assertRaisesRegex(tool.Invalid, "invalid UTF16 unit"):
                 tool.inspect(receipt, p)
 
+    def test_miniquery_value_exact_corpus_contract(self):
+        corpus, digest = tool.read(path("peg-wode-bench","miniquery-value-corpus.json"))
+        self.assertEqual(digest,"8d3fb32b0a426767cdd585e4cbb3d21f10482a40e9cdaa0402eeeb2fdbfc86b3")
+        receipt={"suite":"wode-miniquery-value","start_rule_counts":[
+            {"start":"Value","accepted":170,"rejected":83},
+            {"start":"ref","accepted":31,"rejected":83},
+            {"start":"name","accepted":26,"rejected":88}]}
+        _, counts, sums=tool.corpus_groups(corpus,"kernel-wode",receipt)
+        self.assertEqual(list(counts),["mixed","accepted_only","rejected_only","short_base","long_base","value_start","ref_start","name_start"])
+        self.assertEqual(list(counts.values()),[481,227,254,424,57,253,114,114])
+        self.assertEqual(list(sums.values()),[10451982,10444108,7874,5603884,4848098,10411897,26298,13787])
+        receipt["start_rule_counts"][0]["accepted"]+=1
+        with self.assertRaisesRegex(tool.Invalid,"start rule inventory"):
+            tool.corpus_groups(corpus,"kernel-wode",receipt)
+
     def test_wode_origin_and_bindings(self):
         for suite in ("string", "logic", "boundary", "search-grammar"):
             d = "peg-wode-" + suite
