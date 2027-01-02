@@ -272,3 +272,16 @@ test "instance metadata rejects ambiguous or nonpublic wire fields and exact dup
     let .Some(by_key)=different.find_instance_by_key("one") else {assert false;return}
     assert by_id.type_id=="type-b" && by_key.type_id=="type-a"
 }
+
+test "compact registered type overview distinguishes absent and empty methods without schema payload" {
+    let op=Operation{name:"query",description:.None,input_schema:wood.jsonschema.Schema.any(),output_schema:.None,read_only:true}
+    let type_a=ServiceType{id:"fixture",description:.Some("Public"),public_config_schema:.Some(wood.jsonschema.Schema.boolean(false)),aliases:.Some([]),capabilities:.Some(["read"]),declared_operations:.Some([op.clone()])}
+    assert type_a.overview_value()?.encode()==r#"{"id":"fixture","description":"Public","hasPublicConfigSchema":true,"aliases":[],"capabilities":["read"],"declaredMethodCount":1}"#
+    assert type_a.to_value().encode()==r#"{"id":"fixture","description":"Public","publicConfigSchema":false,"aliases":[],"capabilities":["read"]}"#
+    let absent=ServiceType{id:"absent",description:.None,public_config_schema:.None}
+    assert absent.overview_value()?.encode()==r#"{"id":"absent","hasPublicConfigSchema":false}"#
+    let empty=ServiceType{id:"empty",description:.None,public_config_schema:.None,declared_operations:.Some([])}
+    assert empty.overview_value()?.encode()==r#"{"id":"empty","hasPublicConfigSchema":false,"declaredMethodCount":0}"#
+    let ambiguous=ServiceType{id:"bad",description:.None,public_config_schema:.None,declared_operations:.Some([op.clone(),op])}
+    assert (try {let _=ambiguous.overview_value()?;false} catch {Error.InvalidDefinition=>true,_=>?})
+}

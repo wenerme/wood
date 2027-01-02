@@ -1,0 +1,29 @@
+namespace wood.lang.postgres.lex
+
+/// The two disjoint alternatives of Wode PostgreSQL string_literal. The
+/// standard-quoted branch may have one or more segments; this does not
+/// classify or count them, expose a dollar tag, or preserve source spelling.
+@derive(Copy,Eq,Show)
+pub enum StringLiteralKind { StandardQuoted, DollarQuoted }
+
+/// Exact decoded value and original grammar branch. The shared StringValue
+/// retains UTF16 units and converts to UTF8 strictly, without replacement.
+pub struct StringLiteral { pub kind:StringLiteralKind, pub value:StringValue }
+
+/// Whole-input Wode string_literal. Supports its standard-conforming quoted
+/// strings joined over its newline continuation rule, and dollar-quoted
+/// strings whose exact tag terminates the body. No SQL parsing, E-string
+/// escape handling, database encoding policy or general token scanning.
+/// Ordinary mismatch is None; lexical resources and hook failures are errors.
+pub fn parse_string_literal_units_with(input:Vec<u16>,limits:Limits)->Option<StringLiteral> fails {Error}{
+    let .Some(units)=wood.lang.postgres.lex.string_generated.decode_string_literal(input,limits)? else{return .None}
+    if input.is_empty(){fail .Invariant}
+    let kind:StringLiteralKind=match input[0]{39u16=>.StandardQuoted,36u16=>.DollarQuoted,_=>fail .Invariant}
+    .Some(StringLiteral{kind,value:StringValue{units:move units}})
+}
+pub fn parse_string_literal_units(input:Vec<u16>)->Option<StringLiteral> fails {Error}{
+    parse_string_literal_units_with(input,Limits.defaults())?
+}
+pub fn parse_string_literal(input:str)->Option<StringLiteral> fails {Error}{
+    parse_string_literal_units(std.utf16.utf8_to_utf16(input))?
+}

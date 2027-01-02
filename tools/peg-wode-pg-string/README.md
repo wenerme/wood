@@ -46,3 +46,15 @@ changes. Actual isolated native tests cover all 829 decoded-string cases,
 resource and hook-contract controls and three independent consumers.
 The new consumer executes natively and in zero-import freestanding WASM
 in Wasmtime and Node. See `receipts/verified.json`.
+
+## Shared dual-start runtime
+
+After the independently verified D2 full-string closure, the public lexical
+package uses one dual-start private generated runtime. The first/default
+start remains `single_quoted_string`; the second is `string_literal`. The
+original simple rule and its independent 829-case oracle are unchanged. The
+`generate.sh` entry now delegates to `tools/peg-wode-pg-string-literal/generate.sh`
+for the canonical combined generated file. Earlier isolated single-start
+artifact hashes and receipts above remain historical evidence; they are not
+the hash of the new dual-start artifact. See the full-string facade's own
+verification receipt. No full SQL parser claim.

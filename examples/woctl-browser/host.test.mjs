@@ -21,6 +21,7 @@ test('native and freestanding WebAssembly execute the same Blood command definit
     ['service','list','--type','builtin.retry','--query','missing'],
     ['service','list','--type','builtin.retry'], ['service','list','--type','unknown','--details'],
     ['service','list','--type',''],
+    ['service','type','list'], ['service','type','list','--query','RETRY'], ['service','type','list','--query','missing'],
     ['service','type','info','builtin.retry'],
     ['service','type','info','builtin.retry','--schema'],
     ['service','type','info','builtin.retry','--methods'],
@@ -277,6 +278,8 @@ test('buffered catalog lists configured remote IDs without opening a remote requ
   assert.equal(type.stderr.length,0);assert.equal(type.configUpdate,undefined);
   const invalidInstance=structuredClone(config);
   invalidInstance.profiles[0].entries.find(x=>x.key==='remote_service').value='bad/service';
+  const independentList=cli.run(['service','type','list'],{config:invalidInstance});
+  assert.equal(independentList.exitCode,0);assert.deepEqual(JSON.parse(text(independentList.stdout)),[{id:'remote',hasPublicConfigSchema:false}]);
   const independent=cli.run(['service','type','info','remote'],{config:invalidInstance});
   assert.equal(independent.exitCode,0);assert.deepEqual(independent.stdout,type.stdout);
   assert.equal(independent.stderr.length,0);assert.equal(independent.configUpdate,undefined);

@@ -13,20 +13,18 @@ priv fn emit_list_order(mut b:std.json.ObjectBuilder,v:std.FieldPatch<StoredList
 pub struct CompletionListParams {
     pub after:std.FieldPatch<str> = .Unchanged
     pub limit:std.FieldPatch<u64> = .Unchanged
-    pub metadata:std.FieldPatch<StoredMetadata> = .Unchanged
+    pub metadata:std.FieldPatch<wood.api.openai.Metadata> = .Unchanged
     pub model:std.FieldPatch<str> = .Unchanged
     pub order:std.FieldPatch<StoredListOrder> = .Unchanged
     pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
 }
 pub fn CompletionListParams.from_value(v:std.json.Value)->CompletionListParams fails {wood.api.wire.WireError}{
-    let metadata:std.FieldPatch<StoredMetadata> = match wood.api.wire.wire_field(v,"metadata")?{
-        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:StoredMetadata.from_value(value)?},
-    }
+    let metadata=wood.api.openai.read_metadata_field(v)?
     CompletionListParams{after:wood.api.wire.field_string(v,"after")?,limit:wood.api.wire.field_u64(v,"limit")?,metadata:move metadata,model:wood.api.wire.field_string(v,"model")?,order:read_list_order(v)?,extensions:wood.api.wire.Extensions.from_object(v,["after","limit","metadata","model","order"])?}
 }
 pub fn CompletionListParams.to_value(v:CompletionListParams)->std.json.Value fails {wood.api.wire.WireError}{
     let b=std.json.object();push_string(mut b,"after",v.after);emit_u64(mut b,"limit",v.limit)
-    match v.metadata{.Unchanged=>{},.Clear=>b.push("metadata",.Null),.Set{value}=>b.push("metadata",value.to_value()?)}
+    wood.api.openai.emit_metadata_field(mut b,v.metadata)?
     push_string(mut b,"model",v.model);emit_list_order(mut b,v.order)
     v.extensions.merge(b.finish(),["after","limit","metadata","model","order"])?
 }

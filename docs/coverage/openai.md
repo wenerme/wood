@@ -356,3 +356,11 @@ reference object. Missing, null and reference extensions remain distinct.
 The prior CountConversation and CountConversationReference source names
 have been migrated rather than duplicated. No conversation retrieval or
 provider operation is implied.
+
+The shared OpenAI Metadata string map is now canonical in the provider
+namespace and used by native Chat/Responses requests and responses as
+well as the stored Chat operations. Its codec preserves object order,
+unknown keys and missing/null/empty distinctions, rejecting non-string
+known map values and duplicate keys. The earlier stored-only DTO is
+intentionally replaced, not duplicated; protocol registry metadata is
+unrelated and remains unchanged.

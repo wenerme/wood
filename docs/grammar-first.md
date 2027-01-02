@@ -464,3 +464,11 @@ tag comparison and text capture; prior 34 generation checks remain
 byte-identical. Both standalone programs execute in Native/WASM.
 This is a bounded compatibility component, not a full PostgreSQL parser
 or arbitrary JavaScript action executor.
+
+[Public PostgreSQL string literals](../tools/peg-wode-pg-string-literal/README.md)
+combine standard quoted and dollar-quoted forms in the same generated
+dual-start runtime, retaining the existing simple entry point as default.
+The exact 829 simple and 230 full independent cases agree; two generation
+entry points reproduce the same bytes, and Native/freestanding consumers
+execute without importing PEG. In the measured smoke the old simple
+WASM consumer grows only 10 bytes, not a general binary-size guarantee.
