@@ -1,0 +1,249 @@
+namespace wood.jsonschema
+
+// Exact, deliberately restricted ECMAScript Unicode recognition.
+// This is a sequence of scalar predicates and bounded/unbounded
+// repetition, not a backtracking regex engine or a general grammar.
+@derive(Copy)
+priv struct PatternRange {
+    pub lo:u32
+    pub hi:u32
+}
+priv enum PatternPredicate {
+    Literal{scalar:u32}
+    Dot
+    Class{ranges:Vec<PatternRange>,inverted:bool}
+}
+priv struct PatternAtom {
+    pub predicate:PatternPredicate
+    pub minimum:u64
+    pub maximum:Option<u64>
+}
+priv struct PatternPlan {
+    pub atoms:Vec<PatternAtom>
+    pub start:bool
+    pub end:bool
+}
+
+// Decode the admitted Unicode strings once. The individual caps
+// bound plan and DP memory independently of the caller's work budget.
+priv fn pattern_scalars(text:str,cap:u64,mut budget:u64)->Vec<u32> fails {ValidationError} {
+    if text.len()>cap*4u64{fail .Limit}
+    spend(mut budget,text.len()+1u64)?
+    let scalars=Vec.new<u32>()
+    for c in text.chars(){
+        spend(mut budget,1u64)?
+        if scalars.len()>=cap{fail .Limit}
+        let scalar:u32=c
+        scalars.push(scalar)
+    }
+    scalars
+}
+
+priv fn pattern_literal_escape(tokens:Vec<u32>,path:str,mut offset:u64,mut budget:u64)->u32 fails {ValidationError} {
+    if offset>=tokens.len(){fail .InvalidSchema{schema_path:path.clone()}}
+    spend(mut budget,1u64)?
+    let scalar=tokens[offset]
+    offset=offset+1u64
+    match scalar {
+        110u32=>10u32, // n
+        114u32=>13u32, // r
+        116u32=>9u32, // t
+        118u32=>11u32, // v
+        102u32=>12u32, // f
+        // Escaped ECMAScript SyntaxCharacter or slash. Numeric,
+        // class, Unicode, property and identity escapes are not
+        // admitted by this subset.
+        94u32 | 36u32 | 92u32 | 46u32 | 42u32 | 43u32 | 63u32 | 40u32 | 41u32 |
+        91u32 | 93u32 | 123u32 | 125u32 | 124u32 | 47u32 | 45u32=>scalar,
+        _=>fail .Unsupported{schema_path:path.clone()},
+    }
+}
+
+priv fn pattern_class_scalar(tokens:Vec<u32>,path:str,mut offset:u64,mut budget:u64)->u32 fails {ValidationError} {
+    if offset>=tokens.len(){fail .InvalidSchema{schema_path:path.clone()}}
+    spend(mut budget,1u64)?
+    let scalar=tokens[offset]
+    if scalar==93u32{fail .InvalidSchema{schema_path:path.clone()}}
+    offset=offset+1u64
+    if scalar==92u32{return pattern_literal_escape(tokens,path,mut offset,mut budget)?}
+    scalar
+}
+
+priv fn pattern_class(tokens:Vec<u32>,path:str,mut offset:u64,mut budget:u64)->PatternPredicate fails {ValidationError} {
+    let inverted=offset<tokens.len()&&tokens[offset]==94u32
+    if inverted{offset=offset+1u64}
+    let ranges=Vec.new<PatternRange>()
+    while offset<tokens.len() {
+        spend(mut budget,1u64)?
+        if tokens[offset]==93u32{
+            offset=offset+1u64
+            return .Class{ranges:move ranges,inverted}
+        }
+        let lo=pattern_class_scalar(tokens,path,mut offset,mut budget)?
+        let hi=lo
+        // A raw trailing hyphen is a literal. A raw hyphen between
+        // two literal scalars is an inclusive range.
+        if offset+1u64<tokens.len()&&tokens[offset]==45u32&&tokens[offset+1u64]!=93u32{
+            offset=offset+1u64
+            hi=pattern_class_scalar(tokens,path,mut offset,mut budget)?
+            if hi<lo{fail .InvalidSchema{schema_path:path.clone()}}
+        }
+        if ranges.len()>=256u64{fail .Limit}
+        ranges.push(PatternRange{lo,hi})
+    }
+    fail .InvalidSchema{schema_path:path.clone()}
+}
+
+priv fn pattern_count(tokens:Vec<u32>,path:str,mut offset:u64,mut budget:u64)->u64 fails {ValidationError} {
+    let count=0u64
+    let start=offset
+    while offset<tokens.len() {
+        let c=tokens[offset]
+        if c<48u32||c>57u32{break}
+        spend(mut budget,1u64)?
+        let digit=(c-48u32).to_u64()
+        if count>6553u64||(count==6553u64&&digit>6u64){fail .Limit}
+        count=count*10u64+digit
+        offset=offset+1u64
+    }
+    if offset==start{fail .InvalidSchema{schema_path:path.clone()}}
+    count
+}
+
+priv fn compile_pattern(text:str,path:str,mut budget:u64)->PatternPlan fails {ValidationError} {
+    if text.len()>4096u64{fail .Limit}
+    let tokens=pattern_scalars(text,4096u64,mut budget)?
+    let offset=0u64
+    let atoms=Vec.new<PatternAtom>()
+    let start=tokens.len()>0u64&&tokens[0u64]==94u32
+    if start{offset=offset+1u64}
+    let end=false
+    while offset<tokens.len(){
+        spend(mut budget,1u64)?
+        let scalar=tokens[offset]
+        offset=offset+1u64
+        if scalar==36u32{
+            if offset!=tokens.len(){fail .Unsupported{schema_path:path.clone()}}
+            end=true
+            break
+        }
+        let predicate:PatternPredicate=match scalar {
+            46u32=>.Dot,
+            91u32=>pattern_class(tokens,path,mut offset,mut budget)?,
+            92u32=>{
+                let literal=pattern_literal_escape(tokens,path,mut offset,mut budget)?
+                // Escaped hyphen outside a character class is not a
+                // SyntaxCharacter escape in Unicode mode.
+                if literal==45u32{fail .Unsupported{schema_path:path.clone()}}
+                .Literal{scalar:literal}
+            },
+            40u32 | 41u32 | 124u32 | 94u32=>fail .Unsupported{schema_path:path.clone()},
+            42u32 | 43u32 | 63u32 | 123u32 | 125u32 | 93u32=>fail .InvalidSchema{schema_path:path.clone()},
+            _=>.Literal{scalar},
+        }
+        let minimum=1u64
+        let maximum:Option<u64>=.Some(1u64)
+        let quantified=false
+        if offset<tokens.len(){
+            match tokens[offset] {
+                42u32=>{minimum=0u64;maximum=.None;offset=offset+1u64;quantified=true},
+                43u32=>{maximum=.None;offset=offset+1u64;quantified=true},
+                63u32=>{minimum=0u64;offset=offset+1u64;quantified=true},
+                123u32=>{
+                    offset=offset+1u64
+                    minimum=pattern_count(tokens,path,mut offset,mut budget)?
+                    maximum=.Some(minimum)
+                    if offset<tokens.len()&&tokens[offset]==44u32 {
+                        offset=offset+1u64
+                        if offset<tokens.len()&&tokens[offset]==125u32{maximum=.None}
+                        else {
+                            let count=pattern_count(tokens,path,mut offset,mut budget)?
+                            if count<minimum{fail .InvalidSchema{schema_path:path.clone()}}
+                            maximum=.Some(count)
+                        }
+                    }
+                    if offset>=tokens.len()||tokens[offset]!=125u32{fail .InvalidSchema{schema_path:path.clone()}}
+                    offset=offset+1u64
+                    quantified=true
+                },
+                _=>{},
+            }
+        }
+        // Greedy/lazy choice cannot change Boolean recognition of a
+        // sequence with no captures. The optional lazy modifier is safe.
+        if quantified&&offset<tokens.len()&&tokens[offset]==63u32{offset=offset+1u64}
+        spend(mut budget,1u64)?
+        if atoms.len()>=256u64{fail .Limit}
+        atoms.push(PatternAtom{predicate:move predicate,minimum,maximum})
+    }
+    PatternPlan{atoms:move atoms,start,end}
+}
+
+priv fn pattern_predicate_matches(predicate:PatternPredicate,scalar:u32,mut budget:u64)->bool fails {ValidationError} {
+    spend(mut budget,1u64)?
+    match predicate {
+        .Literal{scalar:literal}=>scalar==literal,
+        .Dot=>scalar!=10u32&&scalar!=13u32&&scalar!=8232u32&&scalar!=8233u32,
+        .Class{ranges,inverted}=>{
+            for i in 0u64..ranges.len(){
+                spend(mut budget,1u64)?
+                let range=ranges[i]
+                if scalar>=range.lo&&scalar<=range.hi{return !inverted}
+            }
+            inverted
+        },
+    }
+}
+
+// For each atom and possible end position j, reachability is true
+// iff a previously reachable i in [j-max,j-min] lies in the current
+// uninterrupted predicate-matching run. Prefix counts make this
+// existential test constant per position, avoiding all backtracking
+// and expansion of large quantifiers.
+priv fn match_pattern(plan:PatternPlan,text:str,mut budget:u64)->bool fails {ValidationError} {
+    let scalars=pattern_scalars(text,65536u64,mut budget)?
+    let n=scalars.len()
+    spend(mut budget,n+1u64)?
+    let reachable=Vec.filled(n+1u64,!plan.start)
+    reachable[0u64]=true
+    for a in 0u64..plan.atoms.len(){
+        let atom=plan.atoms[a]
+        spend(mut budget,2u64*n+3u64)?
+        let prefix=Vec.filled(n+2u64,0u64)
+        for i in 0u64..n+1u64{
+            spend(mut budget,1u64)?
+            prefix[i+1u64]=prefix[i]+if reachable[i]{1u64}else{0u64}
+        }
+        let next=Vec.filled(n+1u64,false)
+        let run=0u64
+        for j in 0u64..n+1u64{
+            spend(mut budget,1u64)?
+            if j>0u64&&!pattern_predicate_matches(atom.predicate,scalars[j-1u64],mut budget)?{run=j}
+            if j<atom.minimum{continue}
+            let upper=j-atom.minimum
+            let lower=run
+            if atom.maximum is .Some(maximum){
+                if j>maximum&&j-maximum>lower{lower=j-maximum}
+            }
+            if lower<=upper&&prefix[upper+1u64]>prefix[lower]{next[j]=true}
+        }
+        reachable=move next
+    }
+    if plan.end{return reachable[n]}
+    for i in 0u64..n+1u64{spend(mut budget,1u64)?;if reachable[i]{return true}}
+    false
+}
+
+priv fn preflight_pattern(raw:std.json.Value,path:str,mut budget:u64) fails {ValidationError} {
+    let .Str{value:text}=raw else {fail .InvalidSchema{schema_path:path.clone()}}
+    let _=compile_pattern(text,path,mut budget)?
+}
+
+priv fn evaluate_pattern(raw:std.json.Value,value:std.json.Value,sp:str,ip:str,mut budget:u64)->Option<Nonmatch> fails {ValidationError} {
+    if value is .Str{value:text} {
+        let .Str{value:source}=raw else {fail .InvalidSchema{schema_path:sp.clone()}}
+        let plan=compile_pattern(source,sp,mut budget)?
+        if !match_pattern(plan,text,mut budget)?{return mismatch(ip,sp,"pattern")}
+    }
+    .None
+}

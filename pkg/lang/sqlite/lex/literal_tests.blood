@@ -1,0 +1,42 @@
+namespace wood.lang.sqlite.lex.literal
+
+test "pinned Peggy SQLite blob and date-time keyword lexical matrix"{
+    let total=0u64;let blobs=0u64;let keywords=0u64
+    for group in 0u64..literal_case_groups(){
+        for c in literal_cases(group){
+            total=total+1u64
+            let blob=parse_blob_units(c.input,false)?
+            let located=parse_blob_units(c.input,true)?
+            match c.blob{
+                .None=>{assert blob.is_none()&&located.is_none()},
+                .Some(expected)=>{
+                    let .Some(value)=blob else{assert false;return}
+                    let .Some(with_loc)=located else{assert false;return}
+                    assert value.hex==expected&&value.loc.is_none()
+                    assert with_loc.hex==expected&&with_loc.loc==.Some(Span{start:0u64,end:c.input.len()})
+                    blobs=blobs+1u64
+                },
+            }
+            let keyword=parse_keyword_units(c.input)?
+            match c.keyword{
+                .None=>assert keyword.is_none(),
+                .Some(kind)=>{
+                    let .Some(value)=keyword else{assert false;return}
+                    assert value.kind==kind&&value.raw==c.keyword_raw
+                    keywords=keywords+1u64
+                },
+            }
+        }
+    }
+    assert total==707u64&&blobs==31u64&&keywords==11u64
+}
+test "SQLite literal raw spelling and explicit resource failure"{
+    let .Some(blob)=parse_blob("X'aAbB'",true)? else{assert false;return}
+    assert blob.hex=="aAbB"&&blob.loc==.Some(Span{start:0u64,end:7u64})
+    assert parse_blob("x'0'",false)?.is_none()
+    let .Some(keyword)=parse_keyword("cUrRenT_TiMeStAmP")? else{assert false;return}
+    assert keyword.kind==.Timestamp&&keyword.raw=="cUrRenT_TiMeStAmP"
+    let oversized=Vec.filled<u16>(1048577u64,48u16)
+    let result:Result<Option<BlobToken>,Error> =try parse_blob_units(oversized,false)
+    assert result is .Err(.InputLimit)
+}

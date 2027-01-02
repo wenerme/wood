@@ -1,0 +1,65 @@
+namespace wood.api.openai.responses
+
+/// Reported provider reason; a wire classification only, never a retry or
+/// continuation instruction. Accept additional future enum values.
+@derive(std.Eq)
+pub enum IncompleteReason {
+    MaxOutputTokens
+    MaxMessages
+    ContentFilter
+    Steered
+    ReasoningDeadlineExceeded
+    Unknown{wire:str}
+}
+pub fn IncompleteReason.from_wire(s:str)->IncompleteReason{
+    match s{
+        "max_output_tokens"=>.MaxOutputTokens,
+        "max_messages"=>.MaxMessages,
+        "content_filter"=>.ContentFilter,
+        "steered"=>.Steered,
+        "reasoning_deadline_exceeded"=>.ReasoningDeadlineExceeded,
+        _=>.Unknown{wire:s.clone()},
+    }
+}
+pub fn IncompleteReason.wire(v:IncompleteReason)->str{
+    match v{
+        .MaxOutputTokens=>"max_output_tokens",
+        .MaxMessages=>"max_messages",
+        .ContentFilter=>"content_filter",
+        .Steered=>"steered",
+        .ReasoningDeadlineExceeded=>"reasoning_deadline_exceeded",
+        .Unknown{wire}=>wire.clone(),
+    }
+}
+pub struct IncompleteDetails {
+    pub reason:std.FieldPatch<IncompleteReason> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn IncompleteDetails.new(reason:IncompleteReason)->IncompleteDetails{
+    IncompleteDetails{reason:.Set{value:reason.clone()}}
+}
+pub fn IncompleteDetails.from_value(v:std.json.Value)->IncompleteDetails fails {wood.api.wire.WireError}{
+    IncompleteDetails{
+        reason:match wood.api.wire.field_string(v,"reason")?{
+            .Unchanged=>.Unchanged,
+            .Clear=>.Clear,
+            .Set{value}=>.Set{value:IncompleteReason.from_wire(value)},
+        },
+        extensions:wood.api.wire.Extensions.from_object(v,["reason"])?,
+    }
+}
+pub fn IncompleteDetails.to_value(v:IncompleteDetails)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.reason{
+        .Unchanged=>{},
+        .Clear=>{b.push("reason",.Null)},
+        .Set{value}=>{b.push("reason",.Str{value:value.wire()})},
+    }
+    v.extensions.merge(b.finish(),["reason"])?
+}
+pub fn IncompleteDetails.decode(v:str)->IncompleteDetails fails {std.json.Bad,wood.api.wire.WireError}{
+    IncompleteDetails.from_value(wood.api.wire.parse_object(v)?)?
+}
+pub fn IncompleteDetails.encode(v:IncompleteDetails)->str fails {wood.api.wire.WireError}{
+    v.to_value()?.encode()
+}

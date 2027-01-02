@@ -183,3 +183,22 @@ pub fn ServiceType.from_method_descriptions(value:std.json.Value)->ServiceType f
     validate_operations(operations)?
     ServiceType{id:id.clone(),description:.None,public_config_schema:.None,declared_operations:.Some(move operations)}
 }
+
+/// Assemble the two independent public type-description snapshots without
+/// discarding metadata or inventing a configured instance. Only the exact
+/// registered ID may be attached; descriptive aliases are never consulted.
+/// Once a method declaration is present (including an empty declaration),
+/// only an identical full canonical descriptor can be re-attached.
+/// A changed contract requires a newly imported public metadata descriptor.
+pub fn ServiceType.with_method_descriptions(registered:ServiceType,value:std.json.Value)->ServiceType fails {Error} {
+    let incoming=ServiceType.from_method_descriptions(value)?
+    if registered.id!=incoming.id {fail .InvalidDefinition}
+    if registered.method_descriptions()? is .Some(existing) {
+        let .Some(replacement)=incoming.method_descriptions()? else {fail .InvalidDefinition}
+        if existing.encode()!=replacement.encode(){fail .InvalidDefinition}
+        return registered.clone()
+    }
+    let result=registered.clone()
+    result.declared_operations=incoming.declared_operations.clone()
+    move result
+}

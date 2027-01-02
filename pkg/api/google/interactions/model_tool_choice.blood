@@ -1,0 +1,33 @@
+namespace wood.api.google.interactions
+
+/// Wire mode or structured allowed-tools metadata, no registration or invocation.
+pub struct ToolChoiceOptions {
+    pub allowed_tools:std.FieldPatch<AllowedTools> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ToolChoiceOptions.new()->ToolChoiceOptions{ToolChoiceOptions{}}
+pub enum ModelToolChoice {
+    Mode{value:ToolChoiceMode}
+    Options{value:ToolChoiceOptions}
+}
+pub fn ModelToolChoice.from_value(v:std.json.Value)->ModelToolChoice fails {wood.api.wire.WireError}{
+    if v.as_str() is .Some(mode){return .Mode{value:ToolChoiceMode.from_wire(mode)}}
+    .Options{value:ToolChoiceOptions{
+        allowed_tools:match wood.api.wire.wire_field(v,"allowed_tools")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:AllowedTools.from_value(value)?}
+        },
+        extensions:wood.api.wire.Extensions.from_object(v,["allowed_tools"])?
+    }}
+}
+pub fn ModelToolChoice.to_value(v:ModelToolChoice)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Mode{value}=>.Str{value:value.wire()},
+        .Options{value}=>{
+            let b=std.json.object()
+            match value.allowed_tools{
+                .Unchanged=>{},.Clear=>{b.push("allowed_tools",.Null)},.Set{value:allowed}=>{b.push("allowed_tools",allowed.to_value()?)}
+            }
+            value.extensions.merge(b.finish(),["allowed_tools"])?
+        }
+    }
+}

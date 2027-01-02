@@ -335,3 +335,10 @@ The separate compact endpoint envelope remains supported, and strict
 trigger-position checking is opt-in. Independent Native/WASM consumers
 verify schema conversion only; no compaction or provider invocation is
 performed.
+
+Response lifecycle status and incomplete-reason metadata now expose six
+and five known values respectively via open enums. IncompleteDetails
+preserves absence, explicit null and unknown nested fields. Existing
+direct typed consumers use the new representation; the legacy raw
+projection remains independent. These are data contracts only, without
+automatic retry, steering or continuation behavior.

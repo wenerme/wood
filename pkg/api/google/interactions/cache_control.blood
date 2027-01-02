@@ -1,0 +1,35 @@
+namespace wood.api.google.interactions
+
+/// Native cache control object carries a required open mode string. Do
+/// not normalize empty values or infer a platform default.
+pub struct CacheControlOptions {
+    pub mode: str
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CacheControlOptions.new(mode:str)->CacheControlOptions{CacheControlOptions{mode:mode.clone()}}
+pub enum CacheControl {
+    Off
+    UnknownMode{wire:str}
+    Options{value:CacheControlOptions}
+}
+pub fn CacheControl.from_value(v:std.json.Value)->CacheControl fails {wood.api.wire.WireError}{
+    if v.as_str() is .Some(mode){
+        if mode=="off"{return .Off}
+        return .UnknownMode{wire:mode.clone()}
+    }
+    .Options{value:CacheControlOptions{
+        mode:wood.api.wire.required_string(v,"mode")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["mode"])?
+    }}
+}
+pub fn CacheControl.to_value(v:CacheControl)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Off=>.Str{value:"off"},
+        .UnknownMode{wire}=>{if wire=="off"{fail .WrongProtocol{expected:"unknown cache mode"}};.Str{value:wire.clone()}},
+        .Options{value}=>{
+            let b=std.json.object()
+            b.push("mode",.Str{value:value.mode.clone()})
+            value.extensions.merge(b.finish(),["mode"])?
+        }
+    }
+}

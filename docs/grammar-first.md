@@ -415,3 +415,10 @@ reproduce the original single rule and two reviewed actions across 829
 independent decoded UTF-16 cases. They admit bounded native/WASM
 consumers, but not the larger string_literal closure, whose dynamic
 repetition and tag predicates remain explicitly unsupported.
+
+[SQLite blob and date/time keyword tokens](../tools/peg-wode-sqlite-literal/README.md)
+preserve the three pinned rules and the one reviewed blob action, including
+the original hex spelling and optional UTF-16 span. 707 inputs across three
+modes produce 2,121 independently verified outcomes; native and
+freestanding WASM consumers agree. CURRENT_DATE/TIME/TIMESTAMP are tokens,
+not clock access or SQL evaluation.

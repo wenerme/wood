@@ -1,0 +1,185 @@
+namespace wood.jsonschema
+
+priv fn pattern_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+test "pinned admitted ECMAScript pattern assertion vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/pattern.json.
+    // MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE.
+    pattern_case(r#"{"pattern":"^a*$"}"#,r#""aaa""#,true)?
+    pattern_case(r#"{"pattern":"^a*$"}"#,r#""abc""#,false)?
+    pattern_case(r#"{"pattern":"^a*$"}"#,r#"true"#,true)?
+    pattern_case(r#"{"pattern":"^a*$"}"#,r#"123"#,true)?
+    pattern_case(r#"{"pattern":"^a*$"}"#,r#"1"#,true)?
+    pattern_case(r#"{"pattern":"^a*$"}"#,r#"{}"#,true)?
+    pattern_case(r#"{"pattern":"^a*$"}"#,r#"[]"#,true)?
+    pattern_case(r#"{"pattern":"^a*$"}"#,r#"null"#,true)?
+    pattern_case(r#"{"pattern":"a+"}"#,r#""xxaayy""#,true)?
+}
+
+test "pinned propertyNames pattern assertion vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/propertyNames.json.
+    pattern_case(r#"{"propertyNames":{"pattern":"^a+$"}}"#,r#"{"a":{},"aa":{},"aaa":{}}"#,true)?
+    pattern_case(r#"{"propertyNames":{"pattern":"^a+$"}}"#,r#"{"aaA":{}}"#,false)?
+    pattern_case(r#"{"propertyNames":{"pattern":"^a+$"}}"#,r#"{}"#,true)?
+}
+
+test "ECMAScript Unicode sequence pattern controls" {
+    pattern_case(r#"{"pattern":"^.$"}"#,r#""\n""#,false)?
+    pattern_case(r#"{"pattern":"^.$"}"#,r#""\r""#,false)?
+    pattern_case(r#"{"pattern":"^.$"}"#,r#""\u2028""#,false)?
+    pattern_case(r#"{"pattern":"^.$"}"#,r#""\u2029""#,false)?
+    pattern_case(r#"{"pattern":"^.$"}"#,r#""😀""#,true)?
+    pattern_case(r#"{"pattern":"a$"}"#,r#""a\n""#,false)?
+    pattern_case(r#"{"pattern":"a$"}"#,r#""a\r""#,false)?
+    pattern_case(r#"{"pattern":"a$"}"#,r#""a\u2028""#,false)?
+    pattern_case(r#"{"pattern":"a$"}"#,r#""a\u2029""#,false)?
+    pattern_case(r#"{"pattern":"^á$"}"#,r#""á""#,true)?
+    pattern_case(r#"{"pattern":"^á$"}"#,r#""á""#,false)?
+    pattern_case(r#"{"pattern":"^[α-ω]+$"}"#,r#""πβ""#,true)?
+    pattern_case(r#"{"pattern":"^[α-ω]+$"}"#,r#""πA""#,false)?
+    pattern_case(r#"{"pattern":"^[😀-🙏]$"}"#,r#""😃""#,true)?
+    pattern_case(r#"{"pattern":"^[😀-🙏]$"}"#,r#""🦊""#,false)?
+    pattern_case(r#"{"pattern":"^a\\+b\\.c$"}"#,r#""a+b.c""#,true)?
+    pattern_case(r#"{"pattern":"^a\\+b\\.c$"}"#,r#""aabxc""#,false)?
+    pattern_case(r#"{"pattern":"^\\/\\[$"}"#,r#""/[""#,true)?
+    pattern_case(r#"{"pattern":"^[\\-a]$"}"#,r#""-""#,true)?
+    pattern_case(r#"{"pattern":"^[a-]$"}"#,r#""-""#,true)?
+    pattern_case(r#"{"pattern":"^[-a]$"}"#,r#""-""#,true)?
+    pattern_case(r#"{"pattern":"^[a-b-c]+$"}"#,r#""-abc""#,true)?
+    pattern_case(r#"{"pattern":"^[]$"}"#,r#""a""#,false)?
+    pattern_case(r#"{"pattern":"^[^]$"}"#,r#""\n""#,true)?
+    pattern_case(r#"{"pattern":"^[^]$"}"#,r#""😀""#,true)?
+    pattern_case(r#"{"pattern":"[^a]+"}"#,r#""aa""#,false)?
+    pattern_case(r#"{"pattern":"[^a]+"}"#,r#""ab""#,true)?
+    pattern_case(r#"{"pattern":"[a&&b]"}"#,r#""&""#,true)?
+    pattern_case(r#"{"pattern":"^$"}"#,r#""""#,true)?
+    pattern_case(r#"{"pattern":"^$"}"#,r#""a""#,false)?
+    pattern_case(r#"{"pattern":"^"}"#,r#""a""#,true)?
+    pattern_case(r#"{"pattern":"$"}"#,r#""a""#,true)?
+    pattern_case(r#"{"pattern":""}"#,r#""""#,true)?
+    pattern_case(r#"{"pattern":""}"#,r#""雪""#,true)?
+    pattern_case(r#"{"pattern":"a{0}"}"#,r#""""#,true)?
+    pattern_case(r#"{"pattern":"^a{01}$"}"#,r#""a""#,true)?
+    pattern_case(r#"{"pattern":"^a{1,3}$"}"#,r#""aaa""#,true)?
+    pattern_case(r#"{"pattern":"^a{1,3}$"}"#,r#""aaaa""#,false)?
+    pattern_case(r#"{"pattern":"^a{2,}$"}"#,r#""aaa""#,true)?
+    pattern_case(r#"{"pattern":"^a{2,}$"}"#,r#""a""#,false)?
+    pattern_case(r#"{"pattern":"^a*?a$"}"#,r#""aaa""#,true)?
+    pattern_case(r#"{"pattern":"^a+?a$"}"#,r#""a""#,false)?
+    pattern_case(r#"{"pattern":"^\\n\\r\\t\\v\\f$"}"#,r#""\n\r\t\u000b\f""#,true)?
+    pattern_case(r#"{"pattern":"^\u0000$"}"#,r#""\u0000""#,true)?
+    pattern_case(r#"{"pattern":"^[^a]$"}"#,r#""a""#,false)?
+    pattern_case(r#"{"pattern":"^[^a]$"}"#,r#""\u2028""#,true)?
+    pattern_case(r#"{"pattern":"^a?b$"}"#,r#""b""#,true)?
+    pattern_case(r#"{"pattern":"^a?b$"}"#,r#""ab""#,true)?
+    pattern_case(r#"{"pattern":"^a?b$"}"#,r#""aab""#,false)?
+    pattern_case(r#"{"pattern":"^a{0,2}a{1,3}$"}"#,r#""aaaaa""#,true)?
+    pattern_case(r#"{"pattern":"^a{0,2}a{1,3}$"}"#,r#""aaaaaa""#,false)?
+}
+
+priv fn pattern_grid(pattern:str,expected:str) fails {ValidationError} {
+    let inputs=["","a","b","aa","ab","ba","bb","aaa","aab","aba","abb","baa","bab","bba","bbb","aaaa","aaab","aaba","aabb","abaa","abab","abba","abbb","baaa","baab","baba","babb","bbaa","bbab","bbba","bbbb"]
+    let budget=1000000u64
+    let plan=compile_pattern(pattern,"/pattern",mut budget)?
+    assert inputs.len==expected.len()
+    for i in 0u64..inputs.len {
+        let matched=match_pattern(plan,inputs[i],mut budget)?
+        assert matched==(expected.byte(i)==49u8)
+    }
+}
+
+test "bounded sequence reachability grid matches ECMAScript Unicode goldens" {
+    // Static expected bit strings generated with Node 24.24.0 RegExp /u.
+    pattern_grid("a*b*","1111111111111111111111111111111")?
+    pattern_grid("^a*b*$","1111101110100011101000100000001")?
+    pattern_grid("^a{1,2}a{0,2}$","0101000100000001000000000000000")?
+    pattern_grid("^a*a$","0101000100000001000000000000000")?
+    pattern_grid("a{2,3}b?","0001000110010001111100011001000")?
+    pattern_grid("[ab]{1,3}a","0001010111011101111111011111110")?
+    pattern_grid("[^a]*a","0101110111111101111111111111110")?
+    pattern_grid("a+a+","0001000110010001111100011001000")?
+    pattern_grid("a?b?a?","1111111111111111111111111111111")?
+    pattern_grid("^a{0}b*$","1010001000000010000000000000001")?
+    pattern_grid("^a{1,}b$","0000100010000000100000000000000")?
+    pattern_grid("^a*?a$","0101000100000001000000000000000")?
+    pattern_grid("^a+?a$","0001000100000001000000000000000")?
+    pattern_grid("^[ab]*b[ab]$","0000011001100110011001100110011")?
+    pattern_grid("^[]*$","1000000000000000000000000000000")?
+    pattern_grid("^[^]+$","0111111111111111111111111111111")?
+    pattern_grid("^[a-b]{2}$","0001111000000000000000000000000")?
+    pattern_grid("^a{0,2}b{1,2}a?$","0010111011100100011001000000000")?
+    pattern_grid("a*b*a*","1111111111111111111111111111111")?
+    pattern_grid("^ab?b{0,2}$","0100100000100000000000100000000")?
+    pattern_grid("^a{0,1}a{1,3}$","0101000100000001000000000000000")?
+}
+
+test "unsupported regex syntax fails closed during full schema admission" {
+    for source in [
+        r#"{"pattern":"a|b"}"#,
+        r#"{"pattern":"(a)"}"#,
+        r#"{"pattern":"(?=a)a"}"#,
+        r#"{"pattern":"a^"}"#,
+        r#"{"pattern":"a$b"}"#,
+        r#"{"pattern":"\\d"}"#,
+        r#"{"pattern":"\\p{Letter}"}"#,
+        r#"{"pattern":"\\u0061"}"#,
+        r#"{"pattern":"\\x61"}"#,
+    ] {
+        let refused=try {validate(Schema.parse(source)?,.Null,100000u64)?;false} catch {
+            ValidationError.Unsupported{schema_path}=>schema_path=="/pattern",_=>?,
+        }
+        assert refused
+    }
+    for source in [
+        r#"{"pattern":null}"#,
+        r#"{"pattern":"*"}"#,
+        r#"{"pattern":"["}"#,
+        r#"{"pattern":"[z-a]"}"#,
+        r#"{"pattern":"a{2,1}"}"#,
+        r#"{"pattern":"a{}"}"#,
+        r#"{"pattern":"a{1,"}"#,
+        r#"{"pattern":"a**"}"#,
+        r#"{"pattern":"]"}"#,
+        r#"{"pattern":"\\"}"#,
+    ] {
+        let invalid=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path=="/pattern",_=>?,
+        }
+        assert invalid
+    }
+    let hidden=Schema.parse(r#"{"properties":{"x":{"pattern":"(?=a)a"}}}"#)?
+    let refused=try {validate(hidden,wood.json.parse("{}")?,100000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/properties/x/pattern",_=>?,
+    }
+    assert refused
+}
+
+test "typed pattern authoring retains text and bounded recognition errors" {
+    let schema=Schema.with_pattern(Schema.typed(.String),"^a{1,3}$")?
+    assert schema.encode()==r#"{"type":"string","pattern":"^a{1,3}$"}"#
+    validate(schema,wood.json.parse(r#""aaa""#)?,100000u64)?
+    let invalid=try {validate(schema,wood.json.parse(r#""aaaa""#)?,100000u64)?;false} catch {
+        ValidationError.Mismatch{schema_path,instance_path,keyword}=>schema_path=="/pattern"&&instance_path==""&&keyword=="pattern",_=>?,
+    }
+    assert invalid
+    let capped=Schema.parse(r#"{"pattern":"a{65537}"}"#)?
+    let limit=try {check_schema(capped,100000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limit
+    let budget=100000u64
+    let plan=compile_pattern("^a*a*a*a*a*a*$","/pattern",mut budget)?
+    let limited=2u64
+    let limit=try {let _=match_pattern(plan,"aaaaaaaaaa",mut limited)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limit
+    let nested=Schema.parse(r#"{"properties":{"~/":{"pattern":"^a+$"}}}"#)?
+    let invalid=try {validate(nested,wood.json.parse(r#"{"~/":"b"}"#)?,100000u64)?;false} catch {
+        ValidationError.Mismatch{schema_path,instance_path,keyword}=>schema_path=="/properties/~0~1/pattern"&&instance_path=="/~0~1"&&keyword=="pattern",_=>?,
+    }
+    assert invalid
+}

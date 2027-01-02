@@ -1,0 +1,57 @@
+namespace wood.api.google.interactions
+
+test "typed create model minimal and function result continuation use native body contracts" {
+    let request=CreateModelRequest.new("fixture-model")
+    request.input=.Set{value:Input.text("offline")}
+    assert request.encode()?==r#"{"input":"offline","model":"fixture-model"}"#
+    let result=Step.FunctionResult{value:FunctionResult.new("call1",.Text{value:"offline result"})}
+    request.input=.Set{value:.Steps{value:[result]}}
+    request.previous_interaction_id=.Set{value:"prior"}
+    request.stream=.Set{value:false}
+    assert request.encode()?==r#"{"input":[{"call_id":"call1","result":"offline result","type":"function_result"}],"model":"fixture-model","previous_interaction_id":"prior","stream":false}"#
+    let decoded=CreateModelRequest.decode(request.encode()?)?
+    let .Set{value:input}=decoded.input else {assert false;return}
+    let .Steps{value:steps}=input else {assert false;return}
+    assert steps[0] is .FunctionResult{..}
+}
+test "create model input disambiguates homogeneous native sibling arrays and future values" {
+    for raw in [r#"{"input":[],"model":"fixture"}"#,r#"{"input":[{"type":"future","x":1.00e99}],"model":"fixture"}"#]{
+        let request=CreateModelRequest.decode(raw)?
+        let .Set{value:input}=request.input else {assert false;return}
+        assert input is .UnclassifiedItems{..} && request.encode()?==raw
+    }
+    let raw=r#"{"input":[{"text":"fixture","type":"text"},{"type":"future","value":false}],"model":"fixture"}"#
+    let request=CreateModelRequest.decode(raw)?
+    let .Set{value:input}=request.input else {assert false;return}
+    let .Contents{value:items}=input else {assert false;return}
+    assert items[1] is .Opaque{..} && request.encode()?==raw
+    for bad in [r#"{"input":[{"type":"model_output"},{"type":"text","text":"fixture"}],"model":"fixture"}"#,r#"{"input":{"type":"model_output"},"model":"fixture"}"#,r#"{"input":[false],"model":"fixture"}"#]{
+        let invalid:Option<CreateModelRequest> = try CreateModelRequest.decode(bad)
+        assert invalid is .None
+    }
+}
+test "all create model root field names preserve native optionality and exact numeric controls" {
+    let raw=r#"{"background":false,"cache_control":{"mode":"off","future":false},"cached_content":null,"continuation_token":"","environment":{"future":1.00e99},"generation_config":{"audio_config":{},"image_config":null,"max_output_tokens":0,"proactivity_config":{},"seed":-1,"speech_config":[],"stop_sequences":[],"stream_function_call_arguments":false,"temperature":0.7500e0,"thinking_level":"future","thinking_summaries":"auto","tool_choice":{"allowed_tools":{"mode":"validated","tools":[]}},"top_p":0.00,"transcription_config":null,"video_config":{},"vendor":1.00e99},"input":{"text":"fixture","type":"text"},"input_mode":"silent","labels":{"fixture":"","fixture":"duplicate"},"model":"fixture","previous_interaction_id":null,"prompt_cache_key":"","response_format":[{"mime_type":"application/json","schema":{"type":"object"},"type":"text"},{"type":"object","future":1.00e99}],"response_mime_type":null,"response_modalities":["text","future"],"safety_settings":[],"service_tier":"standard","store":false,"stream":null,"system_instruction":"","tools":[{"name":"fixture_tool","type":"function"}],"webhook_config":{"uris":[],"user_metadata":{}},"future":1.00e99}"#
+    let request=CreateModelRequest.decode(raw)?
+    let .Set{value:config}=request.generation_config else {assert false;return}
+    let .Set{value:temperature}=config.temperature else {assert false;return}
+    let .Set{value:formats}=request.response_format else {assert false;return}
+    let .List{value:items}=formats else {assert false;return}
+    assert config.seed==.Set{value:-1} && temperature.text=="0.7500e0"
+    assert items[0] is .Text{..} && items[1] is .Opaque{..}
+    assert request.encode()?==raw
+    let format=TextResponseFormat.with_schema(TextResponseFormat{mime_type:.Set{value:"application/json"}},wood.jsonschema.Schema.typed(.Object))?
+    let .Set{value:schema}=format.typed_schema()? else {assert false;return}
+    assert schema.encode()==r#"{"type":"object"}"#
+    let constructed=ModelGenerationConfig.with_temperature(ModelGenerationConfig.new(),0.5)?
+    let .Set{value:number}=constructed.temperature else {assert false;return}
+    assert wood.json.valid_number_lexeme(number.text)
+}
+test "create model rejects known malformed shapes while allowing opaque nested contracts" {
+    for raw in [r#"{"input":"x"}"#,r#"{"model":null}"#,r#"{"model":"x","labels":{"fixture":false}}"#,r#"{"model":"x","cache_control":{}}"#,r#"{"model":"x","response_format":[false]}"#,r#"{"model":"x","generation_config":{"temperature":"0.5"}}"#,r#"{"model":"x","generation_config":{"speech_config":[false]}}"#,r#"{"model":"x","response_format":{"type":"text","schema":false}}"#]{
+        let bad:Option<CreateModelRequest> = try CreateModelRequest.decode(raw)
+        assert bad is .None
+    }
+    let future=r#"{"generation_config":{"audio_config":{"future":1.0e99}},"model":"x"}"#
+    assert CreateModelRequest.decode(future)?.encode()?==future
+}

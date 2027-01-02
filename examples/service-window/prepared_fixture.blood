@@ -88,3 +88,27 @@ pub fn public_type_metadata_fixture()->bool fails {wood.service.Error,wood.jsons
 test "independent consumer imports public type metadata and validates configuration schema without a runtime" {
     assert public_type_metadata_fixture()?
 }
+
+/// A consumer independently reloads the public type metadata and its full
+/// method declarations, combines them explicitly, and validates a concrete
+/// typed request without selecting a configured instance or runtime.
+pub fn composed_type_fixture()->bool fails {wood.service.Error,wood.jsonschema.ValidationError} {
+    let service=page_schema()?
+    let registered=wood.service.ServiceType{id:"example.window",description:.Some("Typed window"),public_config_schema:.None,aliases:.Some(["window"]),capabilities:.Some(["example:page"]),declared_operations:.Some(service.operations.clone())}
+    let metadata=registered.to_value()
+    let .Some(methods)=registered.method_descriptions()? else {return false}
+    let imported=wood.service.ServiceType.from_value(metadata)?
+    if imported.declared_operations.is_some(){return false}
+    let composed=imported.with_method_descriptions(methods)?
+    if composed.to_value().encode()!=metadata.encode(){return false}
+    let .Some(exported)=composed.method_descriptions()? else {return false}
+    if exported.encode()!=methods.encode(){return false}
+    let .Some(operation)=composed.find_declared_operation("window")? else {return false}
+    let input=wood.service.encode_input(Input{offset:2u64,limit:3u64,total:10u64})?
+    wood.jsonschema.validate(operation.input_schema,input,100000u64)?
+    operation.input_schema.encode()==INPUT_GOLDEN
+}
+
+test "independent consumer combines public type snapshots without route or runtime" {
+    assert composed_type_fixture()?
+}

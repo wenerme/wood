@@ -1,0 +1,27 @@
+namespace wood.api.google.interactions
+
+/// Inert request webhook metadata.
+pub struct WebhookConfig {
+    /// Literal metadata, never contacted.
+    pub uris:std.FieldPatch<Vec<str>> = .Unchanged
+    /// Opaque caller metadata, never sent.
+    pub user_metadata:std.FieldPatch<std.json.Value> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn WebhookConfig.new()->WebhookConfig{WebhookConfig{}}
+priv fn webhook_config_fields()->Vec<str>{["uris","user_metadata"]}
+pub fn WebhookConfig.from_value(v:std.json.Value)->WebhookConfig fails {wood.api.wire.WireError}{
+    WebhookConfig{
+        uris:read_grounding_strings(v,"uris")?,
+        user_metadata:read_config_object(v,"user_metadata")?,
+        extensions:wood.api.wire.Extensions.from_object(v,webhook_config_fields())?
+    }
+}
+pub fn WebhookConfig.to_value(v:WebhookConfig)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_grounding_strings(mut b,"uris",v.uris)
+    emit_config_object(mut b,"user_metadata",v.user_metadata)?
+    v.extensions.merge(b.finish(),webhook_config_fields())?
+}
+pub fn WebhookConfig.decode(text:str)->WebhookConfig fails {std.json.Bad,wood.api.wire.WireError}{WebhookConfig.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn WebhookConfig.encode(v:WebhookConfig)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

@@ -10,7 +10,7 @@ pub struct Response{
     pub access_programs:std.FieldPatch<std.json.Value> = .Unchanged
     pub created_at:std.FieldPatch<std.json.Number> = .Unchanged
     pub error:std.FieldPatch<std.json.Value> = .Unchanged
-    pub incomplete_details:std.FieldPatch<std.json.Value> = .Unchanged
+    pub incomplete_details:std.FieldPatch<IncompleteDetails> = .Unchanged
     pub instructions:std.FieldPatch<std.json.Value> = .Unchanged
     pub metadata:std.FieldPatch<std.json.Value> = .Unchanged
     pub model:std.FieldPatch<str> = .Unchanged
@@ -36,7 +36,7 @@ pub struct Response{
     pub reasoning:std.FieldPatch<ReasoningConfig> = .Unchanged
     pub safety_identifier:std.FieldPatch<str> = .Unchanged
     pub service_tier:std.FieldPatch<str> = .Unchanged
-    pub status:std.FieldPatch<str> = .Unchanged
+    pub status:std.FieldPatch<ResponseStatus> = .Unchanged
     pub text:std.FieldPatch<ResponseTextConfig> = .Unchanged
     pub tool_usage:std.FieldPatch<std.json.Value> = .Unchanged
     pub top_logprobs:std.FieldPatch<u64> = .Unchanged
@@ -63,7 +63,9 @@ pub fn Response.from_value(v:std.json.Value)->Response fails {wood.api.wire.Wire
         access_programs:read_shape(v,"access_programs",.Object)?,
         created_at:read_number(v,"created_at")?,
         error:read_shape(v,"error",.Object)?,
-        incomplete_details:read_shape(v,"incomplete_details",.Object)?,
+        incomplete_details:match read_shape(v,"incomplete_details",.Object)?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:IncompleteDetails.from_value(value)?},
+        },
         instructions:read_union(v,"instructions",.Array)?,
         metadata:read_shape(v,"metadata",.Object)?,
         model:wood.api.wire.field_string(v,"model")?,
@@ -89,7 +91,7 @@ pub fn Response.from_value(v:std.json.Value)->Response fails {wood.api.wire.Wire
         reasoning:read_reasoning(v)?,
         safety_identifier:wood.api.wire.field_string(v,"safety_identifier")?,
         service_tier:wood.api.wire.field_string(v,"service_tier")?,
-        status:wood.api.wire.field_string(v,"status")?,
+        status:read_response_status(v)?,
         text:read_response_text(v)?,
         tool_usage:read_shape(v,"tool_usage",.Object)?,
         top_logprobs:wood.api.wire.field_u64(v,"top_logprobs")?,
@@ -110,7 +112,9 @@ pub fn Response.to_value(x:Response)->std.json.Value fails {wood.api.wire.WireEr
     emit_shape(mut b,"access_programs",x.access_programs,.Object)?
     emit_number(mut b,"created_at",x.created_at)
     emit_shape(mut b,"error",x.error,.Object)?
-    emit_shape(mut b,"incomplete_details",x.incomplete_details,.Object)?
+    match x.incomplete_details{
+        .Unchanged=>{},.Clear=>{b.push("incomplete_details",.Null)},.Set{value}=>{b.push("incomplete_details",value.to_value()?)},
+    }
     emit_union(mut b,"instructions",x.instructions,.Array)?
     emit_shape(mut b,"metadata",x.metadata,.Object)?
     emit_str(mut b,"model",x.model)
@@ -136,7 +140,7 @@ pub fn Response.to_value(x:Response)->std.json.Value fails {wood.api.wire.WireEr
     emit_reasoning(mut b,x.reasoning)?
     emit_str(mut b,"safety_identifier",x.safety_identifier)
     emit_str(mut b,"service_tier",x.service_tier)
-    emit_str(mut b,"status",x.status)
+    emit_response_status(mut b,x.status)
     emit_response_text(mut b,x.text)?
     emit_shape(mut b,"tool_usage",x.tool_usage,.Object)?
     emit_count(mut b,"top_logprobs",x.top_logprobs)

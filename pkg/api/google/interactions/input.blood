@@ -1,0 +1,82 @@
+namespace wood.api.google.interactions
+
+/// Native InteractionsInput is a string, a single content, or a homogeneous
+/// list of steps or content. Empty/future-only arrays are semantically
+/// ambiguous; preserve their wire objects without guessing a sibling type.
+pub enum Input {
+    Text{value:str}
+    Content{value:Content}
+    Contents{value:Vec<Content>}
+    Steps{value:Vec<Step>}
+    UnclassifiedItems{value:Vec<std.json.Value>}
+}
+pub fn Input.text(text:str)->Input{.Text{value:text.clone()}}
+pub fn Input.from_value(v:std.json.Value)->Input fails {wood.api.wire.WireError}{
+    if v.as_str() is .Some(text){return .Text{value:text}}
+    if v.is_object(){
+        let kind=wood.api.wire.required_string(v,"type")?
+        if known_step_type(kind){fail .WrongProtocol{expected:"single content, not step"}}
+        return .Content{value:Content.from_value(v)?}
+    }
+    if !v.is_array(){fail .WrongType{field:"input",expected:"string, content object or homogeneous array"}}
+    let saw_step=false
+    let saw_content=false
+    let raw=Vec.new<std.json.Value>()
+    for i in 0u64..v.len(){
+        let .Some(entry)=v.at_view(i) else {fail .OutOfRange{field:"input"}}
+        let item=entry.to_owned()
+        let kind=wood.api.wire.required_string(item,"type")?
+        if known_step_type(kind){saw_step=true}
+        if known_content_type(kind){saw_content=true}
+        raw.push(move item)
+    }
+    if saw_step && saw_content{fail .WrongProtocol{expected:"homogeneous known step or content array"}}
+    if saw_step{
+        let entries=Vec.new<Step>()
+        for entry in raw{entries.push(Step.from_value(entry)?)}
+        return .Steps{value:move entries}
+    }
+    if saw_content{
+        let entries=Vec.new<Content>()
+        for entry in raw{entries.push(Content.from_value(entry)?)}
+        return .Contents{value:move entries}
+    }
+    .UnclassifiedItems{value:move raw}
+}
+pub fn Input.to_value(v:Input)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Text{value}=>.Str{value:value.clone()},
+        .Content{value}=>{
+            let raw=value.to_value()?
+            if known_step_type(wood.api.wire.required_string(raw,"type")?){fail .WrongProtocol{expected:"single content, not step"}}
+            raw
+        },
+        .Contents{value}=>{
+            let entries=std.buf.new<std.json.Value>()
+            for item in value{
+                let raw=item.to_value()?
+                if known_step_type(wood.api.wire.required_string(raw,"type")?){fail .WrongProtocol{expected:"content array, not step"}}
+                entries.push(raw)
+            }
+            .List{items:move entries}
+        },
+        .Steps{value}=>{
+            let entries=std.buf.new<std.json.Value>()
+            for item in value{
+                let raw=item.to_value()?
+                if known_content_type(wood.api.wire.required_string(raw,"type")?){fail .WrongProtocol{expected:"step array, not content"}}
+                entries.push(raw)
+            }
+            .List{items:move entries}
+        },
+        .UnclassifiedItems{value}=>{
+            let entries=std.buf.new<std.json.Value>()
+            for raw in value{
+                let kind=wood.api.wire.required_string(raw,"type")?
+                if known_step_type(kind) || known_content_type(kind){fail .WrongProtocol{expected:"unclassified input contains no known sibling discriminator"}}
+                entries.push(raw.clone())
+            }
+            .List{items:move entries}
+        }
+    }
+}

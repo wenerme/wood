@@ -162,8 +162,9 @@ unsupported keyword inside an absent property fails with `Unsupported`. This
 is deliberately stricter than a general dialect implementation that can treat
 unknown vocabulary as annotations. External and non-schema-location references,
 relative resource IDs without an admitted hierarchical base, dynamic anchors/references,
-legacy dependencies, format assertions, regex/patterns, legacy array-form
-items, additionalItems, and unknown keywords are currently
+legacy dependencies, format assertions, general regex beyond the bounded
+sequence pattern subset, patternProperties, legacy array-form items,
+additionalItems, and unknown keywords are currently
 unsupported. Representation remains able to carry these keywords. Invalid
 keyword shapes return `InvalidSchema`. An invalid or duplicate member in
 a `type` array or `required` now points to its exact index (not the whole
@@ -472,7 +473,7 @@ need content validation must explicitly admit, decode and validate
 with their own bounded resources. The portable fixture demonstrates this
 distinction using the typed authoring helpers and the public validator.
 
-### Why regular-expression assertions remain unsupported
+### Why general regular-expression assertions remain unsupported
 
 The pinned Blood 0.0.30 release
 ([source revision c28f09053](https://github.com/anomalyco/blood/tree/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/pkg/regex))
@@ -510,10 +511,10 @@ upstream source analysis, not compiled Blood matching evidence.
 Do not substitute Default, POSIX or PCRE recognition for arbitrary
 `pattern` or `patternProperties`. The latter would additionally need
 all simultaneously matching subschemas and correct interaction with
-`additionalProperties`. Both remain strict Unsupported at preflight,
-including within non-asserting contentSchema. A future intentionally
-defined ECMA compatibility boundary and measured native/freestanding
-WASM budgets are prerequisites. No custom regex engine is introduced.
+`additionalProperties`. The later bounded sequence pattern section
+defines a deliberately limited recognition implementation; other
+regex constructs and patternProperties remain Unsupported at
+preflight, including within non-asserting contentSchema.
 
 ### Object member names
 
@@ -537,9 +538,9 @@ and work-limit failures propagate rather than becoming nonmatches.
 The optional `python3 scripts/check-jsonschema-property-names.py` compares
 62 exact reference cases (20 unmodified supported cases from the pinned
 [propertyNames.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/propertyNames.json),
-42 additional Wood controls). The three official pattern examples remain
-unsupported and are explicitly rejected even for nonobjects/empty
-objects. No regex, format assertion, unevaluated behavior or normalization is
+42 additional Wood controls). The three official pattern examples were
+excluded from that suite and are now checked separately by the bounded
+sequence pattern assertion below. No format assertion or normalization is
 introduced. The portable fixture validates a dictionary's key length
 through the public builder including Unicode and escaped diagnostic paths.
 
@@ -1196,7 +1197,7 @@ persistent reference/annotation cache or performance claim is made.
 
 External and relative resources, nested resource identifiers,
 dynamic references/anchors, unsupported schema vocabularies and
-regex matching remain explicitly unsupported. No external resolution
+general regex matching beyond the later sequence subset remain explicitly unsupported. No external resolution
 or retrieval is performed.
 
 Independent jsonschema 4.26.0 comparison covers 19 modern static
@@ -1434,3 +1435,78 @@ typed authorship, malformed enum shapes, full preflight despite
 unsatisfiability, canonical diagnostics and resource limits. The
 freestanding portable fixture demonstrates empty typed enumeration
 and exact numeric matching.
+
+
+### Bounded ECMAScript Unicode sequence pattern assertions
+
+The earlier prohibition on substituting a differently behaving regex
+engine remains in effect. The portable validator now admits a narrow,
+explicit ECMAScript Unicode-mode recognition subset for `pattern`,
+based on the actual official pattern/propertyNames fixture needs.
+This is sequence-only Boolean recognition, not a general regular
+expression package or an implementation of arbitrary ECMAScript
+regex syntax. It does not provide capture results or execute code.
+
+Admitted syntax:
+
+- Literal Unicode scalar values and escaped ECMAScript syntax
+  characters/slash; the common literal control escapes n, r, t,
+  v and f. Escaped hyphen is admitted inside a class only.
+- Dot (excludes LF, CR, U+2028 and U+2029), scalar character classes
+  including negation, empty classes and inclusive literal ranges.
+- Start/end anchors at the outer boundaries, case-sensitive,
+  not-multiline recognition. Unanchored matching is substring
+  matching, including empty matches. End anchor requires actual
+  end-of-input, not the position before a final newline.
+- Sequence repetition *, +, ?, {m}, {m,}, {m,n}. An optional
+  lazy modifier is admitted because no capture or match position
+  is returned and greediness does not change sequence recognition.
+
+Grouping, alternation, lookaround, backreferences, shorthand
+character classes, Unicode property escapes, numeric escapes and
+interior assertions are unsupported. Unsupported constructs fail
+as explicit Unsupported at the pattern schema path, even in
+unvisited branches or non-string instances. Malformed syntax
+within the admitted constructs and non-string pattern shapes fail
+InvalidSchema. This does not claim full ECMAScript syntax error
+classification outside the supported subset. No patternProperties
+behavior is introduced in this milestone; it remains Unsupported.
+
+The engine decodes Unicode scalars once per input and evaluates
+a sequence of predicates through reachability. For each atom and
+end index j, a prefix count checks whether any previously reachable
+start index lies within both the quantifier interval and the
+uninterrupted scalar-predicate run. This is linear in input length
+per atom (with bounded class-range checks), not backtracking and
+not expansion by a quantifier's numeric bound. Independent caps
+are 4096 pattern bytes, 256 atoms, 256 ranges per class, 65536
+scalar input length and numeric quantifier bound. Pattern parsing,
+scalar conversion, DP buffers/cells, range checks and final
+recognition all consume the existing shared validation work budget.
+Budget/cap failures propagate Limit rather than a false match.
+Prepared admission charges syntax checking, but this implementation
+does not persist compiled patterns; evaluation recompiles under
+the same budget. No performance benchmark claim is made.
+
+`Schema.with_pattern` retains authored pattern text and allows
+representation of external schemas without pretending to validate
+unsupported regex constructs. The validator's preflight checks
+the supported syntax before instance evaluation. Only strings use
+pattern assertions, including propertyNames' decoded member strings.
+
+The independent Node 24.24.0 ECMAScript /u oracle checks 63 direct
+goldens (12 pinned official vectors + 51 Wood controls) and 651
+deterministic sequence reachability cases (21 patterns across 31
+binary strings). The Python jsonschema 4.26.0 checker additionally
+agrees with the 12 official vectors and denies external retrieval.
+The original modern pinned vectors are from
+[pattern.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/pattern.json)
+and [propertyNames.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/propertyNames.json).
+The 3 newer official Unicode property-escape cases remain
+unsupported. Node recognition controls intentionally include
+astral characters, all four dot line terminators, strict end anchor,
+Unicode ranges, escaped literals, empty/inverted classes, bounded
+repetition, competing quantifier paths and lazy modifiers. Native
+tests additionally cover typed authoring, malformed and unsupported
+syntax, preflight refusal, canonical diagnostics and shared work
+limits. The source contains a freestanding WASM fixture.

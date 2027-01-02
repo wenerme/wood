@@ -1,0 +1,19 @@
+namespace wood.examples.responses_lifecycle_metadata_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let response=wood.api.openai.responses.Response.new("fixture",[])
+    response.status=.Set{value:.Incomplete}
+    response.incomplete_details=.Set{value:wood.api.openai.responses.IncompleteDetails.new(.MaxMessages)}
+    let event=wood.api.openai.responses.LifecycleEvent.new(.Incomplete,9007199254740993,response)
+    let golden=r#"{"type":"response.incomplete","sequence_number":9007199254740993,"response":{"id":"fixture","object":"response","output":[],"incomplete_details":{"reason":"max_messages"},"status":"incomplete"}}"#
+    if event.encode()?!=golden{return false}
+    let read=wood.api.openai.responses.LifecycleEvent.decode(golden)?
+    let .Set{value:details}=read.response.incomplete_details else{return false}
+    read.response.status==.Set{value:.Incomplete}&&details.reason==.Set{value:.MaxMessages}&&read.encode()?==golden
+}
+@export("wood_responses_lifecycle_metadata_probe")
+pub fn wood_responses_lifecycle_metadata_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Responses lifecycle metadata probe" {assert probe()?}

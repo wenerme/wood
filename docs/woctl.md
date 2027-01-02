@@ -800,3 +800,20 @@ Static operation snapshots remain separate. This is not a provider
 registry or route resolver: aliases and capabilities never substitute
 configured IDs or imply authorization, and no configuration values,
 credentials, runtime or network connection are reconstructed.
+
+### Combine independently exported public type snapshots
+
+Wode's [static provider descriptor](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/apps/woctl/src/catalog/createCliCatalog.ts)
+includes both public provider metadata and method contracts. Wood keeps
+those two exports separate to allow small metadata-only consumers.
+A consumer can explicitly join them with
+`ServiceType.with_method_descriptions(method_snapshot)` after importing
+the public metadata. The exact registered ID must match; declared aliases
+are never used as keys. An undeclared method set can acquire a declaration,
+including an explicit empty array. Reattachment is accepted only when the
+full canonical exported descriptor is identical, not merely a claimed
+semantic match. Incompatible or ambiguous method snapshots fail without
+discarding metadata or silently replacing contracts. For an intentional
+contract revision, import a fresh metadata descriptor and attach the new
+snapshot explicitly. No configured instance, provider discovery, network
+connection, runtime, permission or authentication boundary is implied.

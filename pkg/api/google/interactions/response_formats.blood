@@ -1,0 +1,89 @@
+namespace wood.api.google.interactions
+
+/// Native text format accepts an optional JSON Schema dictionary.
+// Schema remains wire-authoritative; application/json pairing is not implied.
+pub struct TextResponseFormat {
+    pub mime_type:std.FieldPatch<str> = .Unchanged
+    pub schema:std.FieldPatch<std.json.Value> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn TextResponseFormat.new()->TextResponseFormat{TextResponseFormat{}}
+pub fn TextResponseFormat.with_schema(move v:TextResponseFormat,move schema:wood.jsonschema.Schema)->TextResponseFormat fails {wood.api.wire.WireError}{
+    let raw=wood.jsonschema.Schema.into_value(move schema)
+    if !raw.is_object(){fail .WrongType{field:"schema",expected:"object"}}
+    v.schema=.Set{value:move raw}
+    v
+}
+pub fn TextResponseFormat.typed_schema(v:TextResponseFormat)->std.FieldPatch<wood.jsonschema.Schema> fails {wood.jsonschema.Error}{
+    match v.schema{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>.Set{value:wood.jsonschema.Schema.from_value(value.clone())?}
+    }
+}
+pub fn TextResponseFormat.from_value(v:std.json.Value)->TextResponseFormat fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="text"{fail .WrongProtocol{expected:"text format"}}
+    TextResponseFormat{
+        mime_type:wood.api.wire.field_string(v,"mime_type")?,
+        schema:read_config_object(v,"schema")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["mime_type","schema","type"])?
+    }
+}
+pub fn TextResponseFormat.to_value(v:TextResponseFormat)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_string(mut b,"mime_type",v.mime_type)
+    emit_config_object(mut b,"schema",v.schema)?
+    b.push("type",.Str{value:"text"})
+    v.extensions.merge(b.finish(),["mime_type","schema","type"])?
+}
+/// Native ResponseFormat has a text/audio/video/image union and plain
+/// arbitrary schema dictionary fallback. Only text is typed here; other
+/// objects (including schemas whose type is "object" or an array) stay raw.
+pub enum ResponseFormat {
+    Text{value:TextResponseFormat}
+    Opaque{wire:std.json.Value}
+}
+priv fn is_text_format(v:std.json.Value)->bool fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"type")?{
+        .Set{value}=>value.as_str()==.Some("text"),
+        _=>false
+    }
+}
+pub fn ResponseFormat.from_value(v:std.json.Value)->ResponseFormat fails {wood.api.wire.WireError}{
+    if !v.is_object(){fail .WrongType{field:"response_format",expected:"object"}}
+    if is_text_format(v)?{return .Text{value:TextResponseFormat.from_value(v)?}}
+    .Opaque{wire:v.clone()}
+}
+pub fn ResponseFormat.to_value(v:ResponseFormat)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Text{value}=>value.to_value()?,
+        .Opaque{wire}=>{
+            if !wire.is_object(){fail .WrongType{field:"response_format",expected:"object"}}
+            if is_text_format(wire)?{fail .WrongProtocol{expected:"opaque non-text format"}}
+            wire.clone()
+        }
+    }
+}
+/// A single object or ordered format list, no provider execution.
+pub enum ResponseFormats {
+    Single{value:ResponseFormat}
+    List{value:Vec<ResponseFormat>}
+}
+pub fn ResponseFormats.from_value(v:std.json.Value)->ResponseFormats fails {wood.api.wire.WireError}{
+    if !v.is_array(){return .Single{value:ResponseFormat.from_value(v)?}}
+    let entries=Vec.new<ResponseFormat>()
+    for i in 0u64..v.len(){
+        let .Some(entry)=v.at_view(i) else {fail .OutOfRange{field:"response_format"}}
+        entries.push(ResponseFormat.from_value(entry.to_owned())?)
+    }
+    .List{value:move entries}
+}
+pub fn ResponseFormats.to_value(v:ResponseFormats)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Single{value}=>value.to_value()?,
+        .List{value}=>{
+            let entries=std.buf.new<std.json.Value>()
+            for entry in value{entries.push(entry.to_value()?)}
+            .List{items:move entries}
+        }
+    }
+}
