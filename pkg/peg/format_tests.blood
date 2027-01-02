@@ -45,3 +45,45 @@ test "formatter rejects unparsed input" {
     assert (try format_rule_headers("a = 'x' /* unterminated")).is_err()
     assert format_rule_headers("import 'dep'\na='x'")? == "import 'dep'\na = 'x'"
 }
+
+priv fn assert_choice_format(before: str, expected: str) fails {ParseError, PositionError} {
+    let actual = format_grammar(before)?
+    assert actual == expected
+    assert format_grammar(actual)? == actual
+    assert_fmt_projection(before, actual)?
+}
+
+test "grammar formatter normalizes nested and root inline choices" {
+    assert_choice_format("start=('a'/'b')/('c'/'d')", "start = ('a' / 'b') / ('c' / 'd')")?
+    // Existing public header-only API still does not format choices.
+    assert format_rule_headers("start='a'/'b'")? == "start = 'a'/'b'"
+}
+
+test "grammar formatter preserves CRLF and aligns only root choice indentation" {
+    assert_choice_format("  start='a' /\r\n\t'b'\r\n\t/'c'\r\n",
+        "  start = 'a' /\r\n\t'b'\r\n    / 'c'\r\n")?
+    assert_choice_format("start=('a'\n\t/'b')\n\t/'c'",
+        "start = ('a'\n\t/ 'b')\n  / 'c'")?
+    assert_choice_format("start \"display\"='a'\n\t/'b'",
+        "start \"display\" = 'a'\n  / 'b'")?
+    assert_choice_format("start='x'; other='a'\n\t/'b'",
+        "start = 'x'; other = 'a'\n\t/ 'b'")?
+}
+
+test "grammar formatter leaves comments Unicode separators and host text untouched" {
+    assert_choice_format("start=('/'/[/]/'a/b') { return 4/2; }/'x'",
+        "start = ('/' / [/] / 'a/b') { return 4/2; } / 'x'")?
+    assert_choice_format("start='a'/* left / */ / /* right / */'b'",
+        "start = 'a'/* left / */ / /* right / */'b'")?
+    assert_choice_format("start='a' / 'b'", "start = 'a' / 'b'")?
+    assert_choice_format("start='a'// slash /\n\t/'b'",
+        "start = 'a'// slash /\n\t/'b'")?
+    assert_choice_format("{{const x='a/b';}}\nstart=&{ return x==='a/b'; } 'a'/'b'",
+        "{{const x='a/b';}}\nstart = &{ return x==='a/b'; } 'a' / 'b'")?
+}
+
+test "transparent grouped choice retains its nested indentation" {
+    assert_choice_format("start=('a'\n\t/'b')", "start = ('a'\n\t/ 'b')")?
+    assert_choice_format("start=('a' /* inside */)/('b')",
+        "start = ('a' /* inside */) / ('b')")?
+}

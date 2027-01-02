@@ -8,11 +8,23 @@ pub enum ParseError {
     Limit { message:str, span:Span }
 }
 
+/// Exact source token/trivia spans are retained only during formatter parsing.
+/// AST expression spans can exclude transparent group parentheses.
+@derive(Copy)
+priv struct ChoiceLayout {
+    before:Span
+    separator:Span
+    after:Span
+    root_rule_start:Option<u64>
+}
 priv struct Parser {
     source:str
     pos:u64
     arena:ExprArena
     depth:u64
+    collect_choice_layout:bool
+    choice_layouts:Vec<ChoiceLayout>
+    rule_start:u64
 }
 priv fn cursor(p:Parser)->Span {Span{start:p.pos,end:p.pos}}
 priv fn at(p:Parser)->u8 {if p.pos<p.source.len(){p.source.byte(p.pos)}else{0}}
@@ -382,12 +394,23 @@ priv fn choice(mut p:Parser)->ExprId fails {ParseError} {
     p.depth=p.depth+1
     let start=p.pos;let head=action(mut p)?
     let ids=Vec.new<ExprId>();ids.push(head)
-    while take(mut p,47)?{let _=trivia(mut p)?;ids.push(action(mut p)?)}
+    while true{
+        let left_end=p.pos
+        if !take(mut p,47)?{break}
+        let slash=p.pos-1u64
+        let _=trivia(mut p)?
+        if p.collect_choice_layout{
+            p.choice_layouts.push(ChoiceLayout{before:Span{start:left_end,end:slash},
+                separator:Span{start:slash,end:slash+1u64},after:Span{start:slash+1u64,end:p.pos},
+                root_rule_start:if p.depth==1u64{.Some(p.rule_start)}else{.None}})
+        }
+        ids.push(action(mut p)?)
+    }
     p.depth=p.depth-1
     if ids.len()>1u64{node(mut p,start,.Choice{alternatives:move ids})?}else{head}
 }
 priv fn parse_rule(mut p:Parser)->Rule fails {ParseError} {
-    let start=p.pos;let rule_name=name(mut p)?
+    let start=p.pos;p.rule_start=start;let rule_name=name(mut p)?
     let header_end=p.pos
     let _=trivia(mut p)?
     let display:Option<Vec<u16>>=if has(p,34)||has(p,39){let units=string_units(mut p)?;header_end=p.pos;let _=trivia(mut p)?;.Some(move units)}else{.None}
@@ -474,8 +497,15 @@ priv fn import_declaration(mut p:Parser,start:u64)->GrammarImport fails {ParseEr
 /// not checked here. Byte coordinates remain distinct from Peggy UTF-16.
 pub fn parse(source:str)->Grammar fails {ParseError} {parse_named(source,.None)?}
 pub fn parse_named(source:str,source_name:Option<str>)->Grammar fails {ParseError} {
+    let parsed=parse_internal(source,source_name,false)?
+    move parsed.0
+}
+priv fn parse_format_layout(source:str)->(Grammar,Vec<ChoiceLayout>) fails {ParseError}{
+    parse_internal(source,.None,true)?
+}
+priv fn parse_internal(source:str,source_name:Option<str>,collect_choice_layout:bool)->(Grammar,Vec<ChoiceLayout>) fails {ParseError} {
     if source.len()>1048576u64{fail .Limit{message:"grammar source exceeds 1 MiB",span:Span{start:0,end:source.len()}}}
-    let p=Parser{source:source.clone(),pos:0,arena:ExprArena.new(),depth:0}
+    let p=Parser{source:source.clone(),pos:0,arena:ExprArena.new(),depth:0,collect_choice_layout,choice_layouts:[],rule_start:0}
     let imports=Vec.new<GrammarImport>()
     let import_start=p.pos
     let _=trivia(mut p)?
@@ -495,5 +525,6 @@ pub fn parse_named(source:str,source_name:Option<str>)->Grammar fails {ParseErro
         rules.push(parse_rule(mut p)?);let _=trivia(mut p)?
     }
     if rules.len()==0u64{bad(p,"expected at least one rule")?}
-    Grammar{source:source.clone(),source_name:source_name.clone(),span:Span{start:0,end:source.len()},imports:move imports,top_level_initializer,initializer,rules:move rules,arena:move p.arena}
+    let grammar=Grammar{source:source.clone(),source_name:source_name.clone(),span:Span{start:0,end:source.len()},imports:move imports,top_level_initializer,initializer,rules:move rules,arena:move p.arena}
+    (move grammar,move p.choice_layouts)
 }

@@ -131,11 +131,14 @@ Reproduce scoped diagnostics and UTF-8 spans against pinned passes using
 `node scripts/check-peg-label-reference.mjs target/woody /path/to/peggy`.
 Local `Grammar.link()` resolves direct imported aliases (default/named/rename) and wildcard namespace references to an import declaration index and optional exported start rule without loading or executing any module. It reports duplicate module aliases separately from local rule conflicts and preserves import source spans. Imports remain conservatively non-consuming for repetition/recursion analysis. `woody peg check` marks external resolution as required for grammars with imports. Reproduce import AST and local link diagnostics with `node scripts/check-peg-import-reference.mjs target/woody /path/to/peggy`. Full validation, external module loading/ABI, export checks and multi-source grammar linking remain incomplete; a successful local check is not complete Peggy admission.
 
-The initial formatter changes only ASCII horizontal whitespace immediately
-adjacent to rule-definition equals tokens. Every other byte (comments, Unicode
-trivia, line endings, literals, code blocks, and grouping) is preserved. This
-is deliberately a narrow source-preserving formatter, not a full grammar
-pretty-printer.
+The source-preserving formatter normalizes safe ASCII whitespace around
+rule-definition equals and ordered-choice separators, with deterministic
+top-level multiline choice indentation. Comments, Unicode trivia, line
+endings, literal contents, embedded code and grouping are preserved. The
+header-only API remains available; `woody peg fmt` uses `format_grammar`.
+This is not a full grammar pretty-printer. Independent Peggy checks retain
+all 20 pinned Wode syntax ASTs and restore 51 deliberately perturbed gaps in
+17 files byte-for-byte; see [formatter evidence](../tools/peg-format/README.md).
 
 The action-free [Blood recognizer generator](../tools/peg-generator/README.md)
 uses the typed grammar and local semantic checks, emits standalone source, and
