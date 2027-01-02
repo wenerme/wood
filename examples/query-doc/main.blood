@@ -43,8 +43,23 @@ pub fn condition_matches()->bool fails {std.json.Bad,wood.query.doc.Error,wood.q
 }
 test "ordered document conditions without parser"{assert condition_matches()?}
 
+/// Portable direct paths use own literal keys, without traversing arrays.
+/// A disabled search in a relative logical group is omitted without a host.
+pub fn path_context_matches()->bool fails {std.json.Bad,wood.query.doc.Error,wood.query.eval.Error}{
+    let row=wood.json.parse(r#"{"a":{"b":2},"a.b":1,"tags":[{"b":1}],"__proto__":{"x":3},"n":2}"#)?
+    let .Value{value:literal}=wood.query.eval.resolve(row,wood.query.expr.Path.new(["a.b"]))? else{return false}
+    let .Value{value:nested}=wood.query.eval.resolve(row,wood.query.expr.Path.new(["a","b"]))? else{return false}
+    let .Value{value:own}=wood.query.eval.resolve(row,wood.query.expr.Path.new(["__proto__","x"]))? else{return false}
+    if literal.encode()!="1"||nested.encode()!="2"||own.encode()!="3"{return false}
+    if !(wood.query.eval.resolve(row,wood.query.expr.Path.new(["tags","b"]))? is .Missing){return false}
+    let query=wood.json.parse(r#"{"n":{"$or":[{"$text":{"$$disable":true}},{"$gt":1}]}}"#)?
+    let program=wood.query.doc.compile(query)?
+    program.matches(row)?&&!program.matches(wood.json.parse(r#"{"n":0}"#)?)?
+}
+test "portable own paths and disabled relative logical search"{assert path_context_matches()?}
+
 @export("wood_query_doc_smoke")
 pub fn wood_query_doc_smoke() -> u32 {
-    let value:Option<bool>=try {sample_matches()?&&collection_matches()?&&condition_matches()?}
+    let value:Option<bool>=try {sample_matches()?&&collection_matches()?&&condition_matches()?&&path_context_matches()?}
     if value==.Some(true){1u32}else{0u32}
 }

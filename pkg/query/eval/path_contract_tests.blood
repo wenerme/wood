@@ -1,0 +1,83 @@
+namespace wood.query.eval
+
+priv fn path_expected_value(result:Result<wood.query.expr.Scalar,Error>,expected:PathValueExpected)->bool{
+    match expected{
+        .Null=>result is .Ok{value:.Null},
+        .Bool{value}=>{if result is .Ok{value:.Bool{value:other}}{value==other}else{false}},
+        .Number{bits}=>{if result is .Ok{value:.Number{value}}{value.to_bits()==bits}else{false}},
+        .Text{value}=>{if result is .Ok{value:.Text{value:other}}{value==other}else{false}},
+        // The shared public value result is scalar-only; raw read presence
+        // retains the full object/array separately.
+        .Document=>result is .Err(.NonScalar),
+        .LengthOperand=>result is .Err(.LengthOperand),
+        .NonBoolean=>result is .Err(.NonBoolean),
+    }
+}
+priv fn path_expected_match(result:Result<bool,Error>,expected:PathValueExpected)->bool{
+    match expected{
+        .Bool{value}=>{if result is .Ok{value:other}{value==other}else{false}},
+        .NonBoolean=>result is .Err(.NonBoolean),
+        _=>false,
+    }
+}
+test "actual pinned Wode direct reference semantics and raw own-key presence" {
+    let rows=path_reference_rows();let paths=path_reference_paths()
+    assert rows.len()==17u64&&paths.len()==17u64
+    for i in 0u64..paths.len(){
+        let path=wood.query.expr.Path.new(paths[i])
+        let operand:wood.query.expr.Operand=.Field{path:path.clone()}
+        let reference=compile_value(operand)?
+        let length=compile_value(.Length{operand:Box.new(operand.clone())})?
+        let is_null=compile(.IsNull{operand:operand.clone(),negate:false})?
+        let is_true=compile(.IsBoolean{operand:operand.clone(),value:true,negate:false})?
+        let is_false=compile(.IsBoolean{operand,value:false,negate:false})?
+        let cells=path_reference_cases(i)
+        assert cells.len()==rows.len()
+        for j in 0u64..rows.len(){
+            let c=cells[j]
+            let row=wood.json.parse(rows[j])?
+            let present=resolve(row,path)?
+            match c.presence{
+                .Missing=>assert present is .Missing,
+                .Null=>assert present is .Null,
+                .Value=>{
+                    let .Value{value}=present else{assert false;return}
+                    // Compare native DOM encodings of the actual and the
+                    // independently expected raw JSON values, not host
+                    // JSON.stringify's lexical spelling.
+                    assert value.encode()==wood.json.parse(c.raw)?.encode()
+                },
+            }
+            let value:Result<wood.query.expr.Scalar,Error> =try reference.evaluate(row)
+            let matched:Result<bool,Error> =try reference.matches(row)
+            let size:Result<wood.query.expr.Scalar,Error> =try length.evaluate(row)
+            assert path_expected_value(value,c.value)
+            assert path_expected_match(matched,c.matches)
+            assert path_expected_value(size,c.length)
+            assert is_null.matches(row)?==c.is_null
+            assert is_true.matches(row)?==c.is_true
+            assert is_false.matches(row)?==c.is_false
+        }
+    }
+}
+test "direct path deliberately refuses invalid segments and duplicate selected keys" {
+    for segments in [Vec.new<str>(),[""],["a",""]]{
+        let path=wood.query.expr.Path.new(segments)
+        let result:Result<Presence,Error> =try resolve(wood.json.parse("{}")?,path)
+        assert result is .Err(.InvalidPath)
+    }
+    let too_long=Vec.new<str>()
+    for _ in 0u64..65u64{too_long.push("x")}
+    let long:Result<Presence,Error> =try resolve(wood.json.parse("{}")?,wood.query.expr.Path.new(too_long))
+    assert long is .Err(.InvalidPath)
+    let duplicate=wood.json.parse(r#"{"a":null,"a":1,"b":2}"#)?
+    let selected:Result<Presence,Error> =try resolve(duplicate,wood.query.expr.Path.new(["a"]))
+    assert selected is .Err{error:.DuplicateField{name:"a"}}
+    let .Value{value}=resolve(duplicate,wood.query.expr.Path.new(["b"]))? else{assert false;return}
+    assert value.encode()=="2"
+    let nested=wood.json.parse(r#"{"a":{"b":null,"b":1}}"#)?
+    let nested_duplicate:Result<Presence,Error> =try resolve(nested,wood.query.expr.Path.new(["a","b"]))
+    assert nested_duplicate is .Err{error:.DuplicateField{name:"b"}}
+    let array=wood.json.parse(r#"{"a":[{"b":null,"b":1}]}"#)?
+    assert resolve(array,wood.query.expr.Path.new(["a","b"]))? is .Missing
+}

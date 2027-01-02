@@ -230,12 +230,13 @@ predicate compilation returns NonScalar. The reference matrix uses the
 explicit value-mode path, not mapped/normalized errors. A separate test
 asserts both error contracts remain distinct.
 
-Pinned Wode also skips a disabled **root** `$text` object before checking its
-options/callback. Direct field operator `$text` remains unsupported even when
-disabled, as verified against Wode; active `$text` remains an explicit error
-with no callback execution. This narrow parity fix does not introduce search
-semantics or a general host plugin mechanism. Other unimplemented search
-contexts are outside the admitted subset.
+Pinned Wode skips a disabled `$text` in a logical query object (root or a
+field-relative logical group) before checking path/options/callback. Direct
+field operator `$text` remains unsupported even when disabled, as verified
+against Wode; active `$text` remains an explicit error with no callback
+execution. The lowering context distinguishes a query object from a direct
+field operator object even at the same path. This narrow parity fix does not
+introduce search semantics or a general host plugin mechanism.
 
 `tools/query-compat/document-conditions.mjs` executes both actual Wode public
 `documentQueryConditions` and lower-level `lowerDocumentQueryConditions`, then
@@ -327,3 +328,61 @@ zero imports, Wasmtime 52.0.1 and Node WebAssembly both returned 1. Representati
 ordered root-list conditions, `$all`/`$size` and same-op nested AND formatting
 are exercised. The full 74-input fixture was Native-only, not complete
 corpus WASM or hosted browser. No performance timing was performed.
+
+
+## Direct field path and logical query-context compatibility
+
+Shared `Path` segments are literal own-property keys; an explicit segment
+`"a.b"` is one key, distinct from `["a", "b"]`. Numeric-looking keys and
+Unicode strings are admitted by the shared programmatic API, independently
+of the more restricted MiniQuery/document identifier syntax. A nested array
+is never traversed by index or by `length`; reading that array itself retains
+its raw value for LENGTH/containment/type-aware predicates. Missing (including
+an intermediate null/non-object) and terminal explicit NULL remain distinct
+in `resolve`, and fold to NULL only when evaluated. Inherited prototype
+properties are not read. JSON own properties named `constructor`, `__proto__`
+or `hasOwnProperty` are ordinary keys, not dynamic object behavior. Selected
+duplicate fields are explicitly refused; unselected duplicate keys do not
+change an own-key lookup. Empty paths/segments and paths over 64 components
+remain explicit typed refusals.
+
+`tools/query-compat/path-context.mjs` invokes pinned Wode `compileExpression`
+and `compilePredicate` on programmatically constructed reference paths, with
+verified runtime blobs and plain JSON rows. An independent own-key walk
+checks presence and its collapsed value against actual Wode ref evaluation.
+The generated matrix covers 17 paths ×17 rows (289 cells), including dotted
+keys, numeric keys vs arrays, nested null, Unicode, own vs inherited
+prototype-looking keys, final raw arrays/objects and LENGTH. Wood checks raw
+presence/value, scalar evaluation, strict match wrapping, LENGTH and exact
+IS NULL/TRUE/FALSE. Wode does not expose a distinct presence result; that
+component checks Wood's stronger explicit presence API. The same oracle
+executes 12 logical search-context documents ×12 rows ×truth/matches (288
+outcomes) and 6 actual rejection controls, with Wode condition counts. It
+proves the disabled group-context search behavior without calling any
+callback. Previous fixtures remain unchanged.
+
+```sh
+node tools/query-compat/path-context.mjs /path/to/pinned/wode --check
+```
+
+JSON SHA-256 `6b48d0664f70bcf0274f4227a210f82d97430aa0d04b0acc418677e5886ee40b`,
+path fixture `5901680a8a0587623001452abe50abcd06d50321788466c7d6c43710471566d8`,
+context fixture `79a2ba15c0ee65ac3280fd14f76ee668c54b8b6e217e230804cec343d6816700`.
+Actual validation on pinned Blood 0.0.30 (#b47e811c), source base 538f54b:
+check accepted, lint zero findings; shared evaluator Native 18/18 (all 289
+path cells × seven presence/value/predicate/length/type checks, plus invalid
+path and selected duplicate controls), Document Query 14/14 (288 exact
+reference truth/match outcomes, condition counts and 6 rejected inputs,
+legacy reference suites), optional formatting bridge 3/3, independent
+parser-free query-doc consumer 4/4. Only the document lowering context
+implementation changes; the shared field reader/evaluator implementation and
+legacy comparison error domains remain untouched. No new wrapper, parser
+dependency, callback, regex or host capability is introduced.
+
+Final freestanding `wasm32-unknown-unknown` query-doc importer 341,176 bytes,
+SHA-256 `9dd0621c726124916d4168ca96fae3e0f5eaad93bdafa1d625105fb0bdad1d50`,
+zero imports, Wasmtime 52.0.1 and Node WebAssembly both returned 1. Actual
+portable smoke covers literal dotted vs nested field keys, own `__proto__`,
+array no-traversal and the disabled relative logical search group, alongside
+prior document operations. Complete path/context reference matrix ran Native,
+not full corpus WASM or hosted browser. No throughput timing claimed.
