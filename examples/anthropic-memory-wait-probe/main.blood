@@ -1,0 +1,20 @@
+namespace wood.examples.anthropic_memory_wait_probe
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let memory=wood.api.anthropic.messages.MemoryTool{allowed_callers:.Set{value:[.Direct]},strict:.Set{value:false}}
+    let wait=wood.api.anthropic.messages.WaitTool{max_wait_seconds:.Set{value:9007199254740993}}
+    let req=wood.api.anthropic.messages.Request.new("fixture",16,[])
+    req.tools=.Set{value:[.Memory{tool:memory},.Wait{tool:wait}]}
+    let raw=r#"{"model":"fixture","max_tokens":16,"messages":[],"tools":[{"type":"memory_20250818","name":"memory","allowed_callers":["direct"],"strict":false},{"type":"wait_20261101","name":"wait","max_wait_seconds":9007199254740993}]}"#
+    if req.encode()?!=raw{return false}
+    let read=wood.api.anthropic.messages.Request.decode(raw)?
+    let .Set{value:tools}=read.tools else{return false}
+    let .Memory{tool:m}=tools[0] else{return false}
+    let .Wait{tool:w}=tools[1] else{return false}
+    m.strict==.Set{value:false}&&w.max_wait_seconds==.Set{value:9007199254740993u64}&&read.encode()?==raw
+}
+@export("wood_anthropic_memory_wait_probe")
+pub fn wood_anthropic_memory_wait_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Anthropic memory and wait declaration probe" {assert probe()?}

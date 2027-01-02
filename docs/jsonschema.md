@@ -1155,3 +1155,55 @@ isolation and dependentRequired non-annotation. Native tests
 add escaped diagnostics, same-instance reference refusal and a
 recursive branchless conditional in a triggered dependency that
 exhausts the shared limit during coverage.
+
+
+### Same-document reference coverage
+
+Local static `$ref` now contributes item and property coverage from
+its successful target at the same instance location. This reuses the
+existing root-only reference syntax: empty root fragment, escaped
+JSON Pointer fragments, percent-decoded names and static named
+anchors. References compose with previously admitted conjunction,
+disjunction, conditional and triggered dependent-schema branches.
+Failed branches, child-instance annotations and negated annotations
+remain isolated. No new URI resolution mechanism is introduced.
+
+There is one borrowed schema-target resolver shared by ordinary
+reference preflight, assertions and annotation coverage. It traverses
+only admitted schema locations, returning a view of the original
+target rather than cloning a subtree or constructing a second DOM.
+Anchors are converted to canonical root-relative pointers using the
+existing bounded search. Each reference pointer step retains its
+previous logical recursion depth charge and work cost, even though
+pointer traversal now unwinds before the target is evaluated. The
+coverage caller passes that accumulated depth into nested searches.
+Canonical schema paths are preserved for target failures.
+
+Ordinary preflight validates all admitted schema locations and
+reference targets, but neither ordinary nor coverage preflight
+recursively follows the reference graph. This permits finite
+child-instance recursive schemas. Ordinary assertion evaluation and
+coverage searches enforce the existing depth and aggregate work
+bounds; nonterminating reference cycles fail with Limit instead of
+inventing coverage or a normal nonmatch. Coverage may resolve the
+same target repeatedly for individual members or indices; no
+persistent reference/annotation cache or performance claim is made.
+
+External and relative resources, nested resource identifiers,
+dynamic references/anchors, unsupported schema vocabularies and
+regex matching remain explicitly unsupported. No external resolution
+or retrieval is performed.
+
+Independent jsonschema 4.26.0 comparison covers 19 modern static
+reference vectors (4 items, 15 properties) from the pinned
+8f7e745 suites plus 22 Wood controls. The original seven
+child-instance recursive root reference vectors remain in the
+existing property suite. The advanced official nested-reference
+case containing unsupported patternProperties is excluded in its
+entirety (not counted as coverage). Controls include local pointer
+chains, named anchors, escaped and percent-decoded names, root
+references at child locations, successful and failed branches,
+scope isolation and sibling assertion errors. Native tests also
+inspect logical resolver depth, canonical paths and fail-closed
+cycles, including a cycle encountered only through a referenced
+target's branchless conditional annotation search.

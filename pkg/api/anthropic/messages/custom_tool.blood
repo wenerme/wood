@@ -55,6 +55,15 @@ priv fn tool_examples(v:std.json.Value)->std.FieldPatch<Vec<std.json.Value>> fai
         },
     }
 }
+priv fn put_tool_examples(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<std.json.Value>>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},.Clear=>b.push("input_examples",.Null),.Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for item in value{if !item.is_object(){fail .WrongType{field:"input_examples",expected:"array of objects"}};items.push(item.clone())}
+            b.push("input_examples",.List{items:move items})
+        },
+    }
+}
 pub fn CustomTool.from_value(v:std.json.Value)->CustomTool fails {wood.api.wire.WireError} {
     let raw=wood.api.wire.required_kind(v,"input_schema",.Object)?
     let schema=wood.jsonschema.Schema.from_value(raw.clone()) catch {_=>fail .WrongType{field:"input_schema",expected:"valid JSON Schema object"}}
@@ -68,6 +77,6 @@ pub fn CustomTool.to_value(v:CustomTool)->std.json.Value fails {wood.api.wire.Wi
     put_tool_callers(mut b,v.allowed_callers)
     match v.cache_control {.Unchanged=>{},.Clear=>{b.push("cache_control",.Null)},.Set{value}=>{b.push("cache_control",value.to_value()?)}}
     put_bool(mut b,"defer_loading",v.defer_loading);put_string(mut b,"description",v.description);put_bool(mut b,"eager_input_streaming",v.eager_input_streaming)
-    match v.input_examples {.Unchanged=>{},.Clear=>{b.push("input_examples",.Null)},.Set{value}=>{let items=std.buf.new<std.json.Value>();for item in value {if !item.is_object(){fail .WrongType{field:"input_examples",expected:"array of objects"}};items.push(item.clone())};b.push("input_examples",.List{items:move items})}}
+    put_tool_examples(mut b,v.input_examples)?
     put_bool(mut b,"strict",v.strict);let keys=custom_tool_keys();v.extensions.merge(b.finish(),keys)?
 }

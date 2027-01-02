@@ -1,0 +1,74 @@
+namespace wood.api.anthropic.messages
+
+test "typed memory and wait declarations preserve provider version and optional fields" {
+    let memory=MemoryTool{
+        allowed_callers:.Set{value:[.Direct,.CodeExecution20250825,.CodeExecution20260120,.CodeExecution20260521]},
+        cache_control:.Set{value:.Ephemeral{ttl:.Set{value:.FiveMinutes},extensions:wood.api.wire.Extensions.empty()}},
+        defer_loading:.Set{value:false},input_examples:.Set{value:[std.json.object().finish()]},strict:.Set{value:false},
+    }
+    let wait=WaitTool{cache_control:.Clear,max_wait_seconds:.Set{value:9007199254740993}}
+    let raw_memory=r#"{"type":"memory_20250818","name":"memory","allowed_callers":["direct","code_execution_20250825","code_execution_20260120","code_execution_20260521"],"cache_control":{"type":"ephemeral","ttl":"5m"},"defer_loading":false,"input_examples":[{}],"strict":false}"#
+    let raw_wait=r#"{"type":"wait_20261101","name":"wait","cache_control":null,"max_wait_seconds":9007199254740993}"#
+    assert memory.encode()?==raw_memory&&wait.encode()?==raw_wait
+    let m=MemoryTool.decode(raw_memory)?
+    let .Set{value:callers}=m.allowed_callers else{assert false;return}
+    assert callers[0] is .Direct&&callers[1] is .CodeExecution20250825&&callers[2] is .CodeExecution20260120&&callers[3] is .CodeExecution20260521
+    assert m.cache_control is .Set{value:.Ephemeral{ttl:.Set{value:.FiveMinutes},..}}&&m.defer_loading==.Set{value:false}&&m.strict==.Set{value:false}
+    let .Set{value:examples}=m.input_examples else{assert false;return}
+    assert examples.len()==1u64&&examples[0].encode()=="{}"
+    let w=WaitTool.decode(raw_wait)?
+    assert w.cache_control is .Clear&&w.max_wait_seconds==.Set{value:9007199254740993u64}
+    let cached=WaitTool{cache_control:.Set{value:CacheControl.ephemeral()}}
+    let cached_raw=r#"{"type":"wait_20261101","name":"wait","cache_control":{"type":"ephemeral"}}"#
+    assert cached.encode()?==cached_raw&&WaitTool.decode(cached_raw)?.cache_control is .Set{value:.Ephemeral{..}}
+    let req=Request.new("fixture",16,[])
+    req.tools=.Set{value:[.Memory{tool:memory},.Wait{tool:wait}]}
+    let raw=r#"{"model":"fixture","max_tokens":16,"messages":[],"tools":[{"type":"memory_20250818","name":"memory","allowed_callers":["direct","code_execution_20250825","code_execution_20260120","code_execution_20260521"],"cache_control":{"type":"ephemeral","ttl":"5m"},"defer_loading":false,"input_examples":[{}],"strict":false},{"type":"wait_20261101","name":"wait","cache_control":null,"max_wait_seconds":9007199254740993}]}"#
+    assert req.encode()?==raw
+    let resolved=Request.decode(raw)?
+    let .Set{value:tools}=resolved.tools else{assert false;return}
+    assert tools[0] is .Memory{..}&&tools[1] is .Wait{..}&&resolved.encode()?==raw
+}
+test "wait declaration can coexist with inert replayed running and completed results" {
+    let pending=ToolResultBlockParam.new("fixture");pending.status=.Set{value:.Running}
+    let finished=ToolResultBlockParam.new("fixture");finished.status=.Set{value:.Completed};finished.content=.Set{value:.Text{value:"fixture"}}
+    let waiting=ToolResultBlockParam.new("wait_fixture");waiting.status=.Set{value:.Completed}
+    let initial=ToolUseBlock.new("fixture","memory",std.json.object().finish())
+    let wait_call=ToolUseBlock.new("wait_fixture","wait",std.json.object().finish())
+    let req=Request.new("fixture",16,[
+        MessageParam.new(.User,.Text{value:"fixture"}),
+        MessageParam.new(.Assistant,.Blocks{items:[.ToolUse{value:initial}]}),
+        MessageParam.new(.User,.Blocks{items:[.ToolResult{value:pending}]}),
+        MessageParam.new(.Assistant,.Blocks{items:[.ToolUse{value:wait_call}]}),
+        MessageParam.new(.User,.Blocks{items:[.ToolResult{value:waiting},.ToolResult{value:finished}]}),
+    ])
+    req.tools=.Set{value:[.Memory{tool:MemoryTool{}},.Wait{tool:WaitTool{max_wait_seconds:.Set{value:0}}}]}
+    let raw=r#"{"model":"fixture","max_tokens":16,"messages":[{"role":"user","content":"fixture"},{"role":"assistant","content":[{"type":"tool_use","id":"fixture","name":"memory","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"fixture","status":"running"}]},{"role":"assistant","content":[{"type":"tool_use","id":"wait_fixture","name":"wait","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"wait_fixture","status":"completed"},{"type":"tool_result","tool_use_id":"fixture","content":"fixture","status":"completed"}]}],"tools":[{"type":"memory_20250818","name":"memory"},{"type":"wait_20261101","name":"wait","max_wait_seconds":0}]}"#
+    assert req.encode()?==raw
+    let read=Request.decode(raw)?
+    let .Blocks{items:pending_blocks}=read.messages[2].content else{assert false;return}
+    let .Blocks{items:finished_blocks}=read.messages[4].content else{assert false;return}
+    let .ToolResult{value:a}=pending_blocks[0] else{assert false;return}
+    let .ToolResult{value:b}=finished_blocks[0] else{assert false;return}
+    let .ToolResult{value:c}=finished_blocks[1] else{assert false;return}
+    assert a.status is .Set{value:.Running}&&b.status is .Set{value:.Completed}&&c.status is .Set{value:.Completed}&&read.encode()?==raw
+}
+test "memory and wait declarations retain unknowns and reject bad known fields" {
+    let m=r#"{"type":"memory_20250818","name":"memory","allowed_callers":["future"],"cache_control":null,"defer_loading":null,"input_examples":[],"strict":null,"vendor":{"n":1.00e50,"n":0}}"#
+    let w=r#"{"type":"wait_20261101","name":"wait","max_wait_seconds":null,"vendor":false}"#
+    assert MemoryTool.decode(m)?.encode()?==m&&WaitTool.decode(w)?.encode()?==w
+    let minimal=r#"{"type":"wait_20261101","name":"wait"}"#
+    assert WaitTool.decode(minimal)?.max_wait_seconds is .Unchanged
+    let minimal_mem=r#"{"type":"memory_20250818","name":"memory"}"#
+    assert MemoryTool.decode(minimal_mem)?.encode()?==minimal_mem
+    for raw in [
+        r#"{"type":"memory_20250818","name":"wrong"}"#,r#"{"type":"memory_20250818","name":"memory","allowed_callers":[0]}"#,
+        r#"{"type":"memory_20250818","name":"memory","input_examples":[0]}"#,r#"{"type":"memory_20250818","name":"memory","strict":0}"#,
+        r#"{"type":"wait_20261101","name":"wrong"}"#,r#"{"type":"wait_20261101","name":"wait","max_wait_seconds":-1}"#,
+        r#"{"type":"wait_20261101","name":"wait","max_wait_seconds":0,"max_wait_seconds":1}"#,
+    ]{let bad:Option<ToolDeclaration> = try ToolDeclaration.decode(raw);assert bad.is_none()}
+    let forged:ToolDeclaration=.Opaque{kind:"memory_20250818",extensions:wood.api.wire.Extensions.empty()}
+    assert (try forged.encode()).is_err()
+    let future=r#"{"type":"wait_future","name":"wait","vendor":false}"#
+    assert ToolDeclaration.decode(future)?.encode()?==future
+}

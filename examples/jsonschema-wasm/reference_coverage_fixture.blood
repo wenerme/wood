@@ -1,0 +1,15 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn reference_coverage_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"$defs":{"base":{"$anchor":"base","properties":{"a":true}}},"$ref":"\u0023base","unevaluatedProperties":false}"#)?
+    let prepared=wood.jsonschema.prepare_schema(move schema,100000u64)?
+    wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"{"a":1}"#)?,100000u64)?
+    let invalid=try {wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"{"a":1,"b":2}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/b"&&schema_path=="/unevaluatedProperties"&&keyword=="false",_=>?,
+    }
+    let array=wood.jsonschema.Schema.parse(r#"{"$defs":{"base":{"prefixItems":[true,true]}},"$ref":"\u0023/$defs/base","unevaluatedItems":false}"#)?
+    wood.jsonschema.validate(array,std.json.Value.parse(r#"[0,1]"#)?,100000u64)?
+    invalid
+}
+
+test "portable reference coverage follows static anchors and schema pointers" {assert reference_coverage_fixture()?}

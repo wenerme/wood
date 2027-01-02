@@ -1,0 +1,28 @@
+namespace wood.api.anthropic.messages
+
+/// Provider-defined memory-tool declaration, not a storage implementation.
+pub struct MemoryTool {
+    pub allowed_callers:std.FieldPatch<Vec<ToolCaller>> = .Unchanged
+    pub cache_control:std.FieldPatch<CacheControl> = .Unchanged
+    pub defer_loading:std.FieldPatch<bool> = .Unchanged
+    pub input_examples:std.FieldPatch<Vec<std.json.Value>> = .Unchanged
+    pub strict:std.FieldPatch<bool> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+priv fn memory_tool_keys()->Vec<str>{["type","name","allowed_callers","cache_control","defer_loading","input_examples","strict"]}
+pub fn MemoryTool.from_value(v:std.json.Value)->MemoryTool fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="memory_20250818"||wood.api.wire.required_string(v,"name")?!="memory"{fail .WrongProtocol{expected:"memory_20250818 / memory"}}
+    MemoryTool{
+        allowed_callers:tool_callers(v)?,cache_control:server_cache_patch(v)?,defer_loading:wood.api.wire.field_bool(v,"defer_loading")?,
+        input_examples:tool_examples(v)?,strict:wood.api.wire.field_bool(v,"strict")?,extensions:wood.api.wire.Extensions.from_object(v,memory_tool_keys())?,
+    }
+}
+pub fn MemoryTool.to_value(v:MemoryTool)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"memory_20250818"});b.push("name",.Str{value:"memory"})
+    put_tool_callers(mut b,v.allowed_callers);put_server_cache(mut b,v.cache_control)?;put_bool(mut b,"defer_loading",v.defer_loading)
+    put_tool_examples(mut b,v.input_examples)?
+    put_bool(mut b,"strict",v.strict)
+    v.extensions.merge(b.finish(),memory_tool_keys())?
+}
+pub fn MemoryTool.decode(v:str)->MemoryTool fails {std.json.Bad,wood.api.wire.WireError}{MemoryTool.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn MemoryTool.encode(v:MemoryTool)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

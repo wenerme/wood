@@ -330,7 +330,7 @@ are exercised. The full 74-input fixture was Native-only, not complete
 corpus WASM or hosted browser. No performance timing was performed.
 
 
-## Direct field path and logical query-context compatibility (source candidate)
+## Direct field path and logical query-context compatibility
 
 Shared `Path` segments are literal own-property keys; an explicit segment
 `"a.b"` is one key, distinct from `["a", "b"]`. Numeric-looking keys and
@@ -368,6 +368,21 @@ node tools/query-compat/path-context.mjs /path/to/pinned/wode --check
 JSON SHA-256 `6b48d0664f70bcf0274f4227a210f82d97430aa0d04b0acc418677e5886ee40b`,
 path fixture `5901680a8a0587623001452abe50abcd06d50321788466c7d6c43710471566d8`,
 context fixture `79a2ba15c0ee65ac3280fd14f76ee668c54b8b6e217e230804cec343d6816700`.
-Only source and independent reference evidence are complete for this slice;
-compiler, Native/WASM evidence is pending. No new wrapper, parser dependency,
-callback, regex or host capability is introduced.
+Actual validation on pinned Blood 0.0.30 (#b47e811c), source base 538f54b:
+check accepted, lint zero findings; shared evaluator Native 18/18 (all 289
+path cells × seven presence/value/predicate/length/type checks, plus invalid
+path and selected duplicate controls), Document Query 14/14 (288 exact
+reference truth/match outcomes, condition counts and 6 rejected inputs,
+legacy reference suites), optional formatting bridge 3/3, independent
+parser-free query-doc consumer 4/4. Only the document lowering context
+implementation changes; the shared field reader/evaluator implementation and
+legacy comparison error domains remain untouched. No new wrapper, parser
+dependency, callback, regex or host capability is introduced.
+
+Final freestanding `wasm32-unknown-unknown` query-doc importer 341,176 bytes,
+SHA-256 `9dd0621c726124916d4168ca96fae3e0f5eaad93bdafa1d625105fb0bdad1d50`,
+zero imports, Wasmtime 52.0.1 and Node WebAssembly both returned 1. Actual
+portable smoke covers literal dotted vs nested field keys, own `__proto__`,
+array no-traversal and the disabled relative logical search group, alongside
+prior document operations. Complete path/context reference matrix ran Native,
+not full corpus WASM or hosted browser. No throughput timing claimed.

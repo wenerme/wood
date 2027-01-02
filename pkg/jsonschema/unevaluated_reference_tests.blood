@@ -1,0 +1,107 @@
+namespace wood.jsonschema
+
+priv fn reference_coverage_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+test "pinned modern static reference array annotation vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/unevaluatedItems.json.
+    // MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE.
+    reference_coverage_case(r#"{"$ref":"\u0023/$defs/bar","prefixItems":[{"type":"string"}],"unevaluatedItems":false,"$defs":{"bar":{"prefixItems":[true,{"type":"string"}]}}}"#,r#"["foo","bar"]"#,true)?
+    reference_coverage_case(r#"{"$ref":"\u0023/$defs/bar","prefixItems":[{"type":"string"}],"unevaluatedItems":false,"$defs":{"bar":{"prefixItems":[true,{"type":"string"}]}}}"#,r#"["foo","bar","baz"]"#,false)?
+    reference_coverage_case(r#"{"unevaluatedItems":false,"prefixItems":[{"type":"string"}],"$ref":"\u0023/$defs/bar","$defs":{"bar":{"prefixItems":[true,{"type":"string"}]}}}"#,r#"["foo","bar"]"#,true)?
+    reference_coverage_case(r#"{"unevaluatedItems":false,"prefixItems":[{"type":"string"}],"$ref":"\u0023/$defs/bar","$defs":{"bar":{"prefixItems":[true,{"type":"string"}]}}}"#,r#"["foo","bar","baz"]"#,false)?
+}
+
+test "pinned modern static reference property annotation vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/unevaluatedProperties.json.
+    reference_coverage_case(r#"{"type":"object","$ref":"\u0023/$defs/base","properties":{"kind":{"enum":["a","b"]}},"if":{"properties":{"kind":{"const":"a"}}},"then":{"properties":{"size":{"type":"number"}}},"unevaluatedProperties":false,"$defs":{"base":{"properties":{"size":true}}}}"#,r#"{"kind":"a","size":1}"#,true)?
+    reference_coverage_case(r#"{"type":"object","$ref":"\u0023/$defs/base","properties":{"kind":{"enum":["a","b"]}},"if":{"properties":{"kind":{"const":"a"}}},"then":{"properties":{"size":{"type":"number"}}},"unevaluatedProperties":false,"$defs":{"base":{"properties":{"size":true}}}}"#,r#"{"kind":"b","size":1}"#,true)?
+    reference_coverage_case(r#"{"type":"object","$ref":"\u0023/$defs/base","properties":{"kind":{"enum":["a","b"]}},"if":{"properties":{"kind":{"const":"a"}}},"then":{"properties":{"size":{"type":"number"}}},"unevaluatedProperties":false,"$defs":{"base":{"properties":{"size":true}}}}"#,r#"{"kind":"b","size":1,"extra":true}"#,false)?
+    reference_coverage_case(r#"{"type":"object","$ref":"\u0023/$defs/bar","properties":{"foo":{"type":"string"}},"unevaluatedProperties":false,"$defs":{"bar":{"properties":{"bar":{"type":"string"}}}}}"#,r#"{"foo":"foo","bar":"bar"}"#,true)?
+    reference_coverage_case(r#"{"type":"object","$ref":"\u0023/$defs/bar","properties":{"foo":{"type":"string"}},"unevaluatedProperties":false,"$defs":{"bar":{"properties":{"bar":{"type":"string"}}}}}"#,r#"{"foo":"foo","bar":"bar","baz":"baz"}"#,false)?
+    reference_coverage_case(r#"{"type":"object","unevaluatedProperties":false,"properties":{"foo":{"type":"string"}},"$ref":"\u0023/$defs/bar","$defs":{"bar":{"properties":{"bar":{"type":"string"}}}}}"#,r#"{"foo":"foo","bar":"bar"}"#,true)?
+    reference_coverage_case(r#"{"type":"object","unevaluatedProperties":false,"properties":{"foo":{"type":"string"}},"$ref":"\u0023/$defs/bar","$defs":{"bar":{"properties":{"bar":{"type":"string"}}}}}"#,r#"{"foo":"foo","bar":"bar","baz":"baz"}"#,false)?
+    reference_coverage_case(r#"{"$defs":{"one":{"properties":{"a":true}},"two":{"required":["x"],"properties":{"x":true}}},"allOf":[{"$ref":"\u0023/$defs/one"},{"properties":{"b":true}},{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["y"],"properties":{"y":true}}]}],"unevaluatedProperties":false}"#,r#"{}"#,false)?
+    reference_coverage_case(r#"{"$defs":{"one":{"properties":{"a":true}},"two":{"required":["x"],"properties":{"x":true}}},"allOf":[{"$ref":"\u0023/$defs/one"},{"properties":{"b":true}},{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["y"],"properties":{"y":true}}]}],"unevaluatedProperties":false}"#,r#"{"a":1,"b":1}"#,false)?
+    reference_coverage_case(r#"{"$defs":{"one":{"properties":{"a":true}},"two":{"required":["x"],"properties":{"x":true}}},"allOf":[{"$ref":"\u0023/$defs/one"},{"properties":{"b":true}},{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["y"],"properties":{"y":true}}]}],"unevaluatedProperties":false}"#,r#"{"x":1,"y":1}"#,false)?
+    reference_coverage_case(r#"{"$defs":{"one":{"properties":{"a":true}},"two":{"required":["x"],"properties":{"x":true}}},"allOf":[{"$ref":"\u0023/$defs/one"},{"properties":{"b":true}},{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["y"],"properties":{"y":true}}]}],"unevaluatedProperties":false}"#,r#"{"a":1,"x":1}"#,true)?
+    reference_coverage_case(r#"{"$defs":{"one":{"properties":{"a":true}},"two":{"required":["x"],"properties":{"x":true}}},"allOf":[{"$ref":"\u0023/$defs/one"},{"properties":{"b":true}},{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["y"],"properties":{"y":true}}]}],"unevaluatedProperties":false}"#,r#"{"a":1,"y":1}"#,true)?
+    reference_coverage_case(r#"{"$defs":{"one":{"properties":{"a":true}},"two":{"required":["x"],"properties":{"x":true}}},"allOf":[{"$ref":"\u0023/$defs/one"},{"properties":{"b":true}},{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["y"],"properties":{"y":true}}]}],"unevaluatedProperties":false}"#,r#"{"a":1,"b":1,"x":1}"#,true)?
+    reference_coverage_case(r#"{"$defs":{"one":{"properties":{"a":true}},"two":{"required":["x"],"properties":{"x":true}}},"allOf":[{"$ref":"\u0023/$defs/one"},{"properties":{"b":true}},{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["y"],"properties":{"y":true}}]}],"unevaluatedProperties":false}"#,r#"{"a":1,"b":1,"y":1}"#,true)?
+    reference_coverage_case(r#"{"$defs":{"one":{"properties":{"a":true}},"two":{"required":["x"],"properties":{"x":true}}},"allOf":[{"$ref":"\u0023/$defs/one"},{"properties":{"b":true}},{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["y"],"properties":{"y":true}}]}],"unevaluatedProperties":false}"#,r#"{"a":1,"b":1,"x":1,"y":1}"#,false)?
+}
+
+test "local reference coverage preserves canonical pointer and static anchor semantics" {
+    reference_coverage_case(r#"{"$defs":{"a":{"$ref":"\u0023/$defs/b"},"b":{"properties":{"b":true}}},"$ref":"\u0023/$defs/a","unevaluatedProperties":false}"#,r#"{"b":1}"#,true)?
+    reference_coverage_case(r#"{"$defs":{"a":{"$ref":"\u0023/$defs/b"},"b":{"properties":{"b":true}}},"$ref":"\u0023/$defs/a","unevaluatedProperties":false}"#,r#"{"b":1,"c":2}"#,false)?
+    reference_coverage_case(r#"{"$defs":{"a":{"$anchor":"local","prefixItems":[true]}},"$ref":"\u0023local","unevaluatedItems":false}"#,r#"[1]"#,true)?
+    reference_coverage_case(r#"{"$defs":{"a":{"$anchor":"local","prefixItems":[true]}},"$ref":"\u0023local","unevaluatedItems":false}"#,r#"[1,2]"#,false)?
+    reference_coverage_case(r#"{"$defs":{"~/雪":{"properties":{"a":true}}},"$ref":"\u0023/$defs/~0~1%E9%9B%AA","unevaluatedProperties":false}"#,r#"{"a":1}"#,true)?
+    reference_coverage_case(r#"{"$defs":{"":{"properties":{"a":true}}},"$ref":"\u0023/$defs/","unevaluatedProperties":false}"#,r#"{"a":1,"b":1}"#,false)?
+    reference_coverage_case(r#"{"properties":{"a":true,"child":{"$ref":"\u0023","unevaluatedProperties":false}}}"#,r#"{"child":{"a":1}}"#,true)?
+    reference_coverage_case(r#"{"properties":{"a":true,"child":{"$ref":"\u0023","unevaluatedProperties":false}}}"#,r#"{"child":{"a":1,"b":1}}"#,false)?
+    reference_coverage_case(r#"{"$defs":{"a":{"unevaluatedProperties":true}},"$ref":"\u0023/$defs/a","unevaluatedProperties":false}"#,r#"{"x":1}"#,true)?
+    reference_coverage_case(r#"{"$defs":{"a":{"unevaluatedItems":true}},"$ref":"\u0023/$defs/a","unevaluatedItems":false}"#,r#"[1,2]"#,true)?
+}
+
+test "reference coverage composes and isolates same-instance annotation semantics" {
+    reference_coverage_case(r#"{"$defs":{"a":{"properties":{"a":true},"required":["missing"]}},"anyOf":[{"$ref":"\u0023/$defs/a"},{"properties":{"b":true}}],"unevaluatedProperties":false}"#,r#"{"a":1,"b":1}"#,false)?
+    reference_coverage_case(r#"{"$defs":{"a":{"properties":{"a":true}}},"anyOf":[{"$ref":"\u0023/$defs/a"},{"properties":{"b":true}}],"unevaluatedProperties":false}"#,r#"{"a":1,"b":1}"#,true)?
+    reference_coverage_case(r#"{"$defs":{"a":{"properties":{"a":true}}},"not":{"not":{"$ref":"\u0023/$defs/a"}},"unevaluatedProperties":false}"#,r#"{"a":1}"#,false)?
+    reference_coverage_case(r#"{"$defs":{"a":{"properties":{"b":true}}},"properties":{"a":{"$ref":"\u0023/$defs/a"}},"unevaluatedProperties":false}"#,r#"{"a":{"b":1},"b":1}"#,false)?
+    reference_coverage_case(r#"{"$defs":{"a":{"contains":{"type":"string"}}},"prefixItems":[true],"$ref":"\u0023/$defs/a","unevaluatedItems":false}"#,r#"[0,"x","y"]"#,true)?
+    reference_coverage_case(r#"{"$defs":{"a":{"contains":{"type":"string"}}},"prefixItems":[true],"$ref":"\u0023/$defs/a","unevaluatedItems":false}"#,r#"[0,"x",1]"#,false)?
+    reference_coverage_case(r#"{"$defs":{"a":{"properties":{"x":true}}},"dependentSchemas":{"a":{"$ref":"\u0023/$defs/a"}},"properties":{"a":true},"unevaluatedProperties":false}"#,r#"{"a":null,"x":1}"#,true)?
+    reference_coverage_case(r#"{"$defs":{"a":{"properties":{"x":true}}},"dependentSchemas":{"a":{"$ref":"\u0023/$defs/a"}},"properties":{"a":true},"unevaluatedProperties":false}"#,r#"{"x":1}"#,false)?
+    reference_coverage_case(r#"{"$defs":{"a":{"properties":{"x":true}}},"if":{"$ref":"\u0023/$defs/a"},"unevaluatedProperties":false}"#,r#"{"x":1}"#,true)?
+    reference_coverage_case(r#"{"$defs":{"a":{"properties":{"x":{"const":1}}}},"if":{"$ref":"\u0023/$defs/a"},"unevaluatedProperties":false}"#,r#"{"x":2}"#,false)?
+    reference_coverage_case(r#"{"properties":{"template":{"properties":{"a":true}}},"$ref":"\u0023/properties/template","unevaluatedProperties":false}"#,r#"{"a":1}"#,true)?
+    reference_coverage_case(r#"{"$defs":{"a":{"properties":{"a":{"const":1}}}},"$ref":"\u0023/$defs/a","unevaluatedProperties":true}"#,r#"{"a":2}"#,false)?
+}
+
+
+test "borrowed schema target resolution preserves accumulated depth and work" {
+    let root=wood.json.parse(r#"{"properties":{"a":{"items":true}}}"#)?
+    let budget=10000u64
+    let raw=std.json.Value.parse(r#""\u0023/properties/a/items""#)?
+    let reference=parse_reference(raw,"/$$ref",mut budget)?
+    let depth=7u64
+    let target=resolve_reference_target(root,reference,0u64,"/$$ref",mut depth,mut budget)?
+    assert target.is_bool()
+    assert depth==9u64
+    // One remaining frame is not sufficient for two pointer steps.
+    let upper=127u64
+    let limit=try {let _=resolve_reference_target(root,reference,0u64,"/$$ref",mut upper,mut budget)?;false} catch {
+        ValidationError.Limit=>true,_=>?,
+    }
+    assert limit
+}
+
+test "local reference coverage retains target diagnostics and fails closed on cycles" {
+    let target=Schema.parse(r#"{"$defs":{"~/":{"properties":{"a":{"type":"integer"}}}},"$ref":"\u0023/$defs/~0~1","unevaluatedProperties":false}"#)?
+    let mismatch=try {validate(target,wood.json.parse(r#"{"a":false}"#)?,100000u64)?;false} catch {
+        ValidationError.Mismatch{schema_path,instance_path,keyword}=>schema_path=="/$$defs/~0~1/properties/a/type"&&instance_path=="/a"&&keyword=="type",_=>?,
+    }
+    assert mismatch
+    let cyclic=Schema.parse(r#"{"$ref":"\u0023","unevaluatedProperties":false}"#)?
+    let prepared=prepare_schema(cyclic,100000u64)?
+    let limit=try {validate_prepared(prepared,wood.json.parse(r#"{"a":1}"#)?,1000000u64)?;false} catch {
+        ValidationError.Limit=>true,_=>?,
+    }
+    assert limit
+    // An ordinary branchless if in a referenced target has no assertion
+    // effect. Its annotations still require evaluation, so a cycle in
+    // that predicate must propagate Limit rather than count as uncovered.
+    let hidden=Schema.parse(r#"{"$ref":"\u0023/$defs/target","$defs":{"target":{"if":{"$ref":"\u0023/$defs/loop"}},"loop":{"$ref":"\u0023/$defs/loop"}},"unevaluatedProperties":false}"#)?
+    let prepared=prepare_schema(hidden,100000u64)?
+    let limit=try {validate_prepared(prepared,wood.json.parse(r#"{"a":1}"#)?,1000000u64)?;false} catch {
+        ValidationError.Limit=>true,_=>?,
+    }
+    assert limit
+}

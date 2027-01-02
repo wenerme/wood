@@ -67,10 +67,10 @@ priv fn preflight_coverage_branch(schema:std.json.Value,sp:str,depth:u64,mut bud
         preflight_coverage_group(schema,sp,keyword,depth,mut budget)?
     }
     preflight_coverage_conditional(schema,sp,depth,mut budget)?
+    // Ordinary preflight validates all reference targets throughout the
+    // admitted root. Do not recursively walk reference graphs here:
+    // even valid child-instance recursive schemas can contain cycles.
     lookup_cost(schema,"$$ref",mut budget)?
-    if schema.get_view("$$ref").is_some(){
-        fail .Unsupported{schema_path:coverage_path(sp,"$$ref",mut budget)?}
-    }
     preflight_coverage_dependencies(schema,sp,depth,mut budget)?
     preflight_coverage_group(schema,sp,"allOf",depth,mut budget)?
 }
@@ -108,7 +108,7 @@ priv fn branch_item_covered(root:std.json.Value,schema:std.json.Value,instance:s
         let contains_path=coverage_path(sp,"contains",mut budget)?
         if evaluate_at(root,candidate,item,contains_path,child_ip,depth+1u64,mut budget)?.is_none(){return true}
     }
-    adjacent_item_covered(root,schema,instance,item,index,sp,ip,child_ip,depth,true,true,true,mut budget)?
+    adjacent_item_covered(root,schema,instance,item,index,sp,ip,child_ip,depth,true,true,true,true,mut budget)?
 }
 
 priv fn item_group_covered(root:std.json.Value,schema:std.json.Value,keyword:str,instance:std.json.Value,item:std.json.Value,index:u64,
@@ -134,7 +134,7 @@ priv fn item_group_covered(root:std.json.Value,schema:std.json.Value,keyword:str
 }
 
 priv fn adjacent_item_covered(root:std.json.Value,schema:std.json.Value,instance:std.json.Value,item:std.json.Value,index:u64,
-    sp:str,ip:str,child_ip:str,depth:u64,has_all_of:bool,has_disjunction:bool,has_if:bool,mut budget:u64,
+    sp:str,ip:str,child_ip:str,depth:u64,has_all_of:bool,has_disjunction:bool,has_if:bool,has_reference:bool,mut budget:u64,
 )->bool fails {ValidationError} {
     if has_all_of {
         if item_group_covered(root,schema,"allOf",instance,item,index,sp,ip,child_ip,depth,mut budget)?{return true}
@@ -146,6 +146,9 @@ priv fn adjacent_item_covered(root:std.json.Value,schema:std.json.Value,instance
     }
     if has_if {
         if conditional_item_covered(root,schema,instance,item,index,sp,ip,child_ip,depth,mut budget)?{return true}
+    }
+    if has_reference {
+        if referenced_item_covered(root,schema,instance,item,index,sp,ip,child_ip,depth,mut budget)?{return true}
     }
     false
 }
@@ -187,7 +190,7 @@ priv fn branch_property_covered(root:std.json.Value,schema:std.json.Value,instan
         lookup_cost(known,name,mut budget)?
         if known.get_view(name).is_some(){return true}
     }
-    adjacent_property_covered(root,schema,instance,name,sp,ip,depth,true,true,true,true,mut budget)?
+    adjacent_property_covered(root,schema,instance,name,sp,ip,depth,true,true,true,true,true,mut budget)?
 }
 
 priv fn property_group_covered(root:std.json.Value,schema:std.json.Value,keyword:str,instance:std.json.Value,name:str,
@@ -210,7 +213,7 @@ priv fn property_group_covered(root:std.json.Value,schema:std.json.Value,keyword
 }
 
 priv fn adjacent_property_covered(root:std.json.Value,schema:std.json.Value,instance:std.json.Value,name:str,
-    sp:str,ip:str,depth:u64,has_all_of:bool,has_disjunction:bool,has_if:bool,has_dependencies:bool,mut budget:u64,
+    sp:str,ip:str,depth:u64,has_all_of:bool,has_disjunction:bool,has_if:bool,has_dependencies:bool,has_reference:bool,mut budget:u64,
 )->bool fails {ValidationError} {
     if has_all_of {
         if property_group_covered(root,schema,"allOf",instance,name,sp,ip,depth,mut budget)?{return true}
@@ -225,6 +228,9 @@ priv fn adjacent_property_covered(root:std.json.Value,schema:std.json.Value,inst
     }
     if has_dependencies {
         if dependent_property_covered(root,schema,instance,name,sp,ip,depth,mut budget)?{return true}
+    }
+    if has_reference {
+        if referenced_property_covered(root,schema,instance,name,sp,ip,depth,mut budget)?{return true}
     }
     false
 }
@@ -270,6 +276,40 @@ priv fn dependent_property_covered(root:std.json.Value,schema:std.json.Value,ins
                 }
             }
         }
+    }
+    false
+}
+
+// The ordinary reference assertion already succeeded against this exact
+// instance. Follow the same bounded, root-only resolver for annotations.
+// The canonical target path is retained so nested coverage diagnostics
+// refer to the actual schema, not to the textual reference site.
+priv fn referenced_item_covered(root:std.json.Value,schema:std.json.Value,instance:std.json.Value,item:std.json.Value,index:u64,
+    sp:str,ip:str,child_ip:str,depth:u64,mut budget:u64,
+)->bool fails {ValidationError} {
+    lookup_cost(schema,"$$ref",mut budget)?
+    if schema.get_view("$$ref") is .Some(raw) {
+        let path=coverage_path(sp,"$$ref",mut budget)?
+        let reference=parse_reference(raw,path,mut budget)?
+        let canonical=canonical_local_reference(root,move reference,path,depth+1u64,mut budget)?
+        let resolved_depth=depth+1u64
+        let target=resolve_reference_target(root,canonical,0u64,path,mut resolved_depth,mut budget)?
+        return branch_item_covered(root,target,instance,item,index,canonical.target_path,ip,child_ip,resolved_depth+1u64,mut budget)?
+    }
+    false
+}
+
+priv fn referenced_property_covered(root:std.json.Value,schema:std.json.Value,instance:std.json.Value,name:str,
+    sp:str,ip:str,depth:u64,mut budget:u64,
+)->bool fails {ValidationError} {
+    lookup_cost(schema,"$$ref",mut budget)?
+    if schema.get_view("$$ref") is .Some(raw) {
+        let path=coverage_path(sp,"$$ref",mut budget)?
+        let reference=parse_reference(raw,path,mut budget)?
+        let canonical=canonical_local_reference(root,move reference,path,depth+1u64,mut budget)?
+        let resolved_depth=depth+1u64
+        let target=resolve_reference_target(root,canonical,0u64,path,mut resolved_depth,mut budget)?
+        return branch_property_covered(root,target,instance,name,canonical.target_path,ip,resolved_depth+1u64,mut budget)?
     }
     false
 }
