@@ -52,3 +52,55 @@ pair-preserving `json.loads(object_pairs_hook=...)`; it verifies the
 last-wins object behavior as a reference. Native and freestanding WASM
 tests cover strict rejection alongside preservation of the original wire
 lexemes and duplicate pairs.
+
+
+## Plain JSON Pointer inspection
+
+Use the bounded `wood.json.Pointer.parse(path, work_limit)` and
+`pointer.resolve(root, work_limit)` to inspect an actual JSON Pointer such
+as a Service/JSON Schema `instance_path` or `schema_path`. This is plain
+[RFC 6901 §3–4](https://www.rfc-editor.org/rfc/rfc6901#section-3) lookup,
+not schema `$ref` resolution, URI fragment decoding, JSON Patch or a
+general path language. For example:
+
+```blood
+let pointer = wood.json.Pointer.parse("/properties/value/type", 10000u64)?
+let selected = pointer.resolve(schema.as_value(), 10000u64)?
+```
+
+The empty pointer selects the root; slash selects the empty object member.
+Only `~0` and `~1` escapes are admitted and decoded once. Percent signs and
+Unicode names retain their identity (no URI-percent decoding or Unicode
+normalization). Object keys preserve decoded names, including numeric-looking
+names. Array indices must be canonical nonnegative decimal tokens with no
+leading zeros, sign or append marker. Canonical enormous indices are missing,
+not overflowed; an actual null target remains a successful lookup.
+
+The lookup returns a borrowed view of the existing document
+target, without converting numbers, cloning an entire subtree or changing
+the source. It checks each traversed object for skewed buffers and requires
+the selected key to be unique. Unrelated duplicate wire pairs are retained.
+It does not admit or validate the whole DOM. Failures distinguish invalid
+pointer syntax (UTF-8 byte offset), missing target, duplicate selected key,
+invalid array index, non-container, skewed object and exhausted work limit.
+Lookup failures identify the encoded path prefix through the failed
+member/index; non-container or skewed buffer failures identify that actual
+container location.
+
+Pointer parsing and lookup each accept their own work budget. Parsing
+imposes a maximum of 4096 bytes and 64 tokens; lookup charges the path,
+token traversal and full object-member scans, including keys examined to
+prove uniqueness. Array index syntax and overflow checks are bounded by
+token length. The token-bound recursive lookup never fetches external
+resources. There is no whole-document work budget or mutation support.
+JSON Schema's separately bounded schema-location reference resolver
+remains stricter than this arbitrary DOM inspection API.
+
+The Wode server package declares `jsonpointer` 5.0.1 at revision
+[52f5cf4](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/apps/server/package.json);
+Wood's immediate use case is inspecting actual Service schema and instance
+diagnostic paths, not reproducing a Wode runtime dependency or claiming
+library parity. Native tests include RFC 6901's reference document, exact
+number spelling, missing/null distinction, duplicate-ambiguity and budget
+controls. The Python pair-preserving reference checks 20 successful
+lookups and 8 failure paths without using a last-wins object parser.

@@ -1,0 +1,121 @@
+namespace wood.json
+
+priv fn pointer_case(source:str,location:str,expected:str) fails {std.json.Bad,PointerError} {
+    let root=parse(source)?
+    let pointer=Pointer.parse(location,100000u64)?
+    assert pointer.text()==location
+    let target=pointer.resolve(root,100000u64)?
+    assert target.encode()==expected
+}
+
+test "RFC6901 example document decoded member paths" {
+    // RFC6901 section 5 reference example, independently specified results.
+    pointer_case(r#"{"foo":["bar","baz"],"":0,"a/b":1,"c%d":2,"e^f":3,"g|h":4,"i\\j":5,"k\"l":6," ":7,"m~n":8}"#,"/foo",r#"["bar","baz"]"#)?
+    pointer_case(r#"{"foo":["bar","baz"],"":0,"a/b":1,"c%d":2,"e^f":3,"g|h":4,"i\\j":5,"k\"l":6," ":7,"m~n":8}"#,"/foo/0",r#""bar""#)?
+    pointer_case(r#"{"foo":["bar","baz"],"":0,"a/b":1,"c%d":2,"e^f":3,"g|h":4,"i\\j":5,"k\"l":6," ":7,"m~n":8}"#,"/",r#"0"#)?
+    pointer_case(r#"{"foo":["bar","baz"],"":0,"a/b":1,"c%d":2,"e^f":3,"g|h":4,"i\\j":5,"k\"l":6," ":7,"m~n":8}"#,"/a~1b",r#"1"#)?
+    pointer_case(r#"{"foo":["bar","baz"],"":0,"a/b":1,"c%d":2,"e^f":3,"g|h":4,"i\\j":5,"k\"l":6," ":7,"m~n":8}"#,"/c%d",r#"2"#)?
+    pointer_case(r#"{"foo":["bar","baz"],"":0,"a/b":1,"c%d":2,"e^f":3,"g|h":4,"i\\j":5,"k\"l":6," ":7,"m~n":8}"#,"/e^f",r#"3"#)?
+    pointer_case(r#"{"foo":["bar","baz"],"":0,"a/b":1,"c%d":2,"e^f":3,"g|h":4,"i\\j":5,"k\"l":6," ":7,"m~n":8}"#,"/g|h",r#"4"#)?
+    pointer_case(r#"{"foo":["bar","baz"],"":0,"a/b":1,"c%d":2,"e^f":3,"g|h":4,"i\\j":5,"k\"l":6," ":7,"m~n":8}"#,"/i\\j",r#"5"#)?
+    pointer_case(r#"{"foo":["bar","baz"],"":0,"a/b":1,"c%d":2,"e^f":3,"g|h":4,"i\\j":5,"k\"l":6," ":7,"m~n":8}"#,"/k\"l",r#"6"#)?
+    pointer_case(r#"{"foo":["bar","baz"],"":0,"a/b":1,"c%d":2,"e^f":3,"g|h":4,"i\\j":5,"k\"l":6," ":7,"m~n":8}"#,"/ ",r#"7"#)?
+    pointer_case(r#"{"foo":["bar","baz"],"":0,"a/b":1,"c%d":2,"e^f":3,"g|h":4,"i\\j":5,"k\"l":6," ":7,"m~n":8}"#,"/m~0n",r#"8"#)?
+}
+
+test "plain pointers preserve exact numbers null and unrelated duplicate extensions" {
+    pointer_case(r#"null"#,"",r#"null"#)?
+    pointer_case(r#"{"n":null}"#,"/n",r#"null"#)?
+    pointer_case(r#"{"n":184467440737095516160000,"x":1,"x":2}"#,"/n",r#"184467440737095516160000"#)?
+    pointer_case(r#"{"雪":{"~/":1.00e+2}}"#,"/雪/~0~1",r#"1.00e+2"#)?
+    pointer_case(r#"{"~1":0,"/":1}"#,"/~01",r#"0"#)?
+    pointer_case(r#"{"%2F":false}"#,"/%2F",r#"false"#)?
+    pointer_case(r#"{"01":{"-":true}}"#,"/01/-",r#"true"#)?
+    pointer_case(r#"{"":[null,0]}"#,"//1",r#"0"#)?
+    pointer_case(r#"{"\u0000":false}"#,"/\u{0}",r#"false"#)?
+    let root=parse(r#"{"first":[1,2],"extra":1,"extra":2}"#)?
+    let pointer=Pointer.parse("/first/1",1000u64)?
+    assert pointer.len()==2u64
+    let target=pointer.resolve(root,1000u64)?
+    assert target.as_u64()==.Some(2u64)
+    assert root.encode()==r#"{"first":[1,2],"extra":1,"extra":2}"#
+}
+
+test "strict pointer syntax and missing or ambiguous target diagnostics" {
+    for pair in [("name",0u64),("#/name",0u64),("/~",1u64),("/~2",1u64),("/雪/~x",5u64)] {
+        let (path,offset)=pair
+        let rejected=try {let _=Pointer.parse(path,1000u64)?;false} catch {
+            PointerError.InvalidSyntax{offset:actual}=>actual==offset,_=>?,
+        }
+        assert rejected
+    }
+    let root=parse(r#"{"a":[{"n":null},1],"x":0,"x":1}"#)?
+    for path in ["/a/","/a/00","/a/-","/a/-1","/a/1x","/a/+1"] {
+        let rejected=try {let _=Pointer.parse(path,1000u64)?.resolve(root,1000u64)?;false} catch {
+            PointerError.InvalidIndex{path:actual}=>actual==path,_=>?,
+        }
+        assert rejected
+    }
+    for path in ["/a/2","/a/18446744073709551616","/a/0/missing","/absent"] {
+        let rejected=try {let _=Pointer.parse(path,1000u64)?.resolve(root,1000u64)?;false} catch {
+            PointerError.Missing{path:actual}=>actual==path,_=>?,
+        }
+        assert rejected
+    }
+    let duplicate=try {let _=Pointer.parse("/x",1000u64)?.resolve(root,1000u64)?;false} catch {
+        PointerError.Duplicate{path}=>path=="/x",_=>?,
+    }
+    assert duplicate
+    let scalar=try {let _=Pointer.parse("/a/0/n/x",1000u64)?.resolve(root,1000u64)?;false} catch {
+        PointerError.NotContainer{path}=>path=="/a/0/n",_=>?,
+    }
+    assert scalar
+    let keys=std.buf.new<str>()
+    keys.push("missing")
+    let values=std.buf.new<std.json.Value>()
+    let malformed=std.json.Value.Object{keys:move keys,values:move values}
+    let rejected=try {let _=Pointer.parse("/missing",1000u64)?.resolve(malformed,1000u64)?;false} catch {
+        PointerError.MalformedObject{path}=>path=="",_=>?,
+    }
+    assert rejected
+}
+
+test "pointer budgets and bounded paths cannot select early amid later duplicates" {
+    let long=""
+    for _ in 0u64..65u64 {long.push("/")}
+    assert (try {let _=Pointer.parse(long,100000u64)?;false} catch {PointerError.Limit=>true,_=>?})
+    let long=""
+    for _ in 0u64..4097u64 {long.push("x")}
+    assert (try {let _=Pointer.parse(long,100000u64)?;false} catch {PointerError.Limit=>true,_=>?})
+    assert (try {let _=Pointer.parse("/x",1u64)?;false} catch {PointerError.Limit=>true,_=>?})
+    let root=parse(r#"{"x":1,"longUnknownName":null,"x":2}"#)?
+    let pointer=Pointer.parse("/x",100u64)?
+    assert (try {let _=pointer.resolve(root,12u64)?;false} catch {PointerError.Limit=>true,_=>?})
+    assert (try {let _=pointer.resolve(root,1000u64)?;false} catch {PointerError.Duplicate{path}=>path=="/x",_=>?})
+    let root=parse(r#"{"x":1,"longUnknownName":null}"#)?
+    assert pointer.resolve(root,1000u64)?.as_u64()==.Some(1u64)
+}
+
+priv fn pointer_failure_case(source:str,location:str,expected:str,path:str) fails {std.json.Bad,PointerError} {
+    let root=parse(source)?
+    let pointer=Pointer.parse(location,100000u64)?
+    let rejected=try {let _=pointer.resolve(root,100000u64)?;false} catch {
+        PointerError.Missing{path:actual}=>expected=="missing"&&actual==path,
+        PointerError.Duplicate{path:actual}=>expected=="duplicate"&&actual==path,
+        PointerError.InvalidIndex{path:actual}=>expected=="index"&&actual==path,
+        PointerError.NotContainer{path:actual}=>expected=="container"&&actual==path,
+        _=>?,
+    }
+    assert rejected
+}
+
+test "plain pointer lookup failure independently specified paths" {
+    pointer_failure_case(r#"{"a":[0,null]}"#,"/a/2","missing","/a/2")?
+    pointer_failure_case(r#"{"a":[0,null]}"#,"/a/01","index","/a/01")?
+    pointer_failure_case(r#"{"a":[0,null]}"#,"/a/-","index","/a/-")?
+    pointer_failure_case(r#"{"a":[0,null]}"#,"/a/18446744073709551616","missing","/a/18446744073709551616")?
+    pointer_failure_case(r#"{"a":[0,null]}"#,"/a/1/x","container","/a/1")?
+    pointer_failure_case(r#"null"#,"/x","container","")?
+    pointer_failure_case(r#"{"a":{"~/":0,"~/":1}}"#,"/a/~0~1","duplicate","/a/~0~1")?
+    pointer_failure_case(r#"{"a":{"~/":0}}"#,"/a/~0~0","missing","/a/~0~0")?
+}

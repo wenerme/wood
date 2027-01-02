@@ -1,0 +1,16 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn pointer_lookup_fixture()->bool fails {std.json.Bad,wood.json.PointerError} {
+    let root=wood.json.parse(r#"{"array":[{"a/b":184467440737095516160000}],"unknown":1,"unknown":2}"#)?
+    let pointer=wood.json.Pointer.parse("/array/0/a~1b",1000u64)?
+    let selected=pointer.resolve(root,1000u64)?
+    let ambiguous=try {
+        let _=wood.json.Pointer.parse("/unknown",1000u64)?.resolve(root,1000u64)?
+        false
+    } catch {
+        wood.json.PointerError.Duplicate{path}=>path=="/unknown",_=>?,
+    }
+    ambiguous && selected.encode()=="184467440737095516160000" && pointer.len()==3u64
+}
+
+test "portable plain JSON Pointer lookup preserves exact wire target" {assert pointer_lookup_fixture()?}

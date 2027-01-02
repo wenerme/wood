@@ -19,3 +19,147 @@ pub fn pointer_member(path: str, member: str) -> str {
     result.push(member[start..member.len()])
     result
 }
+
+/// Plain-text RFC 6901 parse/lookup errors. A path is the already-encoded
+/// prefix through the offending member/index. InvalidSyntax carries its
+/// UTF-8 byte offset in the original pointer.
+@derive(std.Show)
+pub enum PointerError {
+    InvalidSyntax { offset: u64 }
+    Missing { path: str }
+    Duplicate { path: str }
+    InvalidIndex { path: str }
+    NotContainer { path: str }
+    MalformedObject { path: str }
+    Limit
+}
+
+priv struct PointerToken {
+    priv member: str
+    priv end: u64
+}
+
+/// An immutable parsed JSON Pointer. A document root is the empty pointer,
+/// while "/" selects an object member with an empty name.
+pub struct Pointer {
+    priv text: str
+    priv tokens: Vec<PointerToken>
+}
+
+priv fn pointer_spend(mut budget: u64, work: u64) fails {PointerError} {
+    if work>budget {fail .Limit}
+    budget=budget-work
+}
+
+/// Parse an already decoded JSON Pointer string (not a URI fragment).
+/// The parser admits at most 4096 bytes and 64 tokens, and charges the input
+/// scan, token construction and token boundaries to the supplied budget.
+pub fn Pointer.parse(text: str, work_limit: u64) -> Pointer fails {PointerError} {
+    if text.len()>4096u64 {fail .Limit}
+    let budget=work_limit
+    pointer_spend(mut budget,text.len()+1u64)?
+    let tokens=Vec.new<PointerToken>()
+    if text.is_empty() {return Pointer{text:text.clone(),tokens:move tokens}}
+    if text.byte(0)!=47u8 {fail .InvalidSyntax{offset:0u64}}
+    let token=Vec.new<u8>()
+    let i=1u64
+    while true {
+        if i==text.len() || text.byte(i)==47u8 {
+            let member=std.text.from_utf8_slice(token.view_of()) catch {_=>fail .InvalidSyntax{offset:i}}
+            pointer_spend(mut budget,member.len()+1u64)?
+            tokens.push(PointerToken{member:move member,end:i})
+            if tokens.len()>64u64 {fail .Limit}
+            if i==text.len(){break}
+            token=Vec.new<u8>()
+            i=i+1u64
+        } else {
+            let byte=text.byte(i)
+            if byte==126u8 {
+                if i+1u64>=text.len(){fail .InvalidSyntax{offset:i}}
+                let escape=text.byte(i+1u64)
+                if escape==48u8 {token.push(126u8)}
+                else if escape==49u8 {token.push(47u8)}
+                else {fail .InvalidSyntax{offset:i}}
+                i=i+2u64
+            } else {
+                token.push(byte)
+                i=i+1u64
+            }
+        }
+    }
+    Pointer{text:text.clone(),tokens:move tokens}
+}
+
+pub fn Pointer.text(pointer: Pointer) -> str {pointer.text.clone()}
+pub fn Pointer.len(pointer: Pointer) -> u64 {pointer.tokens.len()}
+
+priv fn pointer_path(pointer:Pointer, index:u64)->str {
+    pointer.text[0u64..pointer.tokens[index].end].clone()
+}
+
+priv fn array_offset(pointer:Pointer,index:u64,count:u64)->u64 fails {PointerError} {
+    let name=pointer.tokens[index].member
+    // "-" is an array append token in some other protocols, not an
+    // existing array element in plain JSON Pointer retrieval.
+    if name.is_empty() || (name.len()>1u64&&name.byte(0)==48u8) {
+        fail .InvalidIndex{path:pointer_path(pointer,index)}
+    }
+    for i in 0u64..name.len() {
+        let byte=name.byte(i)
+        if byte<48u8||byte>57u8 {fail .InvalidIndex{path:pointer_path(pointer,index)}}
+    }
+    let offset=0u64
+    for i in 0u64..name.len() {
+        let digit=(name.byte(i)-48u8).to_u64()
+        // Check before multiplication. Canonical but unrepresentably
+        // large indices cannot denote any member of this actual array.
+        if offset>count/10u64||(offset==count/10u64&&digit>=count%10u64) {
+            fail .Missing{path:pointer_path(pointer,index)}
+        }
+        offset=offset*10u64+digit
+    }
+    offset
+}
+
+priv fn resolve_pointer(pointer:Pointer,current:std.json.Value,index:u64,mut budget:u64) -> view std.json.Value from { current } fails {PointerError} {
+    pointer_spend(mut budget,1u64)?
+    if index==pointer.tokens.len(){return current}
+    let token=pointer.tokens[index]
+    pointer_spend(mut budget,token.member.len()+1u64)?
+    match current {
+        .Object{keys,values}=>{
+            if keys.len()!=values.len(){fail .MalformedObject{path:if index==0u64 {""} else {pointer_path(pointer,index-1u64)}}}
+            let selected:Option<u64>=.None
+            for i in 0u64..keys.len(){
+                let key=keys.get(i)
+                pointer_spend(mut budget,key.len()+token.member.len()+1u64)?
+                if key==token.member {
+                    if selected.is_some(){fail .Duplicate{path:pointer_path(pointer,index)}}
+                    selected=.Some(i)
+                }
+            }
+            let .Some(offset)=selected else {fail .Missing{path:pointer_path(pointer,index)}}
+            resolve_pointer(pointer,values.get(offset),index+1u64,mut budget)?
+        },
+        .List{items}=>{
+            // At most two passes over a bounded token, accounted before
+            // the index parser. No array traversal or overflowing integer.
+            pointer_spend(mut budget,token.member.len())?
+            let offset=array_offset(pointer,index,items.len())?
+            resolve_pointer(pointer,items.get(offset),index+1u64,mut budget)?
+        },
+        _=>fail .NotContainer{path:if index==0u64 {""} else {pointer_path(pointer,index-1u64)}},
+    }
+}
+
+/// Borrow the target from the supplied root without cloning it. This checks
+/// traversed containers and rejects ambiguity only at a selected object key;
+/// unrelated duplicate pairs remain untouched. It does not validate the
+/// whole DOM, evaluate a schema, resolve external resources or edit paths.
+/// The lookup budget is separate from parsing and charges token work plus
+/// linear object key comparisons (including ambiguity detection).
+pub fn Pointer.resolve(pointer:Pointer,root:std.json.Value,work_limit:u64) -> view std.json.Value from { root } fails {PointerError} {
+    let budget=work_limit
+    pointer_spend(mut budget,pointer.text.len()+1u64)?
+    resolve_pointer(pointer,root,0u64,mut budget)?
+}

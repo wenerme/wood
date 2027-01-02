@@ -167,3 +167,23 @@ test "one prepared typed Service contract validates repeated independent inputs"
     }
     assert denied
 }
+
+test "schema and instance diagnostic JSON pointers can be inspected without a service call" {
+    let operation=page_operation()?
+    let value=std.json.Value.parse(r#"{"selection":{"kind":"future"}}"#)?
+    let checked=try {
+        wood.jsonschema.validate(operation.input_schema,value,100000u64)?
+        false
+    } catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>{
+            assert keyword=="oneOf"
+            let schema_pointer=wood.json.Pointer.parse(schema_path,10000u64)?
+            let schema_target=schema_pointer.resolve(operation.input_schema.as_value(),10000u64)?
+            let instance_pointer=wood.json.Pointer.parse(instance_path,10000u64)?
+            let instance_target=instance_pointer.resolve(value,10000u64)?
+            schema_target is .List{..} && instance_target.encode()==r#"{"kind":"future"}"#
+        },
+        _=>?,
+    }
+    assert checked
+}
