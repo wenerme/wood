@@ -361,3 +361,11 @@ whitespace and line/block comments. 616 inputs across five entry rules
 produce 3,080 verified Peggy outcomes, including the upstream EOF and
 UTF-16 boundaries. Native and portable importing consumers execute the
 generated code; this remains a lexical slice.
+
+The [PostgreSQL numeric/integer/dollar-tag closure](../tools/peg-wode-pg-number/README.md)
+now admits a narrowly proven inverted-class optimizer barrier. The exact
+seven-rule action-free closure previously failed the conservative generator
+guard. It now generates and executes 753 independent Peggy recognition
+and capture cases; ten unsafe/unknown optimizer controls remain refused.
+Native and freestanding WASM run the standalone generated source. This
+is not a complete SQL lexer or parser.
