@@ -201,3 +201,9 @@ json-unique-reference:
 
 miniquery-ownership-ab-check:
     python3 tools/peg-wode-bench/main-profile/check_receipt.py --self-test
+
+json-pointer-lookup-reference:
+    python3 scripts/check-json-pointer-lookup.py
+
+miniquery-native-format-reference wode:
+    node tools/miniquery-native-format/oracle.mjs "{{wode}}" --check
