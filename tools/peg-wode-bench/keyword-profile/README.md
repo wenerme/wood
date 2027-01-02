@@ -18,13 +18,14 @@ plus malformed internal capture checks.
 
 ## Reproducible isolated sources
 
-From the repository containing these scripts, point the renderers at a
-clean baseline checkout of `0edb866b32b92b26197c990cb387109fe955c32a`.
-The optimized checkout intentionally fails the old-hook hash guard. The
-separate baseline permits the experiment to be replayed after integration:
+From the current repository root, point the renderer at a separate
+checkout of the exact pre-keyword baseline Wood `2b6a2aa` (the same
+Main45 baseline files as the archived ownership candidate). Once the
+keyword implementation is integrated, do not render from the new packed
+source or silently update the historical pins:
 
-    python tools/peg-wode-bench/keyword-profile/prepare.py --repo /path/to/baseline --out /tmp/keyword-candidate
-    python tools/peg-wode-bench/keyword-profile/prepare_native_ab.py --repo /path/to/baseline \
+    python tools/peg-wode-bench/keyword-profile/prepare.py --repo /path/to/wood-baseline --out /tmp/keyword-candidate
+    python tools/peg-wode-bench/keyword-profile/prepare_native_ab.py --repo /path/to/wood-baseline \
         --candidate /tmp/keyword-candidate --out /tmp/keyword-native-ab
 
 The first produces eight hook copies and one Blood test source. The exact
@@ -71,8 +72,27 @@ and validate actual JSONL:
         tools/peg-wode-bench/miniquery-main-corpus.json \
         /tmp/baseline-meter.jsonl /tmp/packed-meter.jsonl
 
-Expected semantic counters are identical; site counts are not actual
-allocation counts or copy bytes. Preserve raw results, not just summary.
+The fresh native meter run rebuilt both exact executables and passed
+check, lint, release build, execution and strict row validation. The
+large Copy meter structs and one shadowed parameter produced three
+scratch-only lint advisories per variant; production candidate lint
+had zero findings. Both metered streams contain 1,830 rows and are
+byte-identical, reproducing the historical raw and summary hashes.
+[Manifest](receipts/native-meter/manifest.json),
+[summary](receipts/native-meter/summary.json) and one deterministic
+[gzip-compressed identical stream](receipts/native-meter/identical.jsonl.gz)
+are retained. Decompress the raw stream, verify its SHA256 from the
+manifest and reuse that exact data as both checker arguments:
+
+    gzip -dc tools/peg-wode-bench/keyword-profile/receipts/native-meter/identical.jsonl.gz > /tmp/keyword-meter.jsonl
+    python tools/peg-wode-bench/keyword-profile/check_meter.py \
+        tools/peg-wode-bench/miniquery-main-corpus.json \
+        /tmp/keyword-meter.jsonl /tmp/keyword-meter.jsonl
+
+The independent checker previously compared the two separately executed
+raw files before archiving a single identical stream. Site counts are
+not actual allocation counts or copy bytes. No instrumented timing
+was collected.
 
 Separately build the unmetered native release benchmark entry point
 `wood.examples.peg_broader_bench_native.main` in both exact A/B
@@ -84,11 +104,10 @@ each with seven samples per group, preserve raw samples, host/load
 snapshots and same-order ratios. No JS or browser measurement is implied
 by this native-only experiment.
 
-The historical execution before a scratch reset is recorded separately
-in [historical-observation.md](historical-observation.md). The raw
-historical artifacts were lost, so the current source recovery is not a
-substitute for new runtime proof. No historical timing exists.
-
-The later actual unmetered measurement is recorded in
-[native-ab-results.md](native-ab-results.md), with exact raw and preflight
-receipts. It is independent of the historical scratch observations.
+Actual native A/B results are documented in [native-ab-results.md](native-ab-results.md)
+with raw samples and exact preflight. The independent current candidate
+native and Peggy receipts are in `receipts/`. Historical execution before
+scratch resets is separately recorded in
+[historical-observation.md](historical-observation.md); those historical
+artifacts were lost, and no historical keyword timing existed before the
+new measured receipt.

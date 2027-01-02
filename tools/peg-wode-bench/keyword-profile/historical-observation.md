@@ -41,3 +41,19 @@ not a currently reproducible raw receipt. Source recovery regenerated
 the exact candidate manifest; fresh runtime verification is required.
 An uninstrumented native A/B build was interrupted by environment reset,
 so **no keyword timing result exists**.
+
+A second environment generation rebuilt the same candidate on 0edb866.
+Fresh native 43-test and 3,634-row Peggy summaries were archived in
+`receipts/`; nine actual freestanding WASM builds again had zero
+imports and invoked to 1 before a second scratch reset, but that
+WASM-specific receipt was lost. The typed smoke hash differed from
+the earlier baseline because the public query layer had advanced.
+The third environment generation measured the actual native A/B and
+preserved its raw receipt in `receipts/native-ab-timing/`. Do not
+treat the historical observations as raw artifacts that still exist.
+
+The fresh meter rebuild in the third environment generation reproduced
+both historical binary hashes and identical raw/summary hashes.
+The new actual raw artifact is now available in
+`receipts/native-meter/`; it was verified against two independently
+executed meter binaries before a single compressed copy was archived.

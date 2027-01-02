@@ -8,7 +8,7 @@ block differs. Both binary SHA256 values also matched their previous
 exact rebuild: baseline `4be00246…` (865,856 bytes), packed
 `5ce692da…` (864,064 bytes). Independent exact native capture/resource
 preflight and all nine checksum groups succeeded before timing. See
-[`verified-native-ab-preflight-rebuilt.json`](receipts/verified-native-ab-preflight-rebuilt.json).
+[`preflight.json`](receipts/native-ab-timing/preflight.json).
 
 The exclusive quiet timing slot ran from 2027-01-02 06:59:32 UTC to
 07:00:42 UTC, forward baseline→packed and reverse packed→baseline.
@@ -18,9 +18,14 @@ from 0.82/0.28/0.10 to 0.94/0.43/0.17; one runnable at start/end,
 two at the reverse-baseline boundary. Shared host contention remains
 possible despite no competing local compile. Raw files and host
 records are in receipts; `check_native_ab.py` reconstructs the checked
-[summary](receipts/native-ab-summary.json) from the exact sample files
-(rename/copy to the original forward/reverse filenames if replaying
-the checker). Each cell's p50 is elapsed_ns/rounds/cases converted to µs.
+[summary](receipts/native-ab-timing/summary.json) from the exact sample files.
+Re-run directly from the repository root:
+
+    python tools/peg-wode-bench/keyword-profile/check_native_ab.py \
+        tools/peg-wode-bench/keyword-profile/native-ab-manifest.json \
+        tools/peg-wode-bench/keyword-profile/receipts/native-ab-timing/preflight.json \
+        tools/peg-wode-bench/keyword-profile/receipts/native-ab-timing
+Each cell's p50 is elapsed_ns/rounds/cases converted to µs.
 
 | Group | Cases | Forward p50 µs base → packed | Reverse p50 µs base → packed | Speedup F/R |
 |---|---:|---:|---:|---:|
@@ -47,6 +52,13 @@ deterministic native binary is 1,792 bytes smaller.
 
 There are no JavaScript or guest/browser WASM timings in this run. It
 must not be substituted for the separate JS/native/WASM ownership
-benchmark or public typed phase workload. Historical site counter
-observations are separate from measured native execution; instrumented
-artifacts were never timed.
+benchmark or public typed phase workload. Fresh site counter
+receipts are separate from measured native execution; instrumented
+artifacts were never timed. Both exact meter executions yielded
+byte-identical 1,830-row outputs. For the default capture path, mixed
+283 inputs made 714 reserved calls (142 length eligible); accepted
+242 made 613 (106 eligible); the realistic six made 50 (38 eligible);
+long and late-rejected six each made 270 (270 eligible). All sampled
+labels were valid and ASCII. This confirms dynamic exposure to the
+changed lookup, not an isolated allocation or causality estimate.
+See [meter summary](receipts/native-meter/summary.json).
