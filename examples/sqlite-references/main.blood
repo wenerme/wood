@@ -1,0 +1,16 @@
+namespace wood.examples.sqlite_references
+priv fn smoke()->bool fails {wood.lang.sqlite.references.Error,std.Malformed}{
+    let .Some(clause)=wood.lang.sqlite.references.parse("references parent(id) on delete cascade on update set null not deferrable initially immediate",true)? else{return false}
+    if clause.table.to_utf8()? !="parent"||clause.clauses.len()!=2u64{return false}
+    let .Some(columns)=clause.columns else{return false}
+    if columns.len()!=1u64||columns[0].to_utf8()? !="id"{return false}
+    let .On{event,action}=clause.clauses[0].kind else{return false}
+    if event!=wood.lang.sqlite.references.Event.Delete||action!=wood.lang.sqlite.references.Action.Cascade{return false}
+    let .Some(deferral)=clause.deferral else{return false}
+    if deferral.deferrable||deferral.initially!=.Some(wood.lang.sqlite.references.Initial.Immediate){return false}
+    wood.lang.sqlite.references.format_utf8(clause)? =="REFERENCES parent (id) ON DELETE CASCADE ON UPDATE SET NULL NOT DEFERRABLE INITIALLY IMMEDIATE"
+}
+@export("wood_sqlite_references_smoke")
+pub fn wood_sqlite_references_smoke()->u32{let result:Option<bool> =try smoke();if result==.Some(true){1u32}else{0u32}}
+pub fn main()->u8{let result:Option<bool> =try smoke();if result==.Some(true){0u8}else{1u8}}
+test "independent SQLite foreign-key clause consumer"{assert smoke()?}

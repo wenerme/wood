@@ -459,7 +459,7 @@ pub fn run_selected(args: Vec<str>, environment: std.sys.EnvMap, catalog: wood.s
                 if !backend_matches(selected, environment, backend)? {
                     return usage_error("selected service backend is not available in this host")?
                 }
-                invoke("retry", "delay", "{\"attempt\":$attempt}")?
+                invoke_retry(attempt)?
             },
         }
     } catch {
@@ -539,6 +539,13 @@ pub fn start_remote_with_stdin(args:Vec<str>,environment:std.sys.EnvMap,document
             },
             _ => return .None,
         },
+        .RetryDelay{attempt}=>{
+            if service.value!="retry" {return .None}
+            let body:Option<wood.service.Call>=try retry_declaration(attempt)
+            let .Some(request)=body else {return .None}
+            presentation=.RetryResult
+            .Call{body:move request,context:wood.service.remote.Context.new()}
+        },
         .Search{query,service_id,limit,offset}=>{
             let body:Option<wood.service.Call>=try search_declaration(service_id,query,limit,offset)
             let .Some(request)=body else {return .None}
@@ -561,6 +568,7 @@ pub fn remote_output_with_view(outcome:wood.service.remote.Outcome,presentation:
         .Described{schema} => describe_output(schema,presentation),
         .Called{value} => {
             if presentation is .SearchResult {search_output(value)}
+            else if presentation is .RetryResult {retry_output(value)}
             else {let text=value.encode();RemoteOutput{code:0u8,stdout:"$text\n",stderr:""}}
         },
         .InvalidOutput => RemoteOutput{code:1u8,stdout:"",stderr:"service invocation failed: invalid output\n"},

@@ -22,6 +22,15 @@ WOCTL_CONTEXT=local target/woctl context current
 just woctl service list
 ```
 
+The dedicated `retry-delay ATTEMPT` command uses the existing typed
+`retry.delay` contract in both native and browser remote hosts. A remote
+context must explicitly configure service ID `retry`; the command does not
+discover or select another service. The attempt and returned `delay_ms`
+are unsigned 64-bit integers. A malformed result fails with a fixed
+diagnostic; there is no retry of the invocation. Generic `service call`
+continues to return arbitrary admitted JSON.
+
+
 The two invocation forms return the same JSON object, `{"delay_ms":2000}`.
 The catalog is an explicitly supplied list of configured instances; a
 description is discovery, not an authorization to call an operation.

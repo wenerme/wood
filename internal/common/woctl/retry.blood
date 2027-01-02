@@ -41,19 +41,19 @@ pub fn decode_retry_config(value:std.json.Value)->wood.retry.Bounds fails {wood.
     bounds
 }
 
-priv fn bound_retry_field(move schema:wood.jsonschema.Schema,name:str)->wood.jsonschema.Schema fails {wood.jsonschema.Error} {
+priv fn bound_retry_field(schema:wood.jsonschema.Schema,name:str)->wood.jsonschema.Schema fails {wood.jsonschema.Error} {
     let .Some(property)=schema.property(name)? else {fail .ExpectedObject}
     let minimum=wood.jsonschema.Schema.with_keyword(move property,"minimum",.Number{value:std.json.Number{text:"1"}})?
-    let maximum=wood.jsonschema.Schema.with_keyword(move minimum,"maximum",.Number{value:std.json.Number{text:std.text.show(std.u64.MAX)}})?
-    wood.jsonschema.Schema.with_property(move schema,name,move maximum)?
+    wood.jsonschema.Schema.with_keyword(move minimum,"maximum",.Number{value:std.json.Number{text:std.text.show(std.u64.MAX)}})?
 }
 
 /// Compiler-derived closed Bounds schema, tightened to the actual numeric
 /// domain. Comparison between the fields remains a typed invariant.
 pub fn retry_config_schema()->wood.jsonschema.Schema fails {wood.jsonschema.Error} {
     let schema=wood.jsonschema.Schema.from_type<wood.retry.Bounds>()?
-    let initial=bound_retry_field(move schema,"initial_ms")?
-    bound_retry_field(move initial,"maximum_ms")?
+    let initial=bound_retry_field(schema,"initial_ms")?
+    let maximum=bound_retry_field(schema,"maximum_ms")?
+    wood.jsonschema.Schema.with_properties(move schema,[("initial_ms",move initial),("maximum_ms",move maximum)])?
 }
 
 pub layer wood.service.Runtime.LocalRetry: wood.service.Runtime needs { Retry } {

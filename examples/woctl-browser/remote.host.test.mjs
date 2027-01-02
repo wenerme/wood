@@ -449,3 +449,32 @@ test('typed search command invokes only explicit selected service and preserves 
   assert.equal(text(bad.stderr),'service invocation failed: invalid output\n');
   assert.deepEqual(calls,['POST','POST']);
 });
+
+test('typed retry-delay remote command uses identical declared operation and validates response',async()=>{
+  const cfg=config();
+  cfg.profiles[1].entries.find(e=>e.key==='remote_service').value='retry';
+  const calls=[];
+  let returned='{"delay_ms":9007199254740993}';
+  const remote=await loadWoodCliRemote(module,{endpoint,fetchImpl:async(url,options)=>{
+    calls.push([url,options.method,text(options.body)]);
+    assert.equal(options.headers.get('authorization'),null);
+    return response(returned);
+  }});
+  const args=['retry-delay','18446744073709551615'];
+  assert.equal(success(await remote.run(args,{config:cfg})),'{"delay_ms":9007199254740993}\n');
+  const expected=[endpoint+'/service/retry/call','POST','{"toolName":"delay","input":{"attempt":18446744073709551615}}'];
+  assert.deepEqual(calls,[expected]);
+  for(const bad of ['{}','{"delay_ms":null}','{"delay_ms":-1}','{"delay_ms":"private-fixture-value"}','{"delay_ms":18446744073709551616}']){
+    returned=bad;
+    calls.length=0;
+    assert.equal(text(failed(await remote.run(args,{config:cfg})).stderr),'service invocation failed: invalid output\n');
+    assert.deepEqual(calls,[expected]);
+  }
+  calls.length=0;
+  assert.equal((await remote.run(args,{config:config()})).abiError,'unsupported-command');
+  assert.equal((await remote.run(['retry-delay','-1'],{config:cfg})).abiError,'unsupported-command');
+  assert.deepEqual(calls,[]);
+  returned='{"unexpected":true}';
+  assert.equal(success(await remote.run(['service','call','retry','delay','--input','{}'],{config:cfg})),'{"unexpected":true}\n');
+  assert.equal(calls.length,1); // generic call retains native arbitrary JSON output
+});

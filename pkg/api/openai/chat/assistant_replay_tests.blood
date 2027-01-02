@@ -1,0 +1,87 @@
+namespace wood.api.openai.chat
+
+test "Chat response assistant replay preserves supplied nulls and native function custom tool records" {
+    let raw=r#"{"id":"fixture","object":"chat.completion","created":0,"model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":null,"refusal":null,"tool_calls":[{"type":"function","id":"call-fixture","function":{"name":"fixture","arguments":"{}","vendor":1.00e50}},{"type":"custom","id":"custom-fixture","custom":{"name":"fixture-custom","input":"opaque literal"}}]},"finish_reason":"tool_calls"}]}"#
+    let response=Response.decode(raw)?
+    let value=response.choices[0].message
+    let strict=value.to_input_message()?
+    assert strict.content is .Clear && strict.refusal is .Clear
+    let .Some(calls)=strict.tool_calls else{assert false;return}
+    assert calls.len()==2u64
+    let .Function{id,function,..}=calls[0] else{assert false;return}
+    assert id=="call-fixture" && function.arguments=="{}" && function.extensions.wire().encode()==r#"{"vendor":1.00e50}"#
+    let .Custom{id:custom_id,custom,..}=calls[1] else{assert false;return}
+    assert custom_id=="custom-fixture" && custom.input=="opaque literal"
+    let role:RoleMessage=.Assistant{value:strict}
+    let expected=r#"{"role":"assistant","content":null,"refusal":null,"tool_calls":[{"type":"function","id":"call-fixture","function":{"name":"fixture","arguments":"{}","vendor":1.00e50}},{"type":"custom","id":"custom-fixture","custom":{"name":"fixture-custom","input":"opaque literal"}}]}"#
+    assert role.encode()?==expected
+    assert RoleMessage.decode(expected)?.encode()?==expected
+    assert response.encode()?==raw
+}
+test "Chat output-only audio annotation and unknown fields require explicit omission decision" {
+    let raw=r#"{"id":"fixture","object":"chat.completion","created":0,"model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":"provided fixture","refusal":null,"annotations":[{"type":"url_citation","url_citation":{"end_index":1,"start_index":0,"title":"fixture","url":"https://fixture.invalid"}}],"audio":{"id":"audio-fixture","data":"opaque-fixture","expires_at":0,"transcript":"supplied fixture","vendor":1.00e50},"tool_calls":null,"vendor":9007199254740993},"finish_reason":"stop"}]}"#
+    let response=Response.decode(raw)?
+    let value=response.choices[0].message
+    let projection=value.project_replay()?
+    assert projection.omissions==[
+        AssistantReplayOmission.OutputAnnotations,.AudioOutputDetails,.AudioOutputExtensions,.NullToolCalls,.OutputExtensions,
+    ]
+    assert (try value.to_input_message()).is_err()
+    let .Set{value:prior}=projection.message.audio else{assert false;return}
+    assert prior.id=="audio-fixture" && prior.extensions.wire().encode()=="{}"
+    let role:RoleMessage=.Assistant{value:projection.message}
+    let expected=r#"{"role":"assistant","content":"provided fixture","refusal":null,"audio":{"id":"audio-fixture"}}"#
+    assert role.encode()?==expected
+    assert response.encode()?==raw
+    let .Set{value:audio}=value.audio else{assert false;return}
+    assert audio.expires_at==0u64 && audio.transcript=="supplied fixture" && audio.data=="opaque-fixture"
+}
+test "legacy call and nullable audio replay retain direction-specific presence without invention" {
+    let value=ResponseMessage{role:.Assistant,content:.Unchanged,function_call:.Set{value:FunctionCall.new("fixture","opaque")},audio:.Clear,extensions:wood.api.wire.Extensions.empty()}
+    let message=value.to_input_message()?
+    let role:RoleMessage=.Assistant{value:message}
+    assert role.encode()?==r#"{"role":"assistant","function_call":{"name":"fixture","arguments":"opaque"},"audio":null}"#
+    let nullable=ResponseMessage{role:.Assistant,content:.Clear,refusal:.Clear,function_call:.Clear,audio:.Clear,extensions:wood.api.wire.Extensions.empty()}
+    let exact:RoleMessage=.Assistant{value:nullable.to_input_message()?}
+    assert exact.encode()?==r#"{"role":"assistant","content":null,"refusal":null,"function_call":null,"audio":null}"#
+    let sparse=ResponseMessage{role:.Assistant,extensions:wood.api.wire.Extensions.empty()}
+    assert (try sparse.project_replay()).is_err()
+    let unknown=ResponseMessage{role:.Unknown{wire:"future"},content:.Clear,extensions:wood.api.wire.Extensions.empty()}
+    assert (try unknown.project_replay()).is_err()
+    let presence=ResponseMessage{role:.Assistant,content:.Set{value:""},annotations:.Clear,tool_calls:.Clear,extensions:wood.api.wire.Extensions.empty()}
+    let projected=presence.project_replay()?
+    assert projected.omissions==[AssistantReplayOmission.OutputAnnotations,.NullToolCalls]
+    let input:RoleMessage=.Assistant{value:projected.message}
+    assert input.encode()?==r#"{"role":"assistant","content":""}"#
+}
+
+test "direct final Chat response DTO constructs known and future call variants and supplied text" {
+    let ext=wood.api.wire.Extensions.empty()
+    let message=ResponseMessage{
+        role:.Assistant,content:.Set{value:""},refusal:.Set{value:"fixture note"},
+        tool_calls:.Set{value:[
+            .Function{id:"f",function:FunctionCall.new("fixture","{}"),extensions:ext.clone()},
+            .Custom{id:"c",custom:CustomCall.new("fixture-custom","opaque"),extensions:ext.clone()},
+            .Unknown{kind:"future_call",extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"n":1.00e99}"#)?,[])?},
+        ]},
+        extensions:ext.clone(),
+    }
+    let response=Response.new("direct",0,"fixture",[Choice{index:0,message:message.clone(),extensions:ext.clone()}])
+    let raw=r#"{"id":"direct","object":"chat.completion","created":0,"model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":"","refusal":"fixture note","tool_calls":[{"type":"function","id":"f","function":{"name":"fixture","arguments":"{}"}},{"type":"custom","id":"c","custom":{"name":"fixture-custom","input":"opaque"}},{"type":"future_call","n":1.00e99}]}}]}"#
+    assert response.encode()?==raw
+    let parsed=Response.decode(raw)?
+    let value=parsed.choices[0].message
+    assert value.role is .Assistant && value.content==.Set{value:""} && value.refusal==.Set{value:"fixture note"}
+    let .Set{value:calls}=value.tool_calls else{assert false;return}
+    let .Unknown{kind,extensions}=calls[2] else{assert false;return}
+    assert kind=="future_call" && extensions.wire().encode()==r#"{"n":1.00e99}"#
+    let projection=value.to_input_message()?
+    let role:RoleMessage=.Assistant{value:projection}
+    assert role.encode()?==r#"{"role":"assistant","content":"","refusal":"fixture note","tool_calls":[{"type":"function","id":"f","function":{"name":"fixture","arguments":"{}"}},{"type":"custom","id":"c","custom":{"name":"fixture-custom","input":"opaque"}},{"type":"future_call","n":1.00e99}]}"#
+    let legacy=ResponseMessage{role:.Assistant,function_call:.Set{value:FunctionCall.new("fixture","opaque")},extensions:ext.clone()}
+    let legacy_response=Response.new("legacy",0,"fixture",[Choice{index:0,message:legacy,extensions:ext.clone()}])
+    let expected=r#"{"id":"legacy","object":"chat.completion","created":0,"model":"fixture","choices":[{"index":0,"message":{"role":"assistant","function_call":{"name":"fixture","arguments":"opaque"}}}]}"#
+    assert legacy_response.encode()?==expected
+    let legacy_parsed=Response.decode(expected)?
+    assert legacy_parsed.choices[0].message.function_call is .Set{..}
+}

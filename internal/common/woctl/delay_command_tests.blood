@@ -1,0 +1,33 @@
+namespace common.woctl
+
+test "retry command typed declaration preserves unsigned 64-bit attempt and rejects malformed result" {
+    let request=retry_declaration(std.u64.MAX)?
+    assert request.service=="retry" && request.operation=="delay"
+    assert request.input.encode()==r#"{"attempt":18446744073709551615}"#
+    let good=retry_output(wood.json.parse(r#"{"delay_ms":9007199254740993}"#)?)
+    assert good.code==0u8 && good.stdout=="{\"delay_ms\":9007199254740993}\n" && good.stderr==""
+    for raw in ["{}",r#"{"delay_ms":null}"#,r#"{"delay_ms":-1}"#,r#"{"delay_ms":"private-fixture-value"}"#,r#"{"delay_ms":18446744073709551616}"#] {
+        let rejected=retry_output(wood.json.parse(raw)?)
+        assert rejected.code==1u8 && rejected.stdout=="" && rejected.stderr=="service invocation failed: invalid output\n"
+    }
+}
+
+test "stepped retry command selects only explicit configured retry and declares a single call without discovery" {
+    let config=wood.config.Document{
+        current_context:"remote",defaults:[],profiles:[wood.config.Profile{name:"remote",entries:[
+            wood.config.Entry{key:"backend",value:"remote"},
+            wood.config.Entry{key:"remote_url",value:"http://127.0.0.1:43210"},
+            wood.config.Entry{key:"remote_service",value:"retry"},
+        ]}],
+    }
+    let environment=std.sys.EnvMap.empty_in(.Exact)
+    let args:Vec<str>=["retry-delay","18446744073709551615"]
+    let .Some(invocation)=start_remote(args,environment,config) else {assert false;return}
+    assert invocation.presentation is .RetryResult
+    let .Some(pending)=invocation.session.pending() else {assert false;return}
+    assert pending.id==1u64 && pending.request.method=="POST"
+    assert pending.request.url=="http://127.0.0.1:43210/service/retry/call"
+    assert pending.request.body==.Some(std.bytes.of_str(r#"{"toolName":"delay","input":{"attempt":18446744073709551615}}"#))
+    let changed=config.edit_profile("remote","remote_service",.Set{value:"other"})?
+    assert start_remote(args,environment,changed.document).is_none()
+}

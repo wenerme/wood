@@ -1,0 +1,63 @@
+namespace wood.api.openai.chat
+
+/// Presence of reported output data that has no corresponding assistant
+/// input field. Diagnostics describe only field categories, not values.
+@derive(Copy,std.Eq)
+pub enum AssistantReplayOmission {
+    OutputAnnotations
+    AudioOutputDetails
+    AudioOutputExtensions
+    NullToolCalls
+    OutputExtensions
+}
+/// This is an explicit projection, not a replacement for the source DTO.
+/// The original returned ResponseMessage is never modified.
+pub struct AssistantReplayProjection {
+    pub message:AssistantInputMessage
+    pub omissions:Vec<AssistantReplayOmission>
+}
+
+/// Build the documented assistant input shape directly from supplied native
+/// response fields. Unknown response-only data is reported rather than
+/// assumed to be accepted input. Does not execute any tool, inspect audio
+/// bytes or resolve an audio identifier, infer expiry, or add a new turn.
+pub fn ResponseMessage.project_replay(v:ResponseMessage)->AssistantReplayProjection fails {wood.api.wire.WireError}{
+    if !(v.role is .Assistant){fail .WrongProtocol{expected:"assistant response role"}}
+    let omissions=Vec.new<AssistantReplayOmission>()
+    let content:std.FieldPatch<AssistantContent> = match v.content{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:.Text{text:value.clone()}},
+    }
+    if !(v.annotations is .Unchanged){omissions.push(.OutputAnnotations)}
+    let audio:std.FieldPatch<PriorAudio> = match v.audio{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{
+            omissions.push(.AudioOutputDetails)
+            if value.extensions.wire().len()>0u64{omissions.push(.AudioOutputExtensions)}
+            .Set{value:PriorAudio.new(value.id)}
+        },
+    }
+    let calls:Option<Vec<ToolCall>> = match v.tool_calls{
+        .Unchanged=>.None,
+        .Clear=>{omissions.push(.NullToolCalls);.None},
+        .Set{value}=>.Some(value.clone()),
+    }
+    if v.extensions.wire().len()>0u64{omissions.push(.OutputExtensions)}
+    if content is .Unchanged && calls.is_none() && !(v.function_call is .Set{..}){
+        fail .Missing{field:"content"}
+    }
+    AssistantReplayProjection{
+        message:AssistantInputMessage{
+            content:move content,audio:move audio,refusal:v.refusal.clone(),
+            function_call:v.function_call.clone(),tool_calls:move calls,
+        },
+        omissions:move omissions,
+    }
+}
+
+/// Lossless convenience. A caller that explicitly wants a projection with
+/// output-only omissions must inspect project_replay and decide itself.
+pub fn ResponseMessage.to_input_message(v:ResponseMessage)->AssistantInputMessage fails {wood.api.wire.WireError}{
+    let result=v.project_replay()?
+    if result.omissions.len()!=0u64{fail .WrongProtocol{expected:"assistant replay without output-only omissions"}}
+    result.message.clone()
+}

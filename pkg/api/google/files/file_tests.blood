@@ -1,0 +1,27 @@
+namespace wood.api.google.files
+
+test "File preserves int64 string metadata, open states and native status separately" {
+    let raw=r#"{"name":"files/fixture-1","displayName":"","sizeBytes":"9007199254740993","downloadUri":null,"state":"future-state","source":"REGISTERED","videoMetadata":{"videoDuration":"0.010s","unknown":1.00e99},"error":{"code":0,"message":"","details":[],"future":false},"unknown":null}"#
+    let value=File.decode(raw)?
+    assert value.size_bytes==.Set{value:"9007199254740993"} && value.download_uri is .Clear
+    let .Set{value:.Unknown{wire}}=value.state else {assert false;return}
+    assert wire=="future-state" && value.source is .Set{value:.Registered}
+    let .Set{value:video}=value.video_metadata else {assert false;return}
+    let .Set{value:status}=value.error else {assert false;return}
+    assert video.video_duration==.Set{value:"0.010s"} && status.code==.Set{value:0} && value.encode()?==raw
+    value.display_name=.Set{value:"Fixture"}
+    assert value.encode()?.contains(r#""unknown":1.00e99"#)
+    assert File.new().encode()?=="{}"
+}
+test "File known malformed shapes, status int32 bounds and list presence" {
+    for raw in [r#"{"sizeBytes":0}"#,r#"{"state":false}"#,r#"{"videoMetadata":{"videoDuration":1}}"#,r#"{"error":{"code":2147483648}}"#,r#"{"error":{"details":[null]}}"#]{
+        let malformed:Option<File> = try File.decode(raw)
+        assert malformed is .None
+    }
+    assert ListResponse.decode("{}")?.files is .Unchanged
+    assert ListResponse.decode(r#"{"files":null,"nextPageToken":null}"#)?.files is .Clear
+    let empty=ListResponse.decode(r#"{"files":[],"nextPageToken":""}"#)?
+    assert empty.next_page_token==.Set{value:""} && empty.encode()?==r#"{"files":[],"nextPageToken":""}"#
+    let malformed:Option<ListResponse> = try ListResponse.decode(r#"{"files":[false]}"#)
+    assert malformed is .None
+}

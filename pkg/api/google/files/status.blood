@@ -1,0 +1,58 @@
+namespace wood.api.google.files
+
+/// File-local google.rpc.Status metadata, distinct from HTTP error
+/// envelopes. Detail objects may carry future typed protobuf Any values.
+pub struct Status {
+    pub code:std.FieldPatch<i64> = .Unchanged
+    pub message:std.FieldPatch<str> = .Unchanged
+    pub details:std.FieldPatch<Vec<std.json.Value>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn Status.new()->Status{Status{}}
+priv fn validate_status_code(code:std.FieldPatch<i64>) fails {wood.api.wire.WireError}{
+    if code is .Set{value}{
+        if value < -2147483648i64 || value > 2147483647i64{fail .OutOfRange{field:"code"}}
+    }
+}
+pub fn Status.from_value(v:std.json.Value)->Status fails {wood.api.wire.WireError}{
+    let code=wood.api.wire.field_i64(v,"code")?
+    validate_status_code(code)?
+    Status{
+        code:code,message:wood.api.wire.field_string(v,"message")?,
+        details:match wood.api.wire.wire_field(v,"details")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,
+            .Set{value}=>{
+                if !value.is_array(){fail .WrongType{field:"details",expected:"array"}}
+                let items=Vec.new<std.json.Value>()
+                for i in 0u64..value.len(){
+                    let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"details"}}
+                    let raw=entry.to_owned()
+                    if !raw.is_object(){fail .WrongType{field:"details",expected:"object entries"}}
+                    items.push(move raw)
+                }
+                .Set{value:move items}
+            }
+        },
+        extensions:wood.api.wire.Extensions.from_object(v,["code","message","details"])?
+    }
+}
+pub fn Status.to_value(v:Status)->std.json.Value fails {wood.api.wire.WireError}{
+    validate_status_code(v.code)?
+    let b=std.json.object()
+    match v.code{.Unchanged=>{},.Clear=>{b.push("code",.Null)},.Set{value}=>{b.push("code",.Number{value:std.json.Number{text:std.text.show(value)}})}}
+    file_string(mut b,"message",v.message)
+    match v.details{
+        .Unchanged=>{},.Clear=>{b.push("details",.Null)},
+        .Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for detail in value{
+                if !detail.is_object(){fail .WrongType{field:"details",expected:"object entries"}}
+                items.push(detail.clone())
+            }
+            b.push("details",.List{items:move items})
+        }
+    }
+    v.extensions.merge(b.finish(),["code","message","details"])?
+}
+pub fn Status.decode(text:str)->Status fails {std.json.Bad,wood.api.wire.WireError}{Status.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Status.encode(v:Status)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

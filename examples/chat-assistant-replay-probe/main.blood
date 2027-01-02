@@ -1,0 +1,60 @@
+namespace wood.examples.chat_assistant_replay_probe
+
+priv fn supplied_reply()->str {
+    r#"{"id":"first_fixture","object":"chat.completion","created":0,"model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":null,"refusal":null,"tool_calls":[{"type":"function","id":"call_fixture","function":{"name":"fixture_color","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}"#
+}
+priv fn expected()->str {
+    r#"{"model":"fixture","messages":[{"role":"user","content":"What is the fixed fixture color?"},{"role":"assistant","content":null,"refusal":null,"tool_calls":[{"type":"function","id":"call_fixture","function":{"name":"fixture_color","arguments":"{}"}}]},{"role":"tool","content":"blue","tool_call_id":"call_fixture"}],"stream":false,"tools":[{"type":"function","function":{"name":"fixture_color"}}]}"#
+}
+/// Explicit caller-provided fixed result for one matching synthetic history.
+/// No function is invoked, arbitrary tool name is never dispatched.
+priv fn bind()->wood.req.Request fails {std.json.Bad,wood.api.wire.WireError,wood.req.RequestError}{
+    let response=wood.api.openai.chat.Response.decode(supplied_reply())?
+    let assistant=response.choices[0].message.to_input_message()?
+    let .Some(calls)=assistant.tool_calls else{fail .WrongProtocol{expected:"fixture call"}}
+    if calls.len()!=1u64{fail .WrongProtocol{expected:"one fixture call"}}
+    let .Function{id,function,..}=calls[0] else{fail .WrongProtocol{expected:"fixture call"}}
+    if id!="call_fixture" || function.name!="fixture_color" || function.arguments!="{}"{fail .WrongProtocol{expected:"fixed fixture call"}}
+    let call_id=id.clone()
+    let value=wood.api.openai.chat.Request.from_role_messages("fixture",[
+        .User{value:wood.api.openai.chat.UserMessage{content:.Text{text:"What is the fixed fixture color?"}}},
+        .Assistant{value:assistant},
+        .Tool{value:wood.api.openai.chat.ToolResultMessage{tool_call_id:call_id,content:.Text{text:"blue"}}},
+    ])?
+    value.stream=.Set{value:false}
+    value.tools=.Set{value:[.Function{function:wood.api.openai.chat.FunctionDefinition.new("fixture_color"),extensions:wood.api.wire.Extensions.empty()}]}
+    value.validate_roles()?
+    wood.api.openai.operations.prepare_typed_chat(wood.req.Client.new("https://fixture.invalid/v1"),wood.req.Options.new(),value)?
+}
+priv fn request_matches(v:wood.req.Request)->bool{
+    let .Some(body)=v.body else{return false}
+    let text:Option<str> = try body.clone().into_str()
+    v.method=="POST" && v.url=="https://fixture.invalid/v1/chat/completions" && v.response_format==.Json && text==.Some(expected())
+}
+priv fn fixed_response()->wood.req.Response{
+    wood.req.Response{status:200u16,headers:[],body:std.text.into_bytes(r#"{"id":"final_fixture","object":"chat.completion","created":0,"model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":"Blue."},"finish_reason":"stop"}],"usage":{"prompt_tokens":15,"completion_tokens":2,"total_tokens":17}}"#).into_vec()}
+}
+priv fn reply_matches(raw:wood.req.Response)->bool{
+    let .Success{value,..}=wood.api.openai.operations.decode_typed_chat(raw) else{return false}
+    let .Set{value:usage}=value.usage else{return false}
+    value.id=="final_fixture" && value.choices[0].message.content==.Set{value:"Blue."} && usage.total_tokens==17u64
+}
+@export("wood_chat_assistant_replay_probe")
+pub fn wood_chat_assistant_replay_probe()->u32{
+    let request:Option<wood.req.Request> = try bind()
+    let .Some(value)=request else{return 0u32}
+    if request_matches(value) && reply_matches(fixed_response()){1u32}else{0u32}
+}
+priv layer wood.req.Transport.ChatReplayFixture:wood.req.Transport{
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        if !request_matches(request){fail .Unavailable}
+        fixed_response()
+    }
+}
+test "external Chat assistant response direct replay binds fixed offline result preserving nullable content" {
+    let request=bind()?
+    assert request_matches(request)
+    provide {wood.req.Transport.ChatReplayFixture}{
+        assert reply_matches(wood.req.execute(request)?)
+    }
+}

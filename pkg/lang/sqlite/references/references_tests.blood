@@ -1,0 +1,80 @@
+namespace wood.lang.sqlite.references
+
+priv fn append_token(mut output:Vec<u16>,token:wood.lang.sqlite.lex.identifier.Token){
+    output.push(match token.quote{.Bare=>0u16,.Double=>1u16,.Backtick=>2u16,.Bracket=>3u16,.Single=>4u16})
+    let units=token.utf16()
+    output.push(units.len().to_u16())
+    for unit in units{output.push(unit)}
+}
+priv fn signature(clause:Clause)->Vec<u16>{
+    let output=Vec.new<u16>()
+    append_token(mut output,clause.table)
+    match clause.columns{
+        .None=>output.push(0u16),
+        .Some(columns)=>{output.push(columns.len().to_u16());for token in columns{append_token(mut output,token)}},
+    }
+    output.push(clause.clauses.len().to_u16())
+    for option in clause.clauses{
+        match option.kind{
+            .Match{name}=>{output.push(0u16);append_token(mut output,name)},
+            .On{event,action}=>{
+                output.push(1u16)
+                output.push(match event{.Delete=>0u16,.Update=>1u16})
+                output.push(match action{.SetNull=>0u16,.SetDefault=>1u16,.NoAction=>2u16,.Cascade=>3u16,.Restrict=>4u16})
+            },
+        }
+    }
+    match clause.deferral{
+        .None=>output.push(0u16),
+        .Some(value)=>{
+            output.push(if value.deferrable{2u16}else{1u16})
+            output.push(match value.initially{.None=>0u16,.Some(.Deferred)=>1u16,.Some(.Immediate)=>2u16})
+        },
+    }
+    output
+}
+test "exact pinned Wode foreign-key clause AST, ordered option locations and formatter readback"{
+    let accepted=0u64
+    let rejected=0u64
+    for group in 0u64..case_groups(){
+        for c in cases(group){
+            let actual:Result<Option<Clause>,Error> =try parse_units(c.input,true)
+            match c.expected{
+                .Mismatch=>{assert actual is .Ok(.None);rejected=rejected+1u64},
+                .Accepted{signature:expected,formatted,option_locs}=>{
+                    let .Ok(.Some(clause))=actual else{assert false;return}
+                    assert signature(clause)==expected
+                    assert clause.loc==.Some(wood.lang.sqlite.lex.literal.Span{start:0u64,end:c.input.len()})
+                    assert clause.clauses.len()==option_locs.len()
+                    for i in 0u64..option_locs.len(){assert clause.clauses[i].loc==.Some(option_locs[i])}
+                    let rendered=format_units(clause)?
+                    assert rendered==formatted
+                    let .Some(reparsed)=parse_units(rendered,false)? else{assert false;return}
+                    assert reparsed.loc is .None
+                    for option in reparsed.clauses{assert option.loc is .None}
+                    assert signature(reparsed)==expected
+                    accepted=accepted+1u64
+                },
+            }
+        }
+    }
+    assert accepted==588u64
+    assert rejected==332u64
+}
+test "repeatable options, resource refusal and strict UTF8"{
+    let .Some(clause)=parse("REFERENCES parent ON DELETE CASCADE ON DELETE SET NULL MATCH x NOT DEFERRABLE",false)? else{assert false;return}
+    assert clause.clauses.len()==3u64
+    let .Some(deferral)=clause.deferral else{assert false;return}
+    assert !deferral.deferrable
+    assert deferral.initially is .None
+    let oversized=Vec.filled<u16>(1048577u64,32u16)
+    let result:Result<Option<Clause>,Error> =try parse_units(oversized,false)
+    assert result is .Err(.InputLimit)
+    let input=std.utf16.utf8_to_utf16("REFERENCES \"")
+    input.push(55296u16)
+    input.push(34u16)
+    let .Some(lone)=parse_units(input,false)? else{assert false;return}
+    assert format_units(lone)? ==input
+    let encoded:Option<str> =try format_utf8(lone)
+    assert encoded is .None
+}

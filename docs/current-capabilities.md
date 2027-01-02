@@ -28,7 +28,7 @@ does not establish application-level completeness.
   --input -` compiles once and writes matching raw JSONL records before EOF.
 - Public SQL lexical packages expose verified SQLite and PostgreSQL
   components (names, numbers, strings, paths, operator/type/scalar subsets).
-  SQLite additionally has generated typed transaction-control statements (BEGIN, COMMIT/END, ROLLBACK, SAVEPOINT, RELEASE) the pinned Wode write-PRAGMA subset, DROP and six non-ADD ALTER TABLE actions, with canonical formatting and exact Wode/Peggy reference. These do not constitute full SQL statement parsers or execution.
+  SQLite additionally has generated typed transaction-control statements (BEGIN, COMMIT/END, ROLLBACK, SAVEPOINT, RELEASE), the pinned Wode write-PRAGMA subset, DROP, six non-ADD ALTER TABLE actions, and the foreign-key REFERENCES clause, with canonical formatting and exact Wode/Peggy reference. These do not constitute full SQL statement parsers or execution.
 - `woody workspace list` and `woody workspace inspect` present native
   Blood package metadata; `woody workspace affected --path ...` computes a
   conservative reverse dependency closure from explicit changed paths.
