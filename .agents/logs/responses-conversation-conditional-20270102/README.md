@@ -25,3 +25,14 @@ Actual Blood compiler not yet run. Existing 3 count coverage sites have old
 markers pointing to renamed declarations; proposal includes 6 exact marker
 migrations, not additional coverage. New conditional coverage is limited
 to tested count/create/response native declarations/fields/union sites.
+
+Verified exact candidate eac95a85 (tree 8557334e), 5 frozen dependencies,
+scoped/full workspace check pass, lint zero, uncached native 185/185,
+generator all-target --check pass, Python tests 8/8, existing native
+codec-gen probe 1/1. Freestanding wasm32-unknown-unknown actual Wasmtime
+invoke returned 1, zero imports, 811712 bytes (gzip 229080), SHA256
+ff84f550ebf554baa3fcc5c365bee57dcbf6d6f8e1620ab0768eb86cb6822e8f.
+Actual merged ledger passes 9 new sites / 18 prior-unassessed dimensions
+and exactly 6 old marker replacements against 8695 canonical targets.
+One test-only ownership correction: clone borrowed returned reference
+before assigning into a new request. Final source snapshot stable.

@@ -1,5 +1,11 @@
 # Exact Wode SQLite Identifier lexical scope
 
+**Current generator:** the original Identifier start now shares the canonical
+four-start parser with [object/qualified/column names](../peg-wode-sqlite-name-path/README.md).
+The existing generation entry point delegates to that canonical generator,
+while the original oracle/fixtures/default start remain unchanged. The
+source sizes and measurements below describe the historical one-start proof.
+
 The typed facade `wood.lang.sqlite.lex.identifier.parse` / `parse_units`
 returns `Token { quote, decoded name }`, with quote Bare, Double, Backtick
 or Bracket. Preserves the exact UTF-16 name, including empty quoted names
@@ -50,5 +56,23 @@ four-rule closure, two generations byte-identical40,041 bytes SHA-256
 `c9470228d7b34f191b7a56cc9b098331ef89c26fcfe02e59eaa4a86d9037744f`.
 The generated child namespace prevents collisions with private string
 parser symbols in the same library. No runtime PEG dependency or new host
-capability. Facade and separate importer source-only pending compiler,
-Native and freestanding WASM checks.
+capability. Facade and separate importer verified below.
+
+
+## Verified implementation receipt
+
+Exact Wood main `296fab18f66f17d343f632fc244b5da45162d9d3` plus this
+isolated overlay, pinned Blood 0.0.30: library and independent importer both
+checked/linted with zero findings. Native SQLite lexical tests 9/9,
+including all 1,272 independent Identifier outcomes and existing parameter,
+trivia and string-value regressions; independent importer 1/1. `blood pkg
+lock` verified five external dependencies and left the original lock byte
+identical.
+
+Freestanding release `wasm32-unknown-unknown` build of export
+`wood.examples.sqlite_identifier.wood_sqlite_identifier_smoke` produced
+43,269 bytes, SHA-256
+`d48375b6d1c17e5b46ce33e1033cf17a781ebb894060a90a2908c327d5d1f9c1`.
+Actual Wasmtime and Node independently returned 1; the module has zero
+imports. This is typed lexical identifier compatibility, not a SQL parser or
+browser execution claim.

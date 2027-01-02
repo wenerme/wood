@@ -2,7 +2,7 @@ namespace wood.lang.sqlite.lex.identifier
 
 /// Original Wode identifier quoting kind, with absent quote represented Bare.
 @derive(Copy,Eq,Show)
-pub enum Quote { Bare, Double, Backtick, Bracket }
+pub enum Quote { Bare, Double, Backtick, Bracket, Single }
 pub struct Token { pub quote:Quote, priv units:Vec<u16> }
 pub fn Token.utf16(token:Token)->Vec<u16>{token.units.clone()}
 pub fn Token.to_utf8(token:Token)->str fails {std.Malformed}{std.utf16.utf16_to_utf8_strict(token.units)?}
@@ -33,6 +33,10 @@ priv fn hook_identifier_bracket(input:Vec<u16>,start:u64,end:u64,move labels:Vec
 }
 priv fn quoted_identifier(move labels:Vec<NamedCapture>,quote:u16,kind:i64)->Option<Capture>{
     let .Some(units)=one_text(move labels,[99u16,111u16,110u16,116u16,101u16,110u16,116u16]) else{return .None}
+    let .Some(decoded)=decode_pairs(move units,quote) else{return .None}
+    identifier_value(move decoded,kind)
+}
+priv fn decode_pairs(move units:Vec<u16>,quote:u16)->Option<Vec<u16>>{
     let decoded=Vec.new<u16>()
     let i=0u64
     while i<units.len(){
@@ -44,7 +48,7 @@ priv fn quoted_identifier(move labels:Vec<NamedCapture>,quote:u16,kind:i64)->Opt
         decoded.push(unit)
         i=i+1u64
     }
-    identifier_value(move decoded,kind)
+    .Some(move decoded)
 }
 priv fn hook_identifier_double(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{quoted_identifier(move labels,34u16,1i64)}
 priv fn hook_identifier_backtick(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{quoted_identifier(move labels,96u16,2i64)}
@@ -77,11 +81,14 @@ pub fn parse_units(input:Vec<u16>)->Option<Token> fails {Error}{
         _=>fail .Invariant,
     }
     let .Some(capture)=result else{return .None}
+    .Some(token_from_capture(move capture)?)
+}
+priv fn token_from_capture(move capture:Capture)->Token fails {Error}{
     let .List{items}=capture else{fail .Invariant}
     if items.len()!=2u64{fail .Invariant}
     let .Integer{value}=items[0] else{fail .Invariant}
     let .Text{units}=items[1] else{fail .Invariant}
-    let quote:Quote=match value{0i64=>.Bare,1i64=>.Double,2i64=>.Backtick,3i64=>.Bracket,_=>fail .Invariant}
-    .Some(Token{quote,units:units.clone()})
+    let quote:Quote=match value{0i64=>.Bare,1i64=>.Double,2i64=>.Backtick,3i64=>.Bracket,4i64=>.Single,_=>fail .Invariant}
+    Token{quote,units:units.clone()}
 }
 pub fn parse(input:str)->Option<Token> fails {Error}{parse_units(std.utf16.utf8_to_utf16(input))?}
