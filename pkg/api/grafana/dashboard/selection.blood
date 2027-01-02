@@ -1,0 +1,34 @@
+namespace wood.api.grafana.dashboard
+
+/// A read target only. Classic is the historical /api/dashboards path,
+/// distinct from the versioned resource API's classic-shaped v1 spec.
+@derive(Copy,std.Eq,std.Show)
+pub enum ReadTarget { Legacy, Resource { version: Version } }
+
+@derive(Copy,std.Eq,std.Show)
+pub enum Selection { Auto, Explicit { target: ReadTarget } }
+
+@derive(Copy,std.Eq,std.Show)
+pub enum Decision {
+    UseCurrent
+    ExplicitRead { target: ReadTarget }
+    RequireExplicit
+}
+
+/// Auto accepts the successfully observed current view only if there is no
+/// evidence of conversion from another exact version. It never chooses
+/// a downgrade or a new endpoint. Explicit is a caller's requested next
+/// read, not a claim of endpoint availability or write permission.
+pub fn choose_read(selection: Selection, detection: Detection) -> Decision {
+    if selection is .Explicit { target } { return .ExplicitRead { target } }
+    if detection is .Read { observation } {
+        match observation.storage {
+            .Unreported => return .UseCurrent,
+            .Reported { version } => {
+                if version == observation.representation { return .UseCurrent }
+            },
+            .Unknown { .. } => {},
+        }
+    }
+    .RequireExplicit
+}
