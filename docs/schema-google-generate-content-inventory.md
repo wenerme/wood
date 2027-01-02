@@ -260,3 +260,31 @@ threshold numbers. Pinned SDK bbd1aae3 maps it through both tool converters;
 REST and content.proto blob 1e37f868c5b66594ec120f46409cb843b8cbf616 list
 the nested mode and threshold. No local default threshold, tool invocation
 or model availability is inferred.
+
+ToolConfig now types RetrievalConfig (latLng, languageCode) and LatLng
+(latitude, longitude), four nested wire fields from the pinned SDK
+bbd1aae3 types.py and native Mldev content.proto blob
+1e37f868c5b66594ec120f46409cb843b8cbf616. Both pinned SDK ToolConfig
+converters pass through the object. Coordinates use exact JSON number
+lexemes, with nullable/missing distinctions and unknown extensions;
+languageCode is an opaque caller-supplied BCP-47 string. Location
+acquisition, normalization, geospatial range validation, retrieval,
+and provider eligibility are outside this declaration-only contract.
+
+The SDK-observed Vertex Retrieval declaration now types disableAttribution
+(deprecated upstream), VertexAISearch and its repeated DataStoreSpec
+objects. The pinned SDK bbd1aae3 types.py declarations and
+_Tool_to_vertex converter agree with the stable Vertex tool.proto
+blob 223f5d840cd53cb69e464b5fa0c72b71ca66dcd1 for these fields.
+The SDK additionally exposes externalApi, absent from that stable v1
+proto; externalApi and vertexRagStore remain named DOM, not recursive
+typed coverage. maxResults uses the native signed int32 range, not a
+locally inferred default or live service bound. Datastore/engine
+selection and resource/filter strings are preserved without evaluation.
+The existing Mldev explicit rejection of non-null retrieval is unchanged.
+
+Pinned Blood 0.0.30 source loading note: full native check/test accepts
+separate VertexAISearchDataStoreSpec and VertexAISearch files, but the
+freestanding exporting build rejected the nested type as an unbound name.
+Co-locating the two closely related public DTOs in vertex_ai_search.blood
+resolved that observed loader failure without changing namespace or API.

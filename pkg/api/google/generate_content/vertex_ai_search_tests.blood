@@ -1,0 +1,50 @@
+namespace wood.api.google.generate_content
+
+test "typed Vertex AI search declarations preserve provider resource strings and optional count" {
+    let spec=VertexAISearchDataStoreSpec{data_store:.Set{value:"projects/fixture/locations/global/collections/default_collection/dataStores/store"},filter:.Set{value:"category: ANY(\"fixture\")"}}
+    let search=VertexAISearch{data_store_specs:.Set{value:[move spec]},engine:.Set{value:"projects/fixture/locations/global/collections/default_collection/engines/engine"},max_results:.Set{value:0}}
+    let retrieval=Retrieval{disable_attribution:.Set{value:false},vertex_ai_search:.Set{value:move search}}
+    let tool=Tool{retrieval:.Set{value:move retrieval}}
+    tool.validate_mode(.Vertex)?
+    assert (try tool.validate_mode(.Mldev)).is_err()
+    let golden=r#"{"retrieval":{"disableAttribution":false,"vertexAiSearch":{"dataStoreSpecs":[{"dataStore":"projects/fixture/locations/global/collections/default_collection/dataStores/store","filter":"category: ANY(\"fixture\")"}],"engine":"projects/fixture/locations/global/collections/default_collection/engines/engine","maxResults":0}}}"#
+    assert tool.encode()?==golden
+    let decoded=Tool.decode(golden)?
+    let .Set{value:ret}=decoded.retrieval else {assert false;return}
+    let .Set{value:vs}=ret.vertex_ai_search else {assert false;return}
+    let .Set{value:specs}=vs.data_store_specs else {assert false;return}
+    assert vs.max_results==.Set{value:0} && specs.len()==1u64
+    assert specs[0].filter==.Set{value:"category: ANY(\"fixture\")"} && ret.disable_attribution==.Set{value:false}
+    assert decoded.encode()?==golden
+}
+test "vertex retrieval independently round trips partial observed sources and extensions" {
+    let raw=r#"{"retrieval":{"disableAttribution":null,"externalApi":{"opaque":1.00e50},"vertexAiSearch":{"dataStoreSpecs":[{"dataStore":"","filter":null,"future":1.00e99,"future":false}],"datastore":"fixture","engine":"fixture","maxResults":null,"vendor":false},"vertexRagStore":{},"future":null}}"#
+    let decoded=Tool.decode(raw)?
+    assert decoded.encode()?==raw
+    let .Set{value:ret}=decoded.retrieval else {assert false;return}
+    let .Set{value:vs}=ret.vertex_ai_search else {assert false;return}
+    let .Set{value:specs}=vs.data_store_specs else {assert false;return}
+    assert ret.disable_attribution is .Clear && vs.max_results is .Clear && vs.filter is .Unchanged
+    assert specs[0].data_store==.Set{value:""} && specs[0].filter is .Clear
+    assert specs[0].extensions.wire().encode()==r#"{"future":1.00e99,"future":false}"#
+    assert VertexAISearch.new().encode()?=="{}" && Retrieval.new().encode()?=="{}"
+    assert VertexAISearch.decode(r#"{"dataStoreSpecs":[]}"#)?.encode()?==r#"{"dataStoreSpecs":[]}"#
+    assert VertexAISearch.decode(r#"{"dataStoreSpecs":null}"#)?.data_store_specs is .Clear
+    assert Retrieval.decode(r#"{"vertexAiSearch":null}"#)?.vertex_ai_search is .Clear
+    let nullable=Tool.decode(r#"{"retrieval":null}"#)?
+    nullable.validate_mode(.Vertex)?;nullable.validate_mode(.Mldev)?
+}
+test "malformed nested vertex declarations and forged known fields reject" {
+    for raw in [r#"{"dataStoreSpecs":[null]}"#,r#"{"dataStoreSpecs":{}}"#,r#"{"dataStoreSpecs":[{"dataStore":false}]}"#,r#"{"maxResults":2147483648}"#,r#"{"maxResults":1.5}"#,r#"{"filter":false}"#,r#"{"datastore":null,"datastore":"x"}"#]{
+        let invalid:Option<VertexAISearch> = try VertexAISearch.decode(raw);assert invalid is .None
+    }
+    assert VertexAISearch.decode(r#"{"maxResults":-2147483648}"#)?.max_results==.Set{value:-2147483648i64}
+    let forged=VertexAISearch{max_results:.Set{value:-2147483649i64}}
+    let invalid:Option<str> = try forged.encode();assert invalid is .None
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"dataStoreSpecs":null}"#)?,[])?
+    let collision=VertexAISearch{extensions:move ext}
+    let bad:Option<str> = try collision.encode();assert bad is .None
+    for raw in [r#"{"vertexAiSearch":[]}"#,r#"{"externalApi":false}"#,r#"{"vertexRagStore":[]}"#]{
+        let invalid:Option<Retrieval> = try Retrieval.decode(raw);assert invalid is .None
+    }
+}

@@ -27,7 +27,7 @@ pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
 pub fn wood_google_tool_probe()->u32{let ok:Option<bool> = try all_probes();if ok==.Some(true){1u32}else{0u32}}
 test "external typed Gemini declaration and function replay probe" {assert probe()?}
 
-priv fn all_probes()->bool fails {std.json.Bad,wood.api.wire.WireError}{probe()? && file_search_probe()? && google_search_probe()? && retrieval_probe()?}
+priv fn all_probes()->bool fails {std.json.Bad,wood.api.wire.WireError}{probe()? && file_search_probe()? && google_search_probe()? && retrieval_probe()? && retrieval_config_probe()? && vertex_search_probe()?}
 priv fn file_search_probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
     let search=wood.api.google.generate_content.FileSearch.new(["fileSearchStores/fixture"])
     search.top_k=.Set{value:0}
@@ -61,3 +61,24 @@ priv fn retrieval_probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
     tool.encode()?==expected && wood.api.google.generate_content.Tool.decode(expected)?.encode()?==expected
 }
 test "external typed native dynamic retrieval declaration only" {assert retrieval_probe()?}
+
+priv fn retrieval_config_probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let coordinates=wood.api.google.generate_content.LatLng{latitude:.Set{value:std.json.Number{text:"-0.00e0"}},longitude:.Set{value:std.json.Number{text:"1.2500e0"}}}
+    let retrieval=wood.api.google.generate_content.RetrievalConfig{lat_lng:.Set{value:move coordinates},language_code:.Set{value:"en-US"}}
+    let config=wood.api.google.generate_content.ToolConfig{retrieval_config:.Set{value:move retrieval}}
+    config.validate_mode(.Mldev)?;config.validate_mode(.Vertex)?
+    let expected=r#"{"retrievalConfig":{"latLng":{"latitude":-0.00e0,"longitude":1.2500e0},"languageCode":"en-US"}}"#
+    config.encode()?==expected && wood.api.google.generate_content.ToolConfig.decode(expected)?.encode()?==expected
+}
+test "external typed caller-supplied native retrieval config" {assert retrieval_config_probe()?}
+
+priv fn vertex_search_probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let spec=wood.api.google.generate_content.VertexAISearchDataStoreSpec{data_store:.Set{value:"synthetic-store"},filter:.Set{value:"opaque filter"}}
+    let search=wood.api.google.generate_content.VertexAISearch{data_store_specs:.Set{value:[move spec]},engine:.Set{value:"synthetic-engine"},max_results:.Set{value:1}}
+    let retrieval=wood.api.google.generate_content.Retrieval{vertex_ai_search:.Set{value:move search}}
+    let tool=wood.api.google.generate_content.Tool{retrieval:.Set{value:move retrieval}}
+    tool.validate_mode(.Vertex)?
+    let expected=r#"{"retrieval":{"vertexAiSearch":{"dataStoreSpecs":[{"dataStore":"synthetic-store","filter":"opaque filter"}],"engine":"synthetic-engine","maxResults":1}}}"#
+    tool.encode()?==expected && wood.api.google.generate_content.Tool.decode(expected)?.encode()?==expected
+}
+test "external typed Vertex AI search declaration only" {assert vertex_search_probe()?}

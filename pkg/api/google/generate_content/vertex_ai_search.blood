@@ -1,0 +1,89 @@
+namespace wood.api.google.generate_content
+
+/// Caller-supplied datastore resource name and opaque search filter.
+/// Neither field is resolved, validated against a service, or executed.
+pub struct VertexAISearchDataStoreSpec {
+    pub data_store:std.FieldPatch<str> = .Unchanged
+    pub filter:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn VertexAISearchDataStoreSpec.new()->VertexAISearchDataStoreSpec{VertexAISearchDataStoreSpec{}}
+pub fn VertexAISearchDataStoreSpec.from_value(v:std.json.Value)->VertexAISearchDataStoreSpec fails {wood.api.wire.WireError}{
+    VertexAISearchDataStoreSpec{
+        data_store:wood.api.wire.field_string(v,"dataStore")?,
+        filter:wood.api.wire.field_string(v,"filter")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["dataStore","filter"])?
+    }
+}
+pub fn VertexAISearchDataStoreSpec.to_value(v:VertexAISearchDataStoreSpec)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_string(mut b,"dataStore",v.data_store)
+    emit_string(mut b,"filter",v.filter)
+    v.extensions.merge(b.finish(),["dataStore","filter"])?
+}
+pub fn VertexAISearchDataStoreSpec.decode(text:str)->VertexAISearchDataStoreSpec fails {std.json.Bad,wood.api.wire.WireError}{VertexAISearchDataStoreSpec.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn VertexAISearchDataStoreSpec.encode(v:VertexAISearchDataStoreSpec)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Declarative Vertex AI Search configuration. The provider documents
+/// exclusive datastore/engine and engine-specific dataStoreSpecs.
+/// Decode preserves both without resource resolution or filter evaluation.
+pub struct VertexAISearch {
+    pub data_store_specs:std.FieldPatch<Vec<VertexAISearchDataStoreSpec>> = .Unchanged
+    pub datastore:std.FieldPatch<str> = .Unchanged
+    pub engine:std.FieldPatch<str> = .Unchanged
+    pub filter:std.FieldPatch<str> = .Unchanged
+    /// Signed int32 on the native wire; no local default or provider limit.
+    pub max_results:std.FieldPatch<i64> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn VertexAISearch.new()->VertexAISearch{VertexAISearch{}}
+priv fn validate_vertex_search_max_results(p:std.FieldPatch<i64>) fails {wood.api.wire.WireError}{
+    if p is .Set{value}{
+        if value < -2147483648i64 || value > 2147483647i64 {fail .OutOfRange{field:"maxResults"}}
+    }
+}
+priv fn read_vertex_search_specs(v:std.json.Value)->std.FieldPatch<Vec<VertexAISearchDataStoreSpec>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"dataStoreSpecs")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:"dataStoreSpecs",expected:"array"}}
+            let items=Vec.new<VertexAISearchDataStoreSpec>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"dataStoreSpecs"}}
+                items.push(VertexAISearchDataStoreSpec.from_value(entry.to_owned())?)
+            }
+            .Set{value:move items}
+        }
+    }
+}
+pub fn VertexAISearch.from_value(v:std.json.Value)->VertexAISearch fails {wood.api.wire.WireError}{
+    let count=wood.api.wire.field_i64(v,"maxResults")?
+    validate_vertex_search_max_results(count)?
+    VertexAISearch{
+        data_store_specs:read_vertex_search_specs(v)?,
+        datastore:wood.api.wire.field_string(v,"datastore")?,
+        engine:wood.api.wire.field_string(v,"engine")?,
+        filter:wood.api.wire.field_string(v,"filter")?,
+        max_results:count,
+        extensions:wood.api.wire.Extensions.from_object(v,["dataStoreSpecs","datastore","engine","filter","maxResults"])?
+    }
+}
+pub fn VertexAISearch.to_value(v:VertexAISearch)->std.json.Value fails {wood.api.wire.WireError}{
+    validate_vertex_search_max_results(v.max_results)?
+    let b=std.json.object()
+    match v.data_store_specs{
+        .Unchanged=>{},.Clear=>{b.push("dataStoreSpecs",.Null)},
+        .Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for entry in value{items.push(entry.to_value()?)}
+            b.push("dataStoreSpecs",.List{items:move items})
+        }
+    }
+    emit_string(mut b,"datastore",v.datastore)
+    emit_string(mut b,"engine",v.engine)
+    emit_string(mut b,"filter",v.filter)
+    emit_generation_i64(mut b,"maxResults",v.max_results)
+    v.extensions.merge(b.finish(),["dataStoreSpecs","datastore","engine","filter","maxResults"])?
+}
+pub fn VertexAISearch.decode(text:str)->VertexAISearch fails {std.json.Bad,wood.api.wire.WireError}{VertexAISearch.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn VertexAISearch.encode(v:VertexAISearch)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
