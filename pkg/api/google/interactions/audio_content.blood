@@ -1,0 +1,40 @@
+namespace wood.api.google.interactions
+
+/// Native audio bytes/URI metadata and processing selectors; no media access.
+pub struct AudioContent {
+    pub channels:std.FieldPatch<u64> = .Unchanged
+    pub data:std.FieldPatch<str> = .Unchanged
+    /// Open native MIME.
+    pub mime_type:std.FieldPatch<AudioMime> = .Unchanged
+    pub processing:std.FieldPatch<AudioProcessing> = .Unchanged
+    pub sample_rate:std.FieldPatch<u64> = .Unchanged
+    pub uri:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn AudioContent.new()->AudioContent{AudioContent{}}
+priv fn audio_content_fields()->Vec<str>{["channels","data","mime_type","processing","sample_rate","type","uri"]}
+pub fn AudioContent.from_value(v:std.json.Value)->AudioContent fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="audio"{fail .WrongProtocol{expected:"audio"}}
+    AudioContent{
+        channels:wood.api.wire.field_u64(v,"channels")?,
+        data:wood.api.wire.field_string(v,"data")?,
+        mime_type:read_audio_mime(v)?,
+        processing:match wood.api.wire.wire_field(v,"processing")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:AudioProcessing.from_value(value)?}},
+        sample_rate:wood.api.wire.field_u64(v,"sample_rate")?,
+        uri:wood.api.wire.field_string(v,"uri")?,
+        extensions:wood.api.wire.Extensions.from_object(v,audio_content_fields())?
+    }
+}
+pub fn AudioContent.to_value(v:AudioContent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_count(mut b,"channels",v.channels)
+    emit_string(mut b,"data",v.data)
+    emit_audio_mime(mut b,v.mime_type)
+    match v.processing{.Unchanged=>{},.Clear=>{b.push("processing",.Null)},.Set{value}=>{b.push("processing",value.to_value()?)}}
+    emit_count(mut b,"sample_rate",v.sample_rate)
+    b.push("type",.Str{value:"audio"})
+    emit_string(mut b,"uri",v.uri)
+    v.extensions.merge(b.finish(),audio_content_fields())?
+}
+pub fn AudioContent.decode(text:str)->AudioContent fails {std.json.Bad,wood.api.wire.WireError}{AudioContent.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn AudioContent.encode(v:AudioContent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

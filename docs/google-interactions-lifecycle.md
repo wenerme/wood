@@ -31,7 +31,7 @@ continuation_token are distinct opaque strings. No automatic continuation
 or resumption, inference, accounting, HTTP request, service, or network
 behavior is implemented. Unknown future events remain explicitly opaque. Partial snapshots now share
 the native Step union with step.start. Five of 23 step variants (user_input, model_output,
-function_call, function_result, thought) and text/image content are typed; other step/content variants are
+function_call, function_result, thought) and all five native common contents are typed; other step variants are
 explicitly opaque. See the step schema note for exact nested coverage. The SSE done/[DONE] marker is framing, not a
 JSON event. The pinned SSE union does not include websocket cancellation
 events; those remain outside this slice. Future milestones: remaining native typed

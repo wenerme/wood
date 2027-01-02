@@ -23,8 +23,8 @@ complete protocol examples; malformed known calls fail structurally.
 FunctionResult and FunctionResultDelta share ResultValue's three wire
 alternatives (object, ordered subcontent array, string). The native
 subcontent union includes six known variants: text/document/function/image/
-audio/video. Text, image and function declaration are typed; the existing Content
-union preserves other media and future variants explicitly opaque. No
+audio/video. All six known subcontent variants are now typed; the existing Content
+union preserves future variants explicitly opaque. No
 automatic decoding of string result as JSON, no erasure of arbitrary object
 properties, no conversion to a lowest-common-denominator content type.
 
@@ -38,5 +38,5 @@ remain distinct. Missing required IDs, malformed arguments/results, or
 opaque values impersonating known typed variants fail explicitly.
 
 Coverage: 7/7 pinned SSE event envelopes, 5/23 native Step variants,
-7/29 Delta variants, 3/6 function-result subcontent variants, one function
+10/29 Delta variants, 6/6 function-result subcontent variants, one function
 declaration variant. Remaining untyped contracts preserved, not claimed.

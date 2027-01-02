@@ -1,0 +1,25 @@
+namespace wood.api.google.interactions
+
+/// Native string processing mode or a static options object; future shapes preserved.
+pub enum AudioProcessing {
+    StaticMode, Static{value:AudioStatic}, UnknownMode{wire:str}, Opaque{wire:std.json.Value}
+}
+pub fn AudioProcessing.from_value(v:std.json.Value)->AudioProcessing fails {wood.api.wire.WireError}{
+    if v.as_str() is .Some(mode){
+        return match mode{
+            "static"=>.StaticMode,
+            _=>.UnknownMode{wire:mode.clone()}
+        }
+    }
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="static"{return .Static{value:AudioStatic.from_value(v)?}}
+    .Opaque{wire:v.clone()}
+}
+pub fn AudioProcessing.to_value(v:AudioProcessing)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .StaticMode=>.Str{value:"static"},
+        .Static{value}=>value.to_value()?,
+        .UnknownMode{wire}=>{if wire=="static"{fail .WrongProtocol{expected:"unknown processing mode"}};.Str{value:wire.clone()}},
+        .Opaque{wire}=>{if wood.api.wire.required_string(wire,"type")?=="static"{fail .WrongProtocol{expected:"unknown processing object"}};wire.clone()}
+    }
+}

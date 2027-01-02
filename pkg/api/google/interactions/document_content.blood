@@ -1,0 +1,38 @@
+namespace wood.api.google.interactions
+
+/// Native document content; optional page/spreadsheet processing is declarative data.
+pub struct DocumentContent {
+    pub data:std.FieldPatch<str> = .Unchanged
+    /// Open native MIME.
+    pub mime_type:std.FieldPatch<DocumentMime> = .Unchanged
+    pub processing:std.FieldPatch<DocumentProcessing> = .Unchanged
+    /// Open resolution.
+    pub resolution:std.FieldPatch<MediaResolution> = .Unchanged
+    pub uri:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn DocumentContent.new()->DocumentContent{DocumentContent{}}
+priv fn document_content_fields()->Vec<str>{["data","mime_type","processing","resolution","type","uri"]}
+pub fn DocumentContent.from_value(v:std.json.Value)->DocumentContent fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="document"{fail .WrongProtocol{expected:"document"}}
+    DocumentContent{
+        data:wood.api.wire.field_string(v,"data")?,
+        mime_type:read_document_mime(v)?,
+        processing:match wood.api.wire.wire_field(v,"processing")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:DocumentProcessing.from_value(value)?}},
+        resolution:read_media_resolution(v)?,
+        uri:wood.api.wire.field_string(v,"uri")?,
+        extensions:wood.api.wire.Extensions.from_object(v,document_content_fields())?
+    }
+}
+pub fn DocumentContent.to_value(v:DocumentContent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_string(mut b,"data",v.data)
+    emit_document_mime(mut b,v.mime_type)
+    match v.processing{.Unchanged=>{},.Clear=>{b.push("processing",.Null)},.Set{value}=>{b.push("processing",value.to_value()?)}}
+    emit_media_resolution(mut b,v.resolution)
+    b.push("type",.Str{value:"document"})
+    emit_string(mut b,"uri",v.uri)
+    v.extensions.merge(b.finish(),document_content_fields())?
+}
+pub fn DocumentContent.decode(text:str)->DocumentContent fails {std.json.Bad,wood.api.wire.WireError}{DocumentContent.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn DocumentContent.encode(v:DocumentContent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

@@ -1,0 +1,27 @@
+namespace wood.api.google.interactions
+
+/// Native document processing; page and sheet options remain independent.
+pub struct DocumentStatic {
+    pub page_options:std.FieldPatch<PageOptions> = .Unchanged
+    pub spreadsheet_options:std.FieldPatch<SpreadsheetOptions> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn DocumentStatic.new()->DocumentStatic{DocumentStatic{}}
+priv fn document_static_fields()->Vec<str>{["page_options","spreadsheet_options","type"]}
+pub fn DocumentStatic.from_value(v:std.json.Value)->DocumentStatic fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="static"{fail .WrongProtocol{expected:"static"}}
+    DocumentStatic{
+        page_options:match wood.api.wire.wire_field(v,"page_options")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:PageOptions.from_value(value)?}},
+        spreadsheet_options:match wood.api.wire.wire_field(v,"spreadsheet_options")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:SpreadsheetOptions.from_value(value)?}},
+        extensions:wood.api.wire.Extensions.from_object(v,document_static_fields())?
+    }
+}
+pub fn DocumentStatic.to_value(v:DocumentStatic)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.page_options{.Unchanged=>{},.Clear=>{b.push("page_options",.Null)},.Set{value}=>{b.push("page_options",value.to_value()?)}}
+    match v.spreadsheet_options{.Unchanged=>{},.Clear=>{b.push("spreadsheet_options",.Null)},.Set{value}=>{b.push("spreadsheet_options",value.to_value()?)}}
+    b.push("type",.Str{value:"static"})
+    v.extensions.merge(b.finish(),document_static_fields())?
+}
+pub fn DocumentStatic.decode(text:str)->DocumentStatic fails {std.json.Bad,wood.api.wire.WireError}{DocumentStatic.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn DocumentStatic.encode(v:DocumentStatic)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

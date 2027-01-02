@@ -1,0 +1,35 @@
+namespace wood.api.google.interactions
+
+/// Native video fragment; excludes content name/processing and has distinct MIME inventory.
+pub struct VideoDelta {
+    pub data:std.FieldPatch<str> = .Unchanged
+    /// Open native MIME.
+    pub mime_type:std.FieldPatch<VideoDeltaMime> = .Unchanged
+    /// Open resolution.
+    pub resolution:std.FieldPatch<MediaResolution> = .Unchanged
+    pub uri:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn VideoDelta.new()->VideoDelta{VideoDelta{}}
+priv fn video_delta_fields()->Vec<str>{["data","mime_type","resolution","type","uri"]}
+pub fn VideoDelta.from_value(v:std.json.Value)->VideoDelta fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="video"{fail .WrongProtocol{expected:"video"}}
+    VideoDelta{
+        data:wood.api.wire.field_string(v,"data")?,
+        mime_type:read_video_delta_mime(v)?,
+        resolution:read_media_resolution(v)?,
+        uri:wood.api.wire.field_string(v,"uri")?,
+        extensions:wood.api.wire.Extensions.from_object(v,video_delta_fields())?
+    }
+}
+pub fn VideoDelta.to_value(v:VideoDelta)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_string(mut b,"data",v.data)
+    emit_video_delta_mime(mut b,v.mime_type)
+    emit_media_resolution(mut b,v.resolution)
+    b.push("type",.Str{value:"video"})
+    emit_string(mut b,"uri",v.uri)
+    v.extensions.merge(b.finish(),video_delta_fields())?
+}
+pub fn VideoDelta.decode(text:str)->VideoDelta fails {std.json.Bad,wood.api.wire.WireError}{VideoDelta.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn VideoDelta.encode(v:VideoDelta)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

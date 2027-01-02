@@ -1,0 +1,29 @@
+namespace wood.api.google.interactions
+
+/// Native string processing mode or a static options object; future shapes preserved.
+pub enum VideoProcessing {
+    StaticMode, Agentic, Auto, Static{value:VideoStatic}, UnknownMode{wire:str}, Opaque{wire:std.json.Value}
+}
+pub fn VideoProcessing.from_value(v:std.json.Value)->VideoProcessing fails {wood.api.wire.WireError}{
+    if v.as_str() is .Some(mode){
+        return match mode{
+            "static"=>.StaticMode,
+            "agentic"=>.Agentic,
+            "auto"=>.Auto,
+            _=>.UnknownMode{wire:mode.clone()}
+        }
+    }
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="static"{return .Static{value:VideoStatic.from_value(v)?}}
+    .Opaque{wire:v.clone()}
+}
+pub fn VideoProcessing.to_value(v:VideoProcessing)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .StaticMode=>.Str{value:"static"},
+        .Agentic=>.Str{value:"agentic"},
+        .Auto=>.Str{value:"auto"},
+        .Static{value}=>value.to_value()?,
+        .UnknownMode{wire}=>{if wire=="static" || wire=="agentic" || wire=="auto"{fail .WrongProtocol{expected:"unknown processing mode"}};.Str{value:wire.clone()}},
+        .Opaque{wire}=>{if wood.api.wire.required_string(wire,"type")?=="static"{fail .WrongProtocol{expected:"unknown processing object"}};wire.clone()}
+    }
+}

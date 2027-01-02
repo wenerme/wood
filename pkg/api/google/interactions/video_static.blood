@@ -1,0 +1,35 @@
+namespace wood.api.google.interactions
+
+/// Native static video processing; no media sampling or range enforcement.
+pub struct VideoStatic {
+    /// Open content-layer strings in caller order.
+    pub content_layers:std.FieldPatch<Vec<VideoLayer>> = .Unchanged
+    pub end_offset:std.FieldPatch<str> = .Unchanged
+    /// Exact numeric sampling density, not rounded through a float.
+    pub fps:std.FieldPatch<std.json.Number> = .Unchanged
+    pub start_offset:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn VideoStatic.new()->VideoStatic{VideoStatic{}}
+priv fn video_static_fields()->Vec<str>{["content_layers","end_offset","fps","start_offset","type"]}
+pub fn VideoStatic.from_value(v:std.json.Value)->VideoStatic fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="static"{fail .WrongProtocol{expected:"static"}}
+    VideoStatic{
+        content_layers:read_video_layer_list(v)?,
+        end_offset:wood.api.wire.field_string(v,"end_offset")?,
+        fps:wood.api.wire.field_number(v,"fps")?,
+        start_offset:wood.api.wire.field_string(v,"start_offset")?,
+        extensions:wood.api.wire.Extensions.from_object(v,video_static_fields())?
+    }
+}
+pub fn VideoStatic.to_value(v:VideoStatic)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_video_layer_list(mut b,v.content_layers)
+    emit_string(mut b,"end_offset",v.end_offset)
+    match v.fps{.Unchanged=>{},.Clear=>{b.push("fps",.Null)},.Set{value}=>{if !wood.json.valid_number_lexeme(value.text){fail .WrongType{field:"fps",expected:"JSON number"}};b.push("fps",.Number{value:value.clone()})}}
+    emit_string(mut b,"start_offset",v.start_offset)
+    b.push("type",.Str{value:"static"})
+    v.extensions.merge(b.finish(),video_static_fields())?
+}
+pub fn VideoStatic.decode(text:str)->VideoStatic fails {std.json.Bad,wood.api.wire.WireError}{VideoStatic.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn VideoStatic.encode(v:VideoStatic)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
