@@ -1,155 +1,167 @@
-# MiniQuery: generated typed syntax and shared query evaluation
+# MiniQuery
 
-Wood has two explicit MiniQuery frontends. The **generated** native syntax
-frontend parses the exact Wode Main grammar closure into
-wood.lang.miniquery.ast.Expr. It supports native formatting, inspection and
-scalar/predicate lowering. The **legacy** handwritten predicate frontend
-remains available for compatibility; it directly emits wood.query.expr.Expr
-for its smaller supported language. These are different APIs, not fallbacks
-or two independent evaluator implementations.
+MiniQuery provides a Wode-compatible generated typed syntax frontend
+and shared value evaluation. Its parser, formatter and lowering live
+in `wood.lang.miniquery`; evaluation lives in `wood.query.eval`.
+The legacy handwritten predicate contract remains a separate
+compatibility API. There is no implicit fallback between frontends.
 
-## Woody developer workflow
+## Woody commands
 
-    woody lang miniquery parse "CASE WHEN a > 0 THEN a*2 ELSE 0 END"
-    printf '%s' '2+3*4' | woody lang miniquery parse --stdin
-    woody lang miniquery fmt --frontend generated "1+2*3"
-    echo '{"a":4}' | woody lang miniquery eval --frontend generated --mode scalar --query "CASE WHEN a > 0 THEN a*2 ELSE 0 END" --input -
-    echo '{"age":20}' | woody lang miniquery eval --frontend generated --mode predicate --query "age >= 18" --input -
+Build with `just build-woody`; use `./target/woody` if the executable
+is not on PATH. See [Woody](woody.md) for the full command reference.
 
-Parse always uses the generated AST and emits versioned
-wood.miniquery.ast/1 JSON. Text is a strict UTF-8 string or an explicit
-UTF-16 unit array. Number nodes have decimal binary64 bits as a string
-and a JSON numeric value for finite values (null for overflow, with bits
-still exact). CASE absence differs from an explicit literal NULL. This
-is a semantic syntax AST, not original source spelling or a Wode JSON
-wire alias. CLI stdin is strict UTF-8; a raw malformed UTF-16 source can
-still be passed through the public unit API.
+| Command | Frontend and result |
+|---|---|
+| `lang miniquery parse QUERY` or `parse --stdin` | Always generated; typed AST JSON |
+| `lang miniquery fmt QUERY` | Legacy by default; `--frontend generated` selects native formatting |
+| `lang miniquery eval --query QUERY --input FILE` | Legacy predicate by default; `--frontend generated` selects shared value evaluation |
+| `lang miniquery eval --frontend generated --mode scalar ...` | Generated only; typed scalar result |
 
-Generated formatting uses format_ast (strict UTF-8); no legacy fallback.
-Generated evaluation lowers native syntax into wood.query.expr.Operand,
-then compiles with wood.query.eval.compile_value. Scalar mode produces
-a typed JSON value (kind/value, decimal exact number bits when numeric);
-it does not coerce object/array results into scalars. Predicate mode calls
-the strict three-valued ValueProgram.truth: true, false, and unknown remain
-distinct, and nonboolean/non-null values fail. Both legacy and generated
-predicate mode emit {"matches":true|false,"truth":"true"|"false"|"unknown"}.
-Normal false or unknown is not a process error. Invalid options, parse,
-lower, compile, input, evaluate and encode/format failures are JSON diagnostics
-on stderr with exit 2 and no stdout. The legacy frontend remains the default
-for fmt/eval; explicitly select generated for the new workflow. Legacy mode
-does not support scalar evaluation.
+Parse accepts exactly one positional query or `--stdin`, strict
+UTF-8 bounded to 1 MiB. Format accepts a positional query, not stdin.
+Use `--` before a dash-prefixed positional query. Eval gets its
+expression from `--query`, and a record JSON file or `--input -`
+from stdin (bounded to 1 MiB). Use `--mode predicate` (default) or
+`--mode scalar` (generated only).
 
-## Public library contracts
+```sh
+woody lang miniquery parse "CASE WHEN a > 0 THEN a*2 ELSE 0 END"
+printf '%s' '2+3*4' | woody lang miniquery parse --stdin
+woody lang miniquery fmt --frontend generated "1+2*3"
+echo '{"a":4}' | woody lang miniquery eval --frontend generated --mode scalar --query "CASE WHEN a > 0 THEN a*2 ELSE 0 END" --input -
+echo '{}' | woody lang miniquery eval --frontend generated --query 'a+1>0' --input -
+```
 
-    let syntax = wood.lang.miniquery.parse_ast("CASE WHEN a > 0 THEN a*2 ELSE 0 END")?
-    let operand = wood.lang.miniquery.lower_expression(syntax)?
-    let program = wood.query.eval.compile_value(operand)?
-    let row = std.json.Value.parse(r#"{"a":4}"#)?
-    let result = program.evaluate(row)? // Number(8.0)
+The formatter prints `(1 + (2 * 3))`; scalar evaluation prints
+`{"kind":"number","bits":"4620693217682128896","value":8}`;
+the final predicate prints `{"matches":false,"truth":"unknown"}`.
 
-The generated frontend exposes parse_ast_units for lossless UTF-16 input
-and bounded AstLimits. Private generated captures and reviewed trusted hooks
-are excluded from the public semantic AST. All 45 Main closure rules are
-unchanged upstream grammar descriptions. The grammar normalizes == to = and
-! to NOT, preserves <> vs !=, raw UTF-16 string units, signed zero, finite
-and nonfinite binary64 bits, and explicit CASE/ELSE structure. No runtime
-dependency on wood.peg, Node.js or JavaScript execution exists.
+### Output and errors
 
-format_ast_units emits the canonical pinned Wode spelling as UTF-16.
-format_ast emits strict UTF-8 if representable. Exact typed AST readback
-guards canonical formatting against semantic drift. Explicit refusals cover
-nonfinite numbers, unrepresentable text, unsupported string shapes,
-changed AST and resource limits. Independent fixtures exercise 550 inputs
-(543 Wode exact roundtrips, six nonfinite refusals, one both-quote refusal).
-See tools/miniquery-native-format.
+Parse emits `wood.miniquery.ast/1` JSON: semantic syntax, not original
+source spelling or a Wode JSON wire alias. Text is strict UTF-8
+or an explicit UTF-16 unit array. Number nodes retain decimal-string
+IEEE-754 binary64 bits and a JSON numeric value (null for overflow
+with exact bits retained). CASE without ELSE differs from CASE with
+literal NULL else.
 
-lower_expression handles arithmetic, CASE, basic comparisons, IS, logical
-operators, IN (including dynamic items), BETWEEN, LIKE, LENGTH, collections
-as subexpressions and containment @>/<@. It reuses shared query evaluation,
-not a second runtime. LENGTH is the only builtin. Custom functions and
-regex evaluation are explicit refusals. Raw object/array final scalar API
-results are rejected (NonScalar), and nonboolean predicates are rejected
-(NonBoolean). Null/missing behavior, left-to-right error order, lazy CASE,
-short-circuit predicates, numeric and Unicode behavior are checked against
-actual pinned Wode. The independent shared value corpus contains 180 regular
-source cases x two results (360 expectations), plus three raw UTF-16
-compatibility controls. See tools/miniquery-shared-value. No provider calls.
+Scalar output has `kind` and `value` (`null`, `bool`, `number`,
+`text`), plus exact decimal-string `bits` for number. An object or
+array is not a scalar result. Predicate output is
+`{"matches":true|false,"truth":"true"|"false"|"unknown"}`.
+Only true matches; false and unknown are ordinary successful results.
+Generated predicate evaluation refuses nonboolean, nonnull results
+rather than coercing them.
 
-lower_predicate is the earlier deliberately smaller direct predicate
-conversion. It remains available for callers wanting the existing shared
-predicate domain. The legacy parse/format APIs and lower_predicate preserve
-their old supported syntax and error behavior. Initial supported operations:
-boolean/NULL, field paths, standard comparisons, IS NULL/TRUE/FALSE,
-literal membership, LIKE and BETWEEN; no arithmetic, CASE, dynamic list
-items, containment, regex or functions. Its formatter canonicalizes shared
-expression structures and explicitly refuses new computed shapes it cannot
-round-trip. The evaluator and Document Query package do not import any
-text parser or generator.
+Invalid options, parse, lower, compile, input, evaluation, format
+and encoding failures return exit 2, emit a corresponding
+`wood.query.diagnostic/1` stderr JSON diagnostic, and emit no partial
+stdout. They do not trigger a different frontend.
 
-## Difference and resource policy
+## Public library APIs
 
-Legacy parser input is limited to 64 KiB, nesting and path length to 64,
-membership to 4096. Legacy parse diagnostics have UTF-8 byte offsets.
-Generated parser has distinct bounds: up to 1,048,576 UTF-16 code units,
-1,000,000 recognition steps, and 256 generated recognition frames. Typed
-AST projection, formatter readback and lowering have independent limits.
-They are not legacy byte offsets or nesting counters. Generated default
-limits reject eight nested parentheses and 64 repeated NOT expressions
-where legacy predicate evaluation accepts both; legacy formatting itself
-rejects the 64-NOT tree. No synthetic byte offsets or relaxed limits.
-Inputs with 256/257 flat arithmetic operands pass projection; 258 fails
-at projection, despite successful private capture. Equivalent flat OR
-passes projection and lowering. See tools/miniquery-resource-boundary.
+Compile a value once and evaluate repeatedly:
 
-## Reproducible compatibility evidence
+```blood
+let syntax = wood.lang.miniquery.parse_ast("CASE WHEN a > 0 THEN a*2 ELSE 0 END")?
+let operand = wood.lang.miniquery.lower_expression(syntax)?
+let program = wood.query.eval.compile_value(operand)?
+let row = std.json.Value.parse(r#"{"a":4}"#)?
+let result = program.evaluate(row)? // Number(8.0)
+```
 
-Pinned Wode revision 52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d, grammar
-blob 6a08d3732a3ead3908cd5f7d8099400bce44aea2, generated parser blob
-091805a9dbab608335c9ed7321c73871e5195cd3 (Peggy 5.1.1).
+Use `program.truth(row)` for strict three-valued predicates.
+[Document Query](query.md) lowers structured JSON directly to shared
+query expressions without rendering and reparsing text.
 
-The original legacy/refined predicate contract covers 89 text queries x 38
-rows (3382 original and 3382 canonical outcomes), 13 rejected syntax cases,
-and six syntactically valid Wode workflows explicitly refused by that
-smaller evaluator. Independent generated Main/QueryExpr fixtures each
-exercise 283 inputs (242 accepted, 41 rejected); full53 alternate-start
-fixture exercises 175 rows. The earlier Value14, Values18, Expr43 and
-bounded named-pluck closure evidence remains in tools/peg-wode-miniquery-*;
-those are intermediate historical milestones, not current public coverage
-limits. Both native and freestanding representative consumers are verified.
+- `parse_ast(source)` returns `wood.lang.miniquery.ast.Expr`;
+  `parse_ast_units(units, AstLimits)` accepts UTF-16 code units directly,
+  including captured text that cannot be represented in strict UTF-8.
+- `format_ast_units(syntax)` returns UTF-16 text; `format_ast(syntax)`
+  returns strict UTF-8 when representable. Canonical formatting verifies
+  typed AST readback and refuses nonfinite numbers, unsupported string
+  shapes, changed semantics, unrepresentable text and resource limits.
+- `lower_expression(syntax)` returns `wood.query.expr.Operand` for
+  `compile_value`. `lower_predicate(syntax)` returns the established
+  smaller `wood.query.expr.Expr` contract for `wood.query.eval.compile`.
 
-The actual Woody CLI differential gate reads the pinned Main and shared-value
-corpora and imports only the pinned original Wode parser/formatter:
-283 Main inputs, 240 exact typed AST successes, 41 expected syntax rejects,
-two invalid UTF-16 inputs excluded from UTF-8 CLI transport (tested by
-public unit API). Generated formatting returns 239 exact Wode spellings and
-one expected refusal on the 240 admitted sources. Legacy fmt accepted 109
-and rejected 172 of the 281 representable inputs (not a legacy syntax-only
-count). Generated scalar and predicate CLI modes independently pass all
-180 expected results each. Receipt records exact differences and deep
-resource controls, including legacy compatibility. Reproduce:
+Legacy `parse(source)` returns the smaller shared predicate expression;
+`format(expr)` is its corresponding canonical formatter. These retain
+their existing behavior. `format_expression(operand)` and
+`format_predicate_expression(expr)` format shared value/predicate models
+where supported, without requiring a native syntax AST.
 
-    node tools/woody-lang-miniquery/oracle.mjs target/woody /path/to/pinned-wode /tmp/miniquery-cli.json
-    node tools/query-compat/miniquery-reference.mjs /path/to/pinned-wode --check
-    node tools/miniquery-shared-value/oracle.mjs /path/to/pinned-wode --check
-    blood test pkg/lang/miniquery pkg/query/eval apps/woody
+## Supported syntax and evaluation boundaries
 
-The prior measured chain ownership optimization and keyword table work
-remain scoped performance evidence under tools/peg-wode-bench/main-profile:
-successful Native inputs improved 1.54–2.13x, long accepted inputs 2.24–2.55x
-in the ownership A/B experiment; the reverse mixed batch regressed slightly.
-This is not universal throughput, whole CLI launch latency, or a browser
-benchmark. Exact raw samples and counterbalanced runs remain archived.
+The generated frontend uses the 45-rule pinned Wode Main closure with
+reviewed Blood semantic hooks. It does not depend on `wood.peg`,
+Node.js or runtime JavaScript execution. Parser semantics preserve
+`==` normalized to `=`, `!` to NOT, distinct `<>` and `!=`,
+signed zero, raw UTF-16 units and finite/nonfinite number bits.
 
-## Separate native Search syntax
+Parsing is separate from admission for value evaluation. Generated
+evaluation supports arithmetic, basic comparisons, IS, AND/OR/NOT,
+simple/searched CASE, literal and dynamic IN, BETWEEN, LIKE, field
+references, collections as subexpressions, containment `@>` / `<@`
+and LENGTH. LENGTH is the only builtin. Custom functions and regex
+evaluation are explicit refusals, not arbitrary host callbacks.
+The shared evaluator uses typed operators, binary64 numeric semantics,
+missing/null policy, lazy CASE and short-circuit predicates. It
+preserves reached error ordering. It does not execute SQL, infer
+provider semantics or accept every syntax tree as a scalar/predicate.
 
-wood.lang.search is an independently reusable generated typed syntax
-package, not MiniQuery or a generic predicate evaluator. Its raw UTF16 parser
-and Wode wrapper preprocessing are separately verified (309 wrapper cases).
-Strict typed formatting has independent 168 AST cases, 10 quote cases,
-4566 finite binary64 bit vectors. Comparison-only normalization remains
-available (371 reference cases and 17808 original test-model checks).
-The bounded full fixed-point optimizer has 679 exact upstream AST cases
-including 23 original examples. It preserves operator adjacency, handles
-comments/groups, logical flattening and safe keyword/NOT toggles; no
-provider matching semantics or generic query lowering is inferred. See
-tools/peg-wode-search-{format,normalize,optimize} and [Woody](woody.md).
+Legacy parse/format and `lower_predicate` admit boolean/NULL, field
+paths, standard comparisons, IS NULL/TRUE/FALSE, literal membership,
+LIKE and BETWEEN. Arithmetic, CASE, dynamic list items, containment,
+regex and functions are outside this contract. Legacy formatting
+refuses computed expression shapes that cannot round-trip.
+
+### Resource policies
+
+| Boundary | Limit |
+|---|---|
+| Legacy parser | 64 KiB input; nesting/path length 64; membership 4096 |
+| Generated `AstLimits.defaults()` | 1,048,576 UTF-16 units; 1,000,000 recognition steps; 256 generated frames |
+| Generated CLI AST encoder | 8192 nodes, 1,048,576 text units, 4 MiB encoded output |
+| Typed projection, formatting/readback and lowering | Independent bounded stages |
+
+Generated recognition frames are not handwritten parenthesis depth.
+With default limits, eight nested parentheses or 64 repeated NOT can
+exceed generated recognition limits where legacy predicate evaluation
+accepts them; legacy formatting itself refuses the 64-NOT tree. Typed
+projection admits 256/257 flat arithmetic operands and refuses 258
+despite successful private capture. Generated diagnostics do not
+invent legacy UTF-8 byte offsets. These are measured boundary cases,
+not a claim of unlimited Wode compatibility.
+
+## Reproduce the reference checks
+
+Pinned Wode [52f5cf44](https://github.com/wenerme/wode/tree/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d),
+grammar blob `6a08d3732a3ead3908cd5f7d8099400bce44aea2`,
+generated parser blob `091805a9dbab608335c9ed7321c73871e5195cd3`,
+Peggy 5.1.1. Normal Blood consumers do not need reference runtimes.
+
+```sh
+just build-woody
+just miniquery-cli-reference /path/to/pinned-wode
+just miniquery-shared-value-reference /path/to/pinned-wode
+just miniquery-resource-boundary-reference /path/to/pinned-wode
+blood test pkg/lang/miniquery pkg/query/eval apps/woody
+```
+
+The integrated actual CLI gate checks 283 Main inputs: 240 exact AST
+successes, 41 expected syntax refuses, and two isolated UTF-16 inputs
+not representable by CLI stdin. Of 240 admitted UTF-8 inputs, 239
+formatter outputs exactly match Wode and one is explicitly refused.
+All 180 generated scalar and 180 predicate expectations pass.
+This is a bounded compatibility corpus, not unrestricted Wode or SQL
+semantics. Native and freestanding WASM consumer fixtures are part
+of repository verification. See the
+[actual CLI receipt](../.agents/logs/capability-completion-20270102/c1-combined.md)
+and [reference tooling](../tools/woody-lang-miniquery/README.md).
+
+Search is a separate dialect, with its own typed AST, wrapper,
+formatting and normalization/optimization APIs. See
+[Woody Search](woody.md#miniquery-and-search); it does not use
+MiniQuery's evaluator or infer provider matching.
