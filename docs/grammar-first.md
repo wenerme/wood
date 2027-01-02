@@ -354,3 +354,10 @@ The exact action-free two-rule Wode closure generates a portable typed
 lexer facade, with 589 independent Peggy captures (272 accepted, 317
 rejected), raw UTF-16 preservation, and a Native/WASM importing smoke.
 This is a lexer component, not a complete SQLite parser.
+
+The independent [SQLite trivia recognizer](../tools/peg-wode-sqlite-trivia/README.md)
+uses the five exact action-free Wode rules for nullable/nonempty trivia,
+whitespace and line/block comments. 616 inputs across five entry rules
+produce 3,080 verified Peggy outcomes, including the upstream EOF and
+UTF-16 boundaries. Native and portable importing consumers execute the
+generated code; this remains a lexical slice.

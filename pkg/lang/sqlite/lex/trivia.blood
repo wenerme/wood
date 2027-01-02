@@ -1,0 +1,34 @@
+namespace wood.lang.sqlite.lex
+
+/// Exact Wode SQLite lexical rule. Each match must consume the entire input;
+/// the sequence variants do not tokenize or return partial input offsets.
+@derive(Copy,Eq,Show)
+pub enum TriviaRule { OptionalSequence, RequiredSequence, White, LineComment, BlockComment }
+
+@derive(Copy,Eq,Show)
+pub enum TriviaError { StepLimit, DepthLimit, InputLimit, Invariant }
+
+/// Recognition uses the original JavaScript UTF-16 code-unit grammar domain.
+/// Syntax mismatch returns false; resource refusal is a typed error.
+pub fn recognize_trivia_units(input:Vec<u16>,rule:TriviaRule)->bool fails {TriviaError} {
+    let name=match rule{
+        .OptionalSequence=>"_",
+        .RequiredSequence=>"__",
+        .White=>"white",
+        .LineComment=>"line_comment",
+        .BlockComment=>"block_comment",
+    }
+    wood.lang.sqlite.lex.trivia_generated.recognize_with(
+        input,.Some(std.utf16.utf8_to_utf16(name)),
+        wood.lang.sqlite.lex.trivia_generated.RecognitionLimits.defaults(),
+    ) catch {
+        wood.lang.sqlite.lex.trivia_generated.RecognitionError.StepLimit=>fail .StepLimit,
+        wood.lang.sqlite.lex.trivia_generated.RecognitionError.DepthLimit=>fail .DepthLimit,
+        wood.lang.sqlite.lex.trivia_generated.RecognitionError.InputLimit=>fail .InputLimit,
+        _=>fail .Invariant,
+    }
+}
+
+pub fn recognize_trivia(input:str,rule:TriviaRule)->bool fails {TriviaError} {
+    recognize_trivia_units(std.utf16.utf8_to_utf16(input),rule)?
+}
