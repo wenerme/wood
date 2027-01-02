@@ -88,15 +88,27 @@ The staged build directory (including diagnostic paths) is temporary.
 Use a compiler cache outside the temporary checkout and never use this
 command for untrusted scripts: offline resolution is not an OS sandbox.
 
-## MiniQuery evaluation and formatting
+## MiniQuery inspection, evaluation and formatting
 
-    woody lang miniquery fmt " age==+018.0 "
-    echo '{"age":20,"name":"x雪"}' | woody lang miniquery eval --query "age >= 18 AND name LIKE 'x_'" --input -
+    woody lang miniquery parse "CASE WHEN a > 0 THEN a*2 ELSE 0 END"
+    printf '%s' '2+3*4' | woody lang miniquery parse --stdin
+    woody lang miniquery fmt --frontend generated "1+2*3"
+    echo '{"a":4}' | woody lang miniquery eval --frontend generated --mode scalar --query "CASE WHEN a > 0 THEN a*2 ELSE 0 END" --input -
+    echo '{"age":20,"name":"x雪"}' | woody lang miniquery eval --frontend generated --mode predicate --query "age >= 18 AND name LIKE 'x_'" --input -
 
-This executes the supported typed [MiniQuery bootstrap](miniquery.md) through
-the same expression evaluator as Document Query. Unsupported language
-semantics fail explicitly; it is not a PEG-generated full-language parser yet.
+The generated path uses the exact Wode Main grammar closure through the
+public typed AST, strict native formatter, shared expression lowering and
+compiled value evaluator. Parse always uses the generated frontend. The
+versioned AST JSON retains UTF-16 text and exact binary64 bits (including
+overflow); scalar results contain explicit kind, value, and number bits.
+Predicate mode keeps true, false and unknown distinct with the existing
+matches/truth result. Errors are structured stderr, exit 2 with empty stdout.
+There is no fallback from the generated frontend to the handwritten parser.
 
+For compatibility, plain fmt/eval still default to the legacy handwritten
+predicate frontend; scalar mode requires generated. Generated resource and
+diagnostic policies differ, not just supported syntax. See [MiniQuery](miniquery.md)
+for command and library boundaries, differential corpus and examples.
 
 For the explicit semantic binding prototype, generate typed source from
 a grammar and a separately reviewed, versioned local manifest:
