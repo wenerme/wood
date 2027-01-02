@@ -198,13 +198,22 @@ pub fn decode_generate_content_response(text: str) -> GenerateContentResponse fa
 }
 
 pub fn decode_generate_content_error(text: str) -> GenerateContentError fails { std.json.Bad, wood.api.wire.WireError } {
-    let v = wood.api.wire.parse_object(text)?
+    generate_error_from_object(wood.api.wire.parse_object(text)?)?
+}
+
+/// Common native Google error envelope, using an already parsed or manually
+/// constructed DOM. Preserve duplicate unknown pairs and numeric lexemes.
+pub fn GenerateContentError.from_value(move v: std.json.Value) -> GenerateContentError fails { wood.api.wire.WireError } {
+    wood.json.validate_dom(v) catch { _ => fail .WrongType { field: "$", expected: "valid JSON object" } }
+    generate_error_from_object(move v)?
+}
+priv fn generate_error_from_object(move v: std.json.Value) -> GenerateContentError fails { wood.api.wire.WireError } {
     let e = wood.api.wire.required_kind(v, "error", .Object)?
     let _ = wood.api.wire.required_u64(e, "code")?
     let _ = wood.api.wire.required_string(e, "message")?
     let _ = wood.api.wire.field_string(e, "status")?
     wood.api.wire.optional_kind(e, "details", .Array)?
-    GenerateContentError { value: v }
+    GenerateContentError { value: move v }
 }
 
 pub fn GenerateContentRequest.encode(v: GenerateContentRequest) -> str { v.value.encode() }

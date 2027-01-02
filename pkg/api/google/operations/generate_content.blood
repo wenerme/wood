@@ -1,0 +1,37 @@
+namespace wood.api.google.operations
+
+/// Native Developer API method declaration. The model is a separate path
+/// binding, not injected into the typed GenerateContent request's body.
+pub fn generate_operation(stream:bool)->wood.req.Operation{
+    wood.req.Operation{
+        id:if stream{"streamGenerateContent"}else{"generateContent"},method:.Some("POST"),
+        path:[.Literal{value:"models"},.CustomVerb{name:"model",verb:if stream{"streamGenerateContent"}else{"generateContent"}}],
+        response_format:if stream{.Stream}else{.Json},replay:.NonIdempotent
+    }
+}
+
+/// Caller chooses the versioned endpoint configuration and model resource.
+/// The typed wire body is untouched; the SDK mode-check remains explicit
+/// (Request.validate_mode), not a hidden provider-admission restriction.
+/// The operation owns alt: streaming forces SSE, unary removes inherited
+/// alt overrides so that its declared ordinary JSON format remains honest.
+pub fn prepare_generate(client:wood.req.Client,options:wood.req.Options,model:str,value:wood.api.google.generate_content.Request,stream:bool)->wood.req.Request fails {wood.req.RequestError,wood.api.wire.WireError}{
+    let configured=options.clone()
+    if stream{
+        configured.query.push(.Set{name:"alt",value:"sse"})
+    }else{
+        configured.query.push(.Remove{name:"alt"})
+    }
+    prepare_body(client,configured,generate_operation(stream),model,value.to_value()?)?
+}
+
+/// HTTP status wins over body shape. The original bytes/headers remain
+/// in Outcome, and successful native partial envelopes stay partial.
+pub fn decode_generate(raw:wood.req.Response)->Outcome<wood.api.google.generate_content.Response>{
+    if raw.status<200u16 || raw.status>299u16{return http_error(raw)}
+    let text:Option<str> = try raw.body.clone().into_str()
+    let .Some(s)=text else {return .InvalidBody{raw:raw.clone(),reason:.InvalidUtf8}}
+    let parsed:Option<wood.api.google.generate_content.Response> = try wood.api.google.generate_content.Response.decode(s)
+    let .Some(value)=parsed else {return .InvalidBody{raw:raw.clone(),reason:.InvalidNativeBody}}
+    .Success{raw:raw.clone(),value:move value}
+}

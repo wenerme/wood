@@ -1,0 +1,68 @@
+namespace wood.api.google.operations
+
+priv fn generate_bytes(s:str)->Vec<u8>{
+    let out=Vec.new<u8>()
+    for i in 0u64..s.len(){out.push(s.byte(i))}
+    move out
+}
+priv fn generate_request()->wood.api.google.generate_content.Request{
+    wood.api.google.generate_content.Request{
+        contents:[wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part.new_text("fixture")])],
+        extensions:wood.api.wire.Extensions.empty()
+    }
+}
+test "native generate declaration owns method path and streaming alt without SDK coercion" {
+    let client=wood.req.Client.new("https://offline.example.test/v1beta")
+    client.defaults.query=[.Set{name:"alt",value:"legacy"},.Append{name:"alt",value:"sse"}]
+    let options=wood.req.Options.new()
+    options.method=.Set{value:"DELETE"};options.body=.Clear
+    options.query=[.Append{name:"alt",value:"caller"},.Set{name:"feature",value:"a b"}]
+    let request=generate_request()
+    let config=wood.api.google.generate_content.GenerationConfig.new()
+    config.routing_config=.Set{value:wood.api.google.generate_content.RoutingConfig{}}
+    request.generation_config=.Set{value:move config}
+    request.validate_mode(.Vertex)?
+    assert (try request.validate_mode(.Mldev)).is_err()
+    let ordinary=prepare_generate(client,options,"models/fixture",request,false)?
+    let streamed=prepare_generate(client,options,"models/fixture",request,true)?
+    assert ordinary.url=="https://offline.example.test/v1beta/models/fixture:generateContent?feature=a%20b"
+    assert streamed.url=="https://offline.example.test/v1beta/models/fixture:streamGenerateContent?feature=a%20b&alt=sse"
+    assert ordinary.operation_id=="generateContent" && streamed.operation_id=="streamGenerateContent"
+    assert ordinary.method=="POST" && streamed.method=="POST"
+    assert ordinary.replay==.NonIdempotent && streamed.replay==.NonIdempotent
+    assert ordinary.response_format==.Json && streamed.response_format==.Stream
+    let .Some(body)=ordinary.body else {assert false;return}
+    let .Some(stream_body)=streamed.body else {assert false;return}
+    assert body.clone().into_str()?==r#"{"contents":[{"parts":[{"text":"fixture"}]}],"generationConfig":{"routingConfig":{}}}"#
+    assert stream_body==body
+    let invalid:Option<wood.req.Request> = try prepare_generate(client,options,"fixture",request,true)
+    assert invalid is .None
+}
+test "native generate unary outcome retains raw HTTP bytes and separates status and body" {
+    let reply=r#"{"candidates":[{"content":{"role":"model","parts":[{"text":"fixture"}]},"finishReason":"STOP"}],"usageMetadata":{"totalTokenCount":0},"future":1.00e99}"#
+    let raw=wood.req.Response{status:201u16,headers:[wood.req.Field{name:"x-fixture",value:"yes"}],body:generate_bytes(reply)}
+    let .Success{raw:result,value}=decode_generate(raw) else {assert false;return}
+    let .Set{value:candidates}=value.candidates else {assert false;return}
+    assert result.status==201u16 && result.headers[0].value=="yes"
+    assert candidates[0].finish_reason==.Set{value:"STOP"} && value.extensions.wire().encode()==r#"{"future":1.00e99}"#
+    assert result.body.clone().into_str()?==reply
+    let err=r#"{"error":{"code":429,"message":"offline fixture","status":"RESOURCE_EXHAUSTED"}}"#
+    let .HttpError{raw:native_raw,native}=decode_generate(wood.req.Response{status:429u16,headers:[],body:generate_bytes(err)}) else {assert false;return}
+    let .Some(provider)=native else {assert false;return}
+    assert provider.code()?==429u64 && native_raw.body.clone().into_str()?==err
+    let .InvalidBody{raw:bad,reason}=decode_generate(wood.req.Response{status:200u16,headers:[],body:[255u8]}) else {assert false;return}
+    assert reason==.InvalidUtf8 && bad.body[0]==255u8
+    let .InvalidBody{raw:wrong,reason:shape}=decode_generate(wood.req.Response{status:200u16,headers:[],body:generate_bytes(r#"{"candidates":[false]}"#)}) else {assert false;return}
+    assert shape==.InvalidNativeBody && wrong.body.clone().into_str()?==r#"{"candidates":[false]}"#
+}
+
+test "direct Google error DOM constructor preserves envelope and validates forged nested JSON" {
+    let raw=r#"{"error":{"code":400,"message":"offline"},"future":1.00e99,"future":false}"#
+    let parsed=wood.api.google.GenerateContentError.from_value(wood.api.wire.parse_object(raw)?)?
+    assert parsed.encode()==raw
+    let object=std.json.object()
+    object.push("error",wood.api.wire.parse_object(r#"{"code":400,"message":"offline"}"#)?)
+    object.push("future",.Number{value:std.json.Number{text:"NaN"}})
+    let invalid:Option<wood.api.google.GenerateContentError> = try wood.api.google.GenerateContentError.from_value(object.finish())
+    assert invalid is .None
+}

@@ -132,3 +132,21 @@ pub fn Decoder.push(mut d: Decoder, bytes: [u8]) -> Vec<Frame> fails { DecodeErr
 pub fn Decoder.finish(mut d: Decoder) {
     d.line = []; d.data = ""; d.has_data = false; d.event = ""; d.closed = true
 }
+
+// Observe pending input before finish() discards it. A protocol consumer
+// can opt into a strict EOF boundary; ordinary SSE finish semantics stay
+// unchanged. A trailing unfinished non-data line also counts as pending.
+pub fn Decoder.has_pending_input(d: Decoder) -> bool {
+    d.has_data || d.line.len()>0u64
+}
+
+// Inspect the media type, not a substring or parameter value. The caller
+// owns HTTP header multiplicity and status validation.
+pub fn is_event_stream_media_type(value: str) -> bool {
+    let low=0u64
+    let high=value.len()
+    for i in 0u64..value.len(){if value.byte(i)==59u8{high=i;break}}
+    while low<high && (value.byte(low)==32u8 || value.byte(low)==9u8){low=low+1u64}
+    while high>low && (value.byte(high-1u64)==32u8 || value.byte(high-1u64)==9u8){high=high-1u64}
+    std.text.ascii_lower_str(value[low..high].clone())=="text/event-stream"
+}

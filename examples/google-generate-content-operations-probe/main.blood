@@ -1,0 +1,121 @@
+namespace wood.examples.google_generate_content_operations_probe
+
+priv fn bytes(text:str)->Vec<u8>{
+    let out=Vec.new<u8>()
+    for i in 0u64..text.len(){out.push(text.byte(i))}
+    move out
+}
+priv fn fixture_request()->wood.api.google.generate_content.Request{
+    wood.api.google.generate_content.Request{
+        contents:[wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part.new_text("offline")])],
+        extensions:wood.api.wire.Extensions.empty()
+    }
+}
+priv fn fixture_body()->str{r#"{"contents":[{"parts":[{"text":"offline"}]}]}"#}
+priv fn limits()->wood.api.google.operations.GenerateStreamLimits{
+    wood.api.google.operations.GenerateStreamLimits{max_line_bytes:4096,max_event_bytes:4096,max_stream_bytes:16384,max_frames:8}
+}
+priv layer wood.req.Transport.ExternalGenerateFixture:wood.req.Transport{
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        assert request.response_format==.Json && request.method=="POST" && request.replay==.NonIdempotent
+        assert request.url=="https://offline.example.test/v1beta/models/fixture:generateContent"
+        let .Some(body)=request.body else {fail .Unavailable}
+        let text:Option<str> = try body.clone().into_str()
+        assert text==.Some(fixture_body())
+        wood.req.Response{status:200u16,headers:[wood.req.Field{name:"x-fixture",value:"offline"}],body:bytes(r#"{"candidates":[{"content":{"parts":[{"text":"result"}]},"finishReason":"STOP"}]}"#)}
+    }
+}
+priv struct CaptureState {
+    reader:Option<wood.api.google.operations.GenerateStreamReader>
+    delivered:u64
+}
+priv fn capture_state()->std.sync.Shared<std.sync.Mutex<CaptureState>>{
+    std.sync.Shared.new_mutex<CaptureState>(CaptureState{reader:.None,delivered:0})
+}
+priv service ProbeCapture{fn delivered()->u64;fn complete()->bool;}
+priv layer wood.req.StreamSink.ExternalGenerateSink:wood.req.StreamSink,ProbeCapture{
+    let state:std.sync.Shared<std.sync.Mutex<CaptureState>> = capture_state()
+    fn head(head:wood.req.ResponseHead)->bool{
+        std.sync.Shared.with_mutex<CaptureState,bool>(state,|mut st:CaptureState|->bool{
+            let admitted:Option<wood.api.google.operations.GenerateStreamReader> = try wood.api.google.operations.GenerateStreamReader.new(head,limits())
+            st.reader=admitted.clone()
+            admitted.is_some()
+        })
+    }
+    fn chunk(data:Vec<u8>)->bool{
+        std.sync.Shared.with_mutex<CaptureState,bool>(state,|mut st:CaptureState|->bool{
+            let .Some(existing)=st.reader else {return false}
+            let reader=existing.clone()
+            let offset=0u64
+            while offset<data.len(){
+                let step:Option<wood.api.google.operations.GenerateStreamStep> = try reader.push_one(data.view_of()[offset..data.len()])
+                let .Some(parsed)=step else {return false}
+                if parsed.consumed==0u64{return false}
+                offset=offset+parsed.consumed
+                if parsed.frame is .Some(frame){
+                    let .Chunk{value,..}=frame else {return false}
+                    if st.delivered==0u64{
+                        let .Set{value:candidates}=value.candidates else {return false}
+                        let .Set{value:content}=candidates[0].content else {return false}
+                        let .Set{value:parts}=content.parts else {return false}
+                        if parts[0].text!=(.Set{value:"result"}){return false}
+                    }else{
+                        let .Set{value:usage}=value.usage_metadata else {return false}
+                        if usage.total_token_count!=(.Set{value:0u64}){return false}
+                    }
+                    st.delivered=st.delivered+1u64
+                }
+            }
+            st.reader=.Some(move reader)
+            true
+        })
+    }
+    fn delivered()->u64{
+        std.sync.Shared.with_mutex<CaptureState,u64>(state,|mut st:CaptureState|->u64{st.delivered})
+    }
+    fn complete()->bool{
+        std.sync.Shared.with_mutex<CaptureState,bool>(state,|mut st:CaptureState|->bool{
+            let .Some(existing)=st.reader else {return false}
+            let reader=existing.clone()
+            let finished:Option<wood.api.google.operations.GenerateStreamSummary> = try reader.finish()
+            st.reader=.Some(move reader)
+            let .Some(summary)=finished else {return false}
+            summary.responses==2u64 && summary.frames==2u64 && st.delivered==2u64
+        })
+    }
+}
+priv layer wood.req.StreamTransport.ExternalGenerateStream:wood.req.StreamTransport needs {wood.req.StreamSink,ProbeCapture}{
+    fn stream(request:wood.req.Request) fails {wood.req.TransportError}{
+        assert request.response_format==.Stream && request.method=="POST" && request.replay==.NonIdempotent
+        assert request.url=="https://offline.example.test/v1beta/models/fixture:streamGenerateContent?alt=sse"
+        let .Some(body)=request.body else {fail .Unavailable}
+        let text:Option<str> = try body.clone().into_str()
+        assert text==.Some(fixture_body())
+        if !wood.req.StreamSink.head(wood.req.ResponseHead{status:200u16,headers:[wood.req.Field{name:"content-type",value:"text/event-stream"}]}){fail .Cancelled}
+        if !wood.req.StreamSink.chunk(bytes("data: {\"candidates\":[{\"content\":{\"parts\":[")){fail .Cancelled}
+        assert ProbeCapture.delivered()==0u64
+        if !wood.req.StreamSink.chunk(bytes("{\"text\":\"result\"}]}}]}\n\n")){fail .Cancelled}
+        // First response is visible before the transport emits usage or EOF.
+        assert ProbeCapture.delivered()==1u64
+        if !wood.req.StreamSink.chunk(bytes("data: {\"usageMetadata\":{\"totalTokenCount\":0}}\n\n")){fail .Cancelled}
+        assert ProbeCapture.delivered()==2u64
+    }
+}
+pub fn probe()->bool fails {wood.req.RequestError,wood.req.TransportError,wood.api.wire.WireError}{
+    let client=wood.req.Client.new("https://offline.example.test/v1beta")
+    let unary=wood.api.google.operations.prepare_generate(client,wood.req.Options.new(),"models/fixture",fixture_request(),false)?
+    let streamed=wood.api.google.operations.prepare_generate(client,wood.req.Options.new(),"models/fixture",fixture_request(),true)?
+    provide {wood.req.Transport.ExternalGenerateFixture}{
+        let .Success{raw,value}=wood.api.google.operations.decode_generate(wood.req.execute(unary)?) else {return false}
+        let .Set{value:candidates}=value.candidates else {return false}
+        if raw.headers[0].value!="offline" || candidates[0].finish_reason!=(.Set{value:"STOP"}){return false}
+        assert (try wood.req.execute(streamed)).is_err()
+    }
+    provide {wood.req.StreamSink.ExternalGenerateSink,wood.req.StreamTransport.ExternalGenerateStream}{
+        wood.req.stream(streamed)?
+        return ProbeCapture.complete()
+    }
+}
+@export("wood_google_generate_content_operations_probe")
+pub fn wood_google_generate_content_operations_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external Google GenerateContent unary and incremental SSE operations with offline transport" {assert probe()?}

@@ -60,3 +60,25 @@ test "single-frame pull consumes CRLF splits and stops exactly at each frame" {
     assert b.data=="b"
     assert first.consumed+second.consumed==raw.len()
 }
+
+test "pending SSE input observation is independent of standard finish discard" {
+    let decoder=Decoder.new(128,128)
+    assert !decoder.has_pending_input()
+    let partial=std.text.into_bytes("data: fixture\n")
+    assert decoder.push(partial.view_of())?.len()==0u64
+    assert decoder.has_pending_input()
+    assert decoder.push([10u8])?.len()==1u64
+    assert !decoder.has_pending_input()
+    let line=std.text.into_bytes(":unfinished")
+    assert decoder.push(line.view_of())?.len()==0u64
+    assert decoder.has_pending_input()
+    decoder.finish()
+    assert !decoder.has_pending_input()
+}
+test "SSE media type recognition trims OWS handles case and ignores parameters" {
+    assert is_event_stream_media_type(" Text/Event-Stream \t; charset=utf-8")
+    assert is_event_stream_media_type("text/event-stream")
+    assert !is_event_stream_media_type("application/json; value=text/event-stream")
+    assert !is_event_stream_media_type("text/event-streaming")
+    assert !is_event_stream_media_type("")
+}
