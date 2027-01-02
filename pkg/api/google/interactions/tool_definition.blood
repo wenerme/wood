@@ -1,0 +1,44 @@
+namespace wood.api.google.interactions
+
+/// Native tool declaration wire union for system-input metadata, not a
+/// runnable capability. Function is typed; other native and future tool
+/// shapes are explicitly opaque until their schemas are implemented.
+pub enum ToolDefinition {
+    Function{value:FunctionDefinition}
+    Opaque{wire:std.json.Value}
+}
+pub fn ToolDefinition.from_value(v:std.json.Value)->ToolDefinition fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?=="function"{return .Function{value:FunctionDefinition.from_value(v)?}}
+    .Opaque{wire:v.clone()}
+}
+pub fn ToolDefinition.to_value(v:ToolDefinition)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Function{value}=>value.to_value()?,
+        .Opaque{wire}=>{
+            if wood.api.wire.required_string(wire,"type")?=="function"{fail .WrongProtocol{expected:"unimplemented tool declaration type"}}
+            wire.clone()
+        }
+    }
+}
+priv fn read_tool_definitions(v:std.json.Value,key:str)->std.FieldPatch<Vec<ToolDefinition>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,key)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:key.clone(),expected:"array"}}
+            let entries=Vec.new<ToolDefinition>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:key.clone()}}
+                entries.push(ToolDefinition.from_value(entry.to_owned())?)
+            }
+            .Set{value:move entries}
+        }
+    }
+}
+priv fn emit_tool_definitions(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<Vec<ToolDefinition>>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for entry in value{items.push(entry.to_value()?)}
+            b.push(key,.List{items:move items})
+        }
+    }
+}

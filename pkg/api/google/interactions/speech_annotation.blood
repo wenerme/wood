@@ -1,0 +1,35 @@
+namespace wood.api.google.interactions
+
+/// Speech metadata, never synthesized.
+pub struct SpeechAnnotation {
+    /// Exclusive end of attributed segment, byte index.
+    pub end_index:std.FieldPatch<u64> = .Unchanged
+    pub speaker:std.FieldPatch<str> = .Unchanged
+    /// Start of attributed segment, byte index.
+    pub start_index:std.FieldPatch<u64> = .Unchanged
+    pub style:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn SpeechAnnotation.new()->SpeechAnnotation{SpeechAnnotation{}}
+priv fn speech_annotation_fields()->Vec<str>{["end_index","speaker","start_index","style","type"]}
+pub fn SpeechAnnotation.from_value(v:std.json.Value)->SpeechAnnotation fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="speech_metadata"{fail .WrongProtocol{expected:"speech_metadata"}}
+    SpeechAnnotation{
+        end_index:wood.api.wire.field_u64(v,"end_index")?,
+        speaker:wood.api.wire.field_string(v,"speaker")?,
+        start_index:wood.api.wire.field_u64(v,"start_index")?,
+        style:wood.api.wire.field_string(v,"style")?,
+        extensions:wood.api.wire.Extensions.from_object(v,speech_annotation_fields())?
+    }
+}
+pub fn SpeechAnnotation.to_value(v:SpeechAnnotation)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_count(mut b,"end_index",v.end_index)
+    emit_string(mut b,"speaker",v.speaker)
+    emit_count(mut b,"start_index",v.start_index)
+    emit_string(mut b,"style",v.style)
+    b.push("type",.Str{value:"speech_metadata"})
+    v.extensions.merge(b.finish(),speech_annotation_fields())?
+}
+pub fn SpeechAnnotation.decode(text:str)->SpeechAnnotation fails {std.json.Bad,wood.api.wire.WireError}{SpeechAnnotation.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn SpeechAnnotation.encode(v:SpeechAnnotation)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

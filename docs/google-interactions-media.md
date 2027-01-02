@@ -35,9 +35,8 @@ counts structurally decode nonnegative u64. No duration parsing, range
 ordering, capability or format validation. Missing/null/empty and provider
 extensions are preserved.
 
-Coverage: 7/7 SSE envelopes, 21/24 Step variants, 26/29 Delta variants,
+Coverage: 7/7 SSE envelopes, 24/24 Step variants, 29/29 Delta variants,
 5/5 common Content variants, 6/6 function-result subcontent variants,
 2/2 image annotations, 2/2 completed thought summary types. Audio within
 a completed Thought summary remains an unknown variant; streamed summary
-delta uses ordinary Content, where audio is typed. Remaining deltas,
-step variants and text annotations are separate work.
+delta uses ordinary Content, where audio is typed. Remaining step/delta discriminators and text annotations are covered by the final native wire slice.

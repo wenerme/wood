@@ -30,8 +30,7 @@ status can require further action or continuation. JSON event_id and
 continuation_token are distinct opaque strings. No automatic continuation
 or resumption, inference, accounting, HTTP request, service, or network
 behavior is implemented. Unknown future events remain explicitly opaque. Partial snapshots now share
-the native Step union with step.start. Twenty-one of 24 step variants (user_input, model_output, function_call, function_result, thought,
-Google Search, URL context, File Search, Maps, MCP server tool, Tool Search, Retrieval and Processing call/result) and all five native common contents are typed; other step variants are
+the native Step union with step.start. All 24 pinned step discriminators and all five native common contents are typed; other step variants are
 explicitly opaque. See the step schema note for exact nested coverage. The SSE done/[DONE] marker is framing, not a
 JSON event. The pinned SSE union does not include websocket cancellation
 events; those remain outside this slice. Future milestones: remaining native typed

@@ -1,0 +1,25 @@
+namespace wood.api.google.interactions
+
+/// Native completed result uses string or ordinary Content list; unlike
+/// FunctionResult the contract does not admit arbitrary top-level objects.
+pub enum CodeResultValue { Text{value:str}, Items{value:Vec<Content>} }
+pub fn CodeResultValue.from_value(v:std.json.Value)->CodeResultValue fails {wood.api.wire.WireError}{
+    if v.as_str() is .Some(text){return .Text{value:text}}
+    if !v.is_array(){fail .WrongType{field:"result",expected:"string or content array"}}
+    let entries=Vec.new<Content>()
+    for i in 0u64..v.len(){
+        let .Some(entry)=v.at_view(i) else {fail .OutOfRange{field:"result"}}
+        entries.push(Content.from_value(entry.to_owned())?)
+    }
+    .Items{value:move entries}
+}
+pub fn CodeResultValue.to_value(v:CodeResultValue)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Text{value}=>.Str{value:value.clone()},
+        .Items{value}=>{
+            let entries=std.buf.new<std.json.Value>()
+            for entry in value{entries.push(entry.to_value()?)}
+            .List{items:move entries}
+        }
+    }
+}

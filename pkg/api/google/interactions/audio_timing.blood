@@ -1,0 +1,39 @@
+namespace wood.api.google.interactions
+
+/// Utterance timing pointer (no audio access).
+pub struct AudioTiming {
+    /// Start of attributed segment, byte index.
+    pub start_index:std.FieldPatch<u64> = .Unchanged
+    /// Exclusive end of attributed segment, byte index.
+    pub end_index:std.FieldPatch<u64> = .Unchanged
+    pub end_offset:std.FieldPatch<str> = .Unchanged
+    pub start_offset:std.FieldPatch<str> = .Unchanged
+    /// Zero-based archived step index.
+    pub step_index:std.FieldPatch<u64> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn AudioTiming.new()->AudioTiming{AudioTiming{}}
+priv fn audio_timing_fields()->Vec<str>{["end_index","end_offset","start_index","start_offset","step_index","type"]}
+pub fn AudioTiming.from_value(v:std.json.Value)->AudioTiming fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="audio_timing"{fail .WrongProtocol{expected:"audio_timing"}}
+    AudioTiming{
+        start_index:wood.api.wire.field_u64(v,"start_index")?,
+        end_index:wood.api.wire.field_u64(v,"end_index")?,
+        end_offset:wood.api.wire.field_string(v,"end_offset")?,
+        start_offset:wood.api.wire.field_string(v,"start_offset")?,
+        step_index:wood.api.wire.field_u64(v,"step_index")?,
+        extensions:wood.api.wire.Extensions.from_object(v,audio_timing_fields())?
+    }
+}
+pub fn AudioTiming.to_value(v:AudioTiming)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_count(mut b,"end_index",v.end_index)
+    emit_string(mut b,"end_offset",v.end_offset)
+    emit_count(mut b,"start_index",v.start_index)
+    emit_string(mut b,"start_offset",v.start_offset)
+    emit_count(mut b,"step_index",v.step_index)
+    b.push("type",.Str{value:"audio_timing"})
+    v.extensions.merge(b.finish(),audio_timing_fields())?
+}
+pub fn AudioTiming.decode(text:str)->AudioTiming fails {std.json.Bad,wood.api.wire.WireError}{AudioTiming.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn AudioTiming.encode(v:AudioTiming)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

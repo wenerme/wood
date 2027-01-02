@@ -1,0 +1,27 @@
+namespace wood.api.google.interactions
+
+/// Native code-execution observation arguments, not an executable request API.
+pub struct CodeArguments {
+    /// Inert provider-supplied literal code text; never executed.
+    pub code:std.FieldPatch<str> = .Unchanged
+    /// Open provider-reported language identifier.
+    pub language:std.FieldPatch<CodeLanguage> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CodeArguments.new()->CodeArguments{CodeArguments{}}
+priv fn code_arguments_fields()->Vec<str>{["code","language"]}
+pub fn CodeArguments.from_value(v:std.json.Value)->CodeArguments fails {wood.api.wire.WireError}{
+    CodeArguments{
+        code:wood.api.wire.field_string(v,"code")?,
+        language:match wood.api.wire.field_string(v,"language")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CodeLanguage.from_wire(value)}},
+        extensions:wood.api.wire.Extensions.from_object(v,code_arguments_fields())?
+    }
+}
+pub fn CodeArguments.to_value(v:CodeArguments)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_string(mut b,"code",v.code)
+    match v.language{.Unchanged=>{},.Clear=>{b.push("language",.Null)},.Set{value}=>{b.push("language",.Str{value:value.wire()})}}
+    v.extensions.merge(b.finish(),code_arguments_fields())?
+}
+pub fn CodeArguments.decode(text:str)->CodeArguments fails {std.json.Bad,wood.api.wire.WireError}{CodeArguments.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CodeArguments.encode(v:CodeArguments)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

@@ -1,10 +1,10 @@
 namespace wood.api.google.interactions
 
-/// Typed native text content. Annotation subtypes remain explicit opaque
-/// objects until their own schemas are implemented.
+/// Typed native text content shares all six known text annotation variants
+/// with the streaming annotation delta.
 pub struct TextContent {
     pub text: str
-    pub annotations: std.FieldPatch<Vec<std.json.Value>> = .Unchanged
+    pub annotations: std.FieldPatch<Vec<Annotation>> = .Unchanged
     pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
 }
 pub fn TextContent.new(text: str) -> TextContent { TextContent{text: text.clone()} }
@@ -19,42 +19,12 @@ pub enum Content {
     Document{value: DocumentContent}
     Opaque{wire: std.json.Value}
 }
-priv fn opaque_object_list(v: std.json.Value, key: str) -> std.FieldPatch<Vec<std.json.Value>> fails {wood.api.wire.WireError} {
-    match wood.api.wire.wire_field(v,key)? {
-        .Unchanged => .Unchanged,
-        .Clear => .Clear,
-        .Set{value} => {
-            if !value.is_array() { fail .WrongType{field:key.clone(),expected:"array"} }
-            let entries = Vec.new<std.json.Value>()
-            for i in 0u64..value.len() {
-                let .Some(entry) = value.at_view(i) else { fail .OutOfRange{field:key.clone()} }
-                let raw = entry.to_owned()
-                if !raw.is_object() { fail .WrongType{field:key.clone(),expected:"object entries"} }
-                entries.push(move raw)
-            }
-            .Set{value:move entries}
-        }
-    }
-}
-priv fn emit_opaque_objects(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<Vec<std.json.Value>>) fails {wood.api.wire.WireError} {
-    match p {
-        .Unchanged=>{}, .Clear=>{b.push(key,.Null)},
-        .Set{value}=>{
-            let entries=std.buf.new<std.json.Value>()
-            for entry in value {
-                if !entry.is_object(){fail .WrongType{field:key.clone(),expected:"object entries"}}
-                entries.push(entry.clone())
-            }
-            b.push(key,.List{items:move entries})
-        }
-    }
-}
 pub fn Content.from_value(v:std.json.Value)->Content fails {wood.api.wire.WireError} {
     let kind=wood.api.wire.required_string(v,"type")?
     if kind=="text" {
         return .Text{value:TextContent{
             text:wood.api.wire.required_string(v,"text")?,
-            annotations:opaque_object_list(v,"annotations")?,
+            annotations:read_annotations(v)?,
             extensions:wood.api.wire.Extensions.from_object(v,["text","annotations","type"])?
         }}
     }
@@ -69,7 +39,7 @@ pub fn Content.to_value(v:Content)->std.json.Value fails {wood.api.wire.WireErro
         .Text{value}=>{
             let b=std.json.object()
             b.push("text",.Str{value:value.text.clone()})
-            emit_opaque_objects(mut b,"annotations",value.annotations)?
+            emit_annotations(mut b,value.annotations)?
             b.push("type",.Str{value:"text"})
             value.extensions.merge(b.finish(),["text","annotations","type"])?
         },

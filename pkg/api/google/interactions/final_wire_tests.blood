@@ -1,0 +1,52 @@
+namespace wood.api.google.interactions
+
+test "native code observation complete and delta outputs differ structurally" {
+    let raw=r#"{"arguments":{"code":"fixture metadata only","language":"future_language"},"id":"offline","signature":"","type":"code_execution_call"}"#
+    let step=Step.decode(raw)?
+    let .CodeCall{value:call}=step else {assert false;return}
+    let .Set{value:language}=call.arguments.language else {assert false;return}
+    assert call.id=="offline" && language.wire()=="future_language" && step.encode()?==raw
+    let result=Step.CodeResult{value:CodeResult.new("offline",.Items{value:[Content.Text{value:TextContent.new("fixture")}]})}
+    assert result.encode()?==r#"{"call_id":"offline","result":[{"text":"fixture","type":"text"}],"type":"code_execution_result"}"#
+    let fragment=Delta.CodeResult{value:CodeResultDelta{result:"",is_error:.Set{value:false}}}
+    assert fragment.encode()?==r#"{"is_error":false,"result":"","type":"code_execution_result"}"#
+    let delta=Delta.decode(r#"{"arguments":{"code":null,"language":"python"},"type":"code_execution_call"}"#)?
+    let .CodeCall{value:typed}=delta else {assert false;return}
+    assert typed.arguments.code is .Clear
+}
+test "native system input records added removed declarations without loading them" {
+    let raw=r#"{"added_tools":[{"name":"fixture","type":"function"},{"type":"future_tool","extra":1.00e99}],"content":[{"text":"offline fixture","type":"text"}],"removed_tools":null,"type":"system_input","vendor":false}"#
+    let parsed=Step.decode(raw)?
+    let .SystemInput{value:input}=parsed else {assert false;return}
+    let .Set{value:tools}=input.added_tools else {assert false;return}
+    let .Function{value:fun}=tools[0] else {assert false;return}
+    assert fun.name==.Set{value:"fixture"} && tools[1] is .Opaque{..}
+    assert input.removed_tools is .Clear && parsed.encode()?==raw
+    assert SystemInput.new().encode()?==r#"{"type":"system_input"}"#
+}
+test "text content and delta share all six native annotation variants" {
+    let raw=r#"{"text":"fixture","annotations":[{"end_index":3,"end_offset":"1.0s","start_index":0,"start_offset":"0s","step_index":1,"type":"audio_timing"},{"custom_metadata":{"value":1.00e99},"document_uri":"fixture:file","end_index":3,"file_name":"none","media_id":null,"page_number":1,"source":"fixture","start_index":0,"type":"file_citation"},{"end_index":0,"name":"fixture","place_id":"place","review_snippets":[{"review_id":"r"}],"start_index":0,"type":"place_citation","url":""},{"end_index":0,"speaker":"spk","start_index":0,"style":"","type":"speech_metadata"},{"end_index":3,"image_url":null,"start_index":0,"title":"title","type":"url_citation","url":"fixture:url"},{"end_index":3,"end_offset":"1.0s","language_code":"en","speaker":null,"start_index":0,"start_offset":"0s","text":"fixture","type":"word_info"},{"type":"future","vendor":false}],"type":"text"}"#
+    let content=Content.decode(raw)?
+    let .Text{value:text}=content else {assert false;return}
+    let .Set{value:annotations}=text.annotations else {assert false;return}
+    assert annotations[0] is .AudioTiming{..} && annotations[1] is .FileCitation{..} && annotations[2] is .PlaceCitation{..}
+    assert annotations[3] is .SpeechAnnotation{..} && annotations[4] is .UrlCitation{..} && annotations[5] is .WordInfo{..} && annotations[6] is .Opaque{..}
+    assert content.encode()?==raw
+    let delta=Delta.TextAnnotations{value:TextAnnotationDelta{annotations:.Set{value:[Annotation.WordInfo{value:WordInfo{text:.Set{value:"fixture"},start_index:.Set{value:0}}}]}}}
+    assert delta.encode()?==r#"{"annotations":[{"start_index":0,"text":"fixture","type":"word_info"}],"type":"text_annotation_delta"}"#
+    assert Delta.decode(r#"{"annotations":null,"type":"text_annotation_delta"}"#)?.encode()?==r#"{"annotations":null,"type":"text_annotation_delta"}"#
+}
+test "known final wire variants reject malformed declared fields and opaque impersonation" {
+    for raw in [r#"{"type":"code_execution_call","id":"x"}"#,r#"{"type":"code_execution_call","id":"x","arguments":{"code":false}}"#,r#"{"type":"code_execution_result","call_id":"x","result":{}}"#,r#"{"type":"system_input","added_tools":[false]}"#,r#"{"type":"system_input","content":1}"#]{
+        let bad:Option<Step> = try Step.decode(raw)
+        assert bad is .None
+    }
+    for raw in [r#"{"type":"code_execution_result","result":[]}"#,r#"{"type":"text_annotation_delta","annotations":[{"type":"word_info","start_index":-1}]}"#,r#"{"type":"text_annotation_delta","annotations":[{"type":"file_citation","custom_metadata":false}]}"#,r#"{"type":"text_annotation_delta","annotations":[false]}"#]{
+        let bad:Option<Delta> = try Delta.decode(raw)
+        assert bad is .None
+    }
+    let forged=Step.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"system_input"}"#)?}
+    assert (try forged.to_value()).is_err()
+    let fake=Annotation.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"word_info"}"#)?}
+    assert (try fake.to_value()).is_err()
+}
