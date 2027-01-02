@@ -1,0 +1,47 @@
+namespace wood.api.google.interactions
+
+test "computer-use declaration is inert native metadata with open environment" {
+    let raw=r#"{"disabled_safety_policies":[],"enable_prompt_injection_detection":true,"environment":"future_environment","excluded_predefined_functions":null,"type":"computer_use","vendor":1.00e99}"#
+    let tool=ToolDefinition.decode(raw)?
+    let .ComputerUse{value:typed}=tool else {assert false;return}
+    let .Set{value:environment}=typed.environment else {assert false;return}
+    let .Set{value:policies}=typed.disabled_safety_policies else {assert false;return}
+    assert environment.wire()=="future_environment" && policies.len()==0u64
+    assert typed.enable_prompt_injection_detection==.Set{value:true} && typed.excluded_predefined_functions is .Clear
+    assert tool.encode()?==raw
+    assert ComputerUseDefinition.new().encode()?==r#"{"type":"computer_use"}"#
+}
+test "MCP declaration preserves typed ordered header strings and allowed names without connecting" {
+    let raw=r#"{"allowed_tools":[{"mode":"validated","tools":["fixture",""],"future":false},{"mode":"future","tools":null}],"defer_loading":false,"headers":{"fixture-header":"","fixture-header":"placeholder"},"name":"offline","type":"mcp_server","url":"fixture:offline","vendor":false}"#
+    let tool=ToolDefinition.decode(raw)?
+    let .McpServer{value:server}=tool else {assert false;return}
+    let .Set{value:headers}=server.headers else {assert false;return}
+    let .Set{value:allowed}=server.allowed_tools else {assert false;return}
+    let .Set{value:mode}=allowed[1].mode else {assert false;return}
+    assert headers.len()==2u64 && headers[0].name=="fixture-header" && headers[0].value==""
+    assert mode.wire()=="future" && allowed[1].tools is .Clear && tool.encode()?==raw
+    assert McpServerDefinition.decode(r#"{"headers":null,"type":"mcp_server"}"#)?.encode()?==r#"{"headers":null,"type":"mcp_server"}"#
+}
+test "retrieval declaration preserves exact nested options and deprecated wire fields" {
+    let raw=r#"{"exa_ai_search_config":{"api_key":"","custom_config":{"future":1.00e99}},"parallel_ai_search_config":{"api_key":null,"custom_config":{}},"rag_store_config":{"rag_resources":[{"rag_corpus":"fixture","rag_file_ids":[]}],"rag_retrieval_config":{"filter":{"metadata_filter":"","vector_distance_threshold":1.2500e0,"vector_similarity_threshold":null},"hybrid_search":{"alpha":0.00},"ranking":{"model_name":"fixture","rank_service":{"model_name":""},"ranking_config":"rank_service"},"top_k":0},"similarity_top_k":0,"vector_distance_threshold":null},"retrieval_types":["rag_store","future"],"type":"retrieval","vertex_ai_search_config":{"datastores":[],"engine":null},"vendor":false}"#
+    let tool=ToolDefinition.decode(raw)?
+    let .Retrieval{value:retrieval}=tool else {assert false;return}
+    let .Set{value:rag}=retrieval.rag_store_config else {assert false;return}
+    let .Set{value:config}=rag.rag_retrieval_config else {assert false;return}
+    let .Set{value:filter}=config.filter else {assert false;return}
+    let .Set{value:number}=filter.vector_distance_threshold else {assert false;return}
+    let .Set{value:types}=retrieval.retrieval_types else {assert false;return}
+    assert number.text=="1.2500e0" && types[1].wire()=="future" && config.top_k==.Set{value:0}
+    assert rag.similarity_top_k==.Set{value:0} && rag.vector_distance_threshold is .Clear
+    assert tool.encode()?==raw
+}
+test "remaining native declarations reject malformed known fields without execution" {
+    for raw in [r#"{"type":"computer_use","disabled_safety_policies":[false]}"#,r#"{"type":"computer_use","enable_prompt_injection_detection":0}"#,r#"{"type":"mcp_server","headers":{"fixture":false}}"#,r#"{"type":"mcp_server","allowed_tools":[false]}"#,r#"{"type":"retrieval","exa_ai_search_config":{}}"#,r#"{"type":"retrieval","parallel_ai_search_config":{"custom_config":[]}}"#,r#"{"type":"retrieval","rag_store_config":{"rag_retrieval_config":{"ranking":{"ranking_config":"unknown"}}}}"#,r#"{"type":"retrieval","retrieval_types":[0]}"#]{
+        let bad:Option<ToolDefinition> = try ToolDefinition.decode(raw)
+        assert bad is .None
+    }
+    let forged=ToolDefinition.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"mcp_server"}"#)?}
+    assert (try forged.to_value()).is_err()
+    let future=r#"{"type":"future","extra":1.00e9}"#
+    assert ToolDefinition.decode(future)?.encode()?==future
+}

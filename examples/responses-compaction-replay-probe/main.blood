@@ -1,0 +1,25 @@
+namespace wood.examples.responses_compaction_replay_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let item=wood.api.openai.responses.CompactionItem.new("fixture","opaque")
+    item.created_by=.Clear
+    let response=wood.api.openai.responses.Response.new("fixture",[.Compaction{value:item}])
+    let golden=r#"{"id":"fixture","object":"response","output":[{"type":"compaction","id":"fixture","encrypted_content":"opaque","created_by":null}]}"#
+    if response.encode()?!=golden{return false}
+    let read=wood.api.openai.responses.Response.decode(golden)?
+    let .Compaction{value:returned}=read.output[0] else{return false}
+    let request=wood.api.openai.responses.CreateRequest.new()
+    request.input=.Set{value:.Items{items:[.Compaction{value:returned.to_replay()?},.CompactionTrigger{value:wood.api.openai.responses.CompactionTrigger.new()}]}}
+    let request_gold=r#"{"input":[{"type":"compaction","id":"fixture","encrypted_content":"opaque","created_by":null},{"type":"compaction_trigger"}]}"#
+    if request.encode()?!=request_gold{return false}
+    let decoded=wood.api.openai.responses.CreateRequest.decode(request_gold)?
+    let .Set{value:input}=decoded.input else{return false}
+    input.validate_compaction_shape()?
+    decoded.encode()?==request_gold
+}
+@export("wood_responses_compaction_replay_probe")
+pub fn wood_responses_compaction_replay_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Responses compaction replay metadata probe" {assert probe()?}

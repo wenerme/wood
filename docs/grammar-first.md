@@ -409,3 +409,9 @@ independent cases match Peggy, including 228 accepted raw decimal/hex
 lexemes, 631 syntax rejections and 104 semantic errors (with original
 error precedence). Native and WASM consumers preserve source spelling
 without floating-point conversion. This is not SignedNumber or a SQL parser.
+
+[PostgreSQL single-quoted strings](../tools/peg-wode-pg-string/README.md)
+reproduce the original single rule and two reviewed actions across 829
+independent decoded UTF-16 cases. They admit bounded native/WASM
+consumers, but not the larger string_literal closure, whose dynamic
+repetition and tag predicates remain explicitly unsupported.

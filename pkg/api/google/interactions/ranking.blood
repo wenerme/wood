@@ -1,0 +1,27 @@
+namespace wood.api.google.interactions
+
+/// Native ranking config fixed discriminator; not a reranker.
+pub struct Ranking {
+    pub model_name:std.FieldPatch<str> = .Unchanged
+    pub rank_service:std.FieldPatch<RankService> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn Ranking.new()->Ranking{Ranking{}}
+priv fn ranking_fields()->Vec<str>{["model_name","rank_service","ranking_config"]}
+pub fn Ranking.from_value(v:std.json.Value)->Ranking fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"ranking_config")?!="rank_service"{fail .WrongProtocol{expected:"rank_service"}}
+    Ranking{
+        model_name:wood.api.wire.field_string(v,"model_name")?,
+        rank_service:match wood.api.wire.wire_field(v,"rank_service")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:RankService.from_value(value)?}},
+        extensions:wood.api.wire.Extensions.from_object(v,ranking_fields())?
+    }
+}
+pub fn Ranking.to_value(v:Ranking)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_string(mut b,"model_name",v.model_name)
+    match v.rank_service{.Unchanged=>{},.Clear=>{b.push("rank_service",.Null)},.Set{value}=>{b.push("rank_service",value.to_value()?)}}
+    b.push("ranking_config",.Str{value:"rank_service"})
+    v.extensions.merge(b.finish(),ranking_fields())?
+}
+pub fn Ranking.decode(text:str)->Ranking fails {std.json.Bad,wood.api.wire.WireError}{Ranking.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Ranking.encode(v:Ranking)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

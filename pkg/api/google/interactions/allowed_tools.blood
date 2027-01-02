@@ -1,0 +1,49 @@
+namespace wood.api.google.interactions
+
+/// Native declared allowed-tool metadata, not enforced or executed.
+pub struct AllowedTools {
+    pub mode:std.FieldPatch<ToolChoiceMode> = .Unchanged
+    /// Literal tool names, not permission grants.
+    pub tools:std.FieldPatch<Vec<str>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn AllowedTools.new()->AllowedTools{AllowedTools{}}
+priv fn allowed_tools_fields()->Vec<str>{["mode","tools"]}
+pub fn AllowedTools.from_value(v:std.json.Value)->AllowedTools fails {wood.api.wire.WireError}{
+    AllowedTools{
+        mode:match wood.api.wire.field_string(v,"mode")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ToolChoiceMode.from_wire(value)}},
+        tools:read_grounding_strings(v,"tools")?,
+        extensions:wood.api.wire.Extensions.from_object(v,allowed_tools_fields())?
+    }
+}
+pub fn AllowedTools.to_value(v:AllowedTools)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.mode{.Unchanged=>{},.Clear=>{b.push("mode",.Null)},.Set{value}=>{b.push("mode",.Str{value:value.wire()})}}
+    emit_grounding_strings(mut b,"tools",v.tools)
+    v.extensions.merge(b.finish(),allowed_tools_fields())?
+}
+pub fn AllowedTools.decode(text:str)->AllowedTools fails {std.json.Bad,wood.api.wire.WireError}{AllowedTools.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn AllowedTools.encode(v:AllowedTools)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+priv fn read_allowed_tools(v:std.json.Value)->std.FieldPatch<Vec<AllowedTools>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"allowed_tools")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:"allowed_tools",expected:"array"}}
+            let entries=Vec.new<AllowedTools>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"allowed_tools"}}
+                entries.push(AllowedTools.from_value(entry.to_owned())?)
+            }
+            .Set{value:move entries}
+        }
+    }
+}
+priv fn emit_allowed_tools(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<AllowedTools>>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("allowed_tools",.Null)},.Set{value}=>{
+            let entries=std.buf.new<std.json.Value>()
+            for entry in value{entries.push(entry.to_value()?)}
+            b.push("allowed_tools",.List{items:move entries})
+        }
+    }
+}

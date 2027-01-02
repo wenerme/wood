@@ -20,12 +20,11 @@ Seven declarations typed after this slice:
 - code_execution (codeexecution.py eb6ef313182f6582282342f41f4f277fdb6646e4): fixed discriminator/no configurable fields, inert marker only.
 - tool_search (toolsearch.py 2a8567444be303060b28cdd91c897679dedaed83): description, open execution mode (client/server), name, raw parameters Any. Optional typed authoring or projection reuses wood.jsonschema.Schema without implying validation against a provider's schema subset.
 
-Remaining known computer_use, mcp_server and retrieval declarations
-and future types stay explicitly opaque. Their fields are not claimed as
-typed coverage. Each union discriminator is owned by its typed/opaque
+The subsequent remaining-declarations slice now types computer_use,
+mcp_server and retrieval; future types stay explicitly opaque. Each union discriminator is owned by its typed/opaque
 variant and checked. Missing/null/empty, explicit false/zero and unknown
 nested fields retain native semantic round trips.
 
-Separate ToolDefinition discriminator inventory is **7/10**; previously
+Separate current ToolDefinition discriminator inventory is **10/10**; previously
 verified Step24/24 and Delta29/29, SSE envelope7/7 are unaffected.
 No claim of complete unary, nested declaration or execution coverage.

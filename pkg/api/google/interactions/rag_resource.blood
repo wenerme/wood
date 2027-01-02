@@ -1,0 +1,48 @@
+namespace wood.api.google.interactions
+
+/// Inert RAG resource identifiers.
+pub struct RagResource {
+    pub rag_corpus:std.FieldPatch<str> = .Unchanged
+    pub rag_file_ids:std.FieldPatch<Vec<str>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn RagResource.new()->RagResource{RagResource{}}
+priv fn rag_resource_fields()->Vec<str>{["rag_corpus","rag_file_ids"]}
+pub fn RagResource.from_value(v:std.json.Value)->RagResource fails {wood.api.wire.WireError}{
+    RagResource{
+        rag_corpus:wood.api.wire.field_string(v,"rag_corpus")?,
+        rag_file_ids:read_grounding_strings(v,"rag_file_ids")?,
+        extensions:wood.api.wire.Extensions.from_object(v,rag_resource_fields())?
+    }
+}
+pub fn RagResource.to_value(v:RagResource)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_string(mut b,"rag_corpus",v.rag_corpus)
+    emit_grounding_strings(mut b,"rag_file_ids",v.rag_file_ids)
+    v.extensions.merge(b.finish(),rag_resource_fields())?
+}
+pub fn RagResource.decode(text:str)->RagResource fails {std.json.Bad,wood.api.wire.WireError}{RagResource.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn RagResource.encode(v:RagResource)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+priv fn read_rag_resources(v:std.json.Value)->std.FieldPatch<Vec<RagResource>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"rag_resources")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:"rag_resources",expected:"array"}}
+            let entries=Vec.new<RagResource>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"rag_resources"}}
+                entries.push(RagResource.from_value(entry.to_owned())?)
+            }
+            .Set{value:move entries}
+        }
+    }
+}
+priv fn emit_rag_resources(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<RagResource>>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("rag_resources",.Null)},.Set{value}=>{
+            let entries=std.buf.new<std.json.Value>()
+            for entry in value{entries.push(entry.to_value()?)}
+            b.push("rag_resources",.List{items:move entries})
+        }
+    }
+}

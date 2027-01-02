@@ -1,0 +1,46 @@
+namespace wood.lang.postgres.lex
+
+test "actual pinned PostgreSQL single quoted string decoded UTF16 matrix" {
+    let total=0u64
+    let accepted=0u64
+    for group in 0u64..string_case_groups(){
+        for c in string_cases(group){
+            let result=parse_single_quoted_string_units(c.input)?
+            match c.value{
+                .None=>assert result.is_none(),
+                .Some(expected)=>{let .Some(value)=result else{assert false;return};assert value.utf16()==expected;accepted=accepted+1u64},
+            }
+            total=total+1u64
+        }
+    }
+    assert total==829u64&&accepted==266u64
+}
+
+test "PostgreSQL single quoted string is not concatenation or dollar string syntax" {
+    let .Some(empty)=parse_single_quoted_string("''")? else{assert false;return}
+    assert empty.utf16().is_empty()&&empty.to_utf8()?==""
+    let .Some(value)=parse_single_quoted_string("'a''b\\c\n'")? else{assert false;return}
+    assert value.to_utf8()?=="a'b\\c\n"
+    assert parse_single_quoted_string("'a'\n'b'")?.is_none()
+    assert parse_single_quoted_string_units([36u16,36u16,116u16,97u16,103u16,36u16,36u16])?.is_none()
+    assert parse_single_quoted_string("E'a'")?.is_none()
+    assert parse_single_quoted_string_units([39u16,0u16,39u16])?.is_none()
+    let .Some(raw)=parse_single_quoted_string_units([39u16,55296u16,39u16])? else{assert false;return}
+    assert raw.utf16()==[55296u16]&&(try raw.to_utf8()).is_err()
+}
+
+test "PostgreSQL quoted string resource errors remain explicit" {
+    let low=Limits{max_steps:0,max_depth:256,max_input_units:1048576}
+    let stepped:Result<Option<StringValue>,Error> =try parse_single_quoted_string_units_with([39u16,39u16],low)
+    assert stepped is .Err(.StepLimit)
+    let depth=Limits{max_steps:1000000,max_depth:0,max_input_units:1048576}
+    let deep:Result<Option<StringValue>,Error> =try parse_single_quoted_string_units_with([39u16,39u16],depth)
+    assert deep is .Err(.DepthLimit)
+    let short=Limits{max_steps:1000000,max_depth:256,max_input_units:1}
+    let large:Result<Option<StringValue>,Error> =try parse_single_quoted_string_units_with([39u16,39u16],short)
+    assert large is .Err(.InputLimit)
+    let invalid=Limits{max_steps:1000001,max_depth:256,max_input_units:1048576}
+    let bad:Result<Option<StringValue>,Error> =try parse_single_quoted_string_units_with([39u16,39u16],invalid)
+    assert bad is .Err(.InvalidLimits)
+    assert parse_single_quoted_string("'")?.is_none()
+}

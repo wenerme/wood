@@ -69,3 +69,22 @@ pub fn static_contract_fixture()->bool fails {wood.service.Error,wood.jsonschema
 test "independently compiled typed consumer imports static and standalone contracts without Runtime" {
     assert static_contract_fixture()?
 }
+
+/// Independent consumers can pass a portable registered-type metadata DTO
+/// between hosts and inspect its schema without inventing an instance route.
+pub fn public_type_metadata_fixture()->bool fails {wood.service.Error,wood.jsonschema.ValidationError} {
+    let config=wood.jsonschema.Schema.from_type<Input>() catch {_=>fail .InvalidDefinition}
+    let registered=wood.service.ServiceType{id:"example.window",description:.Some("Typed window"),public_config_schema:.Some(config),aliases:.Some(["window"]),capabilities:.Some(["example:page"]),documentation_url:.Some("fixture-documentation")}
+    let snapshot=registered.to_value()
+    let imported=wood.service.ServiceType.from_value(snapshot)?
+    if imported.to_value().encode()!=snapshot.encode() || imported.declared_operations.is_some(){return false}
+    let .Some(schema)=imported.public_config_schema else {return false}
+    let typed=wood.service.encode_input(Input{offset:2u64,limit:3u64,total:10u64})?
+    wood.jsonschema.validate(schema,typed,100000u64)?
+    let catalog=wood.service.Catalog{instances:[],types:[imported]}
+    catalog.find_type("example.window").is_some() && catalog.find_type("window").is_none()
+}
+
+test "independent consumer imports public type metadata and validates configuration schema without a runtime" {
+    assert public_type_metadata_fixture()?
+}

@@ -1,0 +1,22 @@
+namespace wood.lang.postgres.lex
+
+/// Decoded Wode PostgreSQL single_quoted_string, preserving UTF16 code units.
+/// This is not string_literal: adjacent strings and dollar-quoted strings
+/// have different grammar contracts. No database encoding policy is imposed.
+pub struct StringValue{priv units:Vec<u16>}
+pub fn StringValue.utf16(value:StringValue)->Vec<u16>{value.units.clone()}
+pub fn StringValue.to_utf8(value:StringValue)->str fails {std.Malformed}{std.utf16.utf16_to_utf8_strict(value.units)?}
+
+/// Whole input exactly one single-quoted string. Empty value is allowed;
+/// paired apostrophes decode to one. Raw backslashes/newlines are preserved,
+/// NUL is excluded, and no E-string escapes or string concatenation occur.
+pub fn parse_single_quoted_string_units_with(input:Vec<u16>,limits:Limits)->Option<StringValue> fails {Error}{
+    let .Some(units)=wood.lang.postgres.lex.string_generated.decode_single_quoted(input,limits)? else{return .None}
+    .Some(StringValue{units:move units})
+}
+pub fn parse_single_quoted_string_units(input:Vec<u16>)->Option<StringValue> fails {Error}{
+    parse_single_quoted_string_units_with(input,Limits.defaults())?
+}
+pub fn parse_single_quoted_string(input:str)->Option<StringValue> fails {Error}{
+    parse_single_quoted_string_units(std.utf16.utf8_to_utf16(input))?
+}

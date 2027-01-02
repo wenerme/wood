@@ -24,8 +24,8 @@ Pinned Google Python GenAI 3.12.0
   tool.py 720e6012f270f9cd1a8367e8e8d4cc496dc2ddf4.
   Native SystemInput has optional added_tools, content, removed_tools.
   ToolDefinition originally implemented function declaration; the later
-  declaration slice covers seven of ten native variants and preserves remaining
-  three known and future variants as explicit opaque wire data. No runtime changes or instruction interpretation.
+  declaration slices now cover all ten native variants and preserve future
+  variants as explicit opaque wire data. No runtime changes or instruction interpretation.
 * annotation.py 557141491cb8b666192f87103e38b761b3f71d97;
   textannotationdelta.py 7b282a6defbf7ee93b2c30eaccc45ac7c6d7ee0a.
   Full TextContent and streamed annotation delta share six typed variants:
@@ -45,5 +45,5 @@ records **24/24 Step**, **29/29 Delta**, 7/7 SSE JSON envelopes. Also 5/5
 ordinary Content, 6/6 function result subcontent, 6/6 text annotations,
 2/2 image annotations, 2/2 completed thought summary content variants.
 These are named discriminator contracts, not complete API coverage;
-nested native Tool declaration union is now 7/10 typed, and full unary
+nested native Tool declaration union is now 10/10 typed, and full unary
 request/response and stream transport/collection remain separate milestones.

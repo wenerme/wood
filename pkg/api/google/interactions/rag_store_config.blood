@@ -1,0 +1,33 @@
+namespace wood.api.google.interactions
+
+/// Native RAG store declarations including legacy fields.
+pub struct RagStoreConfig {
+    pub rag_resources:std.FieldPatch<Vec<RagResource>> = .Unchanged
+    pub rag_retrieval_config:std.FieldPatch<RagRetrievalConfig> = .Unchanged
+    /// Deprecated wire field retained.
+    pub similarity_top_k:std.FieldPatch<u64> = .Unchanged
+    /// Deprecated wire field retained.
+    pub vector_distance_threshold:std.FieldPatch<std.json.Number> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn RagStoreConfig.new()->RagStoreConfig{RagStoreConfig{}}
+priv fn rag_store_config_fields()->Vec<str>{["rag_resources","rag_retrieval_config","similarity_top_k","vector_distance_threshold"]}
+pub fn RagStoreConfig.from_value(v:std.json.Value)->RagStoreConfig fails {wood.api.wire.WireError}{
+    RagStoreConfig{
+        rag_resources:read_rag_resources(v)?,
+        rag_retrieval_config:match wood.api.wire.wire_field(v,"rag_retrieval_config")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:RagRetrievalConfig.from_value(value)?}},
+        similarity_top_k:wood.api.wire.field_u64(v,"similarity_top_k")?,
+        vector_distance_threshold:wood.api.wire.field_number(v,"vector_distance_threshold")?,
+        extensions:wood.api.wire.Extensions.from_object(v,rag_store_config_fields())?
+    }
+}
+pub fn RagStoreConfig.to_value(v:RagStoreConfig)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_rag_resources(mut b,v.rag_resources)?
+    match v.rag_retrieval_config{.Unchanged=>{},.Clear=>{b.push("rag_retrieval_config",.Null)},.Set{value}=>{b.push("rag_retrieval_config",value.to_value()?)}}
+    emit_count(mut b,"similarity_top_k",v.similarity_top_k)
+    emit_tool_number(mut b,"vector_distance_threshold",v.vector_distance_threshold)?
+    v.extensions.merge(b.finish(),rag_store_config_fields())?
+}
+pub fn RagStoreConfig.decode(text:str)->RagStoreConfig fails {std.json.Bad,wood.api.wire.WireError}{RagStoreConfig.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn RagStoreConfig.encode(v:RagStoreConfig)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

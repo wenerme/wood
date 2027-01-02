@@ -11,6 +11,8 @@ pub enum InputItem {
     WebSearchCall {value:WebSearchCall}
     CodeInterpreterCall {value:CodeInterpreterCall}
     ImageGenerationCall {value:ImageGenerationCall}
+    Compaction {value:CompactionReplayItem}
+    CompactionTrigger {value:CompactionTrigger}
     Opaque {value:std.json.Value}
 }
 pub enum Input {
@@ -32,6 +34,8 @@ pub fn decode_input_item_value(v:std.json.Value)->InputItem fails {wood.api.wire
             "web_search_call"=>.WebSearchCall{value:WebSearchCall.from_value(v)?},
             "code_interpreter_call"=>.CodeInterpreterCall{value:CodeInterpreterCall.from_value(v)?},
             "image_generation_call"=>.ImageGenerationCall{value:ImageGenerationCall.from_value(v)?},
+            "compaction"=>.Compaction{value:CompactionReplayItem.from_value(v)?},
+            "compaction_trigger"=>.CompactionTrigger{value:CompactionTrigger.from_value(v)?},
             _=>.Opaque{value:opaque_item(v)?},
         },
     }
@@ -48,7 +52,9 @@ pub fn InputItem.wire(x:InputItem)->std.json.Value fails {wood.api.wire.WireErro
         .WebSearchCall{value}=>value.to_value()?,
         .CodeInterpreterCall{value}=>value.to_value()?,
         .ImageGenerationCall{value}=>value.to_value()?,
-        .Opaque{value}=>opaque_untyped(value,["message","custom_tool_call","custom_tool_call_output","function_call","function_call_output","reasoning","file_search_call","web_search_call","code_interpreter_call","image_generation_call"])?,
+        .Compaction{value}=>value.to_value()?,
+        .CompactionTrigger{value}=>value.to_value()?,
+        .Opaque{value}=>opaque_untyped(value,["message","custom_tool_call","custom_tool_call_output","function_call","function_call_output","reasoning","file_search_call","web_search_call","code_interpreter_call","image_generation_call","compaction","compaction_trigger"])?,
     }
 }
 pub fn decode_input_value(v:std.json.Value)->Input fails {wood.api.wire.WireError}{
@@ -80,4 +86,18 @@ priv fn read_input(v:std.json.Value)->std.FieldPatch<Input> fails {wood.api.wire
 }
 priv fn emit_input(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Input>) fails {wood.api.wire.WireError}{
     match p{.Unchanged=>{},.Clear=>{b.push("input",.Null)},.Set{value}=>{b.push("input",value.wire()?)}}
+}
+
+
+/// The pinned compaction trigger description requires a final input position.
+/// Wire decode/encode tolerate unusual order for forwarding; this check is
+/// opt-in and does not assert provider acceptance or execute any compaction.
+pub fn Input.validate_compaction_shape(v:Input) fails {wood.api.wire.WireError}{
+    if v is .Items{items}{
+        for i in 0u64..items.len(){
+            if items[i] is .CompactionTrigger{..} && i+1u64!=items.len(){
+                fail .WrongProtocol{expected:"compaction_trigger must be the final input item"}
+            }
+        }
+    }
 }

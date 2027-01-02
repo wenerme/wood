@@ -326,3 +326,12 @@ a narrower assistant-message inheritance; only actual inventory sites are
 credited. Twenty-eight reviewed SDK sites have independent native and WASM
 consumer evidence. This adds native DTOs, not HTTP operations, automatic
 pagination or real endpoint requests.
+
+Responses native compaction output, replay input and trigger input now
+have distinct typed contracts. The output identifier is required while
+the input identifier preserves null and omission; an output-to-input
+projection preserves the encrypted payload and source extensions.
+The separate compact endpoint envelope remains supported, and strict
+trigger-position checking is opt-in. Independent Native/WASM consumers
+verify schema conversion only; no compaction or provider invocation is
+performed.

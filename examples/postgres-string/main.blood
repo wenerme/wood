@@ -1,0 +1,18 @@
+namespace wood.examples.postgres_string
+
+priv fn smoke()->bool fails {wood.lang.postgres.lex.Error}{
+    let .Some(value)=wood.lang.postgres.lex.parse_single_quoted_string("'a''b'")? else{return false}
+    if value.utf16()!=[97u16,39u16,98u16]{return false}
+    let .Some(empty)=wood.lang.postgres.lex.parse_single_quoted_string("''")? else{return false}
+    if !empty.utf16().is_empty(){return false}
+    let .Some(raw)=wood.lang.postgres.lex.parse_single_quoted_string_units([39u16,55296u16,39u16])? else{return false}
+    if raw.utf16()!=[55296u16]||!(try raw.to_utf8()).is_err(){return false}
+    if wood.lang.postgres.lex.parse_single_quoted_string("'a'\n'b'")?.is_some(){return false}
+    let limits=wood.lang.postgres.lex.Limits{max_steps:0,max_depth:256,max_input_units:1048576}
+    let refused:Result<Option<wood.lang.postgres.lex.StringValue>,wood.lang.postgres.lex.Error> =try wood.lang.postgres.lex.parse_single_quoted_string_units_with([39u16,39u16],limits)
+    refused is .Err(.StepLimit)
+}
+@export("wood_postgres_string_smoke")
+pub fn wood_postgres_string_smoke()->u32{let result:Option<bool> =try smoke();if result==.Some(true){1u32}else{0u32}}
+pub fn main()->u8{let result:Option<bool> =try smoke();if result==.Some(true){0u8}else{1u8}}
+test "independent PostgreSQL single quoted string consumer"{assert smoke()?}

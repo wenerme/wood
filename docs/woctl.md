@@ -782,3 +782,21 @@ service admission, use `to_service_schema`. The native decoder still
 checks all known fields and duplicate tool names before selection.
 No route selection, network action, invocation or inferred authority
 is performed, and the original raw discovery remains available.
+
+### Public registered-type metadata DTO
+
+Registered types may explicitly declare `aliases`, `capabilities`, and
+`documentationUrl` alongside their existing public metadata and public
+configuration schema. This follows the descriptive fields actually exposed
+by pinned Wode's [ServiceProvider interface](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/runtime/types.ts)
+and [CLI type inspection](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/apps/woctl/src/createCli.ts).
+The portable `ServiceType.from_value(value)` admits one complete public
+metadata descriptor emitted by `ServiceType.to_value()`. Omitted
+metadata stays absent, explicit empty lists remain empty, and list order
+and exact strings are retained. Documentation references are opaque text;
+no link is followed. The import rejects malformed or ambiguous fields,
+unknown envelope keys and invalid public configuration schemas.
+Static operation snapshots remain separate. This is not a provider
+registry or route resolver: aliases and capabilities never substitute
+configured IDs or imply authorization, and no configuration values,
+credentials, runtime or network connection are reconstructed.

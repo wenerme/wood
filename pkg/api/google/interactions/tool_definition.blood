@@ -1,8 +1,8 @@
 namespace wood.api.google.interactions
 
 /// Native tool declaration wire union for system-input metadata, not a
-/// runnable capability. Seven of ten pinned declarations are typed; remaining
-/// native and future tool shapes stay explicitly opaque.
+/// runnable capability. All ten pinned declarations are typed; unknown future tool shapes
+/// stay explicitly opaque.
 pub enum ToolDefinition {
     Function{value:FunctionDefinition}
     GoogleSearch{value:GoogleSearchDefinition}
@@ -11,9 +11,12 @@ pub enum ToolDefinition {
     UrlContext{value:UrlContextDefinition}
     CodeExecution{value:CodeExecutionDefinition}
     ToolSearch{value:ToolSearchDefinition}
+    ComputerUse{value:ComputerUseDefinition}
+    McpServer{value:McpServerDefinition}
+    Retrieval{value:RetrievalDefinition}
     Opaque{wire:std.json.Value}
 }
-priv fn known_tool_definition(kind:str)->bool{kind=="function" || kind=="google_search" || kind=="google_maps" || kind=="file_search" || kind=="url_context" || kind=="code_execution" || kind=="tool_search"}
+priv fn known_tool_definition(kind:str)->bool{kind=="function" || kind=="retrieval" || kind=="mcp_server" || kind=="computer_use" || kind=="google_search" || kind=="google_maps" || kind=="file_search" || kind=="url_context" || kind=="code_execution" || kind=="tool_search"}
 pub fn ToolDefinition.from_value(v:std.json.Value)->ToolDefinition fails {wood.api.wire.WireError}{
     let kind=wood.api.wire.required_string(v,"type")?
     match kind{
@@ -24,6 +27,9 @@ pub fn ToolDefinition.from_value(v:std.json.Value)->ToolDefinition fails {wood.a
         "url_context"=>.UrlContext{value:UrlContextDefinition.from_value(v)?},
         "code_execution"=>.CodeExecution{value:CodeExecutionDefinition.from_value(v)?},
         "tool_search"=>.ToolSearch{value:ToolSearchDefinition.from_value(v)?},
+        "computer_use"=>.ComputerUse{value:ComputerUseDefinition.from_value(v)?},
+        "mcp_server"=>.McpServer{value:McpServerDefinition.from_value(v)?},
+        "retrieval"=>.Retrieval{value:RetrievalDefinition.from_value(v)?},
         _=>.Opaque{wire:v.clone()}
     }
 }
@@ -36,6 +42,9 @@ pub fn ToolDefinition.to_value(v:ToolDefinition)->std.json.Value fails {wood.api
         .UrlContext{value}=>value.to_value()?,
         .CodeExecution{value}=>value.to_value()?,
         .ToolSearch{value}=>value.to_value()?,
+        .ComputerUse{value}=>value.to_value()?,
+        .McpServer{value}=>value.to_value()?,
+        .Retrieval{value}=>value.to_value()?,
         .Opaque{wire}=>{
             if known_tool_definition(wood.api.wire.required_string(wire,"type")?){fail .WrongProtocol{expected:"unimplemented tool declaration type"}}
             wire.clone()
