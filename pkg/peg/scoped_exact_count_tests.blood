@@ -1,0 +1,80 @@
+namespace wood.peg
+
+priv fn count_fixture(g:Grammar,labels:Vec<Vec<u16>>)->ScopedExactCountBinding fails {GenerateError}{
+    let sites=exact_count_sites(g)?
+    assert sites.len()==1u64
+    let code=sites[0]
+    ScopedExactCountBinding{code_span:code.span,expected_body:g.source[code.body.start..code.body.end].clone(),function_name:"hook_count",labels:labels.clone()}
+}
+priv fn action_fixture(g:Grammar,labels:Vec<Vec<u16>>)->ScopedHookBinding fails {GenerateError}{
+    let sites=semantic_sites(g)?
+    assert sites.len()==1u64
+    let site=sites[0]
+    ScopedHookBinding{binding:HookBinding{kind:site.kind,code_span:site.code.span,expected_body:g.source[site.code.body.start..site.code.body.end].clone(),function_name:"hook_action"},labels:labels.clone()}
+}
+
+test "scoped exact count generation admits only typed discarded Any count without host code" {
+    let g=parse("Start=tag:$('a'*) ':' .|{ return tag.length; }| { return tag; }")?
+    let labels:Vec<Vec<u16>>=[utf16_units("tag")]
+    let action=action_fixture(g,labels)?
+    let count=count_fixture(g,labels)?
+    assert (try generate_scoped_bound_parser(g,"example.count",[],[action.clone()])).is_err()
+    assert (try generate_parser(g,"example.count")).is_err()
+    assert (try generate_recognizer(g,"example.count")).is_err()
+    let generated=generate_scoped_exact_count_parser(g,"example.count",[],[action.clone()],[count.clone()])?
+    assert generated.contains("hook_count(labels) else {fail .SemanticHookFailed}")
+    assert generated.contains(">1048576u64{fail .InputLimit}")
+    assert generated.contains(">input.len()-p{return .None}")
+    assert generated.contains("peg_charge(depth+1u64,mut budget,count")
+    assert !generated.contains("return tag.length")&&!generated.contains("return tag;")
+    let hidden=generate_scoped_private_exact_count_parser(g,"example.count",[],[action.clone()],[count.clone()])?
+    assert hidden.contains("priv enum Capture")&&hidden.contains("priv fn parse_capture_with")
+}
+
+test "exact count binding is strict and unsupported shapes fail closed" {
+    let g=parse("Start=tag:$('a'*) ':' .|{ return tag.length; }| { return tag; }")?
+    let labels:Vec<Vec<u16>>=[utf16_units("tag")]
+    let action=action_fixture(g,labels)?
+    let count=count_fixture(g,labels)?
+    assert (try generate_scoped_exact_count_parser(g,"example.count",[],[action.clone()],[])).is_err()
+    assert (try generate_scoped_exact_count_parser(g,"example.count",[],[action.clone()],[count.clone(),count.clone()])).is_err()
+    let stale=count.clone();stale.expected_body=" return 0; "
+    assert (try generate_scoped_exact_count_parser(g,"example.count",[],[action.clone()],[stale])).is_err()
+    let wrong=count.clone();wrong.labels=[utf16_units("wrong")]
+    assert (try generate_scoped_exact_count_parser(g,"example.count",[],[action.clone()],[wrong])).is_err()
+    let injected=count.clone();injected.function_name="hook_bad()"
+    assert (try generate_scoped_exact_count_parser(g,"example.count",[],[action.clone()],[injected])).is_err()
+    let unused=count.clone();unused.code_span=Span{start:0,end:2}
+    assert (try generate_scoped_exact_count_parser(g,"example.count",[],[action.clone()],[count.clone(),unused])).is_err()
+    for source in [
+        "Start=tag:$('a'*) ':' result:.|{ return tag.length; }| { return tag; }",
+        "Start=tag:$('a'*) ':' $(.|{ return tag.length; }|) { return tag; }",
+        "Start=tag:$('a'*) ':' 'x'|{ return tag.length; }| { return tag; }",
+        "Start=tag:$('a'*) ':' .|{ return tag.length; }, ','| { return tag; }",
+        "Start=tag:$('a'*) ':' .|{ return tag.length; }..4| { return tag; }",
+    ]{
+        let candidate=parse(source)?
+        let a=action_fixture(candidate,labels)?
+        let sites=exact_count_sites(candidate)?
+        let c=if sites.is_empty(){count.clone()}else{count_fixture(candidate,labels)?}
+        assert (try generate_scoped_exact_count_parser(candidate,"example.count",[],[a],[c])).is_err()
+    }
+}
+
+test "version 3 manifest distinguishes exact count records from V1/V2" {
+    let g=parse("Start=tag:$('a'*) ':' .|{ return tag.length; }| { return tag; }")?
+    let count=exact_count_sites(g)?[0]
+    let action=semantic_sites(g)?[0]
+    let cs=std.text.show(count.span.start);let ce=std.text.show(count.span.end)
+    let as_=std.text.show(action.code.span.start);let ae=std.text.show(action.code.span.end)
+    let count_record="{\"kind\":\"exact_count\",\"start\":${cs},\"end\":${ce},\"expected_body\":\" return tag.length; \",\"function_name\":\"hook_count\",\"labels\":[\"tag\"]}"
+    let action_record="{\"kind\":\"action\",\"start\":${as_},\"end\":${ae},\"expected_body\":\" return tag; \",\"function_name\":\"hook_action\",\"labels\":[\"tag\"]}"
+    let text="{\"version\":3,\"bindings\":[${count_record},${action_record}]}"
+    let .ScopedExactCount{bindings,counts}=decode_any_hook_manifest(text)? else{assert false;return}
+    assert bindings.len()==1u64&&counts.len()==1u64
+    assert (try generate_scoped_exact_count_parser(g,"example.count",[],bindings,counts)).is_ok()
+    assert (try decode_hook_manifest(text)).is_err()&&(try decode_scoped_hook_manifest(text)).is_err()
+    for bad in ["{\"version\":2,\"bindings\":[${count_record}]}","{\"version\":3,\"bindings\":[${action_record}]}","{\"version\":3,\"bindings\":[${count_record},${count_record}]}"] {
+        assert (try decode_any_hook_manifest(bad)).is_err()
+    }
+}

@@ -434,3 +434,14 @@ records the exact seven-rule string_literal closure, 230 independent Peggy
 cases and 44 controls. Two generator blockers are demonstrated: dynamic
 counts and semantic predicates nested inside text captures. This is reference
 evidence and a bounded design, not an admitted generated parser.
+
+[Scoped exact dynamic count](../tools/peg-exact-count/README.md) now has
+a deliberately narrow V3 typed binding and a generated no-dependency
+standalone parser. All 35 independent Peggy reference cases agree;
+bounded native error controls verify count precharge, oversized counts,
+and missing hook results without falling back. Thirty-two previously
+generated fixtures remain byte-identical; the later SignedNumber dual-start
+fixture also regenerates byte-identically through both existing entry scripts.
+This does not admit arbitrary
+JavaScript coercion or nested inherited predicates (D2), nor the full
+PostgreSQL string_literal closure.

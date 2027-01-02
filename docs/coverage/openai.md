@@ -348,3 +348,11 @@ native typed controls, preserving absence, null, extensions and exact
 integer threshold spelling on decoded documents. The checked-in codec is
 reproducibly generated from the canonical template. These contracts do
 not schedule a request, assign priority, or invoke compaction.
+
+Conversation references are shared across Create, Count and Response
+contracts through canonical ConversationInput and ConversationReference.
+Create/Count retain the string-or-object distinction; Response uses the
+reference object. Missing, null and reference extensions remain distinct.
+The prior CountConversation and CountConversationReference source names
+have been migrated rather than duplicated. No conversation retrieval or
+provider operation is implied.

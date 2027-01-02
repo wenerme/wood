@@ -1,0 +1,66 @@
+namespace wood.api.openai.responses
+
+test "shared conversation input supports both request routes and native response reference" {
+    let reference=ConversationReference.new("fixture")
+    reference.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"future":9007199254740993,"future":false}"#)?,[])?
+    let object=r#"{"id":"fixture","future":9007199254740993,"future":false}"#
+    let value:ConversationInput=.Reference{value:reference.clone()}
+    let create=CreateRequest.new()
+    create.conversation=.Set{value:value.clone()}
+    let count=InputTokenCountRequest.new()
+    count.conversation=.Set{value:value}
+    let golden="{\"conversation\":${object}}"
+    assert create.encode()?==golden&&count.encode()?==golden
+    let created=CreateRequest.decode(golden)?
+    let counted=decode_input_token_count_request(golden)?
+    let .Set{value:.Reference{value:a}}=created.conversation else{assert false;return}
+    let .Set{value:.Reference{value:b}}=counted.conversation else{assert false;return}
+    assert a.id=="fixture"&&b.id=="fixture"&&a.encode()?==object&&b.encode()?==object
+    let response=Response.new("resp",[])
+    response.conversation=.Set{value:reference}
+    let response_gold="{\"id\":\"resp\",\"object\":\"response\",\"output\":[],\"conversation\":${object}}"
+    assert response.encode()?==response_gold
+    let observed=Response.decode(response_gold)?
+    let .Set{value:returned}=observed.conversation else{assert false;return}
+    assert returned.id=="fixture"&&returned.encode()?==object&&observed.encode()?==response_gold
+    let replay=CreateRequest.new()
+    replay.conversation=.Set{value:.Reference{value:returned.clone()}}
+    assert replay.encode()?==golden
+    let id:ConversationInput=.Id{value:"fixture"}
+    create.conversation=.Set{value:id.clone()}
+    count.conversation=.Set{value:id}
+    let id_gold=r#"{"conversation":"fixture"}"#
+    assert create.encode()?==id_gold&&count.encode()?==id_gold
+    let .Set{value:.Id{value:create_id}}=CreateRequest.decode(id_gold)?.conversation else{assert false;return}
+    let .Set{value:.Id{value:count_id}}=decode_input_token_count_request(id_gold)?.conversation else{assert false;return}
+    assert create_id=="fixture"&&count_id=="fixture"
+}
+test "shared conversation preserves absent null empty and extension semantics" {
+    assert CreateRequest.new().conversation is .Unchanged
+    assert InputTokenCountRequest.new().conversation is .Unchanged
+    assert Response.new("fixture",[]).conversation is .Unchanged
+    let raw=r#"{"conversation":null}"#
+    assert CreateRequest.decode(raw)?.conversation is .Clear&&decode_input_token_count_request(raw)?.conversation is .Clear
+    let response=r#"{"id":"fixture","object":"response","output":[],"conversation":null}"#
+    assert Response.decode(response)?.conversation is .Clear&&Response.decode(response)?.encode()?==response
+    let empty=ConversationReference.decode(r#"{"id":""}"#)?
+    assert empty.id==""&&empty.encode()?==r#"{"id":""}"#
+    let .Id{value:id}=ConversationInput.decode("\"\"")? else{assert false;return}
+    assert id==""
+    for raw in [
+        r#"{"conversation":{}}"#,
+        r#"{"conversation":{"id":null}}"#,
+        r#"{"conversation":{"id":false}}"#,
+        r#"{"conversation":{"id":"a","id":"b"}}"#,
+        r#"{"conversation":[]}"#,
+    ]{
+        let invalid:Option<CreateRequest> = try CreateRequest.decode(raw)
+        let count_invalid:Option<InputTokenCountRequest> = try decode_input_token_count_request(raw)
+        assert invalid.is_none()&&count_invalid.is_none()
+    }
+    let invalid:Option<Response> = try Response.decode(r#"{"id":"fixture","object":"response","output":[],"conversation":"fixture"}"#)
+    assert invalid.is_none()
+    let ref=ConversationReference.new("fixture")
+    ref.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"id":"collision"}"#)?,[])?
+    assert (try ref.encode()).is_err()
+}

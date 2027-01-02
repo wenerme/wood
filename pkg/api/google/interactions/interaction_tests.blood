@@ -1,0 +1,32 @@
+namespace wood.api.google.interactions
+
+test "unary Interaction requires status only and differs from lifecycle Snapshot" {
+    let resource=Interaction.new(.Completed)
+    assert resource.encode()?==r#"{"status":"completed"}"#
+    let parsed=Interaction.decode(r#"{"id":null,"status":"future"}"#)?
+    assert parsed.id==.Clear && parsed.status is .Unknown{..}
+    assert parsed.encode()?==r#"{"id":null,"status":"future"}"#
+    let partial:Option<Snapshot> = try Snapshot.decode(r#"{"status":"completed"}"#)
+    assert partial is .None
+}
+test "unary resource 29 documented fields preserve exact presence, nested values and extensions" {
+    let raw=r#"{"agent":"fixture","agent_config":{"type":"dynamic","extra":1.00e99},"cached_content":null,"continuation_token":"","created":"2026-01-01T00:00:00Z","environment":"fixture-env","environment_id":"","errors":[{"code":"fixture","message":"","future":1.00e99}],"generation_config":{"max_output_tokens":0,"temperature":0.7500},"id":"","input":[],"labels":{"fixture":""},"model":null,"output_audio":{"type":"audio"},"output_image":{"type":"image"},"output_video":null,"previous_interaction_id":null,"response_format":{"type":"text"},"response_mime_type":null,"response_modalities":["text","future"],"safety_settings":[],"service_tier":"future","status":"incomplete","steps":[{"content":[{"text":"offline","type":"text"}],"type":"model_output"},{"type":"future","z":1.00e99}],"system_instruction":"","tools":[],"updated":null,"usage":{"total_tokens":0},"webhook_config":{"uris":[],"user_metadata":{}},"future":1.00e99}"#
+    let resource=Interaction.decode(raw)?
+    let .Set{value:steps}=resource.steps else {assert false;return}
+    let .Set{value:errors}=resource.errors else {assert false;return}
+    let .Set{value:usage}=resource.usage else {assert false;return}
+    assert steps[0] is .ModelOutput{..} && steps[1] is .Opaque{..}
+    assert errors[0].code==.Set{value:"fixture"} && usage.total_tokens==.Set{value:0}
+    assert resource.encode()?==raw
+}
+test "SDK convenience keys and legacy outputs are not synthesized or coerced" {
+    let raw=r#"{"model":"lyria-3-pro-preview","status":"completed","continuation_ids":["a"],"output_text":"not reconstructed","outputs":[]}"#
+    let resource=Interaction.decode(raw)?
+    assert resource.steps is .Unchanged && resource.encode()?==raw
+}
+test "known response shapes fail explicitly while status remains open" {
+    for raw in [r#"{}"#,r#"{"status":null}"#,r#"{"status":"completed","errors":[false]}"#,r#"{"status":"completed","output_audio":{"type":"image"}}"#,r#"{"status":"completed","steps":[false]}"#,r#"{"status":"completed","usage":{"total_tokens":false}}"#]{
+        let failed:Option<Interaction> = try Interaction.decode(raw)
+        assert failed is .None
+    }
+}

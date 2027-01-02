@@ -1,0 +1,57 @@
+namespace wood.api.openai.responses
+
+/// Native conversation reference shared by generation output and input
+/// reference alternatives. Identifier remains opaque; no history is loaded.
+pub struct ConversationReference {
+    pub id:str
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ConversationReference.new(id:str)->ConversationReference{
+    ConversationReference{id:id.clone()}
+}
+pub fn ConversationReference.from_value(v:std.json.Value)->ConversationReference fails {wood.api.wire.WireError}{
+    ConversationReference{
+        id:wood.api.wire.required_string(v,"id")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["id"])?,
+    }
+}
+pub fn ConversationReference.to_value(v:ConversationReference)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("id",.Str{value:v.id.clone()})
+    v.extensions.merge(b.finish(),["id"])?
+}
+pub fn ConversationReference.decode(v:str)->ConversationReference fails {std.json.Bad,wood.api.wire.WireError}{
+    ConversationReference.from_value(wood.api.wire.parse_object(v)?)?
+}
+pub fn ConversationReference.encode(v:ConversationReference)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Both create and count request routes admit ID string or object reference.
+/// A response always uses the object reference instead.
+pub enum ConversationInput {
+    Id{value:str}
+    Reference{value:ConversationReference}
+}
+pub fn ConversationInput.from_value(v:std.json.Value)->ConversationInput fails {wood.api.wire.WireError}{
+    if v.as_str() is .Some(id){return .Id{value:id.clone()}}
+    .Reference{value:ConversationReference.from_value(v)?}
+}
+pub fn ConversationInput.to_value(v:ConversationInput)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{.Id{value}=>.Str{value:value.clone()},.Reference{value}=>value.to_value()?}
+}
+pub fn ConversationInput.wire(v:ConversationInput)->std.json.Value fails {wood.api.wire.WireError}{v.to_value()?}
+pub fn ConversationInput.decode(v:str)->ConversationInput fails {std.json.Bad,wood.api.wire.WireError}{
+    ConversationInput.from_value(wood.json.parse(v)?)?
+}
+pub fn ConversationInput.encode(v:ConversationInput)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+priv fn read_conversation_input(v:std.json.Value)->std.FieldPatch<ConversationInput> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"conversation")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ConversationInput.from_value(value)?},
+    }
+}
+priv fn emit_conversation_input(mut b:std.json.ObjectBuilder,p:std.FieldPatch<ConversationInput>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},
+        .Clear=>{b.push("conversation",.Null)},
+        .Set{value}=>{b.push("conversation",value.to_value()?)},
+    }
+}

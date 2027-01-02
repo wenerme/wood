@@ -1,0 +1,34 @@
+namespace wood.service
+
+test "portable detailed catalog snapshot preserves caller-visible provenance and independent metadata" {
+    let wire=r#"{"context":"selected","backend":"remote","source":"remote-config","instances":[{"id":"route A","type":"unregistered","description":"","readOnly":false,"key":"short"},{"id":"short","type":"type-a","readOnly":true}],"types":[{"id":"type-a","publicConfigSchema":false,"capabilities":[]},{"id":"empty-type","publicConfigSchema":{"x-n":1.00e+2,"x-big":9007199254740993}}]}"#
+    let snapshot=CatalogSnapshot.from_value(std.json.Value.parse(wire)?)?
+    assert snapshot.to_value().encode()==wire
+    assert snapshot.context=="selected" && snapshot.backend=="remote" && snapshot.source=="remote-config"
+    let .Some(by_key)=snapshot.catalog.find_instance_by_key("short") else {assert false;return}
+    let .Some(by_id)=snapshot.catalog.find_instance("short") else {assert false;return}
+    assert by_key.id=="route A" && by_key.type_id=="unregistered" && by_id.type_id=="type-a"
+    assert snapshot.catalog.find_type("unregistered").is_none()
+    let empty=snapshot.catalog.filter_type("empty-type")
+    assert empty.instances.is_empty() && empty.types.len()==1u64
+    assert empty.types[0].declared_operations.is_none()
+    let none=CatalogSnapshot.from_value(std.json.Value.parse(r#"{"context":"local","backend":"local","source":"local-catalog","instances":[],"types":[]}"#)?)?
+    assert none.catalog.instances.is_empty() && none.catalog.types.is_empty()
+}
+
+test "catalog snapshot admission refuses ambiguous identities, private envelope fields and malformed entries" {
+    for wire in [
+        r#"{"context":"local","backend":"local","source":"fixture","instances":[]}"#,
+        r#"{"context":"local","backend":"local","source":"fixture","instances":[],"types":null}"#,
+        r#"{"context":"local","backend":"local","source":"fixture","instances":[],"types":[],"endpoint":"https://fixture.test"}"#,
+        r#"{"context":"local","context":"other","backend":"local","source":"fixture","instances":[],"types":[]}"#,
+        r#"{"context":"local","backend":"local","source":"fixture","instances":[{"id":"same","type":"a","readOnly":true},{"id":"same","type":"b","readOnly":false}],"types":[]}"#,
+        r#"{"context":"local","backend":"local","source":"fixture","instances":[{"id":"one","type":"a","readOnly":true,"key":"same"},{"id":"two","type":"b","readOnly":false,"key":"same"}],"types":[]}"#,
+        r#"{"context":"local","backend":"local","source":"fixture","instances":[],"types":[{"id":"same"},{"id":"same"}]}"#,
+        r#"{"context":"local","backend":"local","source":"fixture","instances":[{"id":"one","type":"a","readOnly":true,"config":{}}],"types":[]}"#,
+        r#"{"context":"local","backend":"local","source":"fixture","instances":[],"types":[{"id":"one","operations":[]}]}"#,
+    ] {
+        let raw=std.json.Value.parse(wire)?
+        assert (try {let _=CatalogSnapshot.from_value(raw)?;false} catch {Error.InvalidDefinition=>true,_=>?})
+    }
+}

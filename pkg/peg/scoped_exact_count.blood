@@ -1,0 +1,66 @@
+namespace wood.peg
+
+/// Explicit exact-count binding for the narrow scoped Any repetition subset.
+/// The named separately compiled hook receives ordered borrowed captures and
+/// returns Option<u64>; JS number coercion and saved position are not provided.
+pub struct ScopedExactCountBinding {
+    pub code_span:Span
+    pub expected_body:str
+    pub function_name:str
+    pub labels:Vec<Vec<u16>>
+}
+
+/// Site discovery is deliberately shape independent: all exact function
+/// counts must be accounted for before generation; shape admission follows.
+priv fn scoped_exact_count_code(node:Expr)->Option<CodeBlock> {
+    match node.kind {
+        .Repeated{bounds:.Exact{bound:.Function{code}},..}=>.Some(code),
+        _=>.None,
+    }
+}
+/// Inspect exact dynamic count code sites (not admission or execution).
+pub fn exact_count_sites(g:Grammar)->Vec<CodeBlock> fails {GenerateError}{
+    if g.arena.len()>1024u64{generator_unsupported("prototype grammar size limit",g.span)?}
+    let sites=Vec.new<CodeBlock>()
+    for i in 0u64..g.arena.len(){
+        if scoped_exact_count_code(generator_expr(g,i)?) is .Some(code){sites.push(code)}
+    }
+    move sites
+}
+priv fn scoped_exact_count_operand(g:Grammar,node:Expr)->ExprId fails {GenerateError}{
+    let .Repeated{expression,bounds:.Exact{bound:.Function{..}},delimiter}=node.kind else {
+        fail .Unsupported{feature:"only exact function count is supported",span:node.span}
+    }
+    if delimiter.is_some()||!(generator_expr(g,expression.index())?.kind is .Any){
+        generator_unsupported("exact count requires Any operand and no delimiter",node.span)?
+    }
+    expression
+}
+
+priv fn scoped_exact_count_lookup(g:Grammar,counts:Vec<ScopedExactCountBinding>,code:CodeBlock,labels:Vec<Vec<u16>>)->str fails {GenerateError}{
+    let found:Option<str>=.None
+    for count in counts{
+        if count.code_span==code.span{
+            if found.is_some(){generator_invalid("duplicate exact count binding",code.span)?}
+            if !bound_name(count.function_name){generator_invalid("invalid exact count hook name",code.span)?}
+            if !bound_body_matches(g.source,code,count.expected_body){generator_invalid("stale exact count hook source body",code.span)?}
+            if count.labels!=labels{generator_invalid("exact count lexical label contract mismatch",code.span)?}
+            found=.Some(count.function_name.clone())
+        }
+    }
+    let .Some(hook)=found else{fail .Unsupported{feature:"unbound exact count",span:code.span}}
+    move hook
+}
+
+/// This direct, unlabeled Action child discards the repeated values. No
+/// arrays or iteration are needed for Any, which consumes one UTF16 unit.
+/// Hook count is evaluated once and only within the owned lexical prefix.
+priv fn scoped_emit_exact_count(mut b:std.text.Builder,id:str,hook:str){
+    b.push_str("    peg_charge(depth+1u64,mut budget,1u64)?\n")
+    b.push_str("    let .Some(count${id})=${hook}(labels) else {fail .SemanticHookFailed}\n")
+    // Hard cap independent of hook output. No signed conversion or wrap.
+    b.push_str("    if count${id}>1048576u64{fail .InputLimit}\n")
+    b.push_str("    if p>input.len(){fail .NonProgress}\n")
+    b.push_str("    if count${id}>input.len()-p{return .None}\n")
+    b.push_str("    peg_charge(depth+1u64,mut budget,count${id})?\n    p=p+count${id}\n")
+}

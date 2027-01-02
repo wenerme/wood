@@ -835,3 +835,20 @@ is not visible. Exact ID lookup now refuses duplicates in a caller-supplied
 catalog, consistent with Wode's unique ID registration contract; lookup
 by optional key remains separate. Neither import nor lookup registers a
 service, substitutes identifiers, chooses a route or grants access.
+
+### Portable detailed catalog snapshot
+
+`wood.service.CatalogSnapshot.from_value(value)` admits the complete
+public `woctl service list --details` output; the same
+`CatalogSnapshot.to_value()` emits its established canonical byte order.
+Context, backend and source are opaque provenance, not instructions to
+select a local context or connect to an endpoint. The snapshot reuses the
+strict public Instance and ServiceType codecs and rejects duplicate instance
+IDs, duplicate short keys and duplicate registered type IDs as separately
+scoped names, consistent with pinned Wode's
+[memory catalog registration contract](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/catalog/createMemoryServiceCatalog.ts).
+It preserves registered types without instances and instances without a
+visible type, and allows a short key to equal another instance's ID.
+An ambiguous or unknown public envelope is refused. Static methods remain
+a separate optional declaration; actual configuration values, credentials,
+transport initialization and authority are never imported.

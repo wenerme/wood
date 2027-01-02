@@ -38,6 +38,9 @@ priv fn generator_repeat(bounds:RepeatBounds,span:Span)->RecognitionRepeat fails
     }
 }
 priv fn generator_check_subset(g:Grammar,allow_semantics:bool) fails {GenerateError}{
+    generator_check_subset_counts(g,allow_semantics,false)?
+}
+priv fn generator_check_subset_counts(g:Grammar,allow_semantics:bool,allow_counts:bool) fails {GenerateError}{
     if g.rules.len()==0u64{generator_invalid("no start rule",g.span)?}
     if g.imports.len()>0u64{generator_unsupported("grammar imports",g.span)?}
     if g.top_level_initializer.is_some()||g.initializer.is_some(){generator_unsupported("host initializer",g.span)?}
@@ -64,7 +67,10 @@ priv fn generator_check_subset(g:Grammar,allow_semantics:bool) fails {GenerateEr
             .Sequence{elements}=>{if elements.len()>4096u64-branch_count{generator_unsupported("prototype branch-count limit",e.span)?};branch_count=branch_count+elements.len()},
             .Choice{alternatives}=>{if alternatives.len()>4096u64-branch_count{generator_unsupported("prototype branch-count limit",e.span)?};branch_count=branch_count+alternatives.len();generator_class_choice(g,alternatives,e.span)?},
             .RuleRef{name}=>{let _=generator_rule(g,name)?},
-            .Repeated{bounds,..}=>{let _=generator_repeat(bounds,e.span)?},
+            .Repeated{bounds,..}=>{
+                if allow_counts&&scoped_exact_count_code(e).is_some(){let _=scoped_exact_count_operand(g,e)?}
+                else{let _=generator_repeat(bounds,e.span)?}
+            },
             _=>{},
         }
     }

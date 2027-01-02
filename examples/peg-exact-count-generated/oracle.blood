@@ -1,0 +1,65 @@
+namespace wood.examples.peg_exact_count_generated
+
+priv fn hook_count(labels:Vec<NamedCapture>)->Option<u64>{
+    if labels.len()!=1u64||labels[0].name!=[116u16,97u16,103u16]{return .None}
+    let .Text{units}=labels[0].value else{return .None}
+    .Some(units.len())
+}
+priv fn hook_four(labels:Vec<NamedCapture>)->Option<u64>{if !labels.is_empty(){.None}else{.Some(4u64)}}
+priv fn hook_high(labels:Vec<NamedCapture>)->Option<u64>{if !labels.is_empty(){.None}else{.Some(1048577u64)}}
+// Intentionally refused typed callback; a failure must not become a syntax
+// mismatch or allow the alternative's empty fallback to succeed.
+priv fn hook_refuse(_labels:Vec<NamedCapture>)->Option<u64>{.None}
+priv fn hook_tag(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if start>end||end>input.len()||labels.len()!=1u64||labels[0].name!=[116u16,97u16,103u16]{return .None}
+    let popped:Option<NamedCapture> =try labels.pop()
+    let .Some(label)=popped else{return .None}
+    .Some(move label.value)
+}
+priv fn hook_x(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if start>end||end>input.len()||!labels.is_empty(){return .None}
+    .Some(.Text{units:[120u16]})
+}
+priv fn name(start:u8)->Vec<u16>{
+    match start {
+        0u8=>[65u16,115u16,99u16,105u16,105u16],
+        1u8=>[85u16,110u16,105u16,99u16,111u16,100u16,101u16],
+        2u8=>[70u16,97u16,108u16,108u16,98u16,97u16,99u16,107u16],
+        3u8=>[72u16,105u16,103u16,104u16,67u16,111u16,117u16,110u16,116u16],
+        4u8=>[70u16,97u16,105u16,108u16,101u16,100u16,72u16,111u16,111u16,107u16],
+        _=>[70u16,105u16,120u16,101u16,100u16,67u16,111u16,117u16,110u16,116u16],
+    }
+}
+priv fn fixture()->bool {
+    let limits=RecognitionLimits.defaults()
+    for c in cases(){
+        let recognized:Result<bool,RecognitionError> =try recognize_with(c.input,.Some(name(c.start)),limits)
+        let .Ok{value:yes}=recognized else{return false}
+        if yes!=c.value.is_some(){return false}
+        let captured:Result<Option<Capture>,RecognitionError> =try parse_capture_with(c.input,.Some(name(c.start)),limits)
+        let .Ok{value}=captured else{return false}
+        match c.value{
+            .None=>{if value.is_some(){return false}},
+            .Some(expected)=>{let .Some(.Text{units})=value else{return false};if units!=expected{return false}},
+        }
+    }
+    let high:Result<bool,RecognitionError> =try recognize_with([],.Some(name(3u8)),limits)
+    if !(high is .Err(.InputLimit)){return false}
+    let refused:Result<Option<Capture>,RecognitionError> =try parse_capture_with([],.Some(name(4u8)),limits)
+    if !(refused is .Err(.SemanticHookFailed)){return false}
+    let low=RecognitionLimits{max_steps:1,max_depth:256,max_input_units:1048576}
+    let bounded:Result<bool,RecognitionError> =try recognize_with([58u16],.None,low)
+    if !(bounded is .Err(.StepLimit)){return false}
+    // The exact Any count costs four logical operand steps, after the rule,
+    // recognizer/action frames and one hook step (four preceding charges).
+    let count_budget=RecognitionLimits{max_steps:4,max_depth:256,max_input_units:1048576}
+    let exhausted:Result<bool,RecognitionError> =try recognize_with([97u16,98u16,99u16,100u16],.Some(name(5u8)),count_budget)
+    if !(exhausted is .Err(.StepLimit)){return false}
+    let enough=RecognitionLimits{max_steps:8,max_depth:256,max_input_units:1048576}
+    let bounded_success:Result<bool,RecognitionError> =try recognize_with([97u16,98u16,99u16,100u16],.Some(name(5u8)),enough)
+    bounded_success is .Ok{value:true}
+}
+@export("wood_peg_exact_count_smoke")
+pub fn wood_peg_exact_count_smoke()->u32{if fixture(){1u32}else{0u32}}
+pub fn main()->u8{if fixture(){0u8}else{1u8}}
+test "exact dynamic Any count and typed hook refusal"{assert fixture()}

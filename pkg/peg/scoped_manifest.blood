@@ -5,6 +5,9 @@ priv fn manifest_scoped_binding(value:std.json.Value)->ScopedHookBinding fails {
     let base=std.json.object()
     for field in ["kind","start","end","expected_body","function_name"]{base.push(field,manifest_member(value,field)?)}
     let binding=manifest_binding(base.finish())?
+    ScopedHookBinding{binding,labels:manifest_scoped_labels(value)?}
+}
+priv fn manifest_scoped_labels(value:std.json.Value)->Vec<Vec<u16>> fails {HookManifestError}{
     let .List{items}=manifest_member(value,"labels")? else {fail .InvalidShape{field:"labels"}}
     if items.len()>128u64{fail .Limit}
     let labels=Vec.new<Vec<u16>>()
@@ -16,7 +19,7 @@ priv fn manifest_scoped_binding(value:std.json.Value)->ScopedHookBinding fails {
         for prior in labels{if prior==units{fail .InvalidValue{field:"labels"}}}
         total=total+units.len();labels.push(move units)
     }
-    ScopedHookBinding{binding,labels:move labels}
+    move labels
 }
 /// Version 2 adds an exact ordered lexical label contract; version 1
 /// remains a separate decoder and generated API.
@@ -41,12 +44,46 @@ pub fn decode_scoped_hook_manifest(text:str)->Vec<ScopedHookBinding> fails {Hook
 pub enum HookManifest {
     Simple {bindings:Vec<HookBinding>}
     Scoped {bindings:Vec<ScopedHookBinding>}
+    ScopedExactCount {bindings:Vec<ScopedHookBinding>,counts:Vec<ScopedExactCountBinding>}
 }
 pub fn decode_any_hook_manifest(text:str)->HookManifest fails {HookManifestError}{
     let value=manifest_document(text)?
     match manifest_uint(value,"version")?{
         1u64=>.Simple{bindings:decode_hook_manifest_value(value)?},
         2u64=>.Scoped{bindings:decode_scoped_hook_manifest_value(value)?},
+        3u64=>decode_scoped_exact_count_manifest_value(value)?,
         _=>fail .InvalidValue{field:"version"},
     }
+}
+
+priv fn manifest_exact_count(value:std.json.Value)->ScopedExactCountBinding fails {HookManifestError}{
+    manifest_object(value,6u64,"exact count binding")?
+    if manifest_text(value,"kind")?!="exact_count"{fail .InvalidValue{field:"kind"}}
+    let start=manifest_uint(value,"start")?
+    let end=manifest_uint(value,"end")?
+    let expected_body=manifest_text(value,"expected_body")?
+    let function_name=manifest_text(value,"function_name")?
+    if !bound_name(function_name){fail .InvalidValue{field:"function_name"}}
+    if start>=end||end-start!=expected_body.len()+2u64{fail .InvalidValue{field:"start/end"}}
+    ScopedExactCountBinding{code_span:Span{start,end},expected_body:move expected_body,function_name:move function_name,labels:manifest_scoped_labels(value)?}
+}
+priv fn decode_scoped_exact_count_manifest_value(value:std.json.Value)->HookManifest fails {HookManifestError}{
+    let .List{items}=manifest_member(value,"bindings")? else {fail .InvalidShape{field:"bindings"}}
+    if items.len()>1024u64{fail .Limit}
+    let bindings=Vec.new<ScopedHookBinding>()
+    let counts=Vec.new<ScopedExactCountBinding>()
+    for i in 0u64..items.len(){
+        let item=items.get(i)
+        if manifest_text(item,"kind")?=="exact_count"{
+            let count=manifest_exact_count(item)?
+            for prior in counts{if prior.code_span==count.code_span{fail .DuplicateBinding}}
+            counts.push(move count)
+        }else{
+            let binding=manifest_scoped_binding(item)?
+            for prior in bindings{if prior.binding.code_span==binding.binding.code_span&&prior.binding.kind==binding.binding.kind{fail .DuplicateBinding}}
+            bindings.push(move binding)
+        }
+    }
+    if counts.is_empty(){fail .InvalidValue{field:"bindings"}}
+    .ScopedExactCount{bindings:move bindings,counts:move counts}
 }

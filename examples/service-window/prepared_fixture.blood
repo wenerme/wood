@@ -130,3 +130,19 @@ pub fn instance_metadata_fixture()->bool fails {wood.service.Error,std.json.Bad}
 test "independent portable consumer imports instance metadata without registration or route resolution" {
     assert instance_metadata_fixture()?
 }
+
+/// An independent reader can load the same detailed public catalog shape
+/// emitted by woctl without assuming its provenance names resolve locally.
+pub fn catalog_snapshot_fixture()->bool fails {wood.service.Error,std.json.Bad} {
+    let wire=r#"{"context":"saved-view","backend":"fixture","source":"fixture-catalog","instances":[{"id":"page-route","type":"example.window","readOnly":true}],"types":[{"id":"example.window","publicConfigSchema":false}]}"#
+    let snapshot=wood.service.CatalogSnapshot.from_value(std.json.Value.parse(wire)?)?
+    if snapshot.to_value().encode()!=wire{return false}
+    let .Some(instance)=snapshot.catalog.find_instance("page-route") else {return false}
+    let .Some(registered)=snapshot.catalog.find_type(instance.type_id) else {return false}
+    let .Some(schema)=registered.public_config_schema else {return false}
+    snapshot.context=="saved-view" && snapshot.backend=="fixture" && schema.encode()=="false" && registered.declared_operations.is_none()
+}
+
+test "independent portable consumer reads detailed catalog snapshot without selecting a context or runtime" {
+    assert catalog_snapshot_fixture()?
+}
