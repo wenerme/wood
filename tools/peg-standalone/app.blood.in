@@ -37,13 +37,13 @@ pub fn main()->u8 needs {std.sys.Stdio,std.sys.Env} fails {std.sys.IoError}{
     let single=!args.is_empty()&&args[0]=="entry"
     let limits=standalone.assignments.RecognitionLimits.defaults()
     if args.len()>=2u64{
-        limits.max_steps=std.num.parse_u64(args[1]) catch {_=>return diagnostic("invalid-limits",2u8)}
+        limits.max_steps=std.num.parse_u64(args[1]) catch {std.Malformed{..}|std.Overflow=>return diagnostic("invalid-limits",2u8)}
     }
     if args.len()>=3u64{
-        limits.max_depth=std.num.parse_u64(args[2]) catch {_=>return diagnostic("invalid-limits",2u8)}
+        limits.max_depth=std.num.parse_u64(args[2]) catch {std.Malformed{..}|std.Overflow=>return diagnostic("invalid-limits",2u8)}
     }
     if args.len()>=4u64{
-        limits.max_input_units=std.num.parse_u64(args[3]) catch {_=>return diagnostic("invalid-limits",2u8)}
+        limits.max_input_units=std.num.parse_u64(args[3]) catch {std.Malformed{..}|std.Overflow=>return diagnostic("invalid-limits",2u8)}
     }
     // This application owns a smaller host-side byte budget; the generated
     // parser separately limits UTF-16 units, steps and active frames.
@@ -52,7 +52,7 @@ pub fn main()->u8 needs {std.sys.Stdio,std.sys.Env} fails {std.sys.IoError}{
         _=>?,
     }
     if data.len()>65536u64{return diagnostic("host-input-limit",3u8)}
-    let source=data.to_str() catch {_=>return diagnostic("invalid-utf8",2u8)}
+    let source=data.to_str() catch {std.Malformed{..}=>return diagnostic("invalid-utf8",2u8)}
     let result=standalone.assignments.parse_capture_with(std.utf16.utf8_to_utf16(source),start,limits) catch{
         standalone.assignments.RecognitionError.StepLimit=>return diagnostic("step-limit",3u8),
         standalone.assignments.RecognitionError.DepthLimit=>return diagnostic("depth-limit",3u8),
@@ -62,7 +62,7 @@ pub fn main()->u8 needs {std.sys.Stdio,std.sys.Env} fails {std.sys.IoError}{
         standalone.assignments.RecognitionError.NonProgress=>return diagnostic("non-progress",3u8),
     }
     let .Some(capture)=result else{return diagnostic("syntax-rejected",2u8)}
-    let entries=project(capture,single) catch {_=>return diagnostic("capture-invariant",4u8)}
+    let entries=project(capture,single) catch {CaptureError.Shape=>return diagnostic("capture-invariant",4u8)}
     let encoded=std.json.encode(entries)
     std.sys.Stdio.write_out("$encoded\n")?
     0u8
