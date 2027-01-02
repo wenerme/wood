@@ -1,10 +1,9 @@
 # Main45 profiling and isolated hook-only A/B
 
-**Status: source-only design and preparation. None of the new profiling
-or variant binaries have been compiled, executed or timed here.** The
-previous Main45 raw receipt is unchanged. The separate candidate hook
-implementation has passed its owner's native validation; this harness
-still requires an exact benchmark preflight on both actual artifacts.
+**Status: A/B artifacts compiled and exact preflights and counterbalanced
+measurements completed.** The previous Main45 raw receipt is unchanged.
+Separate diagnostic phase/site instrumentation remains source-only until
+its actual compiler and execution verification.
 
 ## Evidence, not allocation attribution
 
@@ -92,7 +91,7 @@ ratio are retained. `receipt.partial.json` is NOT acceptance. Final
 Wode goldens, realistic and long accepted/rejected rows by same order;
 report volatile or reversed rankings, not only aggregate speedup.
 Guest WASM kernel timing excludes host query transfer and JSON bridge.
-This A/B harness itself is source-prepared only until compiled execution.
+The completed controlled A/B receipt is recorded below.
 
 ## Separate diagnostic phases (native)
 
@@ -143,3 +142,76 @@ before rendering. `profile-source-manifest.json` records resulting hashes.
 Compiler checking, counter execution and measurement remain the next
 steps, not completed results. No instrumentation changes belong in the
 production generated parser.
+
+## Measured ownership-only A/B baseline
+
+[Raw receipt](ownership-ab-linux-x86_64.json), [exact source manifest](ownership-ab-manifest.json)
+and [actual build/preflight](ownership-ab-preflight.json). The offline
+`python tools/peg-wode-bench/main-profile/check_receipt.py --self-test`
+verifies all 1,008 raw samples, 54 same-order ratios, two exactly reversed
+passes, source identity, preflight/runtime coverage and four negative
+controls. The only source difference is the chain-fold hook block. Both
+variants passed all 301 input captures, nine checksum groups, original
+Main/QueryExpr/resource oracle in the actual native and zero-import guest
+WASM artifacts. The baseline native rebuilt byte-identically; after its
+WASM rebuild was interrupted, the SHA-identical previously measured WASM
+artifact was reused and independently re-preflighted. Baseline build
+wall time is null; candidate native/WASM actually built. This is not a
+controlled compile-time comparison.
+
+Pinned Blood 0.0.30, clang/LLD19.1.7, Node 24.24.0, Bun 1.4.5,
+Peggy 5.1.1, Linux x86_64 AMD EPYC 9V74 (9 reported CPUs). Quiet window
+UTC 2027-01-02 05:27:20–05:33:07, load averages 3.14/4.55/4.42 →
+1.13/2.36/3.46, one runnable task at each boundary. Previous concurrent
+compiler load was still decaying; no team compiler ran during timing.
+Shared host, not exclusive physical hardware. Candidate Native artifact
+865,856 bytes, WASM 891,190 bytes (baseline 859,712 / 884,023 bytes); both
+include the benchmark corpus and verification, not simply the parser.
+
+p50 microseconds/input, baseline → candidate in each order. Columns show
+forward / reverse separately; the factors are same-order baseline divided
+by candidate (greater than one favors the change).
+
+| Workload | Native forward / reverse (factor) | Node WASM forward / reverse (factor) | Bun WASM forward / reverse (factor) |
+|---|---|---|---|
+| Mixed 283 | 13.542→9.585 (1.41x) / 12.949→13.407 (0.97x) | 58.988→28.180 (2.09x) / 37.839→23.529 (1.61x) | 44.707→21.052 (2.12x) / 43.192→25.504 (1.69x) |
+| Accepted 242 | 19.079→8.944 (2.13x) / 16.551→10.746 (1.54x) | 47.455→38.113 (1.25x) / 42.968→23.952 (1.79x) | 44.798→30.934 (1.45x) / 48.230→27.127 (1.78x) |
+| Rejected 41 | 7.715→7.241 (1.07x) / 10.583→6.303 (1.68x) | 27.303→17.032 (1.60x) / 22.956→18.323 (1.25x) | 20.419→17.130 (1.19x) / 22.178→15.459 (1.43x) |
+| Short 94 | 8.518→5.705 (1.49x) / 9.821→7.251 (1.35x) | 25.323→14.842 (1.71x) / 25.700→21.027 (1.22x) | 32.798→16.688 (1.97x) / 24.962→17.305 (1.44x) |
+| Long base 189 | 15.511→8.533 (1.82x) / 17.296→12.828 (1.35x) | 52.609→30.235 (1.74x) / 49.705→32.502 (1.53x) | 41.547→29.389 (1.41x) / 50.872→33.522 (1.52x) |
+| Wode goldens 48 | 16.942→9.799 (1.73x) / 18.472→8.772 (2.11x) | 40.694→24.704 (1.65x) / 44.587→24.349 (1.83x) | 45.932→30.148 (1.52x) / 41.560→30.549 (1.36x) |
+| Realistic Main 6 | 64.692→41.967 (1.54x) / 48.308→37.356 (1.29x) | 161.626→98.923 (1.63x) / 165.329→114.107 (1.45x) | 166.401→98.622 (1.69x) / 145.680→108.480 (1.34x) |
+| Long accepted 6 | 387.304→173.259 (2.24x) / 441.332→172.877 (2.55x) | 1105.340→875.947 (1.26x) / 989.756→434.210 (2.28x) | 982.571→540.349 (1.82x) / 754.071→384.970 (1.96x) |
+| Late rejected 6 | 385.496→213.554 (1.81x) / 469.720→178.632 (2.63x) | 1736.094→486.888 (3.57x) / 949.254→461.408 (2.06x) | 869.148→509.198 (1.71x) / 806.546→544.099 (1.48x) |
+
+Independent Peggy anchors in the same timing passes (p50 µs/input,
+forward → reverse):
+
+| Workload | Node Peggy | Bun Peggy |
+|---|---:|---:|
+| Mixed | 35.932→29.534 | 64.282→37.527 |
+| Accepted | 22.891→16.084 | 32.691→31.867 |
+| Rejected | 76.293→83.053 | 107.541→47.102 |
+| Short | 24.918→21.143 | 36.977→39.388 |
+| Long base | 25.014→31.734 | 44.216→38.812 |
+| Wode goldens | 21.927→30.830 | 21.862→35.199 |
+| Realistic Main | 67.497→55.352 | 61.431→76.902 |
+| Long accepted | 226.218→267.093 | 428.629→463.271 |
+| Late rejected | 372.803→196.145 | 275.960→429.541 |
+
+The ownership change improves Native long accepted workload in both
+orders (2.24x–2.55x) and accepted-only (1.54x–2.13x), but mixed Native
+reverses from a 1.41x improvement to a slight 0.97x regression. JS anchor
+variation also shows noise. In this same window, candidate Native is
+1.31x/1.54x faster than Node Peggy on the long accepted controls, reversing
+the previous unoptimized ranking; candidate Native also beats Node on
+accepted-only (2.56x/1.50x) and realistic Main (1.61x/1.48x). Candidate
+Node/Bun WASM generally improves over its old counterpart, but remains
+slower than Native, and Node WASM long accepted remains slower than Node
+Peggy. Rejection paths use JS exceptions versus Blood None and cannot
+be directly equated. This is workload-specific batch parse and normalized
+capture-plus-checksum throughput, not a general compiler/PEG/browser
+speedup or a typed AST benchmark. The measured isolated change supports
+further investigation of chain cloning/ownership; it does not establish
+allocator counts or exact root-cause attribution, which require the
+separate diagnostic instrumentation.
