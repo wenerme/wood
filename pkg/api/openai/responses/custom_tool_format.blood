@@ -1,0 +1,38 @@
+namespace wood.api.openai.responses
+
+/// Grammar syntax identifier is open to future protocol values. Definitions
+/// are inert wire text; this codec performs no parsing or execution.
+pub enum CustomToolGrammarSyntax {Lark,Regex,Unknown{wire:str}}
+pub fn CustomToolGrammarSyntax.from_wire(v:str)->CustomToolGrammarSyntax{
+    match v{"lark"=>.Lark,"regex"=>.Regex,_=>.Unknown{wire:v.clone()}}
+}
+pub fn CustomToolGrammarSyntax.wire(v:CustomToolGrammarSyntax)->str{
+    match v{.Lark=>"lark",.Regex=>"regex",.Unknown{wire}=>wire.clone()}
+}
+pub enum CustomToolFormat {
+    Text{extensions:wood.api.wire.Extensions}
+    Grammar{definition:str,syntax:CustomToolGrammarSyntax,extensions:wood.api.wire.Extensions}
+    Opaque{value:std.json.Value}
+}
+pub fn CustomToolFormat.text()->CustomToolFormat{.Text{extensions:wood.api.wire.Extensions.empty()}}
+pub fn CustomToolFormat.grammar(definition:str,syntax:CustomToolGrammarSyntax)->CustomToolFormat{
+    .Grammar{definition:definition.clone(),syntax:syntax.clone(),extensions:wood.api.wire.Extensions.empty()}
+}
+pub fn CustomToolFormat.from_value(v:std.json.Value)->CustomToolFormat fails {wood.api.wire.WireError}{
+    match wood.api.wire.required_string(v,"type")?{
+        "text"=>.Text{extensions:wood.api.wire.Extensions.from_object(v,["type"])?},
+        "grammar"=>.Grammar{definition:wood.api.wire.required_string(v,"definition")?,syntax:CustomToolGrammarSyntax.from_wire(wood.api.wire.required_string(v,"syntax")?),extensions:wood.api.wire.Extensions.from_object(v,["type","definition","syntax"])?},
+        _=>.Opaque{value:opaque_item(v)?},
+    }
+}
+pub fn CustomToolFormat.to_value(v:CustomToolFormat)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v{
+        .Text{extensions}=>{b.push("type",.Str{value:"text"});extensions.merge(b.finish(),["type"])?},
+        .Grammar{definition,syntax,extensions}=>{
+            b.push("type",.Str{value:"grammar"});b.push("definition",.Str{value:definition.clone()});b.push("syntax",.Str{value:syntax.wire()})
+            extensions.merge(b.finish(),["type","definition","syntax"])?
+        },
+        .Opaque{value}=>opaque_untyped(value,["text","grammar"])?,
+    }
+}

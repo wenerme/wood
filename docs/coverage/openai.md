@@ -307,3 +307,13 @@ Independent aggregate variant construction is verified for 24/59, not all
 59. This is event dispatch coverage, not complete provider schema or
 collector coverage. The 61 newly reviewed SDK sites have independent typed
 codec and fixture evidence.
+
+Custom tool workflows now have independently usable declaration and format
+DTOs, call results with supplied text or existing native multipart parts,
+and separate returned output item status/identity semantics. A typed
+response can be replayed into a subsequent native request without manual
+document-field construction. Format grammar and tool input remain inert
+provider metadata; no grammar or tool execution or stored-call retrieval
+is implied. The 117 newly reviewed SDK sites have native and portable
+independent consumer evidence; overlapping aliases and SDK-only fields
+remain excluded.

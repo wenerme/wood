@@ -1,0 +1,34 @@
+namespace wood.api.openai.responses
+
+/// Native custom tool call. Input stays an inert string, unlike structured
+/// function arguments. The wire origin metadata does not authorize execution.
+pub struct CustomToolCall {
+    pub call_id:str
+    pub name:str
+    pub input:str
+    pub id:std.FieldPatch<str> = .Unchanged
+    pub async_:std.FieldPatch<bool> = .Unchanged
+    pub caller:std.FieldPatch<CallOrigin> = .Unchanged
+    pub namespace_:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CustomToolCall.new(call_id:str,name:str,input:str)->CustomToolCall{
+    CustomToolCall{call_id:call_id.clone(),name:name.clone(),input:input.clone()}
+}
+priv fn custom_tool_call_keys()->Vec<str>{["type","call_id","name","input","id","async","caller","namespace"]}
+pub fn CustomToolCall.from_value(v:std.json.Value)->CustomToolCall fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="custom_tool_call"{fail .WrongProtocol{expected:"custom_tool_call"}}
+    CustomToolCall{
+        call_id:wood.api.wire.required_string(v,"call_id")?,name:wood.api.wire.required_string(v,"name")?,input:wood.api.wire.required_string(v,"input")?,
+        id:wood.api.wire.field_string(v,"id")?,async_:wood.api.wire.field_bool(v,"async")?,caller:read_call_origin(v)?,
+        namespace_:wood.api.wire.field_string(v,"namespace")?,extensions:wood.api.wire.Extensions.from_object(v,custom_tool_call_keys())?,
+    }
+}
+pub fn CustomToolCall.to_value(v:CustomToolCall)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:"custom_tool_call"});b.push("call_id",.Str{value:v.call_id.clone()});b.push("name",.Str{value:v.name.clone()});b.push("input",.Str{value:v.input.clone()})
+    emit_str(mut b,"id",v.id);emit_bool(mut b,"async",v.async_);emit_call_origin(mut b,v.caller)?;emit_str(mut b,"namespace",v.namespace_)
+    v.extensions.merge(b.finish(),custom_tool_call_keys())?
+}
+pub fn CustomToolCall.decode(v:str)->CustomToolCall fails {std.json.Bad,wood.api.wire.WireError}{CustomToolCall.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn CustomToolCall.encode(v:CustomToolCall)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

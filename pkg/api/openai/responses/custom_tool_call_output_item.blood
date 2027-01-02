@@ -1,0 +1,33 @@
+namespace wood.api.openai.responses
+
+/// Returned result item has required id and status, unlike supplied result.
+pub struct CustomToolCallOutputItem {
+    pub call_id:str
+    pub output:FunctionOutput
+    pub id:str
+    pub status:ItemStatus
+    pub caller:std.FieldPatch<CallOrigin> = .Unchanged
+    pub created_by:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CustomToolCallOutputItem.new(call_id:str,id:str,status:ItemStatus,output:FunctionOutput)->CustomToolCallOutputItem{
+    CustomToolCallOutputItem{call_id:call_id.clone(),id:id.clone(),status:status.clone(),output:output.clone()}
+}
+priv fn custom_tool_returned_keys()->Vec<str>{["type","call_id","output","id","status","caller","created_by"]}
+pub fn CustomToolCallOutputItem.from_value(v:std.json.Value)->CustomToolCallOutputItem fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="custom_tool_call_output"{fail .WrongProtocol{expected:"custom_tool_call_output"}}
+    CustomToolCallOutputItem{
+        call_id:wood.api.wire.required_string(v,"call_id")?,output:FunctionOutput.from_value(wood.api.wire.required(v,"output")?)?,id:wood.api.wire.required_string(v,"id")?,
+        status:ItemStatus.from_wire(wood.api.wire.required_string(v,"status")?),caller:read_call_origin(v)?,created_by:wood.api.wire.field_string(v,"created_by")?,
+        extensions:wood.api.wire.Extensions.from_object(v,custom_tool_returned_keys())?,
+    }
+}
+pub fn CustomToolCallOutputItem.to_value(v:CustomToolCallOutputItem)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:"custom_tool_call_output"});b.push("call_id",.Str{value:v.call_id.clone()});b.push("output",v.output.to_value()?)
+    b.push("id",.Str{value:v.id.clone()});b.push("status",.Str{value:v.status.wire()})
+    emit_call_origin(mut b,v.caller)?;emit_str(mut b,"created_by",v.created_by)
+    v.extensions.merge(b.finish(),custom_tool_returned_keys())?
+}
+pub fn CustomToolCallOutputItem.decode(v:str)->CustomToolCallOutputItem fails {std.json.Bad,wood.api.wire.WireError}{CustomToolCallOutputItem.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn CustomToolCallOutputItem.encode(v:CustomToolCallOutputItem)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

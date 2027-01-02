@@ -1,0 +1,30 @@
+namespace wood.api.openai.responses
+
+/// A provider tool declaration, independent of tool implementations.
+pub struct CustomTool {
+    pub name:str
+    pub allowed_callers:std.FieldPatch<Vec<ToolCaller>> = .Unchanged
+    pub async_:std.FieldPatch<bool> = .Unchanged
+    pub defer_loading:std.FieldPatch<bool> = .Unchanged
+    pub description:std.FieldPatch<str> = .Unchanged
+    pub format:std.FieldPatch<CustomToolFormat> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CustomTool.new(name:str)->CustomTool{CustomTool{name:name.clone()}}
+priv fn custom_tool_keys()->Vec<str>{["type","name","allowed_callers","async","defer_loading","description","format"]}
+pub fn CustomTool.from_value(v:std.json.Value)->CustomTool fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="custom"{fail .WrongProtocol{expected:"custom"}}
+    let format:std.FieldPatch<CustomToolFormat> = match wood.api.wire.wire_field(v,"format")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CustomToolFormat.from_value(value)?},
+    }
+    CustomTool{name:wood.api.wire.required_string(v,"name")?,allowed_callers:read_tool_callers(v)?,async_:wood.api.wire.field_bool(v,"async")?,defer_loading:wood.api.wire.field_bool(v,"defer_loading")?,description:wood.api.wire.field_string(v,"description")?,format:move format,extensions:wood.api.wire.Extensions.from_object(v,custom_tool_keys())?}
+}
+pub fn CustomTool.to_value(v:CustomTool)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:"custom"});b.push("name",.Str{value:v.name.clone()})
+    emit_tool_callers(mut b,v.allowed_callers);emit_bool(mut b,"async",v.async_);emit_bool(mut b,"defer_loading",v.defer_loading);emit_str(mut b,"description",v.description)
+    match v.format{.Unchanged=>{},.Clear=>b.push("format",.Null),.Set{value}=>b.push("format",value.to_value()?)}
+    v.extensions.merge(b.finish(),custom_tool_keys())?
+}
+pub fn CustomTool.decode(v:str)->CustomTool fails {std.json.Bad,wood.api.wire.WireError}{CustomTool.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn CustomTool.encode(v:CustomTool)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
