@@ -19,8 +19,8 @@ test "named pure pluck captures referenced action value" {
         assert generated.contains("hook_action(input,pos,p,move labels)")
     }
 }
-test "unowned ordinary label and named pluck in semantically active rule fail closed" {
-    for source in ["start=x:item\nitem='a' { action(); }","start=@x:'a' / 'b' { action(); }"]{
+test "nested ordinary label and ordinary or named pluck in semantically active rule fail closed" {
+    for source in ["start=(x:item) 'b'\nitem='a' { action(); }","start=x:'a' / 'b' { action(); }","start=@x:'a' / 'b' { action(); }"]{
         let g=parse(source)?
         let result:Result<str,GenerateError> = try generate_scoped_bound_parser(g,"example.pure",[],pure_pluck_binding(g)?)
         match result{.Err{error:.Unsupported{feature,..}}=>assert feature=="named or ordinary label outside semantic action",_=>assert false}
@@ -51,4 +51,12 @@ test "existing checker owns named pick duplicates and reserved labels" {
     let g=parse("start=@x:item @x:'b'\nitem='a' { action(); }")?
     assert (try generate_scoped_bound_parser(g,"example.pure",[],pure_pluck_binding(g)?)).is_err()
     assert (try parse("start=@return:item\nitem='a' { action(); }")).is_err()
+}
+
+test "ordinary direct rule labels do not alter pure capture sequence" {
+    for source in ["start=head:item tail:(',' item)* ','?\nitem='a' { action(); }","start=head:item\nitem='a' { action(); }"]{
+        let g=parse(source)?
+        let generated=generate_scoped_bound_parser(g,"example.pure",[],pure_pluck_binding(g)?)?
+        assert generated.contains("hook_action(input,pos,p,move labels)")
+    }
 }

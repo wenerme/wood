@@ -12,7 +12,7 @@ test "anonymous local pluck inside directly labeled repetition uses capture path
     assert !generated.contains("action();")
 }
 test "direct and unowned pluck remain rejected in action scope" {
-    for source in ["start=@x:'a' { action(); }","start=x:'a' (@'b' 'c') { action(); }","start=x:(',' @local:'b')* { action(); }","start=x:(',' @'b' &{ predicate(); })* { action(); }"]{
+    for source in ["start=@x:'a' { action(); }","start=x:'a' (@'b' 'c') { action(); }","start=x:(',' local:'b')* { action(); }","start=x:(',' @'b' &{ predicate(); })* { action(); }"]{
         let g=parse(source)?
         let sites=semantic_sites(g)?
         let bindings=Vec.new<ScopedHookBinding>()
@@ -42,4 +42,35 @@ test "local pluck rejects shared ancestor even with unique pluck node parent" {
         .Err{error:.Unsupported{feature,..}}=>assert feature=="shared local pluck scope",
         _=>assert false,
     }
+}
+
+test "named local pick in pure isolated optional capture does not escape to outer hook" {
+    let g=parse("start=head:'a' alias:(' ' @name:'b')? { action(); }")?
+    let b=local_pluck_binding(g," action(); ",[utf16_units("head"),utf16_units("alias")])?
+    let generated=generate_scoped_bound_parser(g,"example.pluck",[],b)?
+    assert generated.contains("let value=items.pop()")&&generated.contains("hook_action(input,pos,p,move labels)")
+    let wrong=local_pluck_binding(g," action(); ",[utf16_units("head"),utf16_units("alias"),utf16_units("name")])?
+    assert (try generate_scoped_bound_parser(g,"example.pluck",[],wrong)).is_err()
+}
+test "named local pick refuses shared scope or inline semantic code in capture RHS" {
+    let shared=parse("start=head:'a' alias:(' ' @name:'b')? { action(); }")?
+    let root=generator_expr(shared,shared.rules[0].expression.index())?
+    let .Action{expression,..}=root.kind else {assert false;return}
+    let body=generator_expr(shared,expression.index())?
+    let .Sequence{elements}=body.kind else {assert false;return}
+    let label=generator_expr(shared,elements[1].index())?
+    let .Labeled{expression:rhs,..}=label.kind else {assert false;return}
+    let layout=shared.rules[0].layout
+    shared.rules.push(Rule{name:LocatedName.new("other",shared.span),expression:rhs,span:shared.span,layout:layout})
+    let b=local_pluck_binding(shared," action(); ",[utf16_units("head"),utf16_units("alias")])?
+    assert (try generate_scoped_bound_parser(shared,"example.pluck",[],b)).is_err()
+    let inline=parse("start=alias:((' ' @name:'b') / 'c' { inner(); })? { action(); }")?
+    let sites=semantic_sites(inline)?
+    assert sites.len()==2u64
+    let bindings:Vec<ScopedHookBinding> = [
+        ScopedHookBinding{binding:HookBinding{kind:.Action,code_span:sites[0].code.span,expected_body:" inner(); ",function_name:"hook_inner"},labels:[]},
+        ScopedHookBinding{binding:HookBinding{kind:.Action,code_span:sites[1].code.span,expected_body:" action(); ",function_name:"hook_action"},labels:[utf16_units("alias")]},
+    ]
+    let result:Result<str,GenerateError> = try generate_scoped_bound_parser(inline,"example.pluck",[],bindings)
+    match result{.Err{error:.Unsupported{feature,..}}=>assert feature=="named or ordinary nested label in scoped capture",_=>assert false}
 }

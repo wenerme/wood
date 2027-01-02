@@ -52,13 +52,14 @@ priv fn scoped_no_nested_actions(g:Grammar,body:ExprId) fails {GenerateError}{
 priv struct LocalCaptureFrame { id:ExprId, isolated:bool, action_isolated:bool, shared:bool }
 
 /// Peggy's reportIncorrectPlucking resets active action context at a
-/// labeled node's child. Admit only anonymous local picks below a direct
-/// named label and an isolating group/repetition. Their value behavior
+/// labeled node's child. Admit local picks below a direct
+/// named label and an isolating group/repetition. Named picks additionally
+/// require an entirely inline-semantics-free direct capture RHS. Their value behavior
 /// stays in the existing action-free capture path, never the label map.
 /// Empty-prefix nested actions use their independent local captures.
 /// A nonempty inherited prefix is admitted only by the explicit
 /// borrowed Choice/Group capture plan; every other path is refused.
-priv fn scoped_local_capture(g:Grammar,label_id:ExprId,parents:Vec<u64>,prefix:Vec<Vec<u16>>,nested_candidates:Vec<bool>,mut owned:Vec<bool>,mut plan:ScopedPlan) fails {GenerateError}{
+priv fn scoped_local_capture(g:Grammar,label_id:ExprId,parents:Vec<u64>,prefix:Vec<Vec<u16>>,nested_candidates:Vec<bool>,inline:Vec<bool>,mut owned:Vec<bool>,mut plan:ScopedPlan) fails {GenerateError}{
     let label=generator_expr(g,label_id.index())?
     let .Labeled{expression,..}=label.kind else {generator_invalid("expected scoped label",label.span)?;return}
     if prefix.len()!=0u64&&nested_candidates[expression.index()]{scoped_nested_path(g,label_id,expression,parents,nested_candidates,prefix,mut plan)?}
@@ -74,7 +75,7 @@ priv fn scoped_local_capture(g:Grammar,label_id:ExprId,parents:Vec<u64>,prefix:V
         let isolated=frame.isolated||node.kind is .Group{..}||node.kind is .ZeroOrMore{..}||node.kind is .OneOrMore{..}||node.kind is .Optional{..}||node.kind is .Repeated{..}
         let action_isolated=frame.action_isolated||isolated||node.kind is .Choice{..}
         if node.kind is .Labeled{label:local_name,pick,..}{
-            if !pick||local_name.is_some(){generator_unsupported("named or ordinary nested label in scoped capture",node.span)?}
+            if !pick||(local_name.is_some()&&inline[expression.index()]){generator_unsupported("named or ordinary nested label in scoped capture",node.span)?}
             if !isolated{generator_unsupported("local pluck requires grouped or repeated capture",node.span)?}
             if shared{generator_unsupported("shared local pluck scope",node.span)?}
             scoped_owned(mut owned,parents,id,node.span)?
@@ -107,6 +108,7 @@ priv fn scoped_validate(g:Grammar,bindings:Vec<ScopedHookBinding>)->ScopedPlan f
     let plan=scoped_plan_new(g.arena.len())
     let candidates=scoped_inherited_candidates(g)?
     let nested_candidates=scoped_nested_candidates(g)?
+    let inline=scoped_inline_semantics(g)?
     for rule in g.rules{let index=rule.expression.index();parents[index]=parents[index]+1u64}
     for i in 0u64..g.arena.len(){
         let e=generator_expr(g,i)?
@@ -130,7 +132,7 @@ priv fn scoped_validate(g:Grammar,bindings:Vec<ScopedHookBinding>)->ScopedPlan f
                 if scoped_label(g,child)? is .Some(name){
                     if child!=expression{scoped_owned(mut owned,parents,child,node.span)?}
                     if prefix.len()!=0u64{scoped_no_nested_actions(g,child)?}
-                    scoped_local_capture(g,child,parents,labels,nested_candidates,mut owned,mut plan)?
+                    scoped_local_capture(g,child,parents,labels,nested_candidates,inline,mut owned,mut plan)?
                     if labels.len()>=128u64||name.units.len()>4096u64-total{generator_unsupported("scoped label count or unit limit",name.span)?}
                     for prior in labels{if prior==name.units{generator_invalid("duplicate scoped label",name.span)?}}
                     total=total+name.units.len();labels.push(name.units.clone())
@@ -150,7 +152,7 @@ priv fn scoped_validate(g:Grammar,bindings:Vec<ScopedHookBinding>)->ScopedPlan f
             let _=scoped_lookup(bindings,HookSite{kind:.Action,code},labels)?
         }
     }
-    scoped_pure_plucks(g,parents,mut owned)?
+    scoped_pure_plucks(g,parents,inline,mut owned)?
     for i in 0u64..g.arena.len(){
         let node=generator_expr(g,i)?
         if node.kind is .Labeled{..}||node.kind is .SemanticAnd{..}||node.kind is .SemanticNot{..}{

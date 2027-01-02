@@ -115,3 +115,14 @@ additional admission change. This is a fixture-level parser proof, not a
 replacement public typed MiniQuery AST, evaluation implementation, full
 Main/QueryExpr parser or complete 53-rule grammar. See
 `tools/peg-wode-miniquery-expr` for provenance and reproduction.
+
+
+Two narrow generator-only admission cases support the complete upstream
+53-rule syntax and 47 exact lexical sites: local named pluck in a uniquely
+owned action-free label RHS, and direct ordinary labels in a syntactically
+pure rule. The exact reduced AliasExpr/Exprs fixture (sole OrExpr=Value
+substitution) verifies 692 selected cases against full Peggy and runs in
+Native and freestanding WASM. This is not a full 53-rule semantic parser;
+Main/QueryExpr and the remaining independently scoped rule hooks still need
+actual end-to-end implementation and distinct oracles. Existing Expr and
+Values generated outputs remain byte-identical.
