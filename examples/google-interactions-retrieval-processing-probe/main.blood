@@ -1,0 +1,22 @@
+namespace wood.examples.google_interactions_retrieval_processing_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let retrieval=wood.api.google.interactions.RetrievalCall.new(
+        wood.api.google.interactions.RetrievalArguments{queries:.Set{value:["offline"]}},"fixture")
+    retrieval.retrieval_type=.Set{value:.VertexAiSearch}
+    let step=wood.api.google.interactions.Step.RetrievalCall{value:retrieval}
+    let expected=r#"{"arguments":{"queries":["offline"]},"id":"fixture","retrieval_type":"vertex_ai_search","type":"retrieval_call"}"#
+    if step.encode()?!=expected{return false}
+    let delta=wood.api.google.interactions.Delta.ProcessingResult{value:wood.api.google.interactions.ProcessingResultDelta{signature:.Set{value:"opaque"}}}
+    let raw=r#"{"signature":"opaque","type":"processing_result"}"#
+    if delta.encode()?!=raw{return false}
+    let parsed=wood.api.google.interactions.Delta.decode(raw)?
+    let .ProcessingResult{value:typed}=parsed else {return false}
+    typed.signature==.Set{value:"opaque"}
+}
+@export("wood_google_interactions_retrieval_processing_probe")
+pub fn wood_google_interactions_retrieval_processing_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external inert retrieval and processing metadata schemas" {assert probe()?}

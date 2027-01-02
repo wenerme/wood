@@ -1,0 +1,34 @@
+namespace wood.api.google.interactions
+
+/// Native retrieval call observation; no retrieval, network or host action.
+pub struct RetrievalCall {
+    pub arguments:RetrievalArguments
+    pub id:str
+    /// Open provider retrieval category.
+    pub retrieval_type:std.FieldPatch<RetrievalType> = .Unchanged
+    pub signature:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn RetrievalCall.new(arguments:RetrievalArguments,id:str)->RetrievalCall{RetrievalCall{arguments:arguments.clone(),id:id.clone()}}
+priv fn retrieval_call_fields()->Vec<str>{["arguments","id","retrieval_type","signature","type"]}
+pub fn RetrievalCall.from_value(v:std.json.Value)->RetrievalCall fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="retrieval_call"{fail .WrongProtocol{expected:"retrieval_call"}}
+    RetrievalCall{
+        arguments:RetrievalArguments.from_value(wood.api.wire.required(v,"arguments")?)?,
+        id:wood.api.wire.required_string(v,"id")?,
+        retrieval_type:match wood.api.wire.field_string(v,"retrieval_type")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:RetrievalType.from_wire(value)}},
+        signature:wood.api.wire.field_string(v,"signature")?,
+        extensions:wood.api.wire.Extensions.from_object(v,retrieval_call_fields())?
+    }
+}
+pub fn RetrievalCall.to_value(v:RetrievalCall)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("arguments",v.arguments.to_value()?)
+    b.push("id",.Str{value:v.id.clone()})
+    match v.retrieval_type{.Unchanged=>{},.Clear=>{b.push("retrieval_type",.Null)},.Set{value}=>{b.push("retrieval_type",.Str{value:value.wire()})}}
+    emit_string(mut b,"signature",v.signature)
+    b.push("type",.Str{value:"retrieval_call"})
+    v.extensions.merge(b.finish(),retrieval_call_fields())?
+}
+pub fn RetrievalCall.decode(text:str)->RetrievalCall fails {std.json.Bad,wood.api.wire.WireError}{RetrievalCall.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn RetrievalCall.encode(v:RetrievalCall)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

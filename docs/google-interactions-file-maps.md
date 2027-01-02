@@ -31,6 +31,6 @@ context token, nested place name/id/URL/review_snippets, and review title/id/URL
 No inferred geolocation or lookup, no guessed is_error field. Unknown
 provider fields and missing/null/empty are retained independently.
 
-After this slice: 7/7 SSE envelopes, 17/24 Step variants, 22/29 Delta variants,
+After this slice: 7/7 SSE envelopes, 21/24 Step variants, 26/29 Delta variants,
 5/5 common Content variants, 6/6 function result subcontent variants.
 Remaining server-tool and text annotation contracts stay separate.

@@ -30,17 +30,10 @@ status can require further action or continuation. JSON event_id and
 continuation_token are distinct opaque strings. No automatic continuation
 or resumption, inference, accounting, HTTP request, service, or network
 behavior is implemented. Unknown future events remain explicitly opaque. Partial snapshots now share
-the native Step union with step.start. Seventeen of 24 step variants (user_input, model_output, function_call, function_result, thought,
-Google Search, URL context, File Search, Maps, MCP server tool and Tool Search call/result) and all five native common contents are typed; other step variants are
+the native Step union with step.start. Twenty-one of 24 step variants (user_input, model_output, function_call, function_result, thought,
+Google Search, URL context, File Search, Maps, MCP server tool, Tool Search, Retrieval and Processing call/result) and all five native common contents are typed; other step variants are
 explicitly opaque. See the step schema note for exact nested coverage. The SSE done/[DONE] marker is framing, not a
 JSON event. The pinned SSE union does not include websocket cancellation
 events; those remain outside this slice. Future milestones: remaining native typed
 step/delta contracts, actual SSE binding, full unary interaction/create DTOs,
 tool calling, and request/continuation operations.
-
-Inventory denominator: pinned `google/genai/_gaos/types/interactions/step.py`
-(blob `55db818e61708c0375eff59b84ce9bd8a02d716a`) has 24 distinct
-`_STEP_VARIANTS` discriminators, including the previously missed
-`system_input`. The corresponding `stepdeltadata.py` blob
-`c8107155ffbed996466ce86eb53b09477e82ecc3` has 29 delta discriminators.
-No extra typed coverage is claimed by correcting the denominator.
