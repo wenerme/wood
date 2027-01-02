@@ -1,22 +1,66 @@
 namespace wood.api.anthropic.messages
+
+/// Native client tool-use record and request replay metadata. Input is
+/// intentionally open JSON for legacy and partial-stream forwarding; the
+/// optional strict shape checks require the pinned SDK's object contract.
+/// No caller, toolset or input value is executed or resolved.
 pub struct ToolUseBlock {
     pub id:str
     pub name:str
     pub input:std.json.Value
-    pub caller:std.FieldPatch<std.json.Value>
-    pub cache_control:std.FieldPatch<std.json.Value>
-    pub toolset_name:std.FieldPatch<str>
-    pub extensions:wood.api.wire.Extensions
+    pub caller:std.FieldPatch<InvocationCaller> = .Unchanged
+    /// Replay-only prompt cache breakpoint. Tolerant readers preserve it.
+    pub cache_control:std.FieldPatch<CacheControl> = .Unchanged
+    pub toolset_name:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
 }
-pub fn ToolUseBlock.new(id:str,name:str,input:std.json.Value)->ToolUseBlock {ToolUseBlock{id:id.clone(),name:name.clone(),input:input.clone(),caller:.Unchanged,cache_control:.Unchanged,toolset_name:.Unchanged,extensions:wood.api.wire.Extensions.empty()}}
+pub fn ToolUseBlock.new(id:str,name:str,input:std.json.Value)->ToolUseBlock {
+    ToolUseBlock{id:id.clone(),name:name.clone(),input:input.clone()}
+}
+priv fn tool_use_keys()->Vec<str>{
+    ["type","id","name","input","caller","cache_control","toolset_name"]
+}
 pub fn ToolUseBlock.from_value(v:std.json.Value)->ToolUseBlock fails {wood.api.wire.WireError} {
     if wood.api.wire.required_string(v,"type")? != "tool_use" {fail .WrongProtocol{expected:"tool_use"}}
-    // SDK input is unknown JSON, not an imposed universal object type.
-    let input:std.json.Value = match wood.api.wire.wire_field(v,"input")? {.Set{value}=>value,.Clear=>.Null,.Unchanged=>fail .Missing{field:"input"}}
-    ToolUseBlock{id:wood.api.wire.required_string(v,"id")?,name:wood.api.wire.required_string(v,"name")?,input:move input,caller:value_patch(v,"caller",.Object)?,cache_control:value_patch(v,"cache_control",.Object)?,toolset_name:wood.api.wire.field_string(v,"toolset_name")?,extensions:wood.api.wire.Extensions.from_object(v,["type","id","name","input","caller","cache_control","toolset_name"])?}
+    let input:std.json.Value = match wood.api.wire.wire_field(v,"input")? {
+        .Set{value}=>value,.Clear=>.Null,.Unchanged=>fail .Missing{field:"input"}
+    }
+    ToolUseBlock{
+        id:wood.api.wire.required_string(v,"id")?,
+        name:wood.api.wire.required_string(v,"name")?,
+        input:move input,
+        caller:invocation_caller_patch(v)?,
+        cache_control:server_cache_patch(v)?,
+        toolset_name:wood.api.wire.field_string(v,"toolset_name")?,
+        extensions:wood.api.wire.Extensions.from_object(v,tool_use_keys())?
+    }
 }
 pub fn ToolUseBlock.to_value(v:ToolUseBlock)->std.json.Value fails {wood.api.wire.WireError} {
-    let b=std.json.object();b.push("type",.Str{value:"tool_use"});b.push("id",.Str{value:v.id.clone()});b.push("name",.Str{value:v.name.clone()});b.push("input",v.input)
-    put_kind(mut b,"caller",v.caller,.Object)?;put_kind(mut b,"cache_control",v.cache_control,.Object)?;put_string(mut b,"toolset_name",v.toolset_name)
-    v.extensions.merge(b.finish(),["type","id","name","input","caller","cache_control","toolset_name"])?
+    let b=std.json.object()
+    b.push("type",.Str{value:"tool_use"})
+    b.push("id",.Str{value:v.id.clone()})
+    b.push("name",.Str{value:v.name.clone()})
+    b.push("input",v.input)
+    put_invocation_caller(mut b,v.caller)?
+    put_server_cache(mut b,v.cache_control)?
+    put_string(mut b,"toolset_name",v.toolset_name)
+    v.extensions.merge(b.finish(),tool_use_keys())?
+}
+pub fn ToolUseBlock.decode(text:str)->ToolUseBlock fails {std.json.Bad,wood.api.wire.WireError}{
+    ToolUseBlock.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn ToolUseBlock.encode(v:ToolUseBlock)->str fails {wood.api.wire.WireError}{
+    v.to_value()?.encode()
+}
+/// Strict pinned request direction. No model-specific restrictions.
+pub fn ToolUseBlock.validate_param_shape(v:ToolUseBlock) fails {wood.api.wire.WireError}{
+    if !v.input.is_object(){fail .WrongType{field:"input",expected:"object"}}
+    if v.caller is .Clear{fail .WrongType{field:"caller",expected:"object or omitted for Param"}}
+    if v.cache_control is .Set{value}{value.validate_param_shape()?}
+}
+/// Strict documented response direction. Normal wire decode is tolerant
+/// of replay-only cache_control and non-object legacy input.
+pub fn ToolUseBlock.validate_response_shape(v:ToolUseBlock) fails {wood.api.wire.WireError}{
+    if !v.input.is_object(){fail .WrongType{field:"input",expected:"object"}}
+    if !(v.cache_control is .Unchanged){fail .WrongProtocol{expected:"cache_control is replay-only"}}
 }

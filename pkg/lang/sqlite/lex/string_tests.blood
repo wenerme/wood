@@ -1,0 +1,33 @@
+namespace wood.lang.sqlite.lex
+
+test "actual pinned Peggy SQLite string_value decoded units" {
+    let total=0u64
+    let accepted=0u64
+    for group in 0u64..sqlite_string_case_groups(){
+        for c in sqlite_string_cases(group){
+            let result=parse_string_value_units(c.input)?
+            total=total+1u64
+            match c.value{
+                .None=>assert result.is_none(),
+                .Some(expected)=>{
+                    let .Some(value)=result else{assert false;return}
+                    assert value.utf16()==expected
+                    accepted=accepted+1u64
+                },
+            }
+        }
+    }
+    assert total==822u64&&accepted==266u64
+}
+test "SQLite string_value strict UTF8 and explicit resources" {
+    let .Some(raw)=parse_string_value_units([39u16,55296u16,39u16])? else{assert false;return}
+    assert raw.utf16()==[55296u16]
+    let strict:Result<str,std.Malformed> =try raw.to_utf8()
+    assert strict.is_err()
+    let .Some(decoded)=parse_string_value("'a''b'")? else{assert false;return}
+    assert decoded.to_utf8()? =="a'b"
+    assert parse_string_value("'a' 'b'")?.is_none()
+    let oversized=Vec.filled<u16>(1048577u64,39u16)
+    let result:Result<Option<StringValue>,StringError> =try parse_string_value_units(oversized)
+    assert result is .Err(.InputLimit)
+}

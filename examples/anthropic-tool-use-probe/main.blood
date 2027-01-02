@@ -1,0 +1,24 @@
+namespace wood.examples.anthropic_tool_use_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let call=wood.api.anthropic.messages.ToolUseBlock{
+        id:"fixture",name:"lookup",
+        input:wood.api.wire.parse_object(r#"{"n":9007199254740993}"#)?,
+        caller:.Set{value:wood.api.anthropic.messages.InvocationCaller.direct()},
+        toolset_name:.Set{value:"family"},
+        cache_control:.Set{value:wood.api.anthropic.messages.CacheControl.ephemeral()}
+    }
+    call.validate_param_shape()?
+    let raw=r#"{"type":"tool_use","id":"fixture","name":"lookup","input":{"n":9007199254740993},"caller":{"type":"direct"},"cache_control":{"type":"ephemeral"},"toolset_name":"family"}"#
+    if call.encode()?!=raw{return false}
+    let read=wood.api.anthropic.messages.ToolUseBlock.decode(raw)?
+    let .Set{value:.Direct{..}}=read.caller else{return false}
+    let .Set{value:.Ephemeral{ttl,..}}=read.cache_control else{return false}
+    read.id=="fixture"&&read.name=="lookup"&&read.toolset_name==.Set{value:"family"}&&ttl is .Unchanged&&read.encode()?==raw
+}
+@export("wood_anthropic_tool_use_probe")
+pub fn wood_anthropic_tool_use_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Anthropic client tool-use probe" {assert probe()?}
