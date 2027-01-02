@@ -198,3 +198,6 @@ miniquery-full-reference wode peggy:
 
 json-unique-reference:
     python3 scripts/check-json-unique.py
+
+miniquery-ownership-ab-check:
+    python3 tools/peg-wode-bench/main-profile/check_receipt.py --self-test

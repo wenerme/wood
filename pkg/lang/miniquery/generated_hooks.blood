@@ -218,39 +218,63 @@ priv fn hook_unary(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture
     if !known_expr(values[1]){return .None}
     .Some(.List{items:[tagged_text([117u16,110u16,97u16,114u16,121u16]),tagged_text(op),values[1].clone()]})
 }
-priv fn chain_item(move left:Capture,op:Vec<u16>,move right:Capture)->Option<Capture>{
-    if !known_expr(left)||!known_expr(right){return .None}
-    if op==[65u16,78u16,68u16]||op==[79u16,82u16]||op==[88u16,79u16,82u16]{
-        // JS mutates left.exprs if left.op matches. Only a logic node
-        // can carry these op values in this precise grammar.
-        if left is .List{items}{
-            if items.len()==3u64&&items[0] is .Text{units:kind}&&kind==[108u16,111u16,103u16,105u16,99u16]{
-                if items[1] is .Text{units:prior}&&prior==op{
-                    let .List{items:children}=items[2] else {return .None}
-                    let next=children.clone()
-                    next.push(move right)
-                    return .Some(.List{items:[tagged_text([108u16,111u16,103u16,105u16,99u16]),tagged_text(op),.List{items:move next}]})
-                }
+// Ownership-first experimental chain fold. The pinned grammar has
+// uniform OR/AND tails and arithmetic-only mixed tails. A logical
+// accumulator is detached at most once, not cloned per iteration.
+priv fn hook_chain(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=2u64||labels[0].name!=[104u16,101u16,97u16,100u16]||labels[1].name!=[116u16,97u16,105u16,108u16]{return .None}
+    let tail_label:Option<NamedCapture> = try labels.pop()
+    let head_label:Option<NamedCapture> = try labels.pop()
+    let .Some(tail)=tail_label else{return .None}
+    let .Some(head)=head_label else{return .None}
+    let .List{items}=move tail.value else{return .None}
+    let initial=move head.value
+    if !known_expr(initial){return .None}
+    if items.len()==0u64{return .Some(move initial)}
+    let .List{items:first}=items[0] else{return .None}
+    if first.len()!=4u64{return .None}
+    let .Some(first_op)=operator(first[1]) else{return .None}
+    if first_op==[65u16,78u16,68u16]||first_op==[79u16,82u16]{
+        let children=Vec.new<Capture>()
+        let flatten=false
+        if initial is .List{items:prev}{
+            if prev.len()==3u64&&prev[0] is .Text{units:kind}&&kind==[108u16,111u16,103u16,105u16,99u16]{
+                if prev[1] is .Text{units:prior}&&prior==first_op{flatten=true}
             }
         }
-        return .Some(.List{items:[tagged_text([108u16,111u16,103u16,105u16,99u16]),tagged_text(op),.List{items:[move left,move right]}]})
+        if flatten{
+            let .List{items:owned}=move initial else{return .None}
+            let last:Option<Capture> = try owned.pop()
+            let .Some(payload)=last else{return .None}
+            let .List{items:previous}=move payload else{return .None}
+            for child in move previous{children.push(move child)}
+        }else{children.push(move initial)}
+        for item in move items{
+            let .List{items:parts}=move item else{return .None}
+            if parts.len()!=4u64{return .None}
+            let .Some(op)=operator(parts[1]) else{return .None}
+            if op!=first_op{return .None}
+            let value:Option<Capture> =try parts.pop()
+            let .Some(right)=value else{return .None}
+            if !known_expr(right){return .None}
+            children.push(move right)
+        }
+        return .Some(.List{items:[tagged_text([108u16,111u16,103u16,105u16,99u16]),tagged_text(first_op),.List{items:move children}]})
     }
-    .Some(.List{items:[tagged_text([98u16,105u16,110u16,97u16,114u16,121u16]),tagged_text(op),move left,move right]})
-}
-priv fn hook_chain(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
-    let .Some(values)=captures(labels,[[104u16,101u16,97u16,100u16],[116u16,97u16,105u16,108u16]]) else {return .None}
-    let left=values[0].clone()
-    if !known_expr(left){return .None}
-    let .List{items}=values[1] else {return .None}
-    for item in items{
-        let .List{items:parts}=item else {return .None}
+    let left=move initial
+    for item in move items{
+        let .List{items:parts}=move item else{return .None}
         if parts.len()!=4u64{return .None}
-        let .Some(op)=operator(parts[1]) else {return .None}
-        let .Some(next)=chain_item(move left,op,parts[3].clone()) else {return .None}
-        left=move next
+        let .Some(op)=operator(parts[1]) else{return .None}
+        if op!=[43u16]&&op!=[45u16]&&op!=[42u16]&&op!=[47u16]&&op!=[37u16]{return .None}
+        let value:Option<Capture> =try parts.pop()
+        let .Some(right)=value else{return .None}
+        if !known_expr(right){return .None}
+        left=.List{items:[tagged_text([98u16,105u16,110u16,97u16,114u16,121u16]),tagged_text(op),move left,move right]}
     }
     .Some(move left)
 }
+
 priv fn hook_case_when(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
     let .Some(values)=captures(labels,[[119u16,104u16,101u16,110u16],[116u16,104u16,101u16,110u16]]) else {return .None}
     if !known_expr(values[0])||!known_expr(values[1]){return .None}

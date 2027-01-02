@@ -175,3 +175,21 @@ not invent legacy byte offsets. Native syntax AST is an additive API, not a
 drop-in parser replacement. A distinct resource/diagnostic policy and
 native syntax formatter are future steps; current shared predicate formatter
 and evaluator remain independent.
+
+
+### Measured ownership-first chain construction
+
+The trusted hook implementation now drains owned label/tail captures and
+moves same-operator children rather than explicitly cloning the accumulating
+logic list at each step. Generated grammar structure and expected fixtures are
+unchanged, including right-nested grouping and left-associative arithmetic.
+Independent Native and freestanding verification covers 1,068 Peggy cases,
+the typed evaluator matrix, and long ordered OR/arithmetic shape controls.
+The exact source-only variant was measured against the prior baseline in two
+counterbalanced same-host passes (1,008 raw samples): successful Native inputs
+improved 1.54–2.13x, long accepted inputs 2.24–2.55x, although the reverse mixed
+batch slightly regressed. This is scoped throughput evidence, not a claim
+of compiler-level allocation elimination, unbounded input safety, full API
+bridge latency or universal speedup. The depth and work-meter experiments
+remain separate. Reproduce and inspect the raw data under
+`tools/peg-wode-bench/main-profile`.
