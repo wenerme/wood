@@ -1,0 +1,58 @@
+namespace wood.api.google.interactions
+
+test "native interactions usage carries all counts and lowercase modality separately" {
+    let raw = r#"{"cached_tokens_by_modality":[{"modality":"text","tokens":0,"future":false}],"grounding_tool_count":[{"count":1,"type":"retrieval"},{"count":0,"type":"future_tool"}],"initial_input_tokens":0,"input_tokens_by_modality":[{"modality":"future","tokens":null}],"output_tokens_by_modality":[],"tool_use_tokens_by_modality":null,"total_audio_seconds":0,"total_audio_video_seconds":3,"total_cached_tokens":0,"total_input_tokens":4,"total_output_tokens":5,"total_standby_seconds":1,"total_thought_tokens":6,"total_tokens":9007199254740993,"total_tool_use_tokens":7,"vendor":1.00e99,"vendor":false}"#
+    let usage = Usage.decode(raw)?
+    assert usage.total_tokens == .Set{value: 9007199254740993u64}
+    assert usage.initial_input_tokens == .Set{value: 0}
+    let .Set{value: cached} = usage.cached_tokens_by_modality else { assert false; return }
+    let .Set{value: grounded} = usage.grounding_tool_count else { assert false; return }
+    let .Set{value: modality} = cached[0].modality else { assert false; return }
+    let .Set{value: tool} = grounded[1].kind else { assert false; return }
+    assert modality.wire() == "text" && tool.wire() == "future_tool"
+    assert usage.encode()? == raw
+    assert Usage.new().encode()? == "{}"
+}
+test "created completed and status update payloads use distinct native shapes" {
+    let snapshot = Snapshot.new("ix_fixture", .InProgress)
+    let created = Event.Created{value: SnapshotEvent.new(snapshot)}
+    assert created.encode()? == r#"{"interaction":{"id":"ix_fixture","status":"in_progress"},"event_type":"interaction.created"}"#
+    let raw = r#"{"interaction":{"id":"ix_fixture","status":"requires_action","continuation_token":"opaque","model":"fixture","steps":[{"type":"function_call","id":"call1","future":1.00e2}],"usage":{"total_tokens":0},"future":false},"event_id":"resume_1","event_type":"interaction.completed","vendor":null}"#
+    let decoded = Event.decode(raw)?
+    let .Completed{value: terminal} = decoded else { assert false; return }
+    assert terminal.interaction.status.wire() == "requires_action"
+    assert terminal.interaction.continuation_token == .Set{value:"opaque"}
+    assert terminal.event_id == .Set{value:"resume_1"}
+    let .Set{value: usage} = terminal.interaction.usage else { assert false; return }
+    assert usage.total_tokens == .Set{value:0}
+    assert decoded.encode()? == raw
+    let raw_update = r#"{"interaction_id":"ix_fixture","status":"future_status","continuation_token":null,"event_id":"","event_type":"interaction.status_update","usage":{"total_audio_seconds":0},"vendor":false}"#
+    let update = Event.decode(raw_update)?
+    let .StatusUpdate{value: typed} = update else { assert false; return }
+    assert typed.status.wire() == "future_status" && typed.continuation_token is .Clear
+    assert typed.event_id == .Set{value:""} && update.encode()? == raw_update
+}
+test "error and unsupported step events retain their exact native wire semantics" {
+    let raw = r#"{"error":{"code":"urn:fixture","message":"offline","extra":false},"event_id":null,"event_type":"error","future":1e99}"#
+    let event = Event.decode(raw)?
+    let .Error{value: failure} = event else { assert false; return }
+    let .Set{value: err} = failure.error else { assert false; return }
+    assert err.code == .Set{value:"urn:fixture"} && err.message == .Set{value:"offline"}
+    assert event.encode()? == raw
+    for opaque in [r#"{"event_type":"step.delta","index":2,"delta":{"type":"arguments","arguments_delta":"{"}}"#, r#"{"event_type":"future","value":false,"value":1.00e9}"#] {
+        let retained = Event.decode(opaque)?
+        assert retained is .Opaque{..} && retained.encode()? == opaque
+    }
+}
+test "known interaction event fields are structurally checked and unknowns cannot impersonate typed variants" {
+    for raw in [r#"{"event_type":"interaction.created","interaction":{"status":"idle"}}"#, r#"{"event_type":"interaction.completed","interaction":{"id":"x","status":null}}"#, r#"{"event_type":"interaction.status_update","interaction_id":1,"status":"idle"}"#, r#"{"event_type":"interaction.completed","interaction":{"id":"x","status":"completed","steps":[false]}}"#, r#"{"event_type":"error","error":{"code":500}}"#, r#"{"event_type":"future","event_type":"error"}"#, "[DONE]"] {
+        let invalid: Option<Event> = try Event.decode(raw)
+        assert invalid is .None
+    }
+    for raw in [r#"{"total_tokens":-1}"#, r#"{"initial_input_tokens":1.5}"#, r#"{"output_tokens_by_modality":[false]}"#, r#"{"grounding_tool_count":[{"type":false}]}"#] {
+        let invalid: Option<Usage> = try Usage.decode(raw)
+        assert invalid is .None
+    }
+    let forged = Event.Opaque{wire: wood.api.wire.parse_object(r#"{"event_type":"interaction.completed"}"#)?}
+    assert (try forged.to_value()).is_err()
+}

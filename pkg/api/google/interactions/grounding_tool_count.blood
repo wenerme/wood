@@ -1,0 +1,39 @@
+namespace wood.api.google.interactions
+
+/// Grounding tool count in the Interactions protocol.
+pub struct GroundingToolCount {
+    /// Observed number; not inferred from tool steps.
+    pub count: std.FieldPatch<u64> = .Unchanged
+    /// Wire key is type.
+    pub kind: std.FieldPatch<GroundingType> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+
+pub fn GroundingToolCount.new() -> GroundingToolCount { GroundingToolCount{} }
+priv fn grounding_tool_count_fields() -> Vec<str> { ["count", "type"] }
+
+pub fn GroundingToolCount.from_value(v: std.json.Value) -> GroundingToolCount fails {wood.api.wire.WireError} {
+    GroundingToolCount{
+        count: wood.api.wire.field_u64(v, "count")?,
+        kind: match wood.api.wire.field_string(v, "type")? {
+            .Unchanged => .Unchanged, .Clear => .Clear,
+            .Set{value} => .Set{value: GroundingType.from_wire(value)}
+        },
+        extensions: wood.api.wire.Extensions.from_object(v, grounding_tool_count_fields())?
+    }
+}
+
+pub fn GroundingToolCount.to_value(v: GroundingToolCount) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    emit_count(mut b, "count", v.count)
+    match v.kind {
+        .Unchanged => {}, .Clear => { b.push("type", .Null) },
+        .Set{value} => { b.push("type", .Str{value: value.wire()}) }
+    }
+    v.extensions.merge(b.finish(), grounding_tool_count_fields())?
+}
+
+pub fn GroundingToolCount.decode(text: str) -> GroundingToolCount fails {std.json.Bad, wood.api.wire.WireError} {
+    GroundingToolCount.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn GroundingToolCount.encode(v: GroundingToolCount) -> str fails {wood.api.wire.WireError} { v.to_value()?.encode() }

@@ -1,0 +1,33 @@
+namespace wood.api.google.interactions
+
+/// Native interaction fault payload.
+pub struct Error {
+    /// Provider error-type URI or code, not numeric GenerateContent status.
+    pub code: std.FieldPatch<str> = .Unchanged
+    /// Provider error text.
+    pub message: std.FieldPatch<str> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+
+pub fn Error.new() -> Error { Error{} }
+priv fn error_fields() -> Vec<str> { ["code", "message"] }
+
+pub fn Error.from_value(v: std.json.Value) -> Error fails {wood.api.wire.WireError} {
+    Error{
+        code: wood.api.wire.field_string(v, "code")?,
+        message: wood.api.wire.field_string(v, "message")?,
+        extensions: wood.api.wire.Extensions.from_object(v, error_fields())?
+    }
+}
+
+pub fn Error.to_value(v: Error) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    emit_string(mut b, "code", v.code)
+    emit_string(mut b, "message", v.message)
+    v.extensions.merge(b.finish(), error_fields())?
+}
+
+pub fn Error.decode(text: str) -> Error fails {std.json.Bad, wood.api.wire.WireError} {
+    Error.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn Error.encode(v: Error) -> str fails {wood.api.wire.WireError} { v.to_value()?.encode() }

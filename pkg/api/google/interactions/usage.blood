@@ -1,0 +1,139 @@
+namespace wood.api.google.interactions
+
+/// Native Interactions usage snapshot. No totals are summed or inferred by this DTO.
+pub struct Usage {
+    /// Cached token breakdown.
+    pub cached_tokens_by_modality: std.FieldPatch<Vec<ModalityTokens>> = .Unchanged
+    /// Grounding tool counts.
+    pub grounding_tool_count: std.FieldPatch<Vec<GroundingToolCount>> = .Unchanged
+    /// Input tokens in first turn.
+    pub initial_input_tokens: std.FieldPatch<u64> = .Unchanged
+    /// Input token breakdown.
+    pub input_tokens_by_modality: std.FieldPatch<Vec<ModalityTokens>> = .Unchanged
+    /// Output token breakdown.
+    pub output_tokens_by_modality: std.FieldPatch<Vec<ModalityTokens>> = .Unchanged
+    /// Tool-use token breakdown.
+    pub tool_use_tokens_by_modality: std.FieldPatch<Vec<ModalityTokens>> = .Unchanged
+    /// Cumulative live audio-only inference duration, whole seconds.
+    pub total_audio_seconds: std.FieldPatch<u64> = .Unchanged
+    /// Cumulative live audio and video duration, whole seconds.
+    pub total_audio_video_seconds: std.FieldPatch<u64> = .Unchanged
+    /// Cached input tokens.
+    pub total_cached_tokens: std.FieldPatch<u64> = .Unchanged
+    /// Input context tokens.
+    pub total_input_tokens: std.FieldPatch<u64> = .Unchanged
+    /// Generated output tokens.
+    pub total_output_tokens: std.FieldPatch<u64> = .Unchanged
+    /// Cumulative live standby duration, whole seconds.
+    pub total_standby_seconds: std.FieldPatch<u64> = .Unchanged
+    /// Thinking tokens.
+    pub total_thought_tokens: std.FieldPatch<u64> = .Unchanged
+    /// Provider-reported total; not computed by the codec.
+    pub total_tokens: std.FieldPatch<u64> = .Unchanged
+    /// Tool-use prompt tokens.
+    pub total_tool_use_tokens: std.FieldPatch<u64> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+
+pub fn Usage.new() -> Usage { Usage{} }
+priv fn usage_fields() -> Vec<str> { ["cached_tokens_by_modality", "grounding_tool_count", "initial_input_tokens", "input_tokens_by_modality", "output_tokens_by_modality", "tool_use_tokens_by_modality", "total_audio_seconds", "total_audio_video_seconds", "total_cached_tokens", "total_input_tokens", "total_output_tokens", "total_standby_seconds", "total_thought_tokens", "total_tokens", "total_tool_use_tokens"] }
+
+pub fn Usage.from_value(v: std.json.Value) -> Usage fails {wood.api.wire.WireError} {
+    Usage{
+        cached_tokens_by_modality: read_modalitytokens_list(v, "cached_tokens_by_modality")?,
+        grounding_tool_count: read_groundingtoolcount_list(v, "grounding_tool_count")?,
+        initial_input_tokens: wood.api.wire.field_u64(v, "initial_input_tokens")?,
+        input_tokens_by_modality: read_modalitytokens_list(v, "input_tokens_by_modality")?,
+        output_tokens_by_modality: read_modalitytokens_list(v, "output_tokens_by_modality")?,
+        tool_use_tokens_by_modality: read_modalitytokens_list(v, "tool_use_tokens_by_modality")?,
+        total_audio_seconds: wood.api.wire.field_u64(v, "total_audio_seconds")?,
+        total_audio_video_seconds: wood.api.wire.field_u64(v, "total_audio_video_seconds")?,
+        total_cached_tokens: wood.api.wire.field_u64(v, "total_cached_tokens")?,
+        total_input_tokens: wood.api.wire.field_u64(v, "total_input_tokens")?,
+        total_output_tokens: wood.api.wire.field_u64(v, "total_output_tokens")?,
+        total_standby_seconds: wood.api.wire.field_u64(v, "total_standby_seconds")?,
+        total_thought_tokens: wood.api.wire.field_u64(v, "total_thought_tokens")?,
+        total_tokens: wood.api.wire.field_u64(v, "total_tokens")?,
+        total_tool_use_tokens: wood.api.wire.field_u64(v, "total_tool_use_tokens")?,
+        extensions: wood.api.wire.Extensions.from_object(v, usage_fields())?
+    }
+}
+
+pub fn Usage.to_value(v: Usage) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    emit_modalitytokens_list(mut b, "cached_tokens_by_modality", v.cached_tokens_by_modality)?
+    emit_groundingtoolcount_list(mut b, "grounding_tool_count", v.grounding_tool_count)?
+    emit_count(mut b, "initial_input_tokens", v.initial_input_tokens)
+    emit_modalitytokens_list(mut b, "input_tokens_by_modality", v.input_tokens_by_modality)?
+    emit_modalitytokens_list(mut b, "output_tokens_by_modality", v.output_tokens_by_modality)?
+    emit_modalitytokens_list(mut b, "tool_use_tokens_by_modality", v.tool_use_tokens_by_modality)?
+    emit_count(mut b, "total_audio_seconds", v.total_audio_seconds)
+    emit_count(mut b, "total_audio_video_seconds", v.total_audio_video_seconds)
+    emit_count(mut b, "total_cached_tokens", v.total_cached_tokens)
+    emit_count(mut b, "total_input_tokens", v.total_input_tokens)
+    emit_count(mut b, "total_output_tokens", v.total_output_tokens)
+    emit_count(mut b, "total_standby_seconds", v.total_standby_seconds)
+    emit_count(mut b, "total_thought_tokens", v.total_thought_tokens)
+    emit_count(mut b, "total_tokens", v.total_tokens)
+    emit_count(mut b, "total_tool_use_tokens", v.total_tool_use_tokens)
+    v.extensions.merge(b.finish(), usage_fields())?
+}
+
+pub fn Usage.decode(text: str) -> Usage fails {std.json.Bad, wood.api.wire.WireError} {
+    Usage.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn Usage.encode(v: Usage) -> str fails {wood.api.wire.WireError} { v.to_value()?.encode() }
+
+priv fn read_modalitytokens_list(v: std.json.Value, key: str) -> std.FieldPatch<Vec<ModalityTokens>> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v, key)? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set{value} => {
+            if !value.is_array() { fail .WrongType{field: key.clone(), expected: "array"} }
+            let entries = Vec.new<ModalityTokens>()
+            for i in 0u64..value.len() {
+                let .Some(entry) = value.at_view(i) else { fail .OutOfRange{field: key.clone()} }
+                entries.push(ModalityTokens.from_value(entry.to_owned())?)
+            }
+            .Set{value: move entries}
+        }
+    }
+}
+priv fn emit_modalitytokens_list(mut b: std.json.ObjectBuilder, key: str, p: std.FieldPatch<Vec<ModalityTokens>>) fails {wood.api.wire.WireError} {
+    match p {
+        .Unchanged => {},
+        .Clear => { b.push(key, .Null) },
+        .Set{value} => {
+            let entries = std.buf.new<std.json.Value>()
+            for entry in value { entries.push(entry.to_value()?) }
+            b.push(key, .List{items: move entries})
+        }
+    }
+}
+
+priv fn read_groundingtoolcount_list(v: std.json.Value, key: str) -> std.FieldPatch<Vec<GroundingToolCount>> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v, key)? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set{value} => {
+            if !value.is_array() { fail .WrongType{field: key.clone(), expected: "array"} }
+            let entries = Vec.new<GroundingToolCount>()
+            for i in 0u64..value.len() {
+                let .Some(entry) = value.at_view(i) else { fail .OutOfRange{field: key.clone()} }
+                entries.push(GroundingToolCount.from_value(entry.to_owned())?)
+            }
+            .Set{value: move entries}
+        }
+    }
+}
+priv fn emit_groundingtoolcount_list(mut b: std.json.ObjectBuilder, key: str, p: std.FieldPatch<Vec<GroundingToolCount>>) fails {wood.api.wire.WireError} {
+    match p {
+        .Unchanged => {},
+        .Clear => { b.push(key, .Null) },
+        .Set{value} => {
+            let entries = std.buf.new<std.json.Value>()
+            for entry in value { entries.push(entry.to_value()?) }
+            b.push(key, .List{items: move entries})
+        }
+    }
+}

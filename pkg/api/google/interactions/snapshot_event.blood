@@ -1,0 +1,26 @@
+namespace wood.api.google.interactions
+
+/// Identical envelope fields for interaction.created and interaction.completed.
+/// The Event variant owns event_type; no duplicate discriminator is stored.
+pub struct SnapshotEvent {
+    pub interaction: Snapshot
+    pub event_id: std.FieldPatch<str> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn SnapshotEvent.new(interaction: Snapshot) -> SnapshotEvent {
+    SnapshotEvent{interaction: interaction.clone()}
+}
+priv fn snapshot_event_parts(v: std.json.Value) -> SnapshotEvent fails {wood.api.wire.WireError} {
+    SnapshotEvent{
+        interaction: Snapshot.from_value(wood.api.wire.required(v, "interaction")?)?,
+        event_id: wood.api.wire.field_string(v, "event_id")?,
+        extensions: wood.api.wire.Extensions.from_object(v, ["interaction", "event_id", "event_type"])?
+    }
+}
+priv fn emit_snapshot_event(v: SnapshotEvent, kind: str) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("interaction", v.interaction.to_value()?)
+    emit_string(mut b, "event_id", v.event_id)
+    b.push("event_type", .Str{value: kind.clone()})
+    v.extensions.merge(b.finish(), ["interaction", "event_id", "event_type"])?
+}

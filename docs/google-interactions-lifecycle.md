@@ -1,0 +1,39 @@
+# Gemini Interactions: native SSE lifecycle and usage
+
+First schema slice of the Interactions API. This is deliberately separate
+from GenerateContent, whose uppercase modalities and camelCase usage names
+are not interchangeable with this protocol's snake_case data.
+
+Authoritative wire examples: [Google's streaming Interactions guide](https://ai.google.dev/gemini-api/docs/streaming).
+Pinned source: [Python GenAI 3.12.0 commit bbd1aae3](https://github.com/googleapis/python-genai/tree/bbd1aae3a03a89c1aa1e3aaf3db0f2d30a68cf1e/google/genai/_gaos/types/interactions).
+Verified pinned files:
+
+- `interactionsseevent.py` blob `3a6fc57edd018b0c62c1c9409270d6572d40ad5c` (seven event variants).
+- `interactionsseeventinteraction.py` blob `d84c2a3587af756a585cf38c0ca82d383c97e969` (partial resource, ID and status required).
+- `interactioncreatedevent.py`, `interactioncompletedevent.py`, `interactionstatusupdate.py`, `errorevent.py` (typed lifecycle/error event envelope).
+- `usage.py` blob `5611d8d5e86d80194c04daa4c51293855e16943c` and nested `modalitytokens.py`, `groundingtoolcount.py`, `responsemodality.py`.
+- `error.py` blob `c0c0f502827083e53bef84459a70c6ff97ca3f43`.
+- `interaction.py` is the wider unary contract and not conflated with the partial streaming resource.
+
+The slice implements all 15 documented usage fields, including four modality
+breakdowns, grounding counts, and cumulative live durations; all ten known
+statuses, five modality strings, three grounding categories, and unknown
+values. Counts are independent provider observations, nonnegative u64 without
+floating-point rounding. Integral alternate lexical forms are accepted and
+canonicalized for known counts; unknown fields retain original numeric
+lexemes. Missing/null/empty remain distinct.
+
+The `Event` union owns the event discriminator. Four of the seven pinned
+JSON SSE variants are typed: created, completed, status update, error.
+A completed event is not automatically a successful interaction; its
+status can require further action or continuation. JSON event_id and
+continuation_token are distinct opaque strings. No automatic continuation
+or resumption, inference, accounting, HTTP request, service, or network
+behavior is implemented. Unknown future events and presently untyped
+step.start/delta/stop remain explicitly opaque; partial snapshots retain
+step objects, validating their type discriminator only. This does not
+claim step variant coverage. The SSE done/[DONE] marker is framing, not a
+JSON event. The pinned SSE union does not include websocket cancellation
+events; those remain outside this slice. Future milestones: native typed
+step/delta contracts, actual SSE binding, full unary interaction/create DTOs,
+tool calling, and request/continuation operations.

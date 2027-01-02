@@ -1,0 +1,43 @@
+namespace wood.api.google.interactions
+
+/// Provider JSON events, independent of SSE framing. Step events and future
+/// discriminators remain explicit opaque values until implemented.
+/// "done" / [DONE] is a transport marker, not a JSON Event.
+pub enum Event {
+    Created{value: SnapshotEvent}
+    Completed{value: SnapshotEvent}
+    StatusUpdate{value: StatusUpdate}
+    Error{value: ErrorEvent}
+    Opaque{wire: std.json.Value}
+}
+priv fn typed_kind(kind: str) -> bool {
+    kind == "interaction.created" || kind == "interaction.completed" || kind == "interaction.status_update" || kind == "error"
+}
+pub fn Event.from_value(v: std.json.Value) -> Event fails {wood.api.wire.WireError} {
+    let kind = wood.api.wire.required_string(v, "event_type")?
+    match kind {
+        "interaction.created" => .Created{value: snapshot_event_parts(v)?},
+        "interaction.completed" => .Completed{value: snapshot_event_parts(v)?},
+        "interaction.status_update" => .StatusUpdate{value: status_update_parts(v)?},
+        "error" => .Error{value: error_event_parts(v)?},
+        _ => .Opaque{wire: v.clone()}
+    }
+}
+pub fn Event.to_value(v: Event) -> std.json.Value fails {wood.api.wire.WireError} {
+    match v {
+        .Created{value} => emit_snapshot_event(value, "interaction.created")?,
+        .Completed{value} => emit_snapshot_event(value, "interaction.completed")?,
+        .StatusUpdate{value} => emit_status_update(value)?,
+        .Error{value} => emit_error_event(value)?,
+        .Opaque{wire} => {
+            if typed_kind(wood.api.wire.required_string(wire, "event_type")?) {
+                fail .WrongProtocol{expected: "opaque Interactions event must have an unsupported event_type"}
+            }
+            wire.clone()
+        }
+    }
+}
+pub fn Event.decode(text: str) -> Event fails {std.json.Bad, wood.api.wire.WireError} {
+    Event.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn Event.encode(v: Event) -> str fails {wood.api.wire.WireError} { v.to_value()?.encode() }
