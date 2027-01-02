@@ -1,0 +1,76 @@
+namespace wood.lang.miniquery
+
+test "actual pinned Wode canonical shared value spelling" {
+    let resource_refusals=0u64
+    let cases=0u64
+    for group in 0u64..shared_format_groups(){
+        for c in shared_format_cases(group){
+            cases=cases+1u64
+            let operand=lower_expression(parse_ast(c.source)?)?
+            let native=expression_ast(operand)?
+            let expected_units=std.utf16.utf8_to_utf16(c.expected)
+            assert ast_format_candidate(native)?==expected_units
+            let result:Result<str,ExpressionFormatError> =try format_expression(operand)
+            match result{
+                .Ok{value}=>assert value==c.expected,
+                .Err{error:.Native{error:.VerificationLimit}}=>{
+                    resource_refusals=resource_refusals+1u64
+                    // Wode-correct spelling must not bypass the native parser
+                    // resource policy. Verify an actual limit, not a mismatch.
+                    let reread:Result<wood.lang.miniquery.ast.Expr,AstParseError> =try parse_ast_units(expected_units,AstLimits.defaults())
+                    assert reread is .Err(.DepthLimit)||reread is .Err(.StepLimit)||reread is .Err(.InputLimit)
+                },
+                _=>assert false,
+            }
+        }
+    }
+    assert cases==175u64
+    assert resource_refusals==0u64
+}
+priv fn shared_format_number(value:f64)->wood.query.expr.Operand{.Literal{value:.Number{value}}}
+priv fn shared_format_field(name:str)->wood.query.expr.Operand{.Field{path:wood.query.expr.Path.new([name.clone()])}}
+test "shared expression projection distinguishes a strict predicate-valued truth test" {
+    let condition:wood.query.expr.Expr=.TruthValue{operand:shared_format_field("a")}
+    // A predicate context will apply strict bool/null checking itself.
+    assert format_predicate_expression(condition)?=="a"
+    let value:wood.query.expr.Operand=.Predicate{expression:Box.new(condition)}
+    let result:Result<wood.lang.miniquery.ast.Expr,SharedAstError> =try expression_ast(value)
+    assert result is .Err{error:.UnsupportedShape{feature:"predicate-valued truth coercion"}}
+    let known:wood.query.expr.Operand=.Predicate{expression:Box.new(.TruthValue{operand:.Literal{value:.Bool{value:true}}})}
+    assert format_expression(known)?=="TRUE"
+}
+test "shared expression projection refuses computed grammar values and degenerate logic" {
+    let number:wood.query.expr.Operand=.Arithmetic{op:.Add,left:Box.new(shared_format_number(1.0)),right:Box.new(shared_format_number(2.0))}
+    let list:wood.query.expr.Operand=.Collection{items:[number.clone()]}
+    let length:wood.query.expr.Operand=.Length{operand:Box.new(number.clone())}
+    let bounds:wood.query.expr.Expr=.Between{operand:shared_format_field("a"),low:number,high:shared_format_number(3.0),negate:false}
+    let list_result:Result<wood.lang.miniquery.ast.Expr,SharedAstError> =try expression_ast(list)
+    let length_result:Result<wood.lang.miniquery.ast.Expr,SharedAstError> =try expression_ast(length)
+    let bounds_result:Result<wood.lang.miniquery.ast.Expr,SharedAstError> =try predicate_ast(bounds)
+    assert list_result is .Err(.UnsupportedShape{..})&&length_result is .Err(.UnsupportedShape{..})&&bounds_result is .Err(.UnsupportedShape{..})
+    let group:wood.query.expr.Expr=.All{items:[]}
+    let degenerate:Result<wood.lang.miniquery.ast.Expr,SharedAstError> =try predicate_ast(group)
+    assert degenerate is .Err{error:.UnsupportedShape{feature:"degenerate logic group"}}
+    assert format(group)?=="TRUE"
+}
+test "shared expression projection rejects invalid native paths and nonfinite scalars" {
+    let invalid:Result<wood.lang.miniquery.ast.Expr,SharedAstError> =try expression_ast(shared_format_field("not"))
+    assert invalid is .Err(.InvalidName{..})
+    let empty:Result<wood.lang.miniquery.ast.Expr,SharedAstError> =try expression_ast(.Field{path:wood.query.expr.Path.new([])})
+    assert empty is .Err(.InvalidPath)
+    let infinity=std.f64.from_bits(9218868437227405312u64)
+    let nonfinite:Result<wood.lang.miniquery.ast.Expr,SharedAstError> =try expression_ast(shared_format_number(infinity))
+    assert nonfinite is .Err(.NonFiniteNumber)
+}
+test "shared expression formatting reports native verification limits without fallback" {
+    let operand=shared_format_number(1.0)
+    for _ in 0u64..10u64{
+        operand=.Arithmetic{op:.Add,left:Box.new(move operand),right:Box.new(shared_format_number(1.0))}
+    }
+    let projected=expression_ast(operand)?
+    let candidate=ast_format_candidate(projected)?
+    let reread:Result<wood.lang.miniquery.ast.Expr,AstParseError> =try parse_ast_units(candidate,AstLimits.defaults())
+    assert reread is .Err(.DepthLimit)||reread is .Err(.StepLimit)||reread is .Err(.InputLimit)
+    let formatted:Result<str,ExpressionFormatError> =try format_expression(operand)
+    assert formatted is .Err{error:.Native{error:.VerificationLimit}}
+}
