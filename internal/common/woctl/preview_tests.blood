@@ -1,0 +1,29 @@
+namespace common.woctl
+
+test "explicit dry-run preserves admitted object members, rejects conflicts, and is not implicit" {
+    let value=wood.json.parse(r#"{"n":9007199254740993,"text":"雪","empty":null}"#)?
+    let previewed=preview_input(value.clone(),true)?
+    assert previewed.encode()==r#"{"n":9007199254740993,"text":"雪","empty":null,"dryRun":true}"#
+    assert preview_input(previewed.clone(),true)?.encode()==previewed.encode()
+    assert preview_input(value.clone(),false)?.encode()==value.encode()
+    for raw in ["null","[]",r#"{"dryRun":false}"#,r#"{"dryRun":null}"#,r#"{"dryRun":"true"}"#,r#"{"dryRun":true,"dryRun":true}"#,r#"{"a":1,"a":2}"#] {
+        let rejected=try {let _=preview_input(wood.json.parse(raw)?,true)?;false} catch {PreviewError.Conflict=>true,_=>?}
+        assert rejected
+    }
+    assert preview_input(wood.json.parse(r#"{"dryRun":false}"#)?,false)?.encode()==r#"{"dryRun":false}"#
+}
+
+priv fn preview_schema(support:Option<bool>)->wood.service.Schema fails {wood.service.Error} {
+    let operation=wood.service.Operation.typed<DelayInput,DelayOutput>("delay",.None,true)?
+    operation.annotations=.Some(wood.service.OperationAnnotations{supports_dry_run:support})
+    wood.service.Schema.new("retry",[move operation])?
+}
+test "local preview requires explicit positive operation declaration rather than read-only hint" {
+    require_local_preview(preview_schema(.Some(true))?,"delay")?
+    let choices:Vec<Option<bool>>=[.Some(false),.None]
+    for support in choices {
+        let refused=try {require_local_preview(preview_schema(support)?,"delay")?;false}catch{PreviewError.Unsupported=>true,_=>?}
+        assert refused
+    }
+    assert (try {require_local_preview(preview_schema(.Some(true))?,"unknown")?;false}catch{wood.service.Error.UnknownOperation=>true,_=>?})
+}

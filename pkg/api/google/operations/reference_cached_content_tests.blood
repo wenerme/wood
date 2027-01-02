@@ -1,0 +1,41 @@
+// Generated from fixtures/reference/google/cached-content-list-get.json.
+// Regenerate: node tests/reference/google-cached-content-replay.ts
+namespace wood.api.google.operations
+
+test "official cached-content SDK fixture binds explicit metadata pages and get" {
+    let client=wood.req.Client.new("https://fixture.invalid")
+    let opts=wood.req.Options.new()
+    let first=prepare_list_cached_contents(client,opts,"v1beta",wood.api.google.cached_content.ListQuery{page_size:.Some(1)})?
+    assert first.url=="https://fixture.invalid/v1beta/cachedContents?pageSize=1" && first.method=="GET" && first.body is .None
+    let page1="{\"cachedContents\":[{\"name\":\"cachedContents/fixture-a\",\"displayName\":\"Fixture 一\",\"model\":\"models/fixture\",\"createTime\":\"2027-01-01T00:00:00Z\",\"updateTime\":\"2027-01-01T00:00:00.123Z\",\"expireTime\":\"2027-01-03T00:00:00Z\",\"usageMetadata\":{\"totalTokenCount\":0,\"future\":false},\"futureCache\":true}],\"nextPageToken\":\"next-cache\",\"futurePage\":true}"
+    let .Success{value:p,raw}=decode_list_cached_contents(wood.req.Response{status:200u16,headers:[],body:std.text.into_bytes(page1.clone()).into_vec()}) else {assert false;return}
+    let .Set{value:items}=p.cached_contents else {assert false;return}
+    let .Set{value:cursor}=p.next_page_token else {assert false;return}
+    let .Set{value:usage}=items[0].usage_metadata else {assert false;return}
+    assert items[0].name==.Set{value:"cachedContents/fixture-a"} && usage.total_token_count==.Set{value:0}
+    assert p.encode()?==page1 && raw.body.into_str()?==page1
+    let second=prepare_list_cached_contents(client,opts,"v1beta",wood.api.google.cached_content.ListQuery{page_size:.Some(1),page_token:.Some(cursor.clone())})?
+    assert second.url=="https://fixture.invalid/v1beta/cachedContents?pageSize=1&pageToken=next-cache" && second.body is .None
+    let page2="{\"cachedContents\":[{\"name\":\"cachedContents/fixture-b\",\"model\":\"models/fixture\",\"expireTime\":\"2027-01-04T00:00:00Z\",\"usageMetadata\":{\"totalTokenCount\":42}}]}"
+    let .Success{value:q,..}=decode_list_cached_contents(wood.req.Response{status:200u16,headers:[],body:std.text.into_bytes(page2.clone()).into_vec()}) else {assert false;return}
+    assert q.next_page_token is .Unchanged && q.encode()?==page2
+    let get=prepare_get_cached_content(client,opts,"v1beta","cachedContents/fixture-a")?
+    assert get.url=="https://fixture.invalid/v1beta/cachedContents/fixture-a"
+    let detail="{\"name\":\"cachedContents/fixture-a\",\"displayName\":\"Fixture 一\",\"model\":\"models/fixture\",\"createTime\":\"2027-01-01T00:00:00Z\",\"updateTime\":\"2027-01-01T00:00:00.123Z\",\"expireTime\":\"2027-01-03T00:00:00Z\",\"usageMetadata\":{\"totalTokenCount\":0,\"future\":false},\"futureCache\":true}"
+    let .Success{value:resource,..}=decode_get_cached_content(wood.req.Response{status:200u16,headers:[],body:std.text.into_bytes(detail.clone()).into_vec()}) else {assert false;return}
+    assert resource.encode()?==detail
+    // Reuse only the explicit native resource reference; do not create,
+    // refresh, infer expiry, perform inference or fetch cached data.
+    let .Set{value:model}=resource.model else {assert false;return}
+    let .Set{value:name}=resource.name else {assert false;return}
+    let input=wood.api.google.generate_content.Request{contents:[wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part.new_text("Fixture")])],cached_content:.Set{value:name.clone()},extensions:wood.api.wire.Extensions.empty()}
+    let declared=prepare_generate_versioned(client,opts,"v1beta",model,input,false)?
+    let .Some(body)=declared.body else {assert false;return}
+    assert declared.url=="https://fixture.invalid/v1beta/models/fixture:generateContent" && body.into_str()?==r#"{"contents":[{"parts":[{"text":"Fixture"}]}],"cachedContent":"cachedContents/fixture-a"}"#
+    let missing=prepare_get_cached_content(client,opts,"v1beta","missing")?
+    assert missing.url=="https://fixture.invalid/v1beta/cachedContents/missing"
+    let denied="{\"error\":{\"code\":404,\"message\":\"fixture missing\",\"status\":\"NOT_FOUND\"}}"
+    let .HttpError{raw:original,native}=decode_get_cached_content(wood.req.Response{status:404u16,headers:[],body:std.text.into_bytes(denied.clone()).into_vec()}) else {assert false;return}
+    let .Some(error)=native else {assert false;return}
+    assert error.code()?==404u64 && original.body.into_str()?==denied
+}

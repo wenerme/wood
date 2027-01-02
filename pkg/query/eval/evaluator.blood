@@ -35,13 +35,17 @@ priv fn check_path(path: wood.query.expr.Path) fails { Error } {
 priv fn resolve_at(row: std.json.Value, path: wood.query.expr.Path, level: u64) -> Presence fails { Error } {
     if !row.is_object() { return .Missing }
     let key = path.segments[level]
-    match wood.json.field(row,key) catch {
+    match wood.json.field_view(row,key) catch {
         wood.json.FieldError.Duplicate {field} => fail .DuplicateField {name: field.clone()},
         _ => fail .MalformedObject,
     } {
-        .Unchanged => .Missing,
-        .Clear => if level + 1u64 == path.segments.len() {.Null} else {.Missing},
-        .Set {value} => if level + 1u64 == path.segments.len() {.Value {value: value.clone()}} else {resolve_at(value,path,level+1u64)?},
+        .None => .Missing,
+        .Some(value) => {
+            let last=level+1u64==path.segments.len()
+            if value.is_null(){if last{.Null}else{.Missing}}
+            else if last{.Value{value:value.to_owned()}}
+            else{resolve_at(value,path,level+1u64)?}
+        },
     }
 }
 

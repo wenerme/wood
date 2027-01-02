@@ -1,0 +1,141 @@
+namespace wood.lang.sqlite.column
+
+priv struct Snapshot { signature:Vec<u16>, locs:Vec<wood.lang.sqlite.lex.literal.Span> }
+priv fn append_loc(mut snapshot:Snapshot,loc:Option<wood.lang.sqlite.lex.literal.Span>){if loc is .Some(span){snapshot.locs.push(span)}}
+priv fn append_string(mut snapshot:Snapshot,units:Vec<u16>){
+    snapshot.signature.push(units.len().to_u16())
+    for unit in units{snapshot.signature.push(unit)}
+}
+priv fn append_token(mut snapshot:Snapshot,token:wood.lang.sqlite.lex.identifier.Token){
+    snapshot.signature.push(match token.quote{.Bare=>0u16,.Double=>1u16,.Backtick=>2u16,.Bracket=>3u16,.Single=>4u16})
+    append_string(mut snapshot,token.utf16())
+}
+priv fn append_optional_token(mut snapshot:Snapshot,token:Option<wood.lang.sqlite.lex.identifier.Token>){
+    match token{.None=>snapshot.signature.push(0u16),.Some(name)=>{snapshot.signature.push(1u16);append_token(mut snapshot,name)}}
+}
+priv fn append_conflict_signature(mut snapshot:Snapshot,conflict:Option<wood.lang.sqlite.ddl.Conflict>){
+    snapshot.signature.push(match conflict{.None=>0u16,.Some(.Rollback)=>1u16,.Some(.Abort)=>2u16,.Some(.Fail)=>3u16,.Some(.Ignore)=>4u16,.Some(.Replace)=>5u16})
+}
+priv fn append_references_signature(mut snapshot:Snapshot,clause:wood.lang.sqlite.references.Clause){
+    append_loc(mut snapshot,clause.loc)
+    append_token(mut snapshot,clause.table)
+    match clause.columns{
+        .None=>snapshot.signature.push(0u16),
+        .Some(columns)=>{snapshot.signature.push(columns.len().to_u16());for part in columns{append_token(mut snapshot,part)}},
+    }
+    snapshot.signature.push(clause.clauses.len().to_u16())
+    for option in clause.clauses{
+        append_loc(mut snapshot,option.loc)
+        match option.kind{
+            .Match{name}=>{snapshot.signature.push(0u16);append_token(mut snapshot,name)},
+            .On{event,action}=>{
+                snapshot.signature.push(1u16)
+                snapshot.signature.push(match event{.Delete=>0u16,.Update=>1u16})
+                snapshot.signature.push(match action{.SetNull=>0u16,.SetDefault=>1u16,.NoAction=>2u16,.Cascade=>3u16,.Restrict=>4u16})
+            },
+        }
+    }
+    match clause.deferral{
+        .None=>snapshot.signature.push(0u16),
+        .Some(value)=>{
+            snapshot.signature.push(if value.deferrable{2u16}else{1u16})
+            snapshot.signature.push(match value.initially{.None=>0u16,.Some(.Deferred)=>1u16,.Some(.Immediate)=>2u16})
+        },
+    }
+}
+priv fn append_type_signature(mut snapshot:Snapshot,data_type:Option<wood.lang.sqlite.lex.identifier.TypeName>){
+    match data_type{
+        .None=>snapshot.signature.push(0u16),
+        .Some(value)=>{
+            snapshot.signature.push(1u16)
+            let names=value.names()
+            snapshot.signature.push(names.len().to_u16())
+            for part in names{append_token(mut snapshot,part)}
+            match value.size(){
+                .None=>snapshot.signature.push(0u16),
+                .Some(sizes)=>{snapshot.signature.push(sizes.len().to_u16());for size in sizes{append_string(mut snapshot,std.utf16.utf8_to_utf16(size))}},
+            }
+            match value.source_utf16(){
+                .None=>snapshot.signature.push(0u16),
+                .Some(source)=>{snapshot.signature.push(1u16);append_string(mut snapshot,source)},
+            }
+        },
+    }
+}
+priv fn append_default_signature(mut snapshot:Snapshot,value:DefaultValue){
+    match value{
+        .Literal{literal}=>{
+            snapshot.signature.push(0u16)
+            append_loc(mut snapshot,literal.loc)
+            match literal.kind{
+                .String{value:text}=>{snapshot.signature.push(0u16);append_string(mut snapshot,text.utf16())},
+                .Blob{hex}=>{snapshot.signature.push(1u16);append_string(mut snapshot,std.utf16.utf8_to_utf16(hex))},
+            }
+        },
+        .Number{token}=>{snapshot.signature.push(1u16);append_string(mut snapshot,std.utf16.utf8_to_utf16(token.raw()))},
+        .Keyword{keyword}=>{
+            snapshot.signature.push(2u16)
+            append_string(mut snapshot,std.utf16.utf8_to_utf16(match keyword{.Null=>"NULL",.True=>"TRUE",.False=>"FALSE",.CurrentDate=>"CURRENT_DATE",.CurrentTime=>"CURRENT_TIME",.CurrentTimestamp=>"CURRENT_TIMESTAMP"}))
+        },
+        .Name{token}=>{snapshot.signature.push(3u16);append_token(mut snapshot,token)},
+    }
+}
+priv fn signature(definition:Definition)->Snapshot{
+    let snapshot=Snapshot{signature:[],locs:[]}
+    append_loc(mut snapshot,definition.loc)
+    append_token(mut snapshot,definition.name)
+    append_type_signature(mut snapshot,definition.data_type)
+    snapshot.signature.push(definition.constraints.len().to_u16())
+    for constraint in definition.constraints{
+        append_loc(mut snapshot,constraint.loc)
+        append_optional_token(mut snapshot,constraint.name)
+        match constraint.kind{
+            .PrimaryKey{direction,conflict,auto_increment}=>{
+                snapshot.signature.push(0u16)
+                snapshot.signature.push(match direction{.None=>0u16,.Some(.Asc)=>1u16,.Some(.Desc)=>2u16})
+                append_conflict_signature(mut snapshot,conflict)
+                snapshot.signature.push(if auto_increment{1u16}else{0u16})
+            },
+            .Nullability{not_null,conflict}=>{snapshot.signature.push(1u16);snapshot.signature.push(if not_null{1u16}else{0u16});append_conflict_signature(mut snapshot,conflict)},
+            .Unique{conflict}=>{snapshot.signature.push(2u16);append_conflict_signature(mut snapshot,conflict)},
+            .Default{value}=>{snapshot.signature.push(3u16);append_default_signature(mut snapshot,value)},
+            .Collate{name}=>{snapshot.signature.push(4u16);append_token(mut snapshot,name)},
+            .References{clause}=>{snapshot.signature.push(5u16);append_references_signature(mut snapshot,clause)},
+        }
+    }
+    snapshot
+}
+test "pinned Wode bounded column AST, nested locations and formatter readback"{
+    let accepted=0u64
+    let rejected=0u64
+    let invalid=0u64
+    for group in 0u64..case_groups(){
+        for c in cases(group){
+            let actual:Result<Option<Definition>,Error> =try parse_units(c.input,true)
+            match c.expected{
+                .Mismatch=>{assert actual is .Ok(.None);rejected=rejected+1u64},
+                .InvalidLiteral=>{assert actual is .Err(.InvalidLiteral);invalid=invalid+1u64},
+                .Accepted{signature:expected,formatted,locs}=>{
+                    let .Ok(.Some(definition))=actual else{assert false;return}
+                    let snapshot=signature(definition)
+                    assert snapshot.signature==expected&&snapshot.locs==locs
+                    let rendered=format_units(definition)?
+                    assert rendered==formatted
+                    let .Some(reparsed)=parse_units(rendered,false)? else{assert false;return}
+                    let replay=signature(reparsed)
+                    assert replay.signature==expected&&replay.locs.is_empty()
+                    accepted=accepted+1u64
+                },
+            }
+        }
+    }
+    assert accepted==719u64
+    assert rejected==186u64
+    assert invalid==99u64
+}
+test "explicit expression exclusion and typed resource error"{
+    for input in ["x CHECK(x>0)","x GENERATED ALWAYS AS (1)","x DEFAULT (1)"]{assert parse(input,false)?.is_none()}
+    let oversized=Vec.filled<u16>(1048577u64,32u16)
+    let result:Result<Option<Definition>,Error> =try parse_units(oversized,false)
+    assert result is .Err(.InputLimit)
+}

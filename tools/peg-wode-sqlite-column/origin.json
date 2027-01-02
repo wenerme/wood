@@ -1,0 +1,998 @@
+{
+  "revision": "52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d",
+  "peggyVersion": "5.1.1",
+  "factoring": {
+    "from": "notNull:(DDL_NOT _ DDL_NULL { return true; } / DDL_NULL { return false; })",
+    "to": "notNull:DdlColumnNullabilityFlag",
+    "helperRule": "DdlColumnNullabilityFlag = DDL_NOT _ DDL_NULL { return true; } / DDL_NULL { return false; }\n",
+    "originalClosureSha256": "46e03cc3773adab09450677f7216d78c25dd1d6097df47e62ae6105ac76f8542",
+    "reason": "exact double-nested inherited boolean action unavailable; helper has no outer label references"
+  },
+  "reducedRules": [
+    {
+      "name": "DdlColumnConstraint",
+      "source": "DdlColumnConstraint\n  = name:(@DdlConstraintName _)? constraint:(\n      DDL_PRIMARY _ DDL_KEY direction:(_ @DdlDirection)? conflict:(_ @DdlConflict)? autoIncrement:(_ @DdlAutoIncrement)?\n      { return { type: 'ColumnPrimaryKey', direction, conflict, autoIncrement }; }\n    / notNull:(DDL_NOT _ DDL_NULL { return true; } / DDL_NULL { return false; }) conflict:(_ @DdlConflict)?\n      { return { type: 'ColumnNullability', notNull, conflict }; }\n    / DDL_UNIQUE conflict:(_ @DdlConflict)?\n      { return { type: 'ColumnUnique', conflict }; }\n    / DDL_DEFAULT _ value:DdlDefault\n      { return { type: 'ColumnDefault', value }; }\n    / DDL_COLLATE _ collation:ObjectIdentifier\n      { return { type: 'ColumnCollate', collation }; }\n    / references:DdlReferences\n      { return { type: 'ColumnReferences', references }; }\n    )\n    { return at(omit({ ...constraint, name })); }\n",
+      "retained": [
+        {
+          "index": 0,
+          "start": 1424,
+          "end": 1621,
+          "source": "DDL_PRIMARY _ DDL_KEY direction:(_ @DdlDirection)? conflict:(_ @DdlConflict)? autoIncrement:(_ @DdlAutoIncrement)?\n      { return { type: 'ColumnPrimaryKey', direction, conflict, autoIncrement }; }"
+        },
+        {
+          "index": 1,
+          "start": 1628,
+          "end": 1796,
+          "source": "notNull:(DDL_NOT _ DDL_NULL { return true; } / DDL_NULL { return false; }) conflict:(_ @DdlConflict)?\n      { return { type: 'ColumnNullability', notNull, conflict }; }"
+        },
+        {
+          "index": 2,
+          "start": 1803,
+          "end": 1893,
+          "source": "DDL_UNIQUE conflict:(_ @DdlConflict)?\n      { return { type: 'ColumnUnique', conflict }; }"
+        },
+        {
+          "index": 4,
+          "start": 1992,
+          "end": 2073,
+          "source": "DDL_DEFAULT _ value:DdlDefault\n      { return { type: 'ColumnDefault', value }; }"
+        },
+        {
+          "index": 5,
+          "start": 2080,
+          "end": 2175,
+          "source": "DDL_COLLATE _ collation:ObjectIdentifier\n      { return { type: 'ColumnCollate', collation }; }"
+        },
+        {
+          "index": 6,
+          "start": 2182,
+          "end": 2265,
+          "source": "references:DdlReferences\n      { return { type: 'ColumnReferences', references }; }"
+        }
+      ],
+      "omitted": [
+        {
+          "index": 3,
+          "start": 1900,
+          "end": 1985,
+          "source": "DDL_CHECK _ expr:DdlParenthesizedExpr\n      { return { type: 'ColumnCheck', expr }; }"
+        },
+        {
+          "index": 7,
+          "start": 2272,
+          "end": 2433,
+          "source": "(DDL_GENERATED _ DDL_ALWAYS _)? DDL_AS _ expr:DdlParenthesizedExpr storage:(_ @DdlGeneratedStorage)?\n      { return { type: 'ColumnGenerated', expr, storage }; }"
+        }
+      ]
+    },
+    {
+      "name": "DdlDefault",
+      "source": "DdlDefault\n  = expr:(StringLiteral / BlobLiteral) { return { kind: 'literal', expr }; }\n    / value:SignedNumber { return { kind: 'number', value }; }\n    / value:(CURRENT_DATE_TIME / $(DDL_NULL / DDL_TRUE / DDL_FALSE))\n    { return { kind: 'keyword', value: value.toUpperCase() }; }\n    / name:Identifier { return { kind: 'name', name }; }\n",
+      "retained": [
+        {
+          "index": 1,
+          "start": 2577,
+          "end": 2649,
+          "source": "expr:(StringLiteral / BlobLiteral) { return { kind: 'literal', expr }; }"
+        },
+        {
+          "index": 2,
+          "start": 2654,
+          "end": 2710,
+          "source": "value:SignedNumber { return { kind: 'number', value }; }"
+        },
+        {
+          "index": 3,
+          "start": 2715,
+          "end": 2841,
+          "source": "value:(CURRENT_DATE_TIME / $(DDL_NULL / DDL_TRUE / DDL_FALSE))\n    { return { kind: 'keyword', value: value.toUpperCase() }; }"
+        },
+        {
+          "index": 4,
+          "start": 2846,
+          "end": 2896,
+          "source": "name:Identifier { return { kind: 'name', name }; }"
+        }
+      ],
+      "omitted": [
+        {
+          "index": 0,
+          "start": 2506,
+          "end": 2572,
+          "source": "expr:DdlParenthesizedExpr { return { kind: 'expression', expr }; }"
+        }
+      ]
+    }
+  ],
+  "spans": [
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DdlColumnDefinition",
+      "start": 1084,
+      "end": 1351,
+      "source": "DdlColumnDefinition\n  = !(DDL_PRIMARY / DDL_UNIQUE / DDL_CHECK / DDL_FOREIGN / DDL_CONSTRAINT)\n    name:ObjectIdentifier dataType:(_ @TypeName)? constraints:(_ @DdlColumnConstraint)*\n    { return at(omit({ type: 'ColumnDefinition', name, dataType, constraints })); }\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DdlColumnConstraint",
+      "start": 1352,
+      "end": 2490,
+      "source": "DdlColumnConstraint\n  = name:(@DdlConstraintName _)? constraint:(\n      DDL_PRIMARY _ DDL_KEY direction:(_ @DdlDirection)? conflict:(_ @DdlConflict)? autoIncrement:(_ @DdlAutoIncrement)?\n      { return { type: 'ColumnPrimaryKey', direction, conflict, autoIncrement }; }\n    / notNull:(DDL_NOT _ DDL_NULL { return true; } / DDL_NULL { return false; }) conflict:(_ @DdlConflict)?\n      { return { type: 'ColumnNullability', notNull, conflict }; }\n    / DDL_UNIQUE conflict:(_ @DdlConflict)?\n      { return { type: 'ColumnUnique', conflict }; }\n    / DDL_DEFAULT _ value:DdlDefault\n      { return { type: 'ColumnDefault', value }; }\n    / DDL_COLLATE _ collation:ObjectIdentifier\n      { return { type: 'ColumnCollate', collation }; }\n    / references:DdlReferences\n      { return { type: 'ColumnReferences', references }; }\n    )\n    { return at(omit({ ...constraint, name })); }\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DdlDefault",
+      "start": 2491,
+      "end": 2897,
+      "source": "DdlDefault\n  = expr:(StringLiteral / BlobLiteral) { return { kind: 'literal', expr }; }\n    / value:SignedNumber { return { kind: 'number', value }; }\n    / value:(CURRENT_DATE_TIME / $(DDL_NULL / DDL_TRUE / DDL_FALSE))\n    { return { kind: 'keyword', value: value.toUpperCase() }; }\n    / name:Identifier { return { kind: 'name', name }; }\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DdlReferences",
+      "start": 4311,
+      "end": 4561,
+      "source": "DdlReferences\n  = DDL_REFERENCES _ table:ObjectIdentifier columns:(_ @DdlColumnNames)? clauses:(_ @DdlReferenceOption)*\n    deferral:(_ @DdlReferenceDeferral)?\n    { return at(omit({ type: 'ForeignKeyClause', table, columns, clauses, deferral })); }\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DdlReferenceOption",
+      "start": 4562,
+      "end": 4824,
+      "source": "DdlReferenceOption\n  = DDL_MATCH _ name:ObjectIdentifier { return at({ type: 'ForeignKeyMatch', name }); }\n  / DDL_ON _ event:$(DDL_DELETE / DDL_UPDATE) _ action:DdlReferenceAction\n    { return at({ type: 'ForeignKeyOn', event: event.toUpperCase(), action }); }\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DdlReferenceAction",
+      "start": 4825,
+      "end": 5064,
+      "source": "DdlReferenceAction\n  = DDL_SET _ DDL_NULL { return 'SET NULL'; }\n  / DDL_SET _ DDL_DEFAULT { return 'SET DEFAULT'; }\n  / DDL_NO _ DDL_ACTION { return 'NO ACTION'; }\n  / action:$(DDL_CASCADE / DDL_RESTRICT) { return action.toUpperCase(); }\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DdlReferenceDeferral",
+      "start": 5065,
+      "end": 5240,
+      "source": "DdlReferenceDeferral\n  = negated:(DDL_NOT _)? DDL_DEFERRABLE initially:(_ DDL_INITIALLY _ @DdlInitialState)?\n    { return omit({ deferrable: negated === null, initially }); }\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DdlInitialState",
+      "start": 5241,
+      "end": 5331,
+      "source": "DdlInitialState\n  = state:$(DDL_DEFERRED / DDL_IMMEDIATE) { return state.toUpperCase(); }\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DdlDirection",
+      "start": 5427,
+      "end": 5512,
+      "source": "DdlDirection\n  = direction:$(DDL_ASC / DDL_DESC) { return direction.toUpperCase(); }\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DdlAutoIncrement",
+      "start": 5513,
+      "end": 5569,
+      "source": "DdlAutoIncrement\n  = DDL_AUTOINCREMENT { return true; }\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DdlConflict",
+      "start": 5570,
+      "end": 5720,
+      "source": "DdlConflict\n  = DDL_ON _ DDL_CONFLICT _ action:$(DDL_ROLLBACK / DDL_ABORT / DDL_FAIL / DDL_IGNORE / DDL_REPLACE)\n    { return action.toUpperCase(); }\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DdlConstraintName",
+      "start": 7809,
+      "end": 7864,
+      "source": "DdlConstraintName = DDL_CONSTRAINT _ @ObjectIdentifier\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DdlColumnNames",
+      "start": 7864,
+      "end": 7925,
+      "source": "DdlColumnNames = \"(\" _ @ObjectIdentifier|1.., _ \",\" _| _ \")\"\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_ABORT",
+      "start": 8141,
+      "end": 8174,
+      "source": "DDL_ABORT = \"ABORT\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_ACTION",
+      "start": 8174,
+      "end": 8209,
+      "source": "DDL_ACTION = \"ACTION\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_ASC",
+      "start": 8333,
+      "end": 8362,
+      "source": "DDL_ASC = \"ASC\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_AUTOINCREMENT",
+      "start": 8362,
+      "end": 8411,
+      "source": "DDL_AUTOINCREMENT = \"AUTOINCREMENT\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_CASCADE",
+      "start": 8411,
+      "end": 8448,
+      "source": "DDL_CASCADE = \"CASCADE\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_CHECK",
+      "start": 8448,
+      "end": 8481,
+      "source": "DDL_CHECK = \"CHECK\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_COLLATE",
+      "start": 8481,
+      "end": 8518,
+      "source": "DDL_COLLATE = \"COLLATE\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_CONFLICT",
+      "start": 8553,
+      "end": 8592,
+      "source": "DDL_CONFLICT = \"CONFLICT\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_CONSTRAINT",
+      "start": 8592,
+      "end": 8635,
+      "source": "DDL_CONSTRAINT = \"CONSTRAINT\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_DEFAULT",
+      "start": 8670,
+      "end": 8707,
+      "source": "DDL_DEFAULT = \"DEFAULT\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_DEFERRABLE",
+      "start": 8707,
+      "end": 8750,
+      "source": "DDL_DEFERRABLE = \"DEFERRABLE\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_DEFERRED",
+      "start": 8750,
+      "end": 8789,
+      "source": "DDL_DEFERRED = \"DEFERRED\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_DELETE",
+      "start": 8789,
+      "end": 8824,
+      "source": "DDL_DELETE = \"DELETE\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_DESC",
+      "start": 8824,
+      "end": 8855,
+      "source": "DDL_DESC = \"DESC\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_FAIL",
+      "start": 8921,
+      "end": 8952,
+      "source": "DDL_FAIL = \"FAIL\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_FALSE",
+      "start": 8952,
+      "end": 8985,
+      "source": "DDL_FALSE = \"FALSE\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_FOREIGN",
+      "start": 8985,
+      "end": 9022,
+      "source": "DDL_FOREIGN = \"FOREIGN\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_IGNORE",
+      "start": 9090,
+      "end": 9125,
+      "source": "DDL_IGNORE = \"IGNORE\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_IMMEDIATE",
+      "start": 9125,
+      "end": 9166,
+      "source": "DDL_IMMEDIATE = \"IMMEDIATE\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_INITIALLY",
+      "start": 9199,
+      "end": 9240,
+      "source": "DDL_INITIALLY = \"INITIALLY\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_KEY",
+      "start": 9240,
+      "end": 9269,
+      "source": "DDL_KEY = \"KEY\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_MATCH",
+      "start": 9269,
+      "end": 9302,
+      "source": "DDL_MATCH = \"MATCH\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_NO",
+      "start": 9302,
+      "end": 9329,
+      "source": "DDL_NO = \"NO\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_NOT",
+      "start": 9329,
+      "end": 9358,
+      "source": "DDL_NOT = \"NOT\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_NULL",
+      "start": 9358,
+      "end": 9389,
+      "source": "DDL_NULL = \"NULL\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_ON",
+      "start": 9389,
+      "end": 9416,
+      "source": "DDL_ON = \"ON\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_PRIMARY",
+      "start": 9416,
+      "end": 9453,
+      "source": "DDL_PRIMARY = \"PRIMARY\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_REFERENCES",
+      "start": 9453,
+      "end": 9496,
+      "source": "DDL_REFERENCES = \"REFERENCES\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_REPLACE",
+      "start": 9531,
+      "end": 9568,
+      "source": "DDL_REPLACE = \"REPLACE\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_RESTRICT",
+      "start": 9568,
+      "end": 9607,
+      "source": "DDL_RESTRICT = \"RESTRICT\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_ROLLBACK",
+      "start": 9607,
+      "end": 9646,
+      "source": "DDL_ROLLBACK = \"ROLLBACK\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_SET",
+      "start": 9679,
+      "end": 9708,
+      "source": "DDL_SET = \"SET\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_TRUE",
+      "start": 9947,
+      "end": 9978,
+      "source": "DDL_TRUE = \"TRUE\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_UNIQUE",
+      "start": 9978,
+      "end": 10013,
+      "source": "DDL_UNIQUE = \"UNIQUE\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/ddl.peggy",
+      "name": "DDL_UPDATE",
+      "start": 10013,
+      "end": 10048,
+      "source": "DDL_UPDATE = \"UPDATE\"i !ident_part\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "_",
+      "start": 95,
+      "end": 139,
+      "source": "_ = (white / line_comment / block_comment)*\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "__",
+      "start": 139,
+      "end": 184,
+      "source": "__ = (white / line_comment / block_comment)+\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "white",
+      "start": 184,
+      "end": 210,
+      "source": "white = [ \\t\\r\\n\\f\\uFEFF]\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "line_comment",
+      "start": 210,
+      "end": 239,
+      "source": "line_comment = '--' [^\\n\\0]*\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "block_comment",
+      "start": 239,
+      "end": 290,
+      "source": "block_comment = '/*' &. (!'*/' [^\\0])* ('*/' / !.)\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "Identifier",
+      "start": 383,
+      "end": 717,
+      "source": "Identifier \"identifier\"\n  = name:bare_name { return { name }; }\n  / '\"' content:$(('\"\"' / [^\"\\0])*) '\"' { return { name: content.replaceAll('\"\"', '\"'), quote: '\"' }; }\n  / '`' content:$(('``' / [^`\\0])*) '`' { return { name: content.replaceAll('``', '`'), quote: '`' }; }\n  / '[' name:$([^\\]\\0]*) ']' { return { name, quote: '[' }; }\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "ObjectIdentifier",
+      "start": 718,
+      "end": 801,
+      "source": "ObjectIdentifier = Identifier / name:string_value { return { name, quote: \"'\" }; }\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "bare_name",
+      "start": 1076,
+      "end": 1191,
+      "source": "bare_name = !('x'i \"'\") name:$(ident_start ident_part*) &{ return isSqliteBareIdentifier(name); } { return name; }\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "CURRENT_DATE_TIME",
+      "start": 1191,
+      "end": 1285,
+      "source": "CURRENT_DATE_TIME = $(('CURRENT_DATE'i / 'CURRENT_TIMESTAMP'i / 'CURRENT_TIME'i) !ident_part)\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "ident_start",
+      "start": 1285,
+      "end": 1322,
+      "source": "ident_start = [A-Za-z_\\u0080-\\uFFFF]\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "ident_part",
+      "start": 1322,
+      "end": 1362,
+      "source": "ident_part = [A-Za-z_0-9$\\u0080-\\uFFFF]\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "TypeName",
+      "start": 1363,
+      "end": 1609,
+      "source": "TypeName = names:TypeWord|1.., __| size:(_ '(' _ @SignedNumber|1..2, _ ',' _| _ ')')? {\n  const typeName = omit({ names, size });\n  const source = text();\n  return formatSqliteTypeName(typeName) === source ? typeName : { ...typeName, source };\n}\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "TypeWord",
+      "start": 1609,
+      "end": 1977,
+      "source": "TypeWord\n  = !('CONSTRAINT'i !ident_part / 'DEFAULT'i !ident_part / 'CHECK'i !ident_part / 'COLLATE'i !ident_part\n      / 'PRIMARY'i !ident_part / 'NOT'i !ident_part / 'NULL'i !ident_part / 'REFERENCES'i !ident_part\n      / 'UNIQUE'i !ident_part / ('GENERATED'i !ident_part _ 'ALWAYS'i !ident_part _ 'AS'i !ident_part)\n      / 'AS'i !ident_part)\n    @ObjectIdentifier\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "StringLiteral",
+      "start": 1978,
+      "end": 2072,
+      "source": "StringLiteral = value:string_value { return at({ type: 'Literal', kind: 'string', value }); }\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "string_value",
+      "start": 2072,
+      "end": 2178,
+      "source": "string_value \"string literal\" = \"'\" body:$( (\"''\" / [^'\\0])* ) \"'\" { return body.replaceAll(\"''\", \"'\"); }\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "SignedNumber",
+      "start": 2273,
+      "end": 2352,
+      "source": "SignedNumber = sign:('+' / '-')? _ n:number_token { return (sign ?? '') + n; }\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "number_token",
+      "start": 2352,
+      "end": 2540,
+      "source": "number_token \"number\"\n  = value:$((('0x'i hex_digits) / decimal_number) !ident_part) {\n      if (!isSqliteNumber(value)) error('invalid SQLite numeric literal');\n      return value;\n    }\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "hex_digits",
+      "start": 2540,
+      "end": 2585,
+      "source": "hex_digits = [0-9A-Fa-f] ('_'? [0-9A-Fa-f])*\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "digits",
+      "start": 2585,
+      "end": 2614,
+      "source": "digits = [0-9] ('_'? [0-9])*\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "decimal_number",
+      "start": 2614,
+      "end": 2689,
+      "source": "decimal_number = (digits ('.' digits?)? / '.' digits) ([eE] [+-]? digits)?\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "BlobLiteral",
+      "start": 2690,
+      "end": 2810,
+      "source": "BlobLiteral = 'x'i \"'\" value:$(([0-9A-Fa-f] [0-9A-Fa-f])*) \"'\" { return at({ type: 'Literal', kind: 'blob', value }); }\n"
+    }
+  ],
+  "closureSha256": "a5c85737e01684be173360ce547e7b549b7951a2758f4d0125ff3d6b8e86ddab",
+  "helpers": {
+    "at": "906153761088220c31447759bc71a97e34aaf44e8f4675ad973c655c3b726302",
+    "identifier": "86edb13c4afdbc95b6fe7d2f4755a4742ef7451f61d3f49536aeb419adc57c57",
+    "number": "1034c75daea82388390aea7db71343dd0208d4d1c6c4fa694c3a8633c9a6af41",
+    "formatter": "e6bd0d06790f39239cfda303858100c0a63264cb5583d9d5dcf77c4c2e9fac4b"
+  },
+  "bindings": [
+    {
+      "kind": "action",
+      "start": 187,
+      "end": 266,
+      "expected_body": " return at(omit({ type: 'ColumnDefinition', name, dataType, constraints })); ",
+      "function_name": "hook_column",
+      "labels": [
+        "name",
+        "dataType",
+        "constraints"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1057,
+      "end": 1102,
+      "expected_body": " return at(omit({ ...constraint, name })); ",
+      "function_name": "hook_constraint",
+      "labels": [
+        "name",
+        "constraint"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 460,
+      "end": 536,
+      "expected_body": " return { type: 'ColumnPrimaryKey', direction, conflict, autoIncrement }; ",
+      "function_name": "hook_primary",
+      "labels": [
+        "name",
+        "direction",
+        "conflict",
+        "autoIncrement"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 609,
+      "end": 669,
+      "expected_body": " return { type: 'ColumnNullability', notNull, conflict }; ",
+      "function_name": "hook_nullability",
+      "labels": [
+        "name",
+        "notNull",
+        "conflict"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 720,
+      "end": 766,
+      "expected_body": " return { type: 'ColumnUnique', conflict }; ",
+      "function_name": "hook_unique",
+      "labels": [
+        "name",
+        "conflict"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 810,
+      "end": 854,
+      "expected_body": " return { type: 'ColumnDefault', value }; ",
+      "function_name": "hook_default",
+      "labels": [
+        "name",
+        "value"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 908,
+      "end": 956,
+      "expected_body": " return { type: 'ColumnCollate', collation }; ",
+      "function_name": "hook_collate",
+      "labels": [
+        "name",
+        "collation"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 994,
+      "end": 1046,
+      "expected_body": " return { type: 'ColumnReferences', references }; ",
+      "function_name": "hook_references",
+      "labels": [
+        "name",
+        "references"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1153,
+      "end": 1190,
+      "expected_body": " return { kind: 'literal', expr }; ",
+      "function_name": "hook_default_literal",
+      "labels": [
+        "expr"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1216,
+      "end": 1253,
+      "expected_body": " return { kind: 'number', value }; ",
+      "function_name": "hook_default_number",
+      "labels": [
+        "value"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1327,
+      "end": 1386,
+      "expected_body": " return { kind: 'keyword', value: value.toUpperCase() }; ",
+      "function_name": "hook_default_keyword",
+      "labels": [
+        "value"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1409,
+      "end": 1443,
+      "expected_body": " return { kind: 'name', name }; ",
+      "function_name": "hook_default_name",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1608,
+      "end": 1693,
+      "expected_body": " return at(omit({ type: 'ForeignKeyClause', table, columns, clauses, deferral })); ",
+      "function_name": "hook_span",
+      "labels": [
+        "table",
+        "columns",
+        "clauses",
+        "deferral"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1751,
+      "end": 1800,
+      "expected_body": " return at({ type: 'ForeignKeyMatch', name }); ",
+      "function_name": "hook_raw",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1879,
+      "end": 1955,
+      "expected_body": " return at({ type: 'ForeignKeyOn', event: event.toUpperCase(), action }); ",
+      "function_name": "hook_raw",
+      "labels": [
+        "event",
+        "action"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1998,
+      "end": 2020,
+      "expected_body": " return 'SET NULL'; ",
+      "function_name": "hook_raw",
+      "labels": []
+    },
+    {
+      "kind": "action",
+      "start": 2047,
+      "end": 2072,
+      "expected_body": " return 'SET DEFAULT'; ",
+      "function_name": "hook_raw",
+      "labels": []
+    },
+    {
+      "kind": "action",
+      "start": 2097,
+      "end": 2120,
+      "expected_body": " return 'NO ACTION'; ",
+      "function_name": "hook_raw",
+      "labels": []
+    },
+    {
+      "kind": "action",
+      "start": 2162,
+      "end": 2194,
+      "expected_body": " return action.toUpperCase(); ",
+      "function_name": "hook_keyword",
+      "labels": [
+        "action"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 2308,
+      "end": 2369,
+      "expected_body": " return omit({ deferrable: negated === null, initially }); ",
+      "function_name": "hook_raw",
+      "labels": [
+        "negated",
+        "initially"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 2428,
+      "end": 2459,
+      "expected_body": " return state.toUpperCase(); ",
+      "function_name": "hook_keyword",
+      "labels": [
+        "state"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 2509,
+      "end": 2544,
+      "expected_body": " return direction.toUpperCase(); ",
+      "function_name": "hook_keyword",
+      "labels": [
+        "direction"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 2584,
+      "end": 2600,
+      "expected_body": " return true; ",
+      "function_name": "hook_true",
+      "labels": []
+    },
+    {
+      "kind": "action",
+      "start": 2718,
+      "end": 2750,
+      "expected_body": " return action.toUpperCase(); ",
+      "function_name": "hook_keyword",
+      "labels": [
+        "action"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 4344,
+      "end": 4364,
+      "expected_body": " return { name }; ",
+      "function_name": "hook_name_raw",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 4405,
+      "end": 4468,
+      "expected_body": " return { name: content.replaceAll('\"\"', '\"'), quote: '\"' }; ",
+      "function_name": "hook_name_double",
+      "labels": [
+        "content"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 4509,
+      "end": 4572,
+      "expected_body": " return { name: content.replaceAll('``', '`'), quote: '`' }; ",
+      "function_name": "hook_name_backtick",
+      "labels": [
+        "content"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 4602,
+      "end": 4634,
+      "expected_body": " return { name, quote: '[' }; ",
+      "function_name": "hook_name_bracket",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 4685,
+      "end": 4717,
+      "expected_body": " return { name, quote: \"'\" }; ",
+      "function_name": "hook_name_single",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 4816,
+      "end": 4832,
+      "expected_body": " return name; ",
+      "function_name": "hook_text",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "positive_predicate",
+      "start": 4775,
+      "end": 4815,
+      "expected_body": " return isSqliteBareIdentifier(name); ",
+      "function_name": "hook_allowed",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 5090,
+      "end": 5249,
+      "expected_body": "\n  const typeName = omit({ names, size });\n  const source = text();\n  return formatSqliteTypeName(typeName) === source ? typeName : { ...typeName, source };\n",
+      "function_name": "hook_raw",
+      "labels": [
+        "names",
+        "size"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 5653,
+      "end": 5711,
+      "expected_body": " return at({ type: 'Literal', kind: 'string', value }); ",
+      "function_name": "hook_span",
+      "labels": [
+        "value"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 5779,
+      "end": 5817,
+      "expected_body": " return body.replaceAll(\"''\", \"'\"); ",
+      "function_name": "hook_string",
+      "labels": [
+        "body"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 5868,
+      "end": 5896,
+      "expected_body": " return (sign ?? '') + n; ",
+      "function_name": "hook_signed",
+      "labels": [
+        "sign",
+        "n"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 5982,
+      "end": 6084,
+      "expected_body": "\n      if (!isSqliteNumber(value)) error('invalid SQLite numeric literal');\n      return value;\n    ",
+      "function_name": "hook_number",
+      "labels": [
+        "value"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 6297,
+      "end": 6353,
+      "expected_body": " return at({ type: 'Literal', kind: 'blob', value }); ",
+      "function_name": "hook_span",
+      "labels": [
+        "value"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 6400,
+      "end": 6416,
+      "expected_body": " return true; ",
+      "function_name": "hook_true",
+      "labels": []
+    },
+    {
+      "kind": "action",
+      "start": 6428,
+      "end": 6445,
+      "expected_body": " return false; ",
+      "function_name": "hook_false",
+      "labels": []
+    }
+  ]
+}

@@ -1,0 +1,91 @@
+namespace wood.api.google.generate_content
+
+/// Dedicated function-result Part schema. Shares the native Blob/FileData
+/// wire shapes with regular Content; unlike ordinary Part, only those
+/// two known media data members are allowed. Unknown future fields survive.
+/// No file/URI resolution, base64 decoding or media access.
+pub struct FunctionResponsePart {
+    pub inline_data:std.FieldPatch<Blob> = .Unchanged
+    pub file_data:std.FieldPatch<FileData> = .Unchanged
+    pub media_processing:std.FieldPatch<str> = .Unchanged
+    pub media_resolution:std.FieldPatch<PartMediaResolution> = .Unchanged
+    pub video_metadata:std.FieldPatch<VideoMetadata> = .Unchanged
+    pub document_metadata:std.FieldPatch<DocumentMetadata> = .Unchanged
+    pub spreadsheet_metadata:std.FieldPatch<SpreadsheetMetadata> = .Unchanged
+    pub audio_metadata:std.FieldPatch<AudioMetadata> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn FunctionResponsePart.new()->FunctionResponsePart{FunctionResponsePart{}}
+priv fn function_response_part_fields()->Vec<str>{["inlineData","fileData","mediaProcessing","mediaResolution","videoMetadata","documentMetadata","spreadsheetMetadata","audioMetadata"]}
+priv fn check_response_part(v:FunctionResponsePart) fails {wood.api.wire.WireError}{
+    if v.inline_data is .Set{..} && v.file_data is .Set{..}{fail .WrongType{field:"functionResponsePart",expected:"at most one non-null native media data member"}}
+}
+pub fn FunctionResponsePart.from_value(v:std.json.Value)->FunctionResponsePart fails {wood.api.wire.WireError}{
+    let result=FunctionResponsePart{
+        inline_data:match wood.api.wire.wire_field(v,"inlineData")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:Blob.from_value(value)?}},
+        file_data:match wood.api.wire.wire_field(v,"fileData")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:FileData.from_value(value)?}},
+        media_processing:wood.api.wire.field_string(v,"mediaProcessing")?,
+        media_resolution:match wood.api.wire.wire_field(v,"mediaResolution")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:PartMediaResolution.from_value(value)?}},
+        video_metadata:match wood.api.wire.wire_field(v,"videoMetadata")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:VideoMetadata.from_value(value)?}},
+        document_metadata:match wood.api.wire.wire_field(v,"documentMetadata")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:DocumentMetadata.from_value(value)?}},
+        spreadsheet_metadata:match wood.api.wire.wire_field(v,"spreadsheetMetadata")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:SpreadsheetMetadata.from_value(value)?}},
+        audio_metadata:match wood.api.wire.wire_field(v,"audioMetadata")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:AudioMetadata.from_value(value)?}},
+        extensions:wood.api.wire.Extensions.from_object(v,function_response_part_fields())?
+    }
+    check_response_part(result)?
+    result
+}
+pub fn FunctionResponsePart.to_value(v:FunctionResponsePart)->std.json.Value fails {wood.api.wire.WireError}{
+    check_response_part(v)?
+    let b=std.json.object()
+    match v.inline_data{.Unchanged=>{},.Clear=>{b.push("inlineData",.Null)},.Set{value}=>{b.push("inlineData",value.wire()?)}}
+    match v.file_data{.Unchanged=>{},.Clear=>{b.push("fileData",.Null)},.Set{value}=>{b.push("fileData",value.wire()?)}}
+    emit_string(mut b,"mediaProcessing",v.media_processing)
+    match v.media_resolution{.Unchanged=>{},.Clear=>{b.push("mediaResolution",.Null)},.Set{value}=>{b.push("mediaResolution",value.to_value()?)}}
+    match v.video_metadata{.Unchanged=>{},.Clear=>{b.push("videoMetadata",.Null)},.Set{value}=>{b.push("videoMetadata",value.to_value()?)}}
+    match v.document_metadata{.Unchanged=>{},.Clear=>{b.push("documentMetadata",.Null)},.Set{value}=>{b.push("documentMetadata",value.to_value()?)}}
+    match v.spreadsheet_metadata{.Unchanged=>{},.Clear=>{b.push("spreadsheetMetadata",.Null)},.Set{value}=>{b.push("spreadsheetMetadata",value.to_value()?)}}
+    match v.audio_metadata{.Unchanged=>{},.Clear=>{b.push("audioMetadata",.Null)},.Set{value}=>{b.push("audioMetadata",value.to_value()?)}}
+    v.extensions.merge(b.finish(),function_response_part_fields())?
+}
+pub fn FunctionResponsePart.decode(text:str)->FunctionResponsePart fails {std.json.Bad,wood.api.wire.WireError}{FunctionResponsePart.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn FunctionResponsePart.encode(v:FunctionResponsePart)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Structural codec only. Explicit optional required-field validation for
+/// a complete known media input; no URI, MIME, data or content interpretation.
+pub fn FunctionResponsePart.validate_known_data(v:FunctionResponsePart) fails {wood.api.wire.WireError}{
+    check_response_part(v)?
+    if v.inline_data is .Set{value:blob}{
+        let raw=blob.wire()?
+        let _=wood.api.wire.required_string(raw,"data")?
+        let _=wood.api.wire.required_string(raw,"mimeType")?
+        return
+    }
+    if v.file_data is .Set{value:file}{
+        let _=wood.api.wire.required_string(file.wire()?,"mimeType")?
+        return
+    }
+    fail .WrongProtocol{expected:"known inlineData or fileData"}
+}
+priv fn read_media_layers(v:std.json.Value)->std.FieldPatch<Vec<str>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"contentLayers")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:"contentLayers",expected:"array"}}
+            let items=Vec.new<str>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"contentLayers"}}
+                let .Some(layer)=entry.to_owned().as_str() else {fail .WrongType{field:"contentLayers",expected:"string entries"}}
+                items.push(layer)
+            }
+            .Set{value:move items}
+        }
+    }
+}
+priv fn emit_media_layers(mut b:std.json.ObjectBuilder,key:str,v:std.FieldPatch<Vec<str>>){
+    match v{.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{
+        let list=std.buf.new<std.json.Value>()
+        for item in value{list.push(.Str{value:item.clone()})}
+        b.push(key,.List{items:move list})
+    }}
+}

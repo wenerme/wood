@@ -513,3 +513,42 @@ test('explicit checked call has one discovery, at most one invocation, and check
   assert.equal(success(await remote.run(['service','call','fixture','run','--input','1'],{config:config()})),'"private-fixture-output"\n');
   assert.deepEqual(methods,['POST']);
 });
+
+test('explicit dry-run flag preserves payload and uses one advertised preflight including checked calls',async()=>{
+  const methods=[];
+  let support=true;
+  const remote=await loadWoodCliRemote(module,{endpoint,fetchImpl:async(url,options)=>{
+    methods.push([options.method,options.body===undefined?null:text(options.body)]);
+    if(options.method==='GET'){
+      assert.equal(url,endpoint+'/service/fixture/schema');
+      return response(JSON.stringify({tools:{preview:{
+        inputSchema:{type:'object',properties:{n:{type:'integer'},dryRun:{const:true}},required:['n','dryRun']},
+        outputSchema:{type:'object'},annotations:{supportsDryRun:support},
+      }}}));
+    }
+    assert.equal(url,endpoint+'/service/fixture/call');
+    return response('{"fixture":true}');
+  }});
+  const argv=['service','call','fixture','preview'];
+  const input='{"n":9007199254740993}';
+  const payload='{"toolName":"preview","input":{"n":9007199254740993,"dryRun":true}}';
+  for(const flags of [['--dry-run'],['--checked','--dry-run']]){
+    methods.length=0;
+    assert.equal(success(await remote.run([...argv,...flags,'--input',input],{config:config()})),'{"fixture":true}\n');
+    assert.deepEqual(methods,[['GET',null],['POST',payload]]);
+    support=false;methods.length=0;
+    failed(await remote.run([...argv,...flags,'--input',input],{config:config()}));
+    assert.deepEqual(methods,[['GET',null]]);
+    support=true;
+  }
+  methods.length=0;
+  assert.equal(success(await remote.run([...argv,'--dry-run','--input','{"n":9007199254740993,"dryRun":true}'],{config:config()})),'{"fixture":true}\n');
+  assert.deepEqual(methods,[['GET',null],['POST',payload]]);
+  methods.length=0;
+  for(const bad of ['null','[]','{"dryRun":false}','{"dryRun":null}','{"dryRun":"true"}','{"dryRun":true,"dryRun":true}']){
+    assert.equal((await remote.run([...argv,'--dry-run','--input',bad],{config:config()})).abiError,'unsupported-command');
+  }
+  assert.deepEqual(methods,[]);
+  assert.equal(success(await remote.run([...argv,'--input','{"dryRun":false}'],{config:config()})),'{"fixture":true}\n');
+  assert.deepEqual(methods,[['POST','{"toolName":"preview","input":{"dryRun":false}}']]);
+});

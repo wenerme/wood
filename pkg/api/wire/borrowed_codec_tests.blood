@@ -1,0 +1,52 @@
+namespace wood.api.wire
+
+test "wire borrowed checks retain all scalar presence and exact lexical values" {
+    let raw=r#"{"nil":null,"empty":"","flag":false,"signed":-9223372036854775808,"count":184467440737095516150e-1,"decimal":1.00e+2,"number":0,"arr":[{"opaque":184467440737095516160.00},null,[]],"vendor":0,"vendor":1}"#
+    let value=parse_object(raw)?
+    assert field_string(value,"missing")?==.Unchanged
+    assert field_string(value,"nil")?==.Clear
+    assert field_string(value,"empty")?==.Set{value:""}
+    assert field_bool(value,"flag")?==.Set{value:false}
+    assert field_bool(value,"nil")?==.Clear
+    assert field_i64(value,"signed")?==.Set{value:std.i64.MIN}
+    assert required_u64(value,"count")?==std.u64.MAX
+    assert field_u64(value,"number")?==.Set{value:0u64}
+    let .Set{value:decimal}=field_number(value,"decimal")? else {assert false;return}
+    assert decimal.text=="1.00e+2"
+    assert array_at(value,"arr",0u64)?.encode()==r#"{"opaque":184467440737095516160.00}"#
+    assert array_at(value,"arr",1u64)?.is_null()
+    assert array_at(value,"arr",2u64)?.encode()=="[]"
+    optional_kind(value,"nil",.Object)?
+    optional_kind(value,"missing",.Array)?
+    optional_content(value,"empty")?
+    optional_content(value,"arr")?
+    optional_content(value,"nil")?
+    assert required_kind(value,"arr",.Array)?.encode()==r#"[{"opaque":184467440737095516160.00},null,[]]"#
+    assert raw==value.encode()
+}
+
+test "wire borrowed lookup preserves exact prior required and wrong type classifications" {
+    let value=parse_object(r#"{"nil":null,"nested":{"x":[1,2,3]},"string":"1","array":[],"duplicate":null,"duplicate":false}"#)?
+    assert (try {let _=required(value,"missing")?;false} catch {WireError.Missing{field}=>field=="missing",_=>?})
+    assert (try {let _=required_kind(value,"nil",.Array)?;false} catch {WireError.WrongType{field,expected}=>field=="nil"&&expected=="non-null",_=>?})
+    assert (try {let _=required_string(value,"nil")?;false} catch {WireError.WrongType{field,expected}=>field=="nil"&&expected=="string",_=>?})
+    assert (try {let _=field_u64(value,"nested")?;false} catch {WireError.WrongType{field,expected}=>field=="nested"&&expected=="unsigned integer",_=>?})
+    assert (try {let _=field_i64(value,"string")?;false} catch {WireError.WrongType{field,expected}=>field=="string"&&expected=="signed integer",_=>?})
+    assert (try {let _=field_number(value,"nested")?;false} catch {WireError.WrongType{field,expected}=>field=="nested"&&expected=="number",_=>?})
+    assert (try {let _=field_bool(value,"nested")?;false} catch {WireError.WrongType{field,expected}=>field=="nested"&&expected=="boolean",_=>?})
+    assert (try {optional_content(value,"nested")?;false} catch {WireError.WrongType{field,expected}=>field=="nested"&&expected=="string or array",_=>?})
+    assert (try {optional_kind(value,"nested",.Array)?;false} catch {WireError.WrongType{field,expected}=>field=="nested"&&expected==std.text.show(std.json.Kind.Array),_=>?})
+    assert (try {let _=array_at(value,"array",0u64)?;false} catch {WireError.OutOfRange{field}=>field=="array",_=>?})
+    assert (try {let _=array_at(value,"nested",0u64)?;false} catch {WireError.WrongType{field,expected}=>field=="nested"&&expected==std.text.show(std.json.Kind.Array),_=>?})
+    assert (try {let _=field_bool(value,"duplicate")?;false} catch {WireError.Duplicate{field}=>field=="duplicate",_=>?})
+    assert (try {optional_kind(value,"duplicate",.Bool)?;false} catch {WireError.Duplicate{field}=>field=="duplicate",_=>?})
+}
+
+test "borrowed wire access still rejects skewed and nonobject containers" {
+    let keys=std.buf.new<str>()
+    keys.push("orphan")
+    let values=std.buf.new<std.json.Value>()
+    let skewed:std.json.Value=.Object{keys:move keys,values:move values}
+    assert (try {let _=required(skewed,"absent")?;false} catch {WireError.ExpectedObject=>true,_=>?})
+    assert (try {let _=field_number(.Null,"absent")?;false} catch {WireError.ExpectedObject=>true,_=>?})
+}

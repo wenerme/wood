@@ -1,0 +1,32 @@
+namespace wood.api.google.generate_content
+
+/// Inert media-processing metadata. Preserve open enum strings and exact
+/// values; never read, resolve, process or generate referenced media.
+pub struct VideoMetadata {
+    pub start_offset:std.FieldPatch<str> = .Unchanged
+    pub end_offset:std.FieldPatch<str> = .Unchanged
+    pub fps:std.FieldPatch<std.json.Number> = .Unchanged
+    pub content_layers:std.FieldPatch<Vec<str>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn VideoMetadata.new()->VideoMetadata{VideoMetadata{}}
+priv fn video_metadata_fields()->Vec<str>{["startOffset","endOffset","fps","contentLayers"]}
+pub fn VideoMetadata.from_value(v:std.json.Value)->VideoMetadata fails {wood.api.wire.WireError}{
+    VideoMetadata{
+        start_offset:wood.api.wire.field_string(v,"startOffset")?,
+        end_offset:wood.api.wire.field_string(v,"endOffset")?,
+        fps:wood.api.wire.field_number(v,"fps")?,
+        content_layers:read_media_layers(v)?,
+        extensions:wood.api.wire.Extensions.from_object(v,video_metadata_fields())?
+    }
+}
+pub fn VideoMetadata.to_value(v:VideoMetadata)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_string(mut b,"startOffset",v.start_offset)
+    emit_string(mut b,"endOffset",v.end_offset)
+    emit_response_number(mut b,"fps",v.fps)
+    emit_media_layers(mut b,"contentLayers",v.content_layers)
+    v.extensions.merge(b.finish(),video_metadata_fields())?
+}
+pub fn VideoMetadata.decode(text:str)->VideoMetadata fails {std.json.Bad,wood.api.wire.WireError}{VideoMetadata.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn VideoMetadata.encode(v:VideoMetadata)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

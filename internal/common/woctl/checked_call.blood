@@ -25,24 +25,27 @@ priv fn checked_service_error(error:wood.service.Error)->RemoteOutput {
     }
 }
 
-priv fn checked_call_input(name:str,method:str,input:str)->wood.service.Call
-    needs {wood.cli.io.Stdio} fails {wood.cli.io.Error,std.json.Bad,wood.service.Error} {
-    let raw=service_input(input)?
+priv fn checked_call_input(name:str,method:str,input:str,dry_run:bool)->wood.service.Call
+    needs {wood.cli.io.Stdio} fails {wood.cli.io.Error,std.json.Bad,wood.service.Error,PreviewError} {
+    let raw=preview_input(service_input(input)?,dry_run)?
     let body=wood.service.Call{service:name.clone(),operation:method.clone(),input:move raw}
     wood.service.validate_call(body)?
     move body
 }
 
-priv fn invoke_checked_local(name:str,method:str,input:str)->u8
+priv fn invoke_checked_local(name:str,method:str,input:str,dry_run:bool)->u8
     needs {wood.cli.io.Stdio,wood.service.Runtime} fails {wood.cli.io.Error} {
     try {
-        let body=checked_call_input(name,method,input)?
+        let body=checked_call_input(name,method,input,dry_run)?
         let schema=wood.service.describe(name)?
+        if dry_run {require_local_preview(schema,method)?}
         let prepared=wood.service.prepare_checked_operation(schema,body,SERVICE_VALIDATION_WORK)?
         let value=wood.service.invoke(body)?
         wood.service.validate_checked_output(prepared,value,SERVICE_VALIDATION_WORK)?
         emit_description(remote_output(.Called{value}))?
     } catch {
+        PreviewError.Conflict=>usage_error("--dry-run requires object input without conflicting dryRun")?,
+        PreviewError.Unsupported=>usage_error("operation does not declare dry-run support")?,
         std.json.Bad{..}=>usage_error("invalid JSON input")?,
         wood.cli.io.Error.InputLimit{..}=>usage_error("service JSON input exceeds 1048576 bytes")?,
         wood.service.CheckedError.UnknownOperation=>emit_description(checked_failure_output(.UnknownOperation))?,
@@ -68,10 +71,10 @@ pub fn run_checked_remote(args:Vec<str>,environment:std.sys.EnvMap,config:wood.s
     needs {wood.cli.io.Stdio,wood.req.Transport} fails {wood.cli.io.Error} {
     let parsed:Option<Options>=try wood.cli.parse.parse<Options>(args.clone(),environment.clone())
     let .Some(options)=parsed else {return .None}
-    let .Service{action:.Call{name,method,input,checked:true}}=options.command else {return .None}
+    let .Service{action:.Call{name,method,input,checked:true,dry_run}}=options.command else {return .None}
     if name!=service_id{return .Some(usage_error("unknown service")?)}
     let code=try {
-        let body=checked_call_input(name,method,input)?
+        let body=checked_call_input(name,method,input,dry_run)?
         let session=wood.service.remote.Session.new(config,.CheckedCall{body:move body,context:wood.service.remote.Context.new(),work_limit:SERVICE_VALIDATION_WORK})?
         // The only permitted sequence is discovery then at most one call.
         // A transport failure is terminal; neither request can be replayed.
@@ -86,6 +89,8 @@ pub fn run_checked_remote(args:Vec<str>,environment:std.sys.EnvMap,config:wood.s
         let _=session.finish()
         emit_description(output)?
     } catch {
+        PreviewError.Conflict=>usage_error("--dry-run requires object input without conflicting dryRun")?,
+        PreviewError.Unsupported=>usage_error("operation does not declare dry-run support")?,
         std.json.Bad{..}=>usage_error("invalid JSON input")?,
         wood.cli.io.Error.InputLimit{..}=>usage_error("service JSON input exceeds 1048576 bytes")?,
         wood.service.Error.UnknownService=>emit_description(checked_service_error(.UnknownService))?,

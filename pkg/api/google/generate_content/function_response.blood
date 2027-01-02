@@ -1,12 +1,12 @@
 namespace wood.api.google.generate_content
 
-/// Structured function response. Rich response parts remain a named DOM
-/// array until their independent payload DTOs are introduced.
+/// Structured native function response. Media references are typed without
+/// accessing their content or executing a tool.
 pub struct FunctionResponse {
     pub name:str
     pub response:std.json.Value
     pub id:std.FieldPatch<str> = .Unchanged
-    pub parts:std.FieldPatch<std.json.Value> = .Unchanged
+    pub parts:std.FieldPatch<Vec<FunctionResponsePart>> = .Unchanged
     pub scheduling:std.FieldPatch<str> = .Unchanged
     pub will_continue:std.FieldPatch<bool> = .Unchanged
     pub extensions:wood.api.wire.Extensions
@@ -16,7 +16,7 @@ pub fn FunctionResponse.from_value(v:std.json.Value)->FunctionResponse fails {wo
         name:wood.api.wire.required_string(v,"name")?,
         response:wood.api.wire.required_kind(v,"response",.Object)?,
         id:wood.api.wire.field_string(v,"id")?,
-        parts:read_shape(v,"parts",.Array)?,
+        parts:read_function_response_parts(v)?,
         scheduling:wood.api.wire.field_string(v,"scheduling")?,
         will_continue:wood.api.wire.field_bool(v,"willContinue")?,
         extensions:wood.api.wire.Extensions.from_object(v,["name","response","id","parts","scheduling","willContinue"])?
@@ -27,8 +27,33 @@ pub fn FunctionResponse.wire(v:FunctionResponse)->std.json.Value fails {wood.api
     b.push("name",.Str{value:v.name.clone()})
     if !v.response.is_object() {fail .WrongType{field:"response",expected:"object"}};b.push("response",v.response)
     emit_string(mut b,"id",v.id)
-    emit_shape(mut b,"parts",v.parts,.Array)?
+    emit_function_response_parts(mut b,v.parts)?
     emit_string(mut b,"scheduling",v.scheduling)
     emit_bool(mut b,"willContinue",v.will_continue)
     v.extensions.merge(b.finish(),["name","response","id","parts","scheduling","willContinue"])?
+}
+
+priv fn read_function_response_parts(v:std.json.Value)->std.FieldPatch<Vec<FunctionResponsePart>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"parts")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:"parts",expected:"array"}}
+            let items=Vec.new<FunctionResponsePart>()
+            for i in 0u64..value.len(){
+                let .Some(item)=value.at_view(i) else {fail .OutOfRange{field:"parts"}}
+                items.push(FunctionResponsePart.from_value(item.to_owned())?)
+            }
+            .Set{value:move items}
+        }
+    }
+}
+priv fn emit_function_response_parts(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<FunctionResponsePart>>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("parts",.Null)},
+        .Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for part in value{items.push(part.to_value()?)}
+            b.push("parts",.List{items:move items})
+        }
+    }
 }

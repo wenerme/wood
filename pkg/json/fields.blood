@@ -20,23 +20,32 @@ pub fn parse_bytes(bytes: [u8]) -> std.json.Value fails { std.json.Bad } {
     std.json.Value.parse_bytes(bytes)?
 }
 
-pub fn field(v: std.json.Value, key: str) -> std.FieldPatch<std.json.Value> fails { FieldError } {
+/// Borrow one unambiguous own object member. None is absence; an explicit
+/// JSON null is Some(Null). Unlike std's first/last-wins lookups, duplicate
+/// selected keys and skewed object buffers fail. Other duplicate members
+/// remain untouched. The view borrows the input DOM; no selected subtree
+/// is cloned or re-encoded by this lookup.
+pub fn field_view(v:std.json.Value,key:str)->Option<view std.json.Value> fails {FieldError} {
     match v {
-        .Object { keys, values } => {
-            if keys.len() != values.len() { fail .MalformedObject }
-            let found: std.FieldPatch<std.json.Value> = .Unchanged
-            let seen = false
-            for i in 0u64..keys.len() {
-                if keys.get(i) == key {
-                    if seen { fail .Duplicate { field: key.clone() } }
-                    seen = true
-                    let item = values.get(i)
-                    found = if item.is_null() { .Clear } else { .Set { value: item.clone() } }
+        .Object{keys,values}=>{
+            if keys.len()!=values.len(){fail .MalformedObject}
+            let found:Option<u64>=.None
+            for i in 0u64..keys.len(){
+                if keys.get(i)==key{
+                    if found.is_some(){fail .Duplicate{field:key.clone()}}
+                    found=.Some(i)
                 }
             }
-            found
+            if found is .Some(index){.Some(values.get(index))}else{.None}
         },
-        _ => fail .ExpectedObject,
+        _=>fail .ExpectedObject,
+    }
+}
+
+pub fn field(v: std.json.Value, key: str) -> std.FieldPatch<std.json.Value> fails { FieldError } {
+    match field_view(v,key)? {
+        .None=>.Unchanged,
+        .Some(value)=>if value.is_null(){.Clear}else{.Set{value:value.to_owned()}},
     }
 }
 
@@ -76,7 +85,7 @@ pub fn edit(v: std.json.Value, key: str, change: Edit) -> std.json.Value fails {
 // for ambiguity so callers cannot accidentally accept duplicate known keys.
 pub fn patch(v: std.json.Value, key: str, change: std.FieldPatch<std.json.Value>) -> std.json.Value fails { FieldError } {
     match change {
-        .Unchanged => { let _ = field(v, key)?; v.clone() },
+        .Unchanged => { let _ = field_view(v, key)?; v.clone() },
         .Clear => edit(v, key, .Put { value: .Null })?,
         .Set { value } => edit(v, key, .Put { value: value.clone() })?,
     }

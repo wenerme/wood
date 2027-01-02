@@ -1,0 +1,29 @@
+namespace wood.api.google.generate_content
+
+/// Inert media-processing metadata. Preserve open enum strings and exact
+/// values; never read, resolve, process or generate referenced media.
+pub struct DocumentMetadata {
+    pub start_page:std.FieldPatch<u64> = .Unchanged
+    pub end_page:std.FieldPatch<u64> = .Unchanged
+    pub content_layers:std.FieldPatch<Vec<str>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn DocumentMetadata.new()->DocumentMetadata{DocumentMetadata{}}
+priv fn document_metadata_fields()->Vec<str>{["startPage","endPage","contentLayers"]}
+pub fn DocumentMetadata.from_value(v:std.json.Value)->DocumentMetadata fails {wood.api.wire.WireError}{
+    DocumentMetadata{
+        start_page:wood.api.wire.field_u64(v,"startPage")?,
+        end_page:wood.api.wire.field_u64(v,"endPage")?,
+        content_layers:read_media_layers(v)?,
+        extensions:wood.api.wire.Extensions.from_object(v,document_metadata_fields())?
+    }
+}
+pub fn DocumentMetadata.to_value(v:DocumentMetadata)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_response_u64(mut b,"startPage",v.start_page)
+    emit_response_u64(mut b,"endPage",v.end_page)
+    emit_media_layers(mut b,"contentLayers",v.content_layers)
+    v.extensions.merge(b.finish(),document_metadata_fields())?
+}
+pub fn DocumentMetadata.decode(text:str)->DocumentMetadata fails {std.json.Bad,wood.api.wire.WireError}{DocumentMetadata.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn DocumentMetadata.encode(v:DocumentMetadata)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

@@ -1,0 +1,33 @@
+namespace wood.api.google.generate_content
+
+test "typed function response media part preserves all metadata families and extension values" {
+    let raw=r#"{"inlineData":{"data":"","displayName":"fixture","mimeType":"image/png"},"mediaProcessing":"FUTURE","mediaResolution":{"level":"FUTURE","numTokens":0,"future":false},"videoMetadata":{"startOffset":"0s","endOffset":null,"fps":1.00e-2,"contentLayers":["FRAMES","FUTURE"]},"documentMetadata":{"startPage":1,"endPage":2,"contentLayers":[]},"spreadsheetMetadata":{"visibleCells":"A1:B2","sheetIndex":0,"contentLayers":["DATA"]},"audioMetadata":{"startOffset":"0s","endOffset":"1s"},"unknown":1.00e99}"#
+    let part=FunctionResponsePart.decode(raw)?
+    let .Set{value:video}=part.video_metadata else {assert false;return}
+    let .Set{value:fps}=video.fps else {assert false;return}
+    let .Set{value:document}=part.document_metadata else {assert false;return}
+    let .Set{value:spreadsheet}=part.spreadsheet_metadata else {assert false;return}
+    let .Set{value:resolution}=part.media_resolution else {assert false;return}
+    assert fps.text=="1.00e-2" && video.end_offset is .Clear
+    assert document.start_page==.Set{value:1} && spreadsheet.sheet_index==.Set{value:0} && resolution.num_tokens==.Set{value:0}
+    part.validate_known_data()?
+    assert part.encode()?==raw
+    let partial=FunctionResponsePart.decode(r#"{"inlineData":{"displayName":"fixture"},"fileData":null}"#)?
+    assert (try partial.validate_known_data()).is_err()
+    assert partial.encode()?==r#"{"inlineData":{"displayName":"fixture"},"fileData":null}"#
+}
+test "function response known union collision and malformed metadata fail without media access" {
+    for raw in [
+        r#"{"inlineData":{},"fileData":{"fileUri":"fixture"}} "#,
+        r#"{"fileData":{"fileUri":0}}"#,
+        r#"{"videoMetadata":{"fps":"0.5"}}"#,
+        r#"{"documentMetadata":{"startPage":-1}}"#,
+        r#"{"spreadsheetMetadata":{"contentLayers":[null]}}"#,
+        r#"{"mediaResolution":{"numTokens":false}}"#
+    ]{
+        let invalid:Option<FunctionResponsePart> = try FunctionResponsePart.decode(raw)
+        assert invalid is .None
+    }
+    let opaque=FunctionResponsePart.decode(r#"{"futureData":{"x":1.00e99}}"#)?
+    assert opaque.encode()?==r#"{"futureData":{"x":1.00e99}}"# && (try opaque.validate_known_data()).is_err()
+}

@@ -999,3 +999,14 @@ POST; invalid output is reported after the call (not rolled back).
 No permission inference, automatic retries, or schema-ref network
 loading. The existing unchecked call remains a direct arbitrary-JSON
 operation; use `service validate` when no invocation is desired.
+
+`woctl service call SERVICE METHOD --dry-run --input JSON` requests
+the operation's existing Wode `dryRun:true` input mode explicitly.
+Object input is required; a conflicting value is rejected instead of
+overwritten. A missing member is appended; existing true is preserved.
+The remote client applies its established `supportsDryRun:true` discovery
+preflight, and a checked call uses the same discovery (one GET then at
+most one POST). A local implementation must explicitly declare support.
+The flag requests the service's advertised preview behavior, not a proof
+of read-only execution, permission, or rollback. Without the flag, the
+existing raw input and direct invocation behavior remain unchanged.

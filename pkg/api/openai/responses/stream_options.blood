@@ -1,0 +1,52 @@
+namespace wood.api.openai.responses
+
+/// Native wire metadata only, separate from Chat's include_usage option.
+/// Serialization neither changes stream processing nor chooses provider defaults.
+pub struct StreamOptions {
+    pub include_obfuscation: std.FieldPatch<bool> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+
+pub fn StreamOptions.new() -> StreamOptions { StreamOptions {} }
+
+pub fn StreamOptions.from_value(v: std.json.Value) -> StreamOptions fails {wood.api.wire.WireError} {
+    StreamOptions {
+        include_obfuscation: wood.api.wire.field_bool(v, "include_obfuscation")?,
+        extensions: wood.api.wire.Extensions.from_object(v, ["include_obfuscation"])?,
+    }
+}
+
+pub fn StreamOptions.to_value(v: StreamOptions) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    emit_bool(mut b, "include_obfuscation", v.include_obfuscation)
+    v.extensions.merge(b.finish(), ["include_obfuscation"])?
+}
+
+pub fn StreamOptions.decode(text: str) -> StreamOptions fails {std.json.Bad, wood.api.wire.WireError} {
+    StreamOptions.from_value(wood.api.wire.parse_object(text)?)?
+}
+
+pub fn StreamOptions.encode(v: StreamOptions) -> str fails {wood.api.wire.WireError} {
+    v.to_value()?.encode()
+}
+
+/// Explicit SDK known-field check. Tolerant wire decoding retains explicit null.
+pub fn StreamOptions.validate_param_shape(v: StreamOptions) fails {wood.api.wire.WireError} {
+    if v.include_obfuscation is .Clear { fail .WrongType {field: "include_obfuscation", expected: "boolean"} }
+}
+
+priv fn read_stream_options(v: std.json.Value) -> std.FieldPatch<StreamOptions> fails {wood.api.wire.WireError} {
+    match read_shape(v, "stream_options", .Object)? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set {value} => .Set {value: StreamOptions.from_value(value)?},
+    }
+}
+
+priv fn emit_stream_options(mut b: std.json.ObjectBuilder, p: std.FieldPatch<StreamOptions>) fails {wood.api.wire.WireError} {
+    match p {
+        .Unchanged => {},
+        .Clear => { b.push("stream_options", .Null) },
+        .Set {value} => { b.push("stream_options", value.to_value()?) },
+    }
+}

@@ -143,6 +143,8 @@ priv enum ServiceCommand {
         input: str
         @cli.Command(help:"Require discovered input and output schemas and check both",default:"false")
         checked:bool
+        @cli.Command(help:"Request the operation's explicitly advertised dry-run mode",default:"false")
+        dry_run:bool
     }
 }
 
@@ -237,13 +239,16 @@ priv fn service_failure(describe: bool, reason: str, code: u8) -> u8
     wood.cli.io.write_text(.Stderr, "service $action $reason\n")?
     code
 }
-priv fn invoke(name: str, method: str, input: str) -> u8 needs { wood.cli.io.Stdio, wood.service.Runtime } fails { wood.cli.io.Error } {
+priv fn invoke(name: str, method: str, input: str, dry_run:bool,local:bool) -> u8 needs { wood.cli.io.Stdio, wood.service.Runtime } fails { wood.cli.io.Error } {
     try {
-        let value = service_input(input)?
+        let value=preview_input(service_input(input)?,dry_run)?
+        if dry_run && local {require_local_preview(wood.service.describe(name)?,method)?}
         let result = wood.service.invoke(wood.service.Call { service: name.clone(), operation: method.clone(), input: move value })?
         line(result.encode())?
         0u8
     } catch {
+        PreviewError.Conflict=>usage_error("--dry-run requires object input without conflicting dryRun")?,
+        PreviewError.Unsupported=>usage_error("operation does not declare dry-run support")?,
         std.json.Bad { .. } => usage_error("invalid JSON input")?,
         wood.cli.io.Error.InputLimit { .. } => usage_error("service JSON input exceeds 1048576 bytes")?,
         wood.service.Error.UnknownService => usage_error("unknown service")?,
@@ -333,11 +338,11 @@ priv fn run_service(command: ServiceCommand, catalog: wood.service.Catalog, sele
                 _ => ?,
             }
         },
-        .Call { name, method, input, checked } => {
+        .Call { name, method, input, checked, dry_run } => {
             if !backend_matches(selected,environment,backend)? {
                 return usage_error("selected service backend is not available in this host")?
             }
-            if checked {invoke_checked_local(name,method,input)?}else{invoke(name,method,input)?}
+            if checked {invoke_checked_local(name,method,input,dry_run)?}else{invoke(name,method,input,dry_run,backend=="local")?}
         },
     }
 }
@@ -533,11 +538,13 @@ pub fn start_remote_with_stdin(args:Vec<str>,environment:std.sys.EnvMap,document
                 presentation=.Validate{name:method.clone(),part,instance:move admitted}
                 .Describe{name:name.clone()}
             },
-            .Call { name,method,input,checked } => {
+            .Call { name,method,input,checked,dry_run } => {
                 if name!=service.value || input.len()>SERVICE_INPUT_MAX_BYTES { return .None }
                 let parsed_input:Option<std.json.Value> = if input=="-" { try wood.json.parse_bytes(stdin) } else { try wood.json.parse(input) }
                 let .Some(value)=parsed_input else { return .None }
-                let body=wood.service.Call{service:name.clone(),operation:method.clone(),input:move value}
+                let previewed:Option<std.json.Value>=try preview_input(move value,dry_run)
+                let .Some(body_input)=move previewed else {return .None}
+                let body=wood.service.Call{service:name.clone(),operation:method.clone(),input:move body_input}
                 if checked {.CheckedCall{body:move body,context:wood.service.remote.Context.new(),work_limit:SERVICE_VALIDATION_WORK}}
                 else {.Call{body:move body,context:wood.service.remote.Context.new()}}
             },

@@ -20,43 +20,45 @@ pub fn parse_object(text: str) -> std.json.Value fails { std.json.Bad, WireError
     root
 }
 
-// This is a wire-specific field view, not a general JSON framework. Unknown
-// members and their order remain in the DOM; duplicate queried keys are ambiguous.
-pub fn wire_field(v: std.json.Value, key: str) -> std.FieldPatch<std.json.Value> fails { WireError } {
-    wood.json.field(v, key) catch {
-        wood.json.FieldError.Duplicate { field } => fail .Duplicate { field: field },
-        wood.json.FieldError.ExpectedObject | wood.json.FieldError.MalformedObject => fail .ExpectedObject,
+// One internal borrowed lookup with wire-specific error mapping. Do
+// not clone a selected subtree until an existing owned-return API needs
+// it. Duplicate selected keys and malformed containers remain errors.
+priv fn borrowed_field(v:std.json.Value,key:str)->Option<view std.json.Value> fails {WireError} {
+    wood.json.field_view(v,key) catch {
+        wood.json.FieldError.Duplicate{field}=>fail .Duplicate{field:field},
+        wood.json.FieldError.ExpectedObject | wood.json.FieldError.MalformedObject=>fail .ExpectedObject,
     }
+}
+
+pub fn wire_field(v: std.json.Value, key: str) -> std.FieldPatch<std.json.Value> fails { WireError } {
+    match borrowed_field(v,key)? {
+        .None=>.Unchanged,
+        .Some(value)=>if value.is_null(){.Clear}else{.Set{value:value.to_owned()}},
+    }
+}
+
+priv fn required_view(v:std.json.Value,key:str)->view std.json.Value from {v} fails {WireError} {
+    let .Some(value)=borrowed_field(v,key)? else {fail .Missing{field:key.clone()}}
+    if value.is_null(){fail .WrongType{field:key.clone(),expected:"non-null"}}
+    value
 }
 
 pub fn required(v: std.json.Value, key: str) -> std.json.Value fails { WireError } {
-    match wire_field(v, key)? {
-        .Set { value } => value,
-        .Unchanged => fail .Missing { field: key.clone() },
-        .Clear => fail .WrongType { field: key.clone(), expected: "non-null" },
-    }
+    required_view(v,key)?.to_owned()
 }
 
 pub fn field_string(v: std.json.Value, key: str) -> std.FieldPatch<str> fails { WireError } {
-    match wire_field(v, key)? {
-        .Unchanged => .Unchanged,
-        .Clear => .Clear,
-        .Set { value } => {
-            let .Some(s) = value.as_str() else { fail .WrongType { field: key.clone(), expected: "string" } }
-            .Set { value: move s }
-        }
-    }
+    let .Some(value)=borrowed_field(v,key)? else {return .Unchanged}
+    if value.is_null(){return .Clear}
+    let .Some(s)=value.as_str() else {fail .WrongType{field:key.clone(),expected:"string"}}
+    .Set{value:move s}
 }
 
 pub fn field_u64(v: std.json.Value, key: str) -> std.FieldPatch<u64> fails { WireError } {
-    match wire_field(v, key)? {
-        .Unchanged => .Unchanged,
-        .Clear => .Clear,
-        .Set { value } => {
-            let .Some(n) = wood.json.exact_u64(value) else { fail .WrongType { field: key.clone(), expected: "unsigned integer" } }
-            .Set { value: n }
-        }
-    }
+    let .Some(value)=borrowed_field(v,key)? else {return .Unchanged}
+    if value.is_null(){return .Clear}
+    let .Some(n)=wood.json.exact_u64(value) else {fail .WrongType{field:key.clone(),expected:"unsigned integer"}}
+    .Set{value:n}
 }
 
 pub fn required_string(v: std.json.Value, key: str) -> str fails { WireError } {
@@ -75,35 +77,33 @@ pub fn required_u64(v: std.json.Value, key: str) -> u64 fails { WireError } {
     }
 }
 
-pub fn required_kind(v: std.json.Value, key: str, kind: std.json.Kind) -> std.json.Value fails { WireError } {
-    let value = required(v, key)?
-    if value.kind() != kind { fail .WrongType { field: key.clone(), expected: std.text.show(kind) } }
+priv fn required_kind_view(v:std.json.Value,key:str,kind:std.json.Kind)->view std.json.Value from {v} fails {WireError} {
+    let value=required_view(v,key)?
+    if value.kind()!=kind{fail .WrongType{field:key.clone(),expected:std.text.show(kind)}}
     value
 }
 
+pub fn required_kind(v: std.json.Value, key: str, kind: std.json.Kind) -> std.json.Value fails { WireError } {
+    required_kind_view(v,key,kind)?.to_owned()
+}
+
 pub fn optional_kind(v: std.json.Value, key: str, kind: std.json.Kind) fails { WireError } {
-    match wire_field(v, key)? {
-        .Set { value } => {
-            if value.kind() != kind { fail .WrongType { field: key.clone(), expected: std.text.show(kind) } }
-        },
-        _ => {},
+    if borrowed_field(v,key)? is .Some(value) {
+        if !value.is_null() && value.kind()!=kind{fail .WrongType{field:key.clone(),expected:std.text.show(kind)}}
     }
 }
 
 pub fn optional_content(v: std.json.Value, key: str) fails { WireError } {
-    match wire_field(v, key)? {
-        .Set { value } => {
-            if !value.is_str() && !value.is_array() {
-                fail .WrongType { field: key.clone(), expected: "string or array" }
-            }
-        },
-        _ => {},
+    if borrowed_field(v,key)? is .Some(value) {
+        if !value.is_null() && !value.is_str() && !value.is_array(){
+            fail .WrongType{field:key.clone(),expected:"string or array"}
+        }
     }
 }
 
 pub fn array_at(v: std.json.Value, key: str, index: u64) -> std.json.Value fails { WireError } {
-    let array = required_kind(v, key, .Array)?
-    let .Some(item) = array.at_view(index) else { fail .OutOfRange { field: key.clone() } }
+    let array=required_kind_view(v,key,.Array)?
+    let .Some(item)=array.at_view(index) else {fail .OutOfRange{field:key.clone()}}
     item.to_owned()
 }
 
@@ -131,31 +131,22 @@ pub fn check_protocol(v: std.json.Value, expected: str) fails { WireError } {
 }
 
 pub fn field_bool(v: std.json.Value, key: str) -> std.FieldPatch<bool> fails { WireError } {
-    match wire_field(v, key)? {
-        .Unchanged => .Unchanged,
-        .Clear => .Clear,
-        .Set { value } => {
-            let .Some(b) = value.as_bool() else { fail .WrongType { field: key.clone(), expected: "boolean" } }
-            .Set { value: b }
-        }
-    }
+    let .Some(value)=borrowed_field(v,key)? else {return .Unchanged}
+    if value.is_null(){return .Clear}
+    let .Some(b)=value.as_bool() else {fail .WrongType{field:key.clone(),expected:"boolean"}}
+    .Set{value:b}
 }
 
 pub fn field_i64(v: std.json.Value, key: str) -> std.FieldPatch<i64> fails { WireError } {
-    match wire_field(v,key)? {
-        .Unchanged=>.Unchanged,.Clear=>.Clear,
-        .Set {value} => {
-            let .Some(n)=wood.json.exact_i64(value) else {fail .WrongType{field:key.clone(),expected:"signed integer"}}
-            .Set{value:n}
-        },
-    }
+    let .Some(value)=borrowed_field(v,key)? else {return .Unchanged}
+    if value.is_null(){return .Clear}
+    let .Some(n)=wood.json.exact_i64(value) else {fail .WrongType{field:key.clone(),expected:"signed integer"}}
+    .Set{value:n}
 }
+
 pub fn field_number(v: std.json.Value,key:str)->std.FieldPatch<std.json.Number> fails {WireError} {
-    match wire_field(v,key)? {
-        .Unchanged=>.Unchanged,.Clear=>.Clear,
-        .Set {value}=>match value {
-            .Number{value:n}=>.Set{value:n.clone()},
-            _=>fail .WrongType{field:key.clone(),expected:"number"},
-        },
-    }
+    let .Some(value)=borrowed_field(v,key)? else {return .Unchanged}
+    if value.is_null(){return .Clear}
+    let .Number{value:n}=value else {fail .WrongType{field:key.clone(),expected:"number"}}
+    .Set{value:n.clone()}
 }

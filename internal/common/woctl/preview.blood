@@ -1,0 +1,28 @@
+namespace common.woctl
+
+@derive(Copy,std.Eq,std.Show)
+priv enum PreviewError { Conflict, Unsupported }
+
+/// Explicit opt-in to Wode's existing dryRun input convention. Reject
+/// conflicting values instead of silently overwriting caller intent.
+priv fn preview_input(move value:std.json.Value,requested:bool)->std.json.Value fails {PreviewError} {
+    if !requested {return move value}
+    wood.json.validate_unique_dom(value) catch {_=>fail .Conflict}
+    let field=wood.json.field(value,"dryRun") catch {_=>fail .Conflict}
+    match field {
+        .Unchanged=>wood.json.edit(value,"dryRun",.Put{value:.Bool{value:true}}) catch {_=>fail .Conflict},
+        .Set{value:flag}=>{
+            if flag.as_bool()!=.Some(true){fail .Conflict}
+            move value
+        },
+        .Clear=>fail .Conflict,
+    }
+}
+
+/// Local Runtime cannot rely on Wode remote preflight. Require its own
+/// explicit descriptive declaration; this does not guarantee side effects.
+priv fn require_local_preview(schema:wood.service.Schema,method:str) fails {PreviewError,wood.service.Error} {
+    let .Some(operation)=schema.find(method) else {fail wood.service.Error.UnknownOperation}
+    let .Some(annotations)=operation.annotations else {fail .Unsupported}
+    if annotations.supports_dry_run!=.Some(true){fail .Unsupported}
+}

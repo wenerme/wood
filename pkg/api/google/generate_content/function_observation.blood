@@ -1,0 +1,29 @@
+namespace wood.api.google.generate_content
+
+/// Complete here describes a structured native observation, not permission
+/// to execute its function. Provider call ID remains exactly as supplied,
+/// including absent/null. Future partial arguments are not merged.
+@derive(Copy,std.Eq)
+pub enum FunctionObservationReason {
+    PartialArguments
+    Continuation
+    MissingArguments
+    InvalidArguments
+}
+pub enum FunctionObservation {
+    NotCall
+    Complete{call:FunctionCall}
+    Unresolved{call:FunctionCall,reason:FunctionObservationReason}
+}
+pub fn Part.function_observation(v:Part)->FunctionObservation{
+    let .Set{value:call}=v.function_call else {return .NotCall}
+    if !(call.partial_args is .Unchanged){
+        return .Unresolved{call:call.clone(),reason:.PartialArguments}
+    }
+    if call.will_continue==(.Set{value:true}) || call.will_continue is .Clear{
+        return .Unresolved{call:call.clone(),reason:.Continuation}
+    }
+    let .Set{value:args}=call.args else {return .Unresolved{call:call.clone(),reason:.MissingArguments}}
+    if !args.is_object(){return .Unresolved{call:call.clone(),reason:.InvalidArguments}}
+    .Complete{call:call.clone()}
+}

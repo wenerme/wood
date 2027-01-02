@@ -1,0 +1,30 @@
+namespace wood.examples.responses_storage_stream_probe
+
+/// Offline declaration only: no provider request or storage access.
+pub fn probe() -> bool fails {std.json.Bad, wood.api.wire.WireError, wood.req.RequestError} {
+    let storage = wood.api.openai.responses.StorageRouting.new()
+    storage.routing_key = .Set {value: "fixture"}
+    let stream = wood.api.openai.responses.StreamOptions.new()
+    stream.include_obfuscation = .Set {value: true}
+    stream.validate_param_shape()?
+    let request = wood.api.openai.responses.CreateRequest.new()
+    request.model = .Set {value: "fixture"}
+    request.storage_routing = .Set {value: storage}
+    request.stream_options = .Set {value: stream}
+    request.stream = .Set {value: true}
+    let declared = wood.api.openai.operations.prepare_typed_responses(wood.req.Client.new("https://fixture.invalid/v1"), wood.req.Options.new(), request)?
+    let .Some(body) = declared.body else { return false }
+    let golden = r#"{"model":"fixture","storage_routing":{"routing_key":"fixture"},"stream_options":{"include_obfuscation":true},"stream":true}"#
+    let text: Option<str> = try body.clone().into_str()
+    if text != .Some(golden.clone()) { return false }
+    let decoded = wood.api.openai.responses.CreateRequest.decode(golden)?
+    let .Set {value: routing} = decoded.storage_routing else { return false }
+    let .Set {value: options} = decoded.stream_options else { return false }
+    routing.routing_key == .Set {value: "fixture"} && options.include_obfuscation == .Set {value: true} && decoded.encode()? == golden
+}
+@export("wood_responses_storage_stream_probe")
+pub fn wood_responses_storage_stream_probe() -> u32 {
+    let ok: Option<bool> = try probe()
+    if ok == .Some(true) { 1u32 } else { 0u32 }
+}
+test "external native typed Responses storage and streaming declaration offline" { assert probe()? }

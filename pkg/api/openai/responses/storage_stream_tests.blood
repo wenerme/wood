@@ -1,0 +1,57 @@
+namespace wood.api.openai.responses
+
+test "Responses storage and streaming metadata construct native request independently" {
+    let storage = StorageRouting.new()
+    storage.routing_key = .Set {value: "fixture"}
+    let stream = StreamOptions.new()
+    stream.include_obfuscation = .Set {value: true}
+    stream.validate_param_shape()?
+    let request = CreateRequest.new()
+    request.model = .Set {value: "fixture"}
+    request.storage_routing = .Set {value: storage}
+    request.stream_options = .Set {value: stream}
+    request.stream = .Set {value: true}
+    let golden = r#"{"model":"fixture","storage_routing":{"routing_key":"fixture"},"stream_options":{"include_obfuscation":true},"stream":true}"#
+    assert request.encode()? == golden
+    let decoded = CreateRequest.decode(golden)?
+    let .Set {value: routing} = decoded.storage_routing else { assert false; return }
+    let .Set {value: config} = decoded.stream_options else { assert false; return }
+    assert routing.routing_key == .Set {value: "fixture"} && config.include_obfuscation == .Set {value: true}
+    assert decoded.encode()? == golden
+}
+
+test "Responses storage and streaming metadata missing null zero and extensions" {
+    let absent = CreateRequest.decode("{}")?
+    assert absent.storage_routing is .Unchanged && absent.stream_options is .Unchanged
+    let cleared = CreateRequest.decode(r#"{"storage_routing":null,"stream_options":null}"#)?
+    assert cleared.storage_routing is .Clear && cleared.stream_options is .Clear
+    assert cleared.encode()? == r#"{"storage_routing":null,"stream_options":null}"#
+    let empty = CreateRequest.decode(r#"{"storage_routing":{},"stream_options":{}}"#)?
+    assert empty.encode()? == r#"{"storage_routing":{},"stream_options":{}}"#
+    let raw = r#"{"storage_routing":{"routing_key":null,"future":9007199254740993},"stream_options":{"include_obfuscation":null,"vendor":1.00e50,"vendor":false}}"#
+    let decoded = CreateRequest.decode(raw)?
+    let .Set {value: routing} = decoded.storage_routing else { assert false; return }
+    let .Set {value: config} = decoded.stream_options else { assert false; return }
+    assert routing.routing_key is .Clear && config.include_obfuscation is .Clear
+    assert (try config.validate_param_shape()).is_err()
+    assert decoded.encode()? == raw
+    let legacy = StreamOptions.decode(r#"{"include_obfuscation":false}"#)?
+    assert legacy.include_obfuscation == .Set {value: false}
+    assert legacy.encode()? == r#"{"include_obfuscation":false}"#
+    let changed = StorageRouting.decode(r#"{"routing_key":null,"vendor":false}"#)?
+    changed.routing_key = .Set {value: ""}
+    assert changed.encode()? == r#"{"routing_key":"","vendor":false}"#
+}
+test "Responses storage and streaming metadata reject malformed known fields" {
+    for raw in [
+        r#"{"storage_routing":false}"#,
+        r#"{"storage_routing":{"routing_key":0}}"#,
+        r#"{"storage_routing":{"routing_key":"one","routing_key":null}}"#,
+        r#"{"stream_options":[]}"#,
+        r#"{"stream_options":{"include_obfuscation":0}}"#,
+        r#"{"stream_options":{"include_obfuscation":true,"include_obfuscation":false}}"#,
+    ] {
+        let rejected: Option<CreateRequest> = try CreateRequest.decode(raw)
+        assert rejected.is_none()
+    }
+}

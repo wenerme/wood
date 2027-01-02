@@ -1,0 +1,15 @@
+namespace wood.examples.sqlite_column
+priv fn smoke()->bool fails {wood.lang.sqlite.column.Error,std.Malformed}{
+    let .Some(definition)=wood.lang.sqlite.column.parse("id INT constraint fk references p(id) on delete cascade not null",true)? else{return false}
+    if definition.name.to_utf8()? !="id"||definition.constraints.len()!=2u64{return false}
+    let .References{clause}=definition.constraints[0].kind else{return false}
+    if clause.table.to_utf8()? !="p"||clause.clauses.len()!=1u64{return false}
+    let .Nullability{not_null,..}=definition.constraints[1].kind else{return false}
+    if !not_null{return false}
+    if wood.lang.sqlite.column.format_utf8(definition)? !="id INT CONSTRAINT fk REFERENCES p (id) ON DELETE CASCADE NOT NULL"{return false}
+    wood.lang.sqlite.column.parse("x DEFAULT (5)",false)?.is_none()
+}
+@export("wood_sqlite_column_smoke")
+pub fn wood_sqlite_column_smoke()->u32{let result:Option<bool> =try smoke();if result==.Some(true){1u32}else{0u32}}
+pub fn main()->u8{let result:Option<bool> =try smoke();if result==.Some(true){0u8}else{1u8}}
+test "independent bounded SQLite column definition consumer"{assert smoke()?}

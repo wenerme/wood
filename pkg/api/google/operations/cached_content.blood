@@ -1,0 +1,45 @@
+namespace wood.api.google.operations
+
+/// Read-only metadata declarations. No cache creation, refresh, expiration
+/// calculation or retrieval of cached content bytes.
+pub fn list_cached_contents_operation()->wood.req.Operation{
+    wood.req.Operation{id:"listCachedContents",method:.Some("GET"),path:[.Parameter{name:"api_version"},.Literal{value:"cachedContents"}],response_format:.Json,replay:.Unknown}
+}
+pub fn get_cached_content_operation()->wood.req.Operation{
+    wood.req.Operation{id:"getCachedContent",method:.Some("GET"),path:[.Parameter{name:"api_version"},.Literal{value:"cachedContents"},.Parameter{name:"id"}],response_format:.Json,replay:.Unknown}
+}
+priv fn cached_content_id(name:str)->str fails {wood.req.RequestError}{
+    let id=name.clone()
+    if name.starts_with("cachedContents/"){
+        let parsed:Option<str> = try std.text.strip_prefix(name,"cachedContents/")
+        let .Some(value)=parsed else {fail .InvalidPathSegment}
+        id=value.clone()
+    }
+    if id.len()==0u64 || id.contains("/"){fail .InvalidPathSegment}
+    id
+}
+pub fn prepare_list_cached_contents(client:wood.req.Client,options:wood.req.Options,api_version:str,query:wood.api.google.cached_content.ListQuery)->wood.req.Request fails {wood.req.RequestError}{
+    let configured=read_collection_options(options)
+    if query.page_size is .Some(n){configured.query.push(.Set{name:"pageSize",value:std.text.show(n)})}
+    if query.page_token is .Some(token){configured.query.push(.Set{name:"pageToken",value:token.clone()})}
+    wood.req.resolve(client,list_cached_contents_operation(),configured,[wood.req.Field{name:"api_version",value:api_version.clone()}])?
+}
+pub fn prepare_get_cached_content(client:wood.req.Client,options:wood.req.Options,api_version:str,name:str)->wood.req.Request fails {wood.req.RequestError}{
+    wood.req.resolve(client,get_cached_content_operation(),read_collection_options(options),[wood.req.Field{name:"api_version",value:api_version.clone()},wood.req.Field{name:"id",value:cached_content_id(name)?}])?
+}
+pub fn decode_list_cached_contents(raw:wood.req.Response)->Outcome<wood.api.google.cached_content.ListResponse>{
+    if raw.status<200u16 || raw.status>299u16{return http_error(raw)}
+    let text:Option<str> = try raw.body.clone().into_str()
+    let .Some(s)=text else {return .InvalidBody{raw:raw.clone(),reason:.InvalidUtf8}}
+    let parsed:Option<wood.api.google.cached_content.ListResponse> = try wood.api.google.cached_content.ListResponse.decode(s)
+    let .Some(value)=parsed else {return .InvalidBody{raw:raw.clone(),reason:.InvalidNativeBody}}
+    .Success{raw:raw.clone(),value:move value}
+}
+pub fn decode_get_cached_content(raw:wood.req.Response)->Outcome<wood.api.google.cached_content.CachedContent>{
+    if raw.status<200u16 || raw.status>299u16{return http_error(raw)}
+    let text:Option<str> = try raw.body.clone().into_str()
+    let .Some(s)=text else {return .InvalidBody{raw:raw.clone(),reason:.InvalidUtf8}}
+    let parsed:Option<wood.api.google.cached_content.CachedContent> = try wood.api.google.cached_content.CachedContent.decode(s)
+    let .Some(value)=parsed else {return .InvalidBody{raw:raw.clone(),reason:.InvalidNativeBody}}
+    .Success{raw:raw.clone(),value:move value}
+}

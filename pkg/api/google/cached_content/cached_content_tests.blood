@@ -1,0 +1,25 @@
+namespace wood.api.google.cached_content
+
+test "provider cache metadata preserves expiration and zero/null/unknown usage" {
+    let raw=r#"{"name":"cachedContents/fixture","displayName":"","model":"models/fixture","expireTime":"2027-01-02T03:04:05.123456789Z","usageMetadata":{"totalTokenCount":0,"audioDurationSeconds":1.00e-1},"ttl":"60s","future":false}"#
+    let v=CachedContent.decode(raw)?
+    let .Set{value:usage}=v.usage_metadata else {assert false;return}
+    assert usage.total_token_count==.Set{value:0} && v.expire_time==.Set{value:"2027-01-02T03:04:05.123456789Z"}
+    assert v.encode()?==raw
+    v.display_name=.Clear
+    assert v.encode()?.contains(r#""displayName":null"#)
+    assert CachedContent.new().encode()?=="{}"
+    assert UsageMetadata.decode(r#"{"totalTokenCount":null}"#)?.total_token_count is .Clear
+    for malformed in [r#"{"name":0}"#,r#"{"expireTime":false}"#,r#"{"usageMetadata":{"totalTokenCount":-1}}"#,r#"{"usageMetadata":{"totalTokenCount":1.5}}"#]{
+        let bad:Option<CachedContent> = try CachedContent.decode(malformed)
+        assert bad is .None
+    }
+}
+test "cached-content page cursor missing, null and explicit empty distinct" {
+    assert ListResponse.decode("{}")?.cached_contents is .Unchanged
+    assert ListResponse.decode(r#"{"cachedContents":null,"nextPageToken":null}"#)?.next_page_token is .Clear
+    let empty=ListResponse.decode(r#"{"cachedContents":[],"nextPageToken":""}"#)?
+    assert empty.next_page_token==.Set{value:""} && empty.encode()?==r#"{"cachedContents":[],"nextPageToken":""}"#
+    let malformed:Option<ListResponse> = try ListResponse.decode(r#"{"cachedContents":[false]}"#)
+    assert malformed is .None
+}
