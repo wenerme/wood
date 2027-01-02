@@ -12,6 +12,18 @@ Woody is the developer toolchain (executable `woody`), while woctl is the indepe
 
 Wood follows [Blood](https://github.com/anomalyco/blood) conventions first. [Wode](https://github.com/wenerme/wode) is an organizational reference, not a build-system dependency. Wood is a long-lived foundation with independent libraries, portable applications and tooling. [Current capabilities and limits](docs/current-capabilities.md) describes the present implementation; [the roadmap](docs/roadmap.md) prioritizes completion of usable workflows.
 
+## Download development builds
+
+Every platform that succeeds at the native/WASM build gate publishes a
+downloadable [Actions artifact](https://github.com/wenerme/wood/actions)
+(30-day retention). A complete successful main CI publishes an immutable
+[develop prerelease](https://github.com/wenerme/wood/releases) tagged by
+the full commit SHA. Choose Linux x86_64 or macOS arm64 for `woody` and
+`woctl`, or the browser-WASM archive for the local browser demo. See
+[development builds](docs/develop-builds.md) for verification and usage.
+No normal stable-release tag or latest stable designation is replaced.
+
+
 ## Quick start
 
 Prerequisites: [Just](https://github.com/casey/just) (install with apt or brew), Blood **0.0.30**, Clang 16+ and LLD (Linux ARM64 needs Clang 18+, or Apple Clang 17+ on macOS), a POSIX shell, curl, tar, and SHA-256 tooling. Wasmtime is needed only for WASM execution and the full CI recipe. Python 3 (standard library only) is needed for the independent fixture contract checks in CI.
