@@ -70,6 +70,21 @@ intent, without inventing schemas for incomplete Wode metadata.
 `--methods` and `--schema` are mutually exclusive; normal type metadata
 and catalog-list output do not include static method payloads.
 
+Inspect one exact static method without loading an instance:
+`service type method builtin.retry delay` returns the selected portable
+operation descriptor (one element of the static methods array), and
+`service type method builtin.retry delay --schema input` or `--schema output`
+emits only its declared schema. This uses the registered type and exact
+method identifiers, not the configured service ID. An undeclared method
+catalog, missing method or absent output schema returns a fixed usage
+diagnostic; an ambiguous or invalid static declaration fails closed even
+when the selected method would otherwise be valid.
+The library exposes `ServiceType.find_declared_operation` and
+`Operation.description_value(.Full|.Compact)` for the same independent
+inspection. No discover/call request, generated input example or
+authorization inference occurs. Use `service describe NAME --method METHOD`
+when actual instance discovery is needed instead.
+
 The local source is `local-catalog`; a selected remote context is
 `remote-config`. Its list describes only explicitly configured
 `remote_service` metadata, not a discovered remote global inventory.

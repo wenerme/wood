@@ -74,3 +74,23 @@ test "static type method declarations reuse complete operation contracts without
     let inconsistent=ServiceType{id:"bad",description:.None,public_config_schema:.None,declared_operations:.Some([op])}
     assert (try {let _=inconsistent.method_descriptions()?;false} catch {Error.InvalidDefinition=>true,_=>?})
 }
+
+test "static method selection validates the full declaration and shares standalone operation description" {
+    let op=Operation{name:"one",description:.Some("First"),input_schema:wood.jsonschema.Schema.parse(r#"{"type":"object","required":["n"],"x-number":1.00e+2}"#)?,output_schema:.Some(wood.jsonschema.Schema.boolean(false)),read_only:false}
+    let second=Operation{name:"second",description:.None,input_schema:wood.jsonschema.Schema.boolean(true),output_schema:.None,read_only:false}
+    let registered=ServiceType{id:"fixture",description:.None,public_config_schema:.None,declared_operations:.Some([op.clone(),second.clone()])}
+    let .Some(selected)=registered.find_declared_operation("one")? else {assert false;return}
+    assert selected.description_value(.Full).encode()==r#"{"name":"one","description":"First","inputSchema":{"type":"object","required":["n"],"x-number":1.00e+2},"outputSchema":false,"readOnly":false}"#
+    assert selected.description_value(.Compact).encode()==r#"{"name":"one","description":"First","required":["n"],"readOnly":false}"#
+    let .Some(all)=registered.method_descriptions()? else {assert false;return}
+    let operations=all.get("operations")?
+    let .List{items}=operations else {assert false;return}
+    assert items.len()==2u64 && items.get(0).encode()==selected.description_value(.Full).encode()
+    assert registered.find_declared_operation("ONE")?.is_none()
+    let .Some(other)=registered.find_declared_operation("second")? else {assert false;return}
+    assert other.input_schema.encode()=="true" && other.output_schema.is_none()
+    let absent=ServiceType{id:"absent",description:.None,public_config_schema:.None}
+    assert absent.find_declared_operation("one")?.is_none()
+    let duplicate=ServiceType{id:"duplicate",description:.None,public_config_schema:.None,declared_operations:.Some([op.clone(),second.clone(),second.clone()])}
+    assert (try {let _=duplicate.find_declared_operation("one")?;false} catch {Error.InvalidDefinition=>true,_=>?})
+}
