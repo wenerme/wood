@@ -1,0 +1,58 @@
+# Exact Wode SQLite parameter token lexical slice
+
+This initial native SQL language slice handles only the actual pinned Wode
+SQLite `parameter_token` rule. It is **not** a complete lexer/parser,
+SQLite-engine grammar conformance claim, parameter slot validator, query
+AST, SQL execution, or generated-parser admission result yet. The facade
+`wood.lang.sqlite.lex.parse_parameter` and `parse_parameter_units` expose a
+literal token marker (`?`, `:`, `@`, `$`) and exact original UTF-16 lexeme.
+Ordinary failure is None, generated resource errors are typed; strict UTF-8
+conversion refuses unpaired surrogates. No PEG/compiler dependency at runtime.
+
+The independent oracle parses Wode's actual SQLite token grammar **without
+executing its host code**, computes the reachable closure of `parameter_token`,
+checks that each node is action-free and extracts exact source spans in their
+original order. The closure is two rules: `ident_part`, `parameter_token`.
+The actual source blob is `6bc3ed3290bbe45a143b567d7ec05102627aa5e1` at
+Wode `52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d`. Only this audited closure is
+passed to pinned Peggy 5.1.1 to produce actual reference captures, with the
+Peggy parser.js and peg.js Git blob identities checked. No Wode initializers,
+actions, semantic predicates or arbitrary submitted code are evaluated.
+
+589 exact start-rule inputs, 272 accepted and 317 rejected. Numbered and bare
+question tokens, named/Tcl-like namespace and suffix forms, invalid boundaries,
+whitespace/NUL, astral characters, isolated UTF-16 units and deterministic
+mixed input cases. Every admitted capture is the exact original input, not a
+coerced identifier or numeric value. The `origin.json` proves byte/UTF-16 span
+provenance of each selected real rule. Grammar SHA-256
+`46a15743a77153a99c7014c836a1835013cbace0e63b6ad386c500ad4cf108c2`;
+JSON oracle `91c93bbe54d1c06d21ee5e3a292ac1ec4aec54024fb84c158f236f876213e11a`;
+Blood oracle `e676fcb4583495c2c62db1cc27ba54e9c9ac6efc2feb22601f09cb42c893a799`.
+
+```sh
+node tools/peg-wode-sqlite-parameter/oracle.mjs /path/to/pinned/wode /path/to/peggy --check
+tools/peg-wode-sqlite-parameter/generate.sh /path/to/woody
+```
+
+Woody generates the standalone private capture implementation with an empty
+version-2 binding manifest; no opaque semantics are removed or added. The
+package facade, source test matrix, separate importing example and fixture
+are prepared. The generated Blood file is intentionally not fabricated in
+this source-only candidate: the actual pinned generator, check/lint,
+Native/WASM and exact regeneration must succeed before source integration.
+The direct lexeme API should be documented as Wode grammar compatibility;
+other SQLite grammar tokens still need their own independent validation.
+
+## Separate PostgreSQL structural analysis
+
+The oracle also parses the actual PostgreSQL source blob
+`cb292113a3fb94991001fd63cabdfeae28ee1fcb`, derives the action-free exact
+closure of numeric_token, integer_token and dollar_tag (seven rules), and
+records the original rule spans and node inventory in `origin.json`. This
+is a static analysis only. The source has a direct
+`ident_tag_part = ident_start / [0-9]` choice with a rule reference followed
+by a non-u class. The current Wood generator class-choice guard conservatively
+rejects such potential Unicode optimizer interactions (source-code prediction,
+not a compiled admission verdict). Do not silently weaken that guard, rewrite
+these rules or claim a generated PostgreSQL lexer. No full SQL bundle code
+execution is implied by either closure.

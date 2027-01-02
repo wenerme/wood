@@ -1,0 +1,152 @@
+namespace wood.peg
+
+/// Caller-supplied parser module contract. Specifier is its exact decoded
+/// UTF16 identity, not a filesystem path. Empty starts denotes Peggy's first
+/// source rule default; otherwise first configured start is the default.
+pub struct ModuleInput {
+    pub specifier:Vec<u16>
+    pub source_name:str
+    pub text:str
+    pub starts:Vec<Vec<u16>>
+}
+
+pub struct ModuleExport {
+    pub name:Vec<u16>
+    pub rule_index:u64
+    pub span:Span
+}
+
+pub struct ModuleContract {
+    pub specifier:Vec<u16>
+    pub source_name:str
+    pub exports:Vec<ModuleExport>
+}
+
+pub enum ModuleTarget {
+    Local{rule_index:u64}
+    External{declaration_index:u64,module_index:u64,rule_index:u64}
+}
+
+pub struct ModuleReference {
+    pub expression:ExprId
+    pub target:ModuleTarget
+}
+
+/// Export resolution only. Rule indices are relative to each original grammar.
+/// No merged arena, external consumption proof or executable parser admission.
+pub struct ModulePlan {
+    pub modules:Vec<ModuleContract>
+    pub declarations:Vec<u64>
+    pub references:Vec<ModuleReference>
+}
+
+pub enum ModuleLinkError {
+    Limit
+    DuplicateModule{index:u64}
+    RootDiagnostic{diagnostic:CheckDiagnostic}
+    SourceParse{index:u64,error:ParseError}
+    NestedImport{index:u64,span:Span}
+    SourceDiagnostic{index:u64,diagnostic:CheckDiagnostic}
+    InvalidExport{index:u64,export_index:u64}
+    DuplicateExport{index:u64,export_index:u64}
+    MissingModule{declaration_index:u64,span:Span}
+    MissingExport{declaration_index:u64,module_index:u64,expression:ExprId,span:Span,name:Vec<u16>}
+    InvalidAst
+}
+
+priv fn module_key(units:Vec<u16>)->str {
+    name_key(LocatedName{units:units.clone(),span:Span{start:0,end:0}})
+}
+
+priv fn module_exports(g:Grammar,index:u64,starts:Vec<Vec<u16>>)->Vec<ModuleExport> fails {ModuleLinkError} {
+    if g.rules.len()==0u64 {fail .InvalidAst}
+    if starts.len()==0u64 {
+        let rule=g.rules[0]
+        return [ModuleExport{name:rule.name.units.clone(),rule_index:0u64,span:rule.name.span}]
+    }
+    if starts.len()>128u64 {fail .Limit}
+    let export_units=0u64
+    let names=std.Map.new<str,u64>()
+    for i in 0u64..g.rules.len(){names.insert(name_key(g.rules[i].name),i)}
+    let seen=std.Set.new<str>()
+    let exports=Vec.new<ModuleExport>()
+    for i in 0u64..starts.len() {
+        let start=starts[i]
+        if start.len()>4096u64-export_units {fail .Limit}
+        export_units=export_units+start.len()
+        let key=module_key(start)
+        if seen.contains(key) {fail .DuplicateExport{index,export_index:i}}
+        seen.insert(key.clone())
+        let .Some(rule_index)=names.lookup(key) else {fail .InvalidExport{index,export_index:i}}
+        exports.push(ModuleExport{name:start.clone(),rule_index,span:g.rules[rule_index].name.span})
+    }
+    move exports
+}
+
+priv fn module_export_key(index:u64,units:Vec<u16>)->str {
+    let encoded=module_key(units)
+    "$index:$encoded"
+}
+
+/// Validate explicit direct parser-module references with no loader. Nested
+/// grammar imports are refused rather than implicitly resolving relative paths.
+/// Opaque host blocks are never evaluated. Only syntactically referenced exports
+/// are checked, as Peggy does not call unused named-import trampolines.
+pub fn resolve_modules(root:Grammar,inputs:Vec<ModuleInput>)->ModulePlan fails {ModuleLinkError} {
+    if inputs.len()>32u64||root.source.len()>1048576u64 {fail .Limit}
+    let bytes=root.source.len()
+    let plan=root.link()
+    for diagnostic in plan.diagnostics {
+        if diagnostic.severity==.Error {fail .RootDiagnostic{diagnostic:diagnostic.clone()}}
+    }
+    let modules=Vec.new<ModuleContract>()
+    let identities=std.Map.new<str,u64>()
+    let export_index=std.Map.new<str,u64>()
+    for i in 0u64..inputs.len() {
+        let input=inputs[i]
+        if input.specifier.len()>4096u64||input.source_name.len()==0u64||input.source_name.len()>4096u64||input.text.len()>1048576u64-bytes {fail .Limit}
+        bytes=bytes+input.text.len()
+        let key=module_key(input.specifier)
+        if identities.lookup(key.clone()).is_some() {fail .DuplicateModule{index:i}}
+        identities.insert(key,i)
+        let g=parse_named(input.text,.Some(input.source_name.clone())) catch {
+            error=>fail .SourceParse{index:i,error}
+        }
+        if g.imports.len()>0u64 {fail .NestedImport{index:i,span:g.imports[0].span}}
+        for diagnostic in g.check() {
+            if diagnostic.severity==.Error {fail .SourceDiagnostic{index:i,diagnostic:diagnostic.clone()}}
+        }
+        let exports=module_exports(g,i,input.starts)?
+        for entry in exports {export_index.insert(module_export_key(i,entry.name),entry.rule_index)}
+        modules.push(ModuleContract{specifier:input.specifier.clone(),source_name:input.source_name.clone(),exports:move exports})
+    }
+    let declarations=Vec.new<u64>()
+    for i in 0u64..root.imports.len(){
+        let entry=root.imports[i]
+        let .Some(index)=identities.lookup(module_key(entry.module)) else {
+            fail .MissingModule{declaration_index:i,span:entry.module_span}
+        }
+        declarations.push(index)
+    }
+    let references=Vec.new<ModuleReference>()
+    for reference in plan.references {
+        let target=match reference.target {
+            .Local{rule_index}=>ModuleTarget.Local{rule_index},
+            .External{declaration_index,start_rule}=>{
+                let module_index=declarations[declaration_index]
+                let selected:Option<u64>=match start_rule {
+                    .None=> .Some(modules[module_index].exports[0].rule_index),
+                    .Some(units)=>export_index.lookup(module_export_key(module_index,units)),
+                }
+                let .Some(rule_index)=selected else {
+                    let .Some(expression)=root.arena.get(reference.expression) else {fail .InvalidAst}
+                    let .Some(name)=start_rule else {fail .InvalidAst}
+                    fail .MissingExport{declaration_index,module_index,expression:reference.expression,span:expression.span,name:name.clone()}
+                }
+                ModuleTarget.External{declaration_index,module_index,rule_index}
+            },
+        }
+        references.push(ModuleReference{expression:reference.expression,target})
+    }
+    ModulePlan{modules:move modules,declarations:move declarations,references:move references}
+}

@@ -1,0 +1,84 @@
+namespace wood.peg
+
+priv fn module_fixture(starts:Vec<Vec<u16>>)->ModuleInput {
+    ModuleInput{specifier:utf16_units("./lib.js"),source_name:"library.peggy",
+        text:"First='a'\nSecond='b'\nHidden='c'",starts:starts.clone()}
+}
+
+test "direct module link uses caller export order and exact local target indices" {
+    let g=parse("import def, {First as alias} from './lib.js'\nimport * as lib from './lib.js'\nStart = def alias lib.Second Local\nLocal='x'")?
+    let result=resolve_modules(g,[module_fixture([utf16_units("Second"),utf16_units("First")])])?
+    assert result.declarations==[0u64,0u64]
+    assert result.modules[0].exports.len()==2u64
+    assert result.modules[0].exports[0].rule_index==1u64
+    assert result.modules[0].exports[1].rule_index==0u64
+    assert result.references.len()==4u64
+    assert result.references[0].target is .External{declaration_index:0u64,module_index:0u64,rule_index:1u64}
+    assert result.references[1].target is .External{declaration_index:0u64,module_index:0u64,rule_index:0u64}
+    assert result.references[2].target is .External{declaration_index:1u64,module_index:0u64,rule_index:1u64}
+    assert result.references[3].target is .Local{rule_index:1u64}
+}
+
+test "implicit first source rule export is default and hidden names are rejected" {
+    let g=parse("import def from './lib.js'\nStart=def")?
+    let result=resolve_modules(g,[module_fixture([])])?
+    assert result.references[0].target is .External{rule_index:0u64,..}
+    let hidden=parse("import * as lib from './lib.js'\nStart=lib.Hidden")?
+    let result_hidden:Result<ModulePlan,ModuleLinkError>=try resolve_modules(hidden,[module_fixture([])])
+    let .Err{error:.MissingExport{declaration_index,module_index,span,name,..}}=result_hidden else {assert false;return}
+    assert declaration_index==0u64&&module_index==0u64&&name==utf16_units("Hidden")
+    assert hidden.source[span.start..span.end]=="lib.Hidden"
+}
+
+test "missing side effect module and different decoded identity never trigger implicit lookup" {
+    let g=parse("import './side.js'\nStart='x'")?
+    let missing:Result<ModulePlan,ModuleLinkError>=try resolve_modules(g,[module_fixture([])])
+    let .Err{error:.MissingModule{declaration_index,span}}=missing else {assert false;return}
+    assert declaration_index==0u64
+    assert g.source[span.start..span.end]=="'./side.js'"
+    let escaped=parse("import def from './l\\u0069b.js'\nStart=def")?
+    assert resolve_modules(escaped,[module_fixture([])])?.references.len()==1u64
+    let distinct=parse("import def from 'lib.js'\nStart=def")?
+    let absent:Result<ModulePlan,ModuleLinkError>=try resolve_modules(distinct,[module_fixture([])])
+    assert absent is .Err{error:.MissingModule{..}}
+}
+
+test "module contract rejects invalid exports, duplicate identities and nested imports" {
+    let g=parse("import def from './lib.js'\nStart=def")?
+    let absent:Result<ModulePlan,ModuleLinkError>=try resolve_modules(g,[module_fixture([utf16_units("Unknown")])])
+    assert absent is .Err{error:.InvalidExport{index:0u64,export_index:0u64}}
+    let duplicate:Result<ModulePlan,ModuleLinkError>=try resolve_modules(g,[module_fixture([utf16_units("First"),utf16_units("First")])])
+    assert duplicate is .Err{error:.DuplicateExport{index:0u64,export_index:1u64}}
+    let identity:Result<ModulePlan,ModuleLinkError>=try resolve_modules(g,[module_fixture([]),module_fixture([])])
+    assert identity is .Err{error:.DuplicateModule{index:1u64}}
+    let nested=ModuleInput{specifier:utf16_units("./lib.js"),source_name:"lib",text:"import './inner.js'\nFirst='a'",starts:[]}
+    let blocked:Result<ModulePlan,ModuleLinkError>=try resolve_modules(g,[nested])
+    assert blocked is .Err{error:.NestedImport{index:0u64,..}}
+}
+
+test "root and supplied source diagnostics are distinct and host code remains opaque" {
+    let broken=parse("Start=Missing")?
+    let root_error:Result<ModulePlan,ModuleLinkError>=try resolve_modules(broken,[])
+    let .Err{error:.RootDiagnostic{diagnostic}}=root_error else {assert false;return}
+    assert diagnostic.kind==.UndefinedRule
+    let g=parse("import def from './lib.js'\nStart=def")?
+    let bad=ModuleInput{specifier:utf16_units("./lib.js"),source_name:"library.peggy",text:"First=Missing",starts:[]}
+    let module_error:Result<ModulePlan,ModuleLinkError>=try resolve_modules(g,[bad])
+    let .Err{error:.SourceDiagnostic{index:0u64,diagnostic:source_diagnostic}}=module_error else {assert false;return}
+    assert source_diagnostic.kind==.UndefinedRule
+    let bad_syntax=ModuleInput{specifier:utf16_units("./lib.js"),source_name:"library.peggy",text:"First=",starts:[]}
+    let malformed:Result<ModulePlan,ModuleLinkError>=try resolve_modules(g,[bad_syntax])
+    assert malformed is .Err{error:.SourceParse{index:0u64,..}}
+    let opaque=ModuleInput{specifier:utf16_units("./lib.js"),source_name:"library.peggy",
+        text:"{{throw new Error('never execute')}}\nFirst='a' {throw new Error('never execute')}",starts:[]}
+    assert resolve_modules(g,[opaque])?.references.len()==1u64
+    assert (try generate_recognizer(g,"wood.example")).is_err()
+}
+
+test "unused imported name does not create a used reference but module still must be supplied" {
+    let g=parse("import {Hidden as unused} from './lib.js'\nStart='x'")?
+    let plan=resolve_modules(g,[module_fixture([])])?
+    assert plan.declarations==[0u64]&&plan.references.len()==0u64
+    let missing:Result<ModulePlan,ModuleLinkError>=try resolve_modules(g,[])
+    assert missing is .Err{error:.MissingModule{..}}
+}

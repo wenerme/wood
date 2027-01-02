@@ -1,0 +1,32 @@
+namespace wood.lang.sqlite.lex
+
+/// Lexical marker only; no bind-slot, parameter name or database semantics
+/// are inferred from the token. Wode retains the complete original lexeme.
+@derive(Copy,Eq,Show)
+pub enum ParameterMarker{Question,Colon,At,Dollar}
+pub struct ParameterToken{pub marker:ParameterMarker,priv units:Vec<u16>}
+pub fn ParameterToken.utf16(token:ParameterToken)->Vec<u16>{token.units.clone()}
+/// The source grammar uses JS UTF-16 code units; strict UTF-8 conversion
+/// refuses unpaired surrogates instead of replacing them.
+pub fn ParameterToken.to_utf8(token:ParameterToken)->str fails {std.Malformed}{std.utf16.utf16_to_utf8_strict(token.units)?}
+@derive(Copy,Eq,Show)
+pub enum ParameterError{StepLimit,DepthLimit,InputLimit,Invariant}
+/// Parse exactly one Wode SQLite parameter_token lexeme. Ordinary syntax
+/// rejection is None; generated recognition resources fail explicitly.
+/// No trivia skipping, token scanning, SQL parsing or bind validation.
+pub fn parse_parameter_units(input:Vec<u16>)->Option<ParameterToken> fails {ParameterError}{
+    let result=parse_capture_with(input,.Some(std.utf16.utf8_to_utf16("parameter_token")),peg_limits_defaults()) catch{
+        RecognitionError.StepLimit=>fail .StepLimit,
+        RecognitionError.DepthLimit=>fail .DepthLimit,
+        RecognitionError.InputLimit=>fail .InputLimit,
+        _=>fail .Invariant,
+    }
+    let .Some(capture)=result else{return .None}
+    let .Text{units}=capture else{fail .Invariant}
+    if units.is_empty()||units!=input{fail .Invariant}
+    let marker:ParameterMarker=match units[0]{63u16=>.Question,58u16=>.Colon,64u16=>.At,36u16=>.Dollar,_=>fail .Invariant}
+    .Some(ParameterToken{marker,units:units.clone()})
+}
+pub fn parse_parameter(input:str)->Option<ParameterToken> fails {ParameterError}{
+    parse_parameter_units(std.utf16.utf8_to_utf16(input))?
+}
