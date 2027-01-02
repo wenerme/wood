@@ -1,0 +1,137 @@
+namespace wood.api.google.count_tokens
+
+/// Body union of the Developer API's direct contents / nested generation
+/// request and native Vertex counting request fields. The route's model
+/// or endpoint remains outside this body. The native Vertex instances are
+/// arbitrary protobuf Values whose prediction schema is model-specific.
+pub struct Request {
+    pub contents:std.FieldPatch<Vec<wood.api.google.generate_content.Content>> = .Unchanged
+    pub generate_content_request:std.FieldPatch<GenerateRequest> = .Unchanged
+    pub system_instruction:std.FieldPatch<wood.api.google.generate_content.Content> = .Unchanged
+    pub tools:std.FieldPatch<Vec<wood.api.google.generate_content.Tool>> = .Unchanged
+    pub generation_config:std.FieldPatch<wood.api.google.generate_content.GenerationConfig> = .Unchanged
+    pub instances:std.FieldPatch<Vec<std.json.Value>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn Request.new()->Request{Request{}}
+pub fn Request.for_contents(contents:Vec<wood.api.google.generate_content.Content>)->Request{
+    Request{contents:.Set{value:contents.clone()}}
+}
+pub fn Request.for_generate(value:GenerateRequest)->Request{
+    Request{generate_content_request:.Set{value:value.clone()}}
+}
+priv fn request_fields()->Vec<str>{["contents","generateContentRequest","systemInstruction","tools","generationConfig","instances"]}
+priv fn read_contents(v:std.json.Value)->std.FieldPatch<Vec<wood.api.google.generate_content.Content>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"contents")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:"contents",expected:"array"}}
+            let items=Vec.new<wood.api.google.generate_content.Content>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"contents"}}
+                items.push(wood.api.google.generate_content.Content.from_value(entry.to_owned())?)
+            }
+            .Set{value:move items}
+        }
+    }
+}
+priv fn read_tools(v:std.json.Value)->std.FieldPatch<Vec<wood.api.google.generate_content.Tool>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"tools")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:"tools",expected:"array"}}
+            let items=Vec.new<wood.api.google.generate_content.Tool>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"tools"}}
+                items.push(wood.api.google.generate_content.Tool.from_value(entry.to_owned())?)
+            }
+            .Set{value:move items}
+        }
+    }
+}
+priv fn read_instances(v:std.json.Value)->std.FieldPatch<Vec<std.json.Value>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"instances")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:"instances",expected:"array"}}
+            let items=Vec.new<std.json.Value>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"instances"}}
+                items.push(entry.to_owned())
+            }
+            .Set{value:move items}
+        }
+    }
+}
+pub fn Request.from_value(v:std.json.Value)->Request fails {wood.api.wire.WireError}{
+    Request{
+        contents:read_contents(v)?,
+        generate_content_request:match wood.api.wire.wire_field(v,"generateContentRequest")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:GenerateRequest.from_value(value)?}
+        },
+        system_instruction:match wood.api.wire.wire_field(v,"systemInstruction")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:wood.api.google.generate_content.Content.from_value(value)?}
+        },
+        tools:read_tools(v)?,
+        generation_config:match wood.api.wire.wire_field(v,"generationConfig")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:wood.api.google.generate_content.GenerationConfig.from_value(value)?}
+        },
+        instances:read_instances(v)?,
+        extensions:wood.api.wire.Extensions.from_object(v,request_fields())?
+    }
+}
+pub fn Request.to_value(v:Request)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.contents{
+        .Unchanged=>{},.Clear=>{b.push("contents",.Null)},.Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for entry in value{items.push(entry.wire()?)}
+            b.push("contents",.List{items:move items})
+        }
+    }
+    match v.generate_content_request{
+        .Unchanged=>{},.Clear=>{b.push("generateContentRequest",.Null)},.Set{value}=>{b.push("generateContentRequest",value.to_value()?)}
+    }
+    match v.system_instruction{
+        .Unchanged=>{},.Clear=>{b.push("systemInstruction",.Null)},.Set{value}=>{b.push("systemInstruction",value.wire()?)}
+    }
+    match v.tools{
+        .Unchanged=>{},.Clear=>{b.push("tools",.Null)},.Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for entry in value{items.push(entry.to_value()?)}
+            b.push("tools",.List{items:move items})
+        }
+    }
+    match v.generation_config{
+        .Unchanged=>{},.Clear=>{b.push("generationConfig",.Null)},.Set{value}=>{b.push("generationConfig",value.to_value()?)}
+    }
+    match v.instances{
+        .Unchanged=>{},.Clear=>{b.push("instances",.Null)},.Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for entry in value{items.push(entry.clone())}
+            b.push("instances",.List{items:move items})
+        }
+    }
+    v.extensions.merge(b.finish(),request_fields())?
+}
+pub fn Request.decode(text:str)->Request fails {std.json.Bad,wood.api.wire.WireError}{Request.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Request.encode(v:Request)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Native Mldev documentation describes direct contents and the nested
+/// generation request as alternatives. Tolerant wire decoding retains
+/// both; this optional check does not invent a minimum content count.
+pub fn Request.validate_mldev_choice(v:Request) fails {wood.api.wire.WireError}{
+    if v.contents is .Set{..} && v.generate_content_request is .Set{..}{
+        fail .WrongProtocol{expected:"contents or generateContentRequest, not both"}
+    }
+}
+/// Pinned SDK converter restrictions for its root config fields only.
+/// Mldev SDK does not expose generateContentRequest even though the
+/// native REST endpoint does. No blanket native REST rejection follows.
+pub fn Request.validate_mode(v:Request,mode:wood.api.google.generate_content.GenerationMode) fails {wood.api.wire.WireError}{
+    if mode==.Mldev{
+        if v.system_instruction is .Set{..}{fail .WrongProtocol{expected:"SDK Mldev countTokens without root systemInstruction"}}
+        if v.tools is .Set{..}{fail .WrongProtocol{expected:"SDK Mldev countTokens without root tools"}}
+        if v.generation_config is .Set{..}{fail .WrongProtocol{expected:"SDK Mldev countTokens without root generationConfig"}}
+    }else{
+        if v.tools is .Set{value}{for tool in value{tool.validate_mode(.Vertex)?}}
+        if v.generation_config is .Set{value}{value.validate_mode(.Vertex)?}
+    }
+}

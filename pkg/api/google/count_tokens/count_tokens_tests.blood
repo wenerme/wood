@@ -1,0 +1,78 @@
+namespace wood.api.google.count_tokens
+
+priv fn sample_content(text:str)->wood.api.google.generate_content.Content{
+    wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part.new_text(text)])
+}
+test "native nested count generation request reuses typed provider body and owns model once" {
+    let cfg=wood.api.google.generate_content.GenerationConfig.new()
+    cfg.thinking_config=.Set{value:wood.api.google.generate_content.ThinkingConfig{include_thoughts:.Set{value:false}}}
+    let body=wood.api.google.generate_content.Request{
+        contents:[sample_content("prompt")],
+        system_instruction:.Set{value:sample_content("instruction")},
+        generation_config:.Set{value:move cfg},
+        tools:.Set{value:[wood.api.google.generate_content.Tool.functions([wood.api.google.generate_content.FunctionDeclaration.new("fixture")])]},
+        extensions:wood.api.wire.Extensions.empty()
+    }
+    let nested=GenerateRequest.new("models/fixture",body)
+    let request=Request.for_generate(nested)
+    let expected=r#"{"generateContentRequest":{"model":"models/fixture","contents":[{"parts":[{"text":"prompt"}]}],"systemInstruction":{"parts":[{"text":"instruction"}]},"generationConfig":{"thinkingConfig":{"includeThoughts":false}},"tools":[{"functionDeclarations":[{"name":"fixture"}]}]}}"#
+    request.validate_mldev_choice()?
+    request.validate_mode(.Mldev)?
+    assert request.encode()?==expected
+    let round=Request.decode(expected)?
+    let .Set{value:typed}=round.generate_content_request else {assert false;return}
+    let .Set{value:config}=typed.request.generation_config else {assert false;return}
+    let .Set{value:thinking}=config.thinking_config else {assert false;return}
+    assert typed.model=="models/fixture" && round.contents is .Unchanged
+    assert thinking.include_thoughts==.Set{value:false}
+    assert typed.request.extensions.wire().encode()=="{}"
+    assert round.encode()?==expected
+}
+test "native count direct and nested alternatives preserve mode differences and extensions" {
+    let direct=Request.for_contents([sample_content("fixture")])
+    direct.validate_mldev_choice()?;direct.validate_mode(.Mldev)?
+    assert direct.encode()?==r#"{"contents":[{"parts":[{"text":"fixture"}]}]}"#
+    let raw=r#"{"contents":[],"generateContentRequest":{"model":"models/fixture","contents":[],"future":1.00e99,"future":false},"systemInstruction":null,"vendor":false}"#
+    let mixed=Request.decode(raw)?
+    assert mixed.encode()?==raw
+    assert (try mixed.validate_mldev_choice()).is_err()
+    let .Set{value:nested}=mixed.generate_content_request else {assert false;return}
+    assert nested.request.extensions.wire().encode()==r#"{"future":1.00e99,"future":false}"#
+    let vertex=Request.decode(r#"{"contents":[],"systemInstruction":{"parts":[{"text":"fixture"}]},"tools":[],"generationConfig":{"routingConfig":{}},"instances":[null,{"future":1.00e99}]}"#)?
+    vertex.validate_mode(.Vertex)?
+    assert (try vertex.validate_mode(.Mldev)).is_err()
+    assert vertex.encode()?==r#"{"contents":[],"systemInstruction":{"parts":[{"text":"fixture"}]},"tools":[],"generationConfig":{"routingConfig":{}},"instances":[null,{"future":1.00e99}]}"#
+    let nulls=Request.decode(r#"{"contents":null,"generateContentRequest":null,"systemInstruction":null,"tools":null,"generationConfig":null,"instances":null}"#)?
+    nulls.validate_mldev_choice()?;nulls.validate_mode(.Vertex)?;nulls.validate_mode(.Mldev)?
+    assert nulls.encode()?==r#"{"contents":null,"generateContentRequest":null,"systemInstruction":null,"tools":null,"generationConfig":null,"instances":null}"#
+    assert Request.new().encode()?=="{}"
+}
+test "native count response preserves independent totals modality details and unknown members" {
+    let raw=r#"{"totalTokens":0,"cachedContentTokenCount":null,"promptTokensDetails":[{"modality":"DOCUMENT","tokenCount":0,"future":false}],"cacheTokensDetails":[],"totalBillableCharacters":2147483647,"future":1.00e99,"future":false}"#
+    let response=Response.decode(raw)?
+    let .Set{value:details}=response.prompt_tokens_details else {assert false;return}
+    let .Set{value:cache}=response.cache_tokens_details else {assert false;return}
+    assert response.total_tokens==.Set{value:0} && response.cached_content_token_count is .Clear
+    assert response.total_billable_characters==.Set{value:2147483647u64}
+    assert details[0].modality==.Set{value:"DOCUMENT"} && details[0].token_count==.Set{value:0}
+    assert cache.len()==0u64 && response.encode()?==raw
+    assert Response.new().encode()?=="{}"
+    assert Response.decode(r#"{"totalTokens":null,"promptTokensDetails":null}"#)?.encode()?==r#"{"totalTokens":null,"promptTokensDetails":null}"#
+    let typed=Response{total_tokens:.Set{value:5},cached_content_token_count:.Set{value:0}}
+    assert typed.encode()?==r#"{"totalTokens":5,"cachedContentTokenCount":0}"#
+}
+test "count tokens malformed known values and model field ownership collisions fail" {
+    for raw in [r#"{"contents":{}}"#,r#"{"generateContentRequest":{"contents":[]}}"#,r#"{"generateContentRequest":{"model":"m","model":"n","contents":[]}}"#,r#"{"generateContentRequest":{"model":"m"}}"#,r#"{"instances":false}"#,r#"{"tools":[false]}"#,r#"{"generationConfig":[]}"#]{
+        let invalid:Option<Request> = try Request.decode(raw);assert invalid is .None
+    }
+    for raw in [r#"{"totalTokens":-1}"#,r#"{"totalTokens":2147483648}"#,r#"{"cachedContentTokenCount":0.5}"#,r#"{"promptTokensDetails":[false]}"#,r#"{"totalBillableCharacters":2147483648}"#,r#"{"error":{"code":400,"message":"fixture"}}"#]{
+        let invalid:Option<Response> = try Response.decode(raw);assert invalid is .None
+    }
+    let forged=Response{total_tokens:.Set{value:2147483648u64}}
+    let bad:Option<str> = try forged.encode();assert bad is .None
+    let body=wood.api.google.generate_content.Request{
+        contents:[],extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"model":null}"#)?,[])?
+    }
+    let collision=GenerateRequest.new("models/fixture",body)
+    let invalid:Option<str> = try collision.encode();assert invalid is .None
+}

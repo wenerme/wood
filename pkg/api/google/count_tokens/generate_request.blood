@@ -1,0 +1,36 @@
+namespace wood.api.google.count_tokens
+
+/// The nested native generateContentRequest has a model in its *body*,
+/// unlike the ordinary GenerateContent operation where model is bound
+/// in the path. Reuse that operation's typed body without repeating DTO
+/// fields, maintaining a second document, or converting through text.
+pub struct GenerateRequest {
+    pub model:str
+    pub request:wood.api.google.generate_content.Request
+}
+pub fn GenerateRequest.new(model:str,request:wood.api.google.generate_content.Request)->GenerateRequest{
+    GenerateRequest{model:model.clone(),request:request.clone()}
+}
+pub fn GenerateRequest.from_value(v:std.json.Value)->GenerateRequest fails {wood.api.wire.WireError}{
+    let model=wood.api.wire.required_string(v,"model")?
+    // Remove the one separately-owned key before the ordinary body codec;
+    // all other pairs, including nested unknown extensions, are preserved.
+    let body=wood.api.wire.Extensions.from_object(v,["model"])?
+    GenerateRequest{
+        model:move model,
+        request:wood.api.google.generate_content.Request.from_value(body.wire())?
+    }
+}
+pub fn GenerateRequest.to_value(v:GenerateRequest)->std.json.Value fails {wood.api.wire.WireError}{
+    let body=v.request.to_value()?
+    if !(wood.api.wire.wire_field(body,"model")? is .Unchanged){
+        fail .Duplicate{field:"model"}
+    }
+    let .Object{keys,values}=body else {fail .ExpectedObject}
+    let b=std.json.object()
+    b.push("model",.Str{value:v.model.clone()})
+    for i in 0u64..keys.len(){b.push(keys.get(i),values.get(i))}
+    b.finish()
+}
+pub fn GenerateRequest.decode(text:str)->GenerateRequest fails {std.json.Bad,wood.api.wire.WireError}{GenerateRequest.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn GenerateRequest.encode(v:GenerateRequest)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

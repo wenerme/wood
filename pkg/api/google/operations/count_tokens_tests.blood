@@ -1,0 +1,62 @@
+namespace wood.api.google.operations
+
+priv fn count_bytes(s:str)->Vec<u8>{
+    let out=Vec.new<u8>()
+    for i in 0u64..s.len(){out.push(s.byte(i))}
+    move out
+}
+priv fn count_item()->wood.api.google.generate_content.Content{
+    wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part.new_text("offline")])
+}
+priv fn count_body()->wood.api.google.generate_content.Request{
+    wood.api.google.generate_content.Request{
+        contents:[count_item()],extensions:wood.api.wire.Extensions.empty()
+    }
+}
+priv layer wood.req.Transport.CountTokensFixture:wood.req.Transport{
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        assert request.operation_id=="countTokens" && request.method=="POST" && request.replay==.Unknown && request.response_format==.Json
+        assert request.url=="https://offline.example.test/custom/models/fixture:countTokens?trace=a%20b"
+        assert request.timeout_ms==.Some(0u64)
+        let .Some(body)=request.body else {fail .Unavailable}
+        let text:Option<str> = try body.clone().into_str()
+        if text==.Some(r#"{"contents":[{"parts":[{"text":"offline"}]}]}"#){
+            return wood.req.Response{status:200u16,headers:[wood.req.Field{name:"x-fixture",value:"direct"}],body:count_bytes(r#"{"totalTokens":0,"promptTokensDetails":[]}"#)}
+        }
+        assert text==.Some(r#"{"generateContentRequest":{"model":"models/fixture","contents":[{"parts":[{"text":"offline"}]}]}}"#)
+        wood.req.Response{status:200u16,headers:[wood.req.Field{name:"x-fixture",value:"nested"}],body:count_bytes(r#"{"totalTokens":5,"cachedContentTokenCount":0,"future":1.00e99}"#)}
+    }
+}
+test "typed count token operations support two native shapes through replaceable mock transport" {
+    let client=wood.req.Client.new("https://offline.example.test/v1beta")
+    client.defaults.query=[.Set{name:"alt",value:"sse"}]
+    let options=wood.req.Options.new()
+    options.base_url=.Set{value:"https://offline.example.test/custom"}
+    options.query=[.Set{name:"trace",value:"a b"},.Append{name:"alt",value:"caller"}]
+    options.method=.Set{value:"DELETE"};options.body=.Clear;options.timeout_ms=.Set{value:0}
+    let direct=wood.api.google.count_tokens.Request.for_contents([count_item()])
+    let nested=wood.api.google.count_tokens.Request.for_generate(wood.api.google.count_tokens.GenerateRequest.new("models/fixture",count_body()))
+    let a=prepare_count_tokens(client,options,"models/fixture",direct)?
+    let b=prepare_count_tokens(client,options,"models/fixture",nested)?
+    provide {wood.req.Transport.CountTokensFixture}{
+        let .Success{raw,value}=decode_count_tokens(wood.req.execute(a)?) else {assert false;return}
+        assert raw.headers[0].value=="direct" && value.total_tokens==.Set{value:0}
+        assert raw.body.clone().into_str()?==r#"{"totalTokens":0,"promptTokensDetails":[]}"#
+        let .Success{raw:next,value:result}=decode_count_tokens(wood.req.execute(b)?) else {assert false;return}
+        assert next.headers[0].value=="nested" && result.total_tokens==.Set{value:5}
+        assert result.cached_content_token_count==.Set{value:0}
+        assert result.extensions.wire().encode()==r#"{"future":1.00e99}"#
+    }
+}
+test "typed count token operation rejects mixed request placement and preserves HTTP error response" {
+    let direct=wood.api.google.count_tokens.Request.for_contents([count_item()])
+    direct.generate_content_request=.Set{value:wood.api.google.count_tokens.GenerateRequest.new("models/fixture",count_body())}
+    let mixed:Option<wood.req.Request> = try prepare_count_tokens(default_client(),wood.req.Options.new(),"models/fixture",direct)
+    assert mixed is .None
+    let error=r#"{"error":{"code":429,"message":"fixture","status":"RESOURCE_EXHAUSTED"}}"#
+    let .HttpError{raw,native}=decode_count_tokens(wood.req.Response{status:429u16,headers:[],body:count_bytes(error)}) else {assert false;return}
+    let .Some(provider)=native else {assert false;return}
+    assert raw.body.clone().into_str()?==error && provider.code()?==429u64
+    let .InvalidBody{raw:invalid,reason}=decode_count_tokens(wood.req.Response{status:200u16,headers:[],body:count_bytes(r#"{"totalTokens":-1}"#)}) else {assert false;return}
+    assert reason==.InvalidNativeBody && invalid.body.clone().into_str()?==r#"{"totalTokens":-1}"#
+}

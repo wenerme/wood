@@ -1,0 +1,35 @@
+namespace wood.examples.google_count_tokens_probe
+
+priv fn bytes(s:str)->Vec<u8>{
+    let out=Vec.new<u8>()
+    for i in 0u64..s.len(){out.push(s.byte(i))}
+    move out
+}
+priv layer wood.req.Transport.ExternalCountFixture:wood.req.Transport{
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        assert request.method=="POST" && request.replay==.Unknown && request.response_format==.Json
+        assert request.url=="https://offline.example.test/v1beta/models/fixture:countTokens"
+        let .Some(body)=request.body else {fail .Unavailable}
+        let text:Option<str> = try body.clone().into_str()
+        assert text==.Some(r#"{"generateContentRequest":{"model":"models/fixture","contents":[{"parts":[{"text":"offline"}]}],"generationConfig":{"thinkingConfig":{"includeThoughts":false}}}}"#)
+        wood.req.Response{status:200u16,headers:[],body:bytes(r#"{"totalTokens":0,"cachedContentTokenCount":0,"promptTokensDetails":[{"modality":"TEXT","tokenCount":0}]}"#)}
+    }
+}
+pub fn probe()->bool fails {wood.req.RequestError,wood.req.TransportError,wood.api.wire.WireError}{
+    let config=wood.api.google.generate_content.GenerationConfig.new()
+    config.thinking_config=.Set{value:wood.api.google.generate_content.ThinkingConfig{include_thoughts:.Set{value:false}}}
+    let generation=wood.api.google.generate_content.Request{
+        contents:[wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part.new_text("offline")])],
+        generation_config:.Set{value:move config},extensions:wood.api.wire.Extensions.empty()
+    }
+    let request=wood.api.google.count_tokens.Request.for_generate(wood.api.google.count_tokens.GenerateRequest.new("models/fixture",generation))
+    let prepared=wood.api.google.operations.prepare_count_tokens(wood.req.Client.new("https://offline.example.test/v1beta"),wood.req.Options.new(),"models/fixture",request)?
+    provide {wood.req.Transport.ExternalCountFixture}{
+        let .Success{value,..}=wood.api.google.operations.decode_count_tokens(wood.req.execute(prepared)?) else {return false}
+        let .Set{value:details}=value.prompt_tokens_details else {return false}
+        return value.total_tokens==.Set{value:0} && value.cached_content_token_count==.Set{value:0} && details[0].modality==.Set{value:"TEXT"}
+    }
+}
+@export("wood_google_count_tokens_probe")
+pub fn wood_google_count_tokens_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external Google native nested counting request and typed declarative operation" {assert probe()?}

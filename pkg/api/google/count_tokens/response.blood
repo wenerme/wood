@@ -1,0 +1,72 @@
+namespace wood.api.google.count_tokens
+
+/// Native CountTokens response observations. The older proto Mldev and
+/// Vertex root counts are nonnegative int32. Modality details reuse the
+/// existing Google type; no counts or totals are inferred locally.
+pub struct Response {
+    pub total_tokens:std.FieldPatch<u64> = .Unchanged
+    pub cached_content_token_count:std.FieldPatch<u64> = .Unchanged
+    pub prompt_tokens_details:std.FieldPatch<Vec<wood.api.google.generate_content.ModalityTokenCount>> = .Unchanged
+    pub cache_tokens_details:std.FieldPatch<Vec<wood.api.google.generate_content.ModalityTokenCount>> = .Unchanged
+    pub total_billable_characters:std.FieldPatch<u64> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn Response.new()->Response{Response{}}
+priv fn response_fields()->Vec<str>{["totalTokens","cachedContentTokenCount","promptTokensDetails","cacheTokensDetails","totalBillableCharacters"]}
+priv fn validate_count(p:std.FieldPatch<u64>,key:str) fails {wood.api.wire.WireError}{
+    if p is .Set{value}{
+        if value>2147483647u64{fail .OutOfRange{field:key.clone()}}
+    }
+}
+priv fn read_count(v:std.json.Value,key:str)->std.FieldPatch<u64> fails {wood.api.wire.WireError}{
+    let value=wood.api.wire.field_u64(v,key)?
+    validate_count(value,key)?
+    value
+}
+priv fn emit_count(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<u64>) fails {wood.api.wire.WireError}{
+    validate_count(p,key)?
+    match p{.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{b.push(key,.Number{value:std.json.Number{text:std.text.show(value)}})}}
+}
+priv fn read_details(v:std.json.Value,key:str)->std.FieldPatch<Vec<wood.api.google.generate_content.ModalityTokenCount>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,key)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:key.clone(),expected:"array"}}
+            let items=Vec.new<wood.api.google.generate_content.ModalityTokenCount>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:key.clone()}}
+                items.push(wood.api.google.generate_content.ModalityTokenCount.from_value(entry.to_owned())?)
+            }
+            .Set{value:move items}
+        }
+    }
+}
+priv fn emit_details(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<Vec<wood.api.google.generate_content.ModalityTokenCount>>) fails {wood.api.wire.WireError}{
+    match p{.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{
+        let items=std.buf.new<std.json.Value>()
+        for entry in value{items.push(entry.to_value()?)}
+        b.push(key,.List{items:move items})
+    }}
+}
+pub fn Response.from_value(v:std.json.Value)->Response fails {wood.api.wire.WireError}{
+    if wood.api.wire.wire_field(v,"error")? is .Set{..}{fail .WrongProtocol{expected:"countTokens response (not API error)"}}
+    Response{
+        total_tokens:read_count(v,"totalTokens")?,
+        cached_content_token_count:read_count(v,"cachedContentTokenCount")?,
+        prompt_tokens_details:read_details(v,"promptTokensDetails")?,
+        cache_tokens_details:read_details(v,"cacheTokensDetails")?,
+        total_billable_characters:read_count(v,"totalBillableCharacters")?,
+        extensions:wood.api.wire.Extensions.from_object(v,response_fields())?
+    }
+}
+pub fn Response.to_value(v:Response)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_count(mut b,"totalTokens",v.total_tokens)?
+    emit_count(mut b,"cachedContentTokenCount",v.cached_content_token_count)?
+    emit_details(mut b,"promptTokensDetails",v.prompt_tokens_details)?
+    emit_details(mut b,"cacheTokensDetails",v.cache_tokens_details)?
+    emit_count(mut b,"totalBillableCharacters",v.total_billable_characters)?
+    if wood.api.wire.wire_field(v.extensions.wire(),"error")? is .Set{..}{fail .WrongProtocol{expected:"countTokens response (not API error)"}}
+    v.extensions.merge(b.finish(),response_fields())?
+}
+pub fn Response.decode(text:str)->Response fails {std.json.Bad,wood.api.wire.WireError}{Response.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Response.encode(v:Response)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

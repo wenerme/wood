@@ -1,0 +1,28 @@
+namespace wood.api.google.operations
+
+/// Native Developer API counting method; no prediction or model
+/// execution is performed here. Replay remains unknown, never automatic.
+pub fn count_tokens_operation()->wood.req.Operation{
+    wood.req.Operation{
+        id:"countTokens",method:.Some("POST"),
+        path:[.Literal{value:"models"},.CustomVerb{name:"model",verb:"countTokens"}],
+        response_format:.Json,replay:.Unknown
+    }
+}
+/// Bind the explicit model path resource and native body. The documented
+/// contents / generateContentRequest choice is enforced; SDK root-config
+/// mode restrictions remain optional on the DTO, not imposed here.
+pub fn prepare_count_tokens(client:wood.req.Client,options:wood.req.Options,model:str,value:wood.api.google.count_tokens.Request)->wood.req.Request fails {wood.req.RequestError,wood.api.wire.WireError}{
+    value.validate_mldev_choice()?
+    let configured=options.clone()
+    configured.query.push(.Remove{name:"alt"})
+    prepare_body(client,configured,count_tokens_operation(),model,value.to_value()?)?
+}
+pub fn decode_count_tokens(raw:wood.req.Response)->Outcome<wood.api.google.count_tokens.Response>{
+    if raw.status<200u16 || raw.status>299u16{return http_error(raw)}
+    let text:Option<str> = try raw.body.clone().into_str()
+    let .Some(s)=text else {return .InvalidBody{raw:raw.clone(),reason:.InvalidUtf8}}
+    let parsed:Option<wood.api.google.count_tokens.Response> = try wood.api.google.count_tokens.Response.decode(s)
+    let .Some(value)=parsed else {return .InvalidBody{raw:raw.clone(),reason:.InvalidNativeBody}}
+    .Success{raw:raw.clone(),value:move value}
+}
