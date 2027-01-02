@@ -5,6 +5,13 @@ constructing and carrying JSON Schema documents. Its separate bounded
 structural validator handles an explicit subset, not general JSON Schema,
 and does not impose OpenAI, Anthropic, MCP, or other providers' restrictions.
 
+The independent official member-validation fixtures include 65 newly
+covered required, properties, and additionalProperties cases.
+Wood and the Python reference match the upstream goldens. Ajv 8.21.0
+is independently checked with two explicitly recorded divergences on
+empty required names and ordinary __proto__ properties; these
+do not override official expectations. See [member evidence](../.agents/logs/schema-property-20270102/member-official.md).
+
 ## Existing Blood facilities
 
 Blood 0.0.30 already supplies `std.JsonSchema` and

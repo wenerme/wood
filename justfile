@@ -235,3 +235,7 @@ miniquery-cli-reference wode receipt="target/miniquery-cli-reference.json":
 # New external-workspace generated parser workflow; reference tooling optional.
 peg-standalone-check scratch *args: build-woody
     ./tools/peg-standalone/verify.sh "$@"
+
+# Independent official object-member JSON Schema goldens; optional dev JS.
+jsonschema-member-reference:
+    node scripts/check-jsonschema-member-official.mjs
