@@ -7,39 +7,52 @@ priv fn coverage_path(path:str,member:str,mut budget:u64)->str fails {Validation
     pointer(path,member)
 }
 
-// Called by preflight on adjacent allOf branches, and recursively on
-// their allOf branches. Stop at child-instance schema positions such as
-// properties/items/contains; their annotations do not cover the parent.
-// Do not inspect annotations of not, which are discarded.
-priv fn preflight_coverage_branch(schema:std.json.Value,sp:str,depth:u64,mut budget:u64) fails {ValidationError} {
-    if depth>64u64 {fail .Limit}
-    spend(mut budget,1u64)?
-    if !schema.is_object(){return}
-    for adjacent in ["anyOf","oneOf","if","then","else","$$ref","dependentSchemas"] {
-        lookup_cost(schema,adjacent,mut budget)?
-        if schema.get_view(adjacent).is_some(){
-            fail .Unsupported{schema_path:coverage_path(sp,adjacent,mut budget)?}
-        }
-    }
-    lookup_cost(schema,"allOf",mut budget)?
-    if schema.get_view("allOf") is .Some(branches) {
+priv fn preflight_coverage_group(schema:std.json.Value,sp:str,keyword:str,depth:u64,mut budget:u64) fails {ValidationError} {
+    lookup_cost(schema,keyword,mut budget)?
+    if schema.get_view(keyword) is .Some(branches) {
         if branches is .List{items} {
-            let branch_path=coverage_path(sp,"allOf",mut budget)?
-            for i in 0u64..items.len() {
-                let child=coverage_path(branch_path,std.text.show(i),mut budget)?
+            let path=coverage_path(sp,keyword,mut budget)?
+            for i in 0u64..items.len(){
+                let child=coverage_path(path,std.text.show(i),mut budget)?
                 preflight_coverage_branch(items.get(i),child,depth+1u64,mut budget)?
             }
         }
     }
 }
 
-// These predicates inspect ONLY successful adjacent conjunctions after
-// evaluation completed. No call can observe annotations from a failed
-// branch, a cousin schema, or an unrelated instance location. An explicit
-// successful unevaluated keyword in a branch covers every still-uncovered
-// element alongside that branch's existing coverage.
-priv fn branch_item_covered(root:std.json.Value,schema:std.json.Value,item:std.json.Value,index:u64,
-    sp:str,ip:str,depth:u64,mut budget:u64,
+// Called on adjacent branch groups at the same instance location. Stop
+// at child schemas (properties/items/contains) and not. Their annotations
+// do not contribute to the enclosing member/index's coverage.
+priv fn preflight_coverage_branch(schema:std.json.Value,sp:str,depth:u64,mut budget:u64) fails {ValidationError} {
+    if depth>64u64 {fail .Limit}
+    spend(mut budget,1u64)?
+    if !schema.is_object(){return}
+    for keyword in ["anyOf","oneOf"] {
+        preflight_coverage_group(schema,sp,keyword,depth,mut budget)?
+    }
+    for adjacent in ["if","then","else","$$ref","dependentSchemas"] {
+        lookup_cost(schema,adjacent,mut budget)?
+        if schema.get_view(adjacent).is_some(){
+            fail .Unsupported{schema_path:coverage_path(sp,adjacent,mut budget)?}
+        }
+    }
+    preflight_coverage_group(schema,sp,"allOf",depth,mut budget)?
+}
+
+// Inspect only successful branches. allOf has already established that
+// every branch passes; anyOf/oneOf must be re-evaluated against the whole
+// same instance, not merely the member/index whose annotation is needed.
+// A normal nonmatch supplies no coverage; every typed resource/validation
+// error propagates. Rechecks and their descendants spend the shared budget.
+priv fn coverage_branch_succeeds(root:std.json.Value,branch:std.json.Value,instance:std.json.Value,
+    keyword:str,sp:str,ip:str,depth:u64,mut budget:u64,
+)->bool fails {ValidationError} {
+    if keyword=="allOf"{return true}
+    evaluate_at(root,branch,instance,sp,ip,depth,mut budget)?.is_none()
+}
+
+priv fn branch_item_covered(root:std.json.Value,schema:std.json.Value,instance:std.json.Value,item:std.json.Value,index:u64,
+    sp:str,ip:str,child_ip:str,depth:u64,mut budget:u64,
 )->bool fails {ValidationError} {
     if depth>128u64{fail .Limit}
     spend(mut budget,1u64)?
@@ -57,28 +70,50 @@ priv fn branch_item_covered(root:std.json.Value,schema:std.json.Value,item:std.j
     lookup_cost(schema,"contains",mut budget)?
     if schema.get_view("contains") is .Some(candidate) {
         let contains_path=coverage_path(sp,"contains",mut budget)?
-        if evaluate_at(root,candidate,item,contains_path,ip,depth+1u64,mut budget)?.is_none(){return true}
+        if evaluate_at(root,candidate,item,contains_path,child_ip,depth+1u64,mut budget)?.is_none(){return true}
     }
-    allof_item_covered(root,schema,item,index,sp,ip,depth,mut budget)?
+    adjacent_item_covered(root,schema,instance,item,index,sp,ip,child_ip,depth,true,true,mut budget)?
 }
 
-priv fn allof_item_covered(root:std.json.Value,schema:std.json.Value,item:std.json.Value,index:u64,
-    sp:str,ip:str,depth:u64,mut budget:u64,
+priv fn item_group_covered(root:std.json.Value,schema:std.json.Value,keyword:str,instance:std.json.Value,item:std.json.Value,index:u64,
+    sp:str,ip:str,child_ip:str,depth:u64,mut budget:u64,
 )->bool fails {ValidationError} {
-    lookup_cost(schema,"allOf",mut budget)?
-    if schema.get_view("allOf") is .Some(branches) {
+    lookup_cost(schema,keyword,mut budget)?
+    if schema.get_view(keyword) is .Some(branches) {
         if branches is .List{items} {
-            let path=coverage_path(sp,"allOf",mut budget)?
+            let path=coverage_path(sp,keyword,mut budget)?
             for i in 0u64..items.len(){
                 let child=coverage_path(path,std.text.show(i),mut budget)?
-                if branch_item_covered(root,items.get(i),item,index,child,ip,depth+1u64,mut budget)?{return true}
+                let branch=items.get(i)
+                if !coverage_branch_succeeds(root,branch,instance,keyword,child,ip,depth+1u64,mut budget)?{continue}
+                if branch_item_covered(root,branch,instance,item,index,child,ip,child_ip,depth+1u64,mut budget)?{return true}
+                // The preceding oneOf assertion established exactly one
+                // matching branch; the successful branch just checked did
+                // not cover this item. Others cannot contribute.
+                if keyword=="oneOf"{return false}
             }
         }
     }
     false
 }
 
-priv fn branch_property_covered(schema:std.json.Value,name:str,sp:str,depth:u64,mut budget:u64)->bool fails {ValidationError} {
+priv fn adjacent_item_covered(root:std.json.Value,schema:std.json.Value,instance:std.json.Value,item:std.json.Value,index:u64,
+    sp:str,ip:str,child_ip:str,depth:u64,has_all_of:bool,has_disjunction:bool,mut budget:u64,
+)->bool fails {ValidationError} {
+    if has_all_of {
+        if item_group_covered(root,schema,"allOf",instance,item,index,sp,ip,child_ip,depth,mut budget)?{return true}
+    }
+    if has_disjunction {
+        for keyword in ["anyOf","oneOf"] {
+            if item_group_covered(root,schema,keyword,instance,item,index,sp,ip,child_ip,depth,mut budget)?{return true}
+        }
+    }
+    false
+}
+
+priv fn branch_property_covered(root:std.json.Value,schema:std.json.Value,instance:std.json.Value,name:str,
+    sp:str,ip:str,depth:u64,mut budget:u64,
+)->bool fails {ValidationError} {
     if depth>128u64{fail .Limit}
     spend(mut budget,1u64)?
     if !schema.is_object(){return false}
@@ -91,18 +126,37 @@ priv fn branch_property_covered(schema:std.json.Value,name:str,sp:str,depth:u64,
         lookup_cost(known,name,mut budget)?
         if known.get_view(name).is_some(){return true}
     }
-    allof_property_covered(schema,name,sp,depth,mut budget)?
+    adjacent_property_covered(root,schema,instance,name,sp,ip,depth,true,true,mut budget)?
 }
 
-priv fn allof_property_covered(schema:std.json.Value,name:str,sp:str,depth:u64,mut budget:u64)->bool fails {ValidationError} {
-    lookup_cost(schema,"allOf",mut budget)?
-    if schema.get_view("allOf") is .Some(branches) {
+priv fn property_group_covered(root:std.json.Value,schema:std.json.Value,keyword:str,instance:std.json.Value,name:str,
+    sp:str,ip:str,depth:u64,mut budget:u64,
+)->bool fails {ValidationError} {
+    lookup_cost(schema,keyword,mut budget)?
+    if schema.get_view(keyword) is .Some(branches) {
         if branches is .List{items} {
-            let path=coverage_path(sp,"allOf",mut budget)?
+            let path=coverage_path(sp,keyword,mut budget)?
             for i in 0u64..items.len(){
                 let child=coverage_path(path,std.text.show(i),mut budget)?
-                if branch_property_covered(items.get(i),name,child,depth+1u64,mut budget)?{return true}
+                let branch=items.get(i)
+                if !coverage_branch_succeeds(root,branch,instance,keyword,child,ip,depth+1u64,mut budget)?{continue}
+                if branch_property_covered(root,branch,instance,name,child,ip,depth+1u64,mut budget)?{return true}
+                if keyword=="oneOf"{return false}
             }
+        }
+    }
+    false
+}
+
+priv fn adjacent_property_covered(root:std.json.Value,schema:std.json.Value,instance:std.json.Value,name:str,
+    sp:str,ip:str,depth:u64,has_all_of:bool,has_disjunction:bool,mut budget:u64,
+)->bool fails {ValidationError} {
+    if has_all_of {
+        if property_group_covered(root,schema,"allOf",instance,name,sp,ip,depth,mut budget)?{return true}
+    }
+    if has_disjunction {
+        for keyword in ["anyOf","oneOf"] {
+            if property_group_covered(root,schema,keyword,instance,name,sp,ip,depth,mut budget)?{return true}
         }
     }
     false
