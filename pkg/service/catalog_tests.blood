@@ -228,3 +228,47 @@ test "composing snapshots never silently replaces an admitted method declaration
     let .Some(preserved)=populated.method_descriptions()? else {assert false;return}
     assert preserved.encode()==original.encode()
 }
+
+test "portable instance metadata round-trips independently of a registered type" {
+    let wire=r#"{"id":"route A","type":"native.fixture","description":"","readOnly":false,"key":" short ","title":"","summary":"summary"}"#
+    let instance=Instance.from_value(std.json.Value.parse(wire)?)?
+    assert instance.to_value().encode()==wire
+    assert instance.id=="route A" && instance.type_id=="native.fixture"
+    assert !instance.read_only && instance.key==.Some(" short ")
+    let catalog=Catalog{instances:[instance.clone()],types:[]}
+    assert catalog.find_instance("route A").is_some()
+    assert catalog.find_type("native.fixture").is_none()
+    assert catalog.find_instance(" short ").is_none()
+    assert catalog.find_instance_by_key(" short ").is_some() && catalog.find_instance_by_key("short").is_none()
+    let absent=Instance.from_value(std.json.Value.parse(r#"{"id":"other","type":"unregistered","readOnly":true}"#)?)?
+    assert absent.description.is_none() && absent.key.is_none() && absent.title.is_none() && absent.summary.is_none()
+    assert absent.to_value().encode()==r#"{"id":"other","type":"unregistered","readOnly":true}"#
+}
+
+test "instance metadata rejects ambiguous or nonpublic wire fields and exact duplicate ID lookup" {
+    for wire in [
+        r#"{"id":"fixture","type":"sample"}"#,
+        r#"{"id":"fixture","type":"sample","readonly":true}"#,
+        r#"{"id":"","type":"sample","readOnly":true}"#,
+        r#"{"id":" ","type":"sample","readOnly":true}"#,
+        r#"{"id":"fixture","type":"","readOnly":true}"#,
+        r#"{"id":"fixture","type":"sample","readOnly":true,"key":"\t"}"#,
+        r#"{"id":"fixture","type":"sample","readOnly":true,"key":null}"#,
+        r#"{"id":"fixture","type":"sample","readOnly":0}"#,
+        r#"{"id":"fixture","type":"sample","readOnly":true,"id":"other"}"#,
+        r#"{"id":"fixture","type":"sample","readOnly":true,"endpoint":"https://fixture.test"}"#,
+        r#"{"id":"fixture","type":"sample","readOnly":true,"configuration":{}}"#,
+    ] {
+        let value=std.json.Value.parse(wire)?
+        assert (try {let _=Instance.from_value(value)?;false} catch {Error.InvalidDefinition=>true,_=>?})
+    }
+    let first=Instance{id:"same",type_id:"type-a",description:.None,read_only:true,key:.Some("one")}
+    let second=Instance{id:"same",type_id:"type-b",description:.None,read_only:false,key:.Some("two")}
+    let ambiguous=Catalog{instances:[first.clone(),second.clone()],types:[]}
+    assert ambiguous.find_instance("same").is_none()
+    assert ambiguous.find_instance_by_key("one").is_some()
+    let different=Catalog{instances:[first.clone(),Instance{id:"one",type_id:"type-b",description:.None,read_only:false}],types:[]}
+    let .Some(by_id)=different.find_instance("one") else {assert false;return}
+    let .Some(by_key)=different.find_instance_by_key("one") else {assert false;return}
+    assert by_id.type_id=="type-b" && by_key.type_id=="type-a"
+}

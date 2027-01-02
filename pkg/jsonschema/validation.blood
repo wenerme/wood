@@ -98,6 +98,7 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
                 let .Object{keys:ks,values:vs}=x else { fail .InvalidSchema{schema_path:p} }
                 for j in 0u64..ks.len() {preflight(root,vs.get(j),pointer(p,ks.get(j)),mut budget)?}
             },
+            "patternProperties" => preflight_pattern_properties(root,x,p,mut budget)?,
             "required" => {
                 let .List{items}=x else { fail .InvalidSchema{schema_path:p} }
                 let seen=std.Map.new<str,bool>()
@@ -308,14 +309,24 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                     }
                 }
             },
+            "patternProperties" => {
+                if evaluate_pattern_properties(root,x,value,p,ip,depth,mut budget)? is .Some(f){return .Some(f)}
+            },
             "additionalProperties" => {
                 if value is .Object{keys:instance_keys,values:instance_values} {
                     lookup_cost(schema,"properties",mut budget)?
                     let props=schema.get_view("properties")
+                    lookup_cost(schema,"patternProperties",mut budget)?
+                    let patterns=schema.get_view("patternProperties")
                     for j in 0u64..instance_keys.len() {
                         let name=instance_keys.get(j)
                         let known=false
                         if props is .Some(properties) {if properties is .Object{..} {lookup_cost(properties,name,mut budget)?;known=properties.get_view(name).is_some()}}
+                        if !known {
+                            if patterns is .Some(mapping) {
+                                if pattern_property_map_covers(mapping,name,sp,mut budget)?{known=true}
+                            }
+                        }
                         if !known {
                             if x is .Bool{value:false} { return mismatch(pointer(ip,name),p,k) }
                             if evaluate_at(root,x,instance_values.get(j),p,pointer(ip,name),depth+1u64,mut budget)? is .Some(f) {return .Some(f)}

@@ -1,11 +1,16 @@
 namespace wood.jsonschema
 
+priv struct StaticResource {
+    pub path: str
+    pub identity: str
+}
+
 // Search only schema-valued locations, never instance literals. The
 // active scope search prunes unrelated subtrees; the exact identity
 // search visits all admitted resources to detect duplicate identities.
 // Neither operation follows references or constructs a resource graph.
-priv fn search_static_resource(current:std.json.Value,path:str,key:str,by_identity:bool,depth:u64,
-    mut found:Option<str>,mut budget:u64,
+priv fn search_static_resource(current:std.json.Value,base_identity:str,path:str,key:str,by_identity:bool,depth:u64,
+    mut found:Option<StaticResource>,mut budget:u64,
 ) fails {ValidationError} {
     if depth>128u64{fail .Limit}
     spend(mut budget,1u64)?
@@ -14,37 +19,39 @@ priv fn search_static_resource(current:std.json.Value,path:str,key:str,by_identi
         if path.len()>=key.len()||!key.starts_with(path)||key.byte(path.len())!=47u8{return}
     }
     let .Object{keys,values}=current else {return}
+    // Resolve the current resource before all of its descendants,
+    // irrespective of $id member order.
+    lookup_cost(current,"$$id",mut budget)?
+    spend(mut budget,base_identity.len()+1u64)?
+    let inherited=base_identity.clone()
+    if current.get_view("$$id") is .Some(raw) {
+        let id_path=anchor_child_path(path,"$$id",mut budget)?
+        inherited=resource_identifier(raw,base_identity,id_path,mut budget)?
+        if by_identity {
+            spend(mut budget,inherited.len()+key.len()+1u64)?
+            if inherited==key {
+                if found.is_some(){fail .InvalidSchema{schema_path:id_path}}
+                spend(mut budget,path.len()+inherited.len()+1u64)?
+                found=.Some(StaticResource{path:path.clone(),identity:inherited.clone()})
+            }
+        } else {
+            // Ancestor walk is now preorder and prunes unrelated
+            // siblings, so each later resource is strictly deeper.
+            spend(mut budget,path.len()+inherited.len()+1u64)?
+            found=.Some(StaticResource{path:path.clone(),identity:inherited.clone()})
+        }
+    }
     for i in 0u64..keys.len(){
         let member=keys.get(i)
         let value=values.get(i)
         spend(mut budget,member.len()+1u64)?
         match member {
-            "$$id"=>{
-                let id_path=anchor_child_path(path,member,mut budget)?
-                let identity=resource_identifier(value,id_path,mut budget)?
-                if by_identity {
-                    spend(mut budget,identity.len()+key.len()+1u64)?
-                    if identity==key {
-                        if found.is_some(){fail .InvalidSchema{schema_path:id_path}}
-                        spend(mut budget,path.len()+1u64)?
-                        found=.Some(path.clone())
-                    }
-                } else {
-                    // A parent $id may occur after its child schema
-                    // in document order. Keep the deepest ancestor.
-                    let prior=if found is .Some(scope){scope.len()}else{0u64}
-                    if found.is_none()||path.len()>prior {
-                        spend(mut budget,path.len()+1u64)?
-                        found=.Some(path.clone())
-                    }
-                }
-            },
-            "properties" | "dependentSchemas" | "$$defs"=>{
+            "properties" | "patternProperties" | "dependentSchemas" | "$$defs"=>{
                 if value is .Object{keys:names,values:schemas} {
                     let container=anchor_child_path(path,member,mut budget)?
                     for j in 0u64..names.len(){
                         let child=anchor_child_path(container,names.get(j),mut budget)?
-                        search_static_resource(schemas.get(j),child,key,by_identity,depth+1u64,mut found,mut budget)?
+                        search_static_resource(schemas.get(j),inherited,child,key,by_identity,depth+1u64,mut found,mut budget)?
                     }
                 }
             },
@@ -53,30 +60,33 @@ priv fn search_static_resource(current:std.json.Value,path:str,key:str,by_identi
                     let container=anchor_child_path(path,member,mut budget)?
                     for j in 0u64..items.len(){
                         let child=anchor_child_path(container,std.text.show(j),mut budget)?
-                        search_static_resource(items.get(j),child,key,by_identity,depth+1u64,mut found,mut budget)?
+                        search_static_resource(items.get(j),inherited,child,key,by_identity,depth+1u64,mut found,mut budget)?
                     }
                 }
             },
             "items" | "contains" | "unevaluatedItems" | "additionalProperties" | "unevaluatedProperties" | "propertyNames" | "not" | "if" | "then" | "else" | "contentSchema"=>{
                 let child=anchor_child_path(path,member,mut budget)?
-                search_static_resource(value,child,key,by_identity,depth+1u64,mut found,mut budget)?
+                search_static_resource(value,inherited,child,key,by_identity,depth+1u64,mut found,mut budget)?
             },
             _=>{},
         }
     }
 }
 
-priv fn nearest_static_resource(root:std.json.Value,path:str,depth:u64,mut budget:u64)->str fails {ValidationError} {
-    let found:Option<str>=.None
-    search_static_resource(root,"",path,false,depth,mut found,mut budget)?
-    if found is .Some(scope){spend(mut budget,scope.len()+1u64)?;return scope.clone()}
-    ""
+priv fn nearest_static_resource(root:std.json.Value,path:str,depth:u64,mut budget:u64)->StaticResource fails {ValidationError} {
+    let found:Option<StaticResource>=.None
+    search_static_resource(root,"","",path,false,depth,mut found,mut budget)?
+    if found is .Some(scope){
+        spend(mut budget,scope.path.len()+scope.identity.len()+1u64)?
+        return StaticResource{path:scope.path.clone(),identity:scope.identity.clone()}
+    }
+    StaticResource{path:"",identity:""}
 }
 
-priv fn locate_static_resource(root:std.json.Value,identity:str,path:str,depth:u64,mut budget:u64)->str fails {ValidationError} {
-    let found:Option<str>=.None
-    search_static_resource(root,"",identity,true,depth,mut found,mut budget)?
+priv fn locate_static_resource(root:std.json.Value,identity:str,path:str,depth:u64,mut budget:u64)->StaticResource fails {ValidationError} {
+    let found:Option<StaticResource>=.None
+    search_static_resource(root,"","",identity,true,depth,mut found,mut budget)?
     let .Some(scope)=found else {fail .Unsupported{schema_path:path.clone()}}
-    spend(mut budget,scope.len()+1u64)?
-    scope.clone()
+    spend(mut budget,scope.path.len()+scope.identity.len()+1u64)?
+    StaticResource{path:scope.path.clone(),identity:scope.identity.clone()}
 }

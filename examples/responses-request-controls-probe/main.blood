@@ -1,0 +1,21 @@
+namespace wood.examples.responses_request_controls_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let request=wood.api.openai.responses.CreateRequest.new()
+    request.background=.Set{value:true}
+    request.background_options=.Set{value:wood.api.openai.responses.BackgroundOptions{completion_window:.Set{value:.Soonest},continuation_id:.Set{value:"fixture"}}}
+    request.context_management=.Set{value:[wood.api.openai.responses.ContextManagement{kind:.Compaction,compact_threshold:.Set{value:9007199254740993i64}}]}
+    let golden=r#"{"background":true,"background_options":{"completion_window":"soonest","continuation_id":"fixture"},"context_management":[{"type":"compaction","compact_threshold":9007199254740993}]}"#
+    if request.encode()?!=golden{return false}
+    let read=wood.api.openai.responses.CreateRequest.decode(golden)?
+    let .Set{value:bg}=read.background_options else{return false}
+    let .Set{value:context}=read.context_management else{return false}
+    bg.validate_param_shape()?
+    bg.completion_window==.Set{value:.Soonest}&&context[0].kind==.Compaction&&context[0].compact_threshold==.Set{value:9007199254740993i64}&&read.encode()?==golden
+}
+@export("wood_responses_request_controls_probe")
+pub fn wood_responses_request_controls_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Responses request controls probe" {assert probe()?}

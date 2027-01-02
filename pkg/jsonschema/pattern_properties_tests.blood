@@ -1,0 +1,220 @@
+namespace wood.jsonschema
+
+priv fn pattern_property_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+// Separate expected vectors use the exact Node ECMAScript /u oracle
+// where Python regex differs from Unicode-mode ECMAScript semantics.
+priv fn pattern_property_ecma_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    pattern_property_case(source,input,expected)?
+}
+
+test "pinned supported patternProperties additionalProperties and unevaluatedProperties vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/patternProperties.json,
+    // additionalProperties.json and unevaluatedProperties.json.
+    // MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE.
+    pattern_property_case(r#"{"patternProperties":{"f.*o":{"type":"integer"}}}"#,r#"{"foo":1}"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"f.*o":{"type":"integer"}}}"#,r#"{"foo":1,"foooooo":2}"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"f.*o":{"type":"integer"}}}"#,r#"{"foo":"bar","fooooo":2}"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"f.*o":{"type":"integer"}}}"#,r#"{"foo":"bar","foooooo":"baz"}"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"f.*o":{"type":"integer"}}}"#,r#"["foo"]"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"f.*o":{"type":"integer"}}}"#,r#""foo""#,true)?
+    pattern_property_case(r#"{"patternProperties":{"f.*o":{"type":"integer"}}}"#,r#"12"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"a*":{"type":"integer"},"aaa*":{"maximum":20}}}"#,r#"{"a":21}"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"a*":{"type":"integer"},"aaa*":{"maximum":20}}}"#,r#"{"aaaa":18}"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"a*":{"type":"integer"},"aaa*":{"maximum":20}}}"#,r#"{"a":21,"aaaa":18}"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"a*":{"type":"integer"},"aaa*":{"maximum":20}}}"#,r#"{"a":"bar"}"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"a*":{"type":"integer"},"aaa*":{"maximum":20}}}"#,r#"{"aaaa":31}"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"a*":{"type":"integer"},"aaa*":{"maximum":20}}}"#,r#"{"aaa":"foo","aaaa":31}"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"[0-9]{2,}":{"type":"boolean"},"X_":{"type":"string"}}}"#,r#"{"answer 1":"42"}"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"[0-9]{2,}":{"type":"boolean"},"X_":{"type":"string"}}}"#,r#"{"a31b":null}"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"[0-9]{2,}":{"type":"boolean"},"X_":{"type":"string"}}}"#,r#"{"a_x_3":3}"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"[0-9]{2,}":{"type":"boolean"},"X_":{"type":"string"}}}"#,r#"{"a_X_3":3}"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"f.*":true,"b.*":false}}"#,r#"{"foo":1}"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"f.*":true,"b.*":false}}"#,r#"{"bar":2}"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"f.*":true,"b.*":false}}"#,r#"{"foo":1,"bar":2}"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"f.*":true,"b.*":false}}"#,r#"{"foobar":1}"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"f.*":true,"b.*":false}}"#,r#"{}"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"^.*bar$":{"type":"null"}}}"#,r#"{"foobar":null}"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"":{"type":"integer"}}}"#,r#"{"foo":1,"":2}"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"":{"type":"integer"}}}"#,r#"{"foo":"bar"}"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"":{"type":"integer"}}}"#,r#"{"":"foo"}"#,false)?
+    pattern_property_case(r#"{"properties":{"foo":{},"bar":{}},"patternProperties":{"^v":{}},"additionalProperties":false}"#,r#"{"foo":1}"#,true)?
+    pattern_property_case(r#"{"properties":{"foo":{},"bar":{}},"patternProperties":{"^v":{}},"additionalProperties":false}"#,r#"{"foo":1,"bar":2,"quux":"boom"}"#,false)?
+    pattern_property_case(r#"{"properties":{"foo":{},"bar":{}},"patternProperties":{"^v":{}},"additionalProperties":false}"#,r#"[1,2,3]"#,true)?
+    pattern_property_case(r#"{"properties":{"foo":{},"bar":{}},"patternProperties":{"^v":{}},"additionalProperties":false}"#,r#""foobarbaz""#,true)?
+    pattern_property_case(r#"{"properties":{"foo":{},"bar":{}},"patternProperties":{"^v":{}},"additionalProperties":false}"#,r#"12"#,true)?
+    pattern_property_case(r#"{"properties":{"foo":{},"bar":{}},"patternProperties":{"^v":{}},"additionalProperties":false}"#,r#"{"foo":1,"vroom":2}"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"^á":{}},"additionalProperties":false}"#,r#"{"ármányos":2}"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"^á":{}},"additionalProperties":false}"#,r#"{"élmény":2}"#,false)?
+    pattern_property_case(r#"{"type":"object","patternProperties":{"^foo":{"type":"string"}},"unevaluatedProperties":false}"#,r#"{"foo":"foo"}"#,true)?
+    pattern_property_case(r#"{"type":"object","patternProperties":{"^foo":{"type":"string"}},"unevaluatedProperties":false}"#,r#"{"foo":"foo","bar":"bar"}"#,false)?
+    pattern_property_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"allOf":[{"patternProperties":{"^bar":{"type":"string"}}}],"unevaluatedProperties":false}"#,r#"{"foo":"foo","bar":"bar"}"#,true)?
+    pattern_property_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"allOf":[{"patternProperties":{"^bar":{"type":"string"}}}],"unevaluatedProperties":false}"#,r#"{"foo":"foo","bar":"bar","baz":"baz"}"#,false)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{}"#,false)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"a":1}"#,true)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"b":1}"#,true)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"c":1}"#,true)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"d":1}"#,true)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"a":1,"b":1}"#,false)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"a":1,"c":1}"#,false)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"a":1,"d":1}"#,false)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"b":1,"c":1}"#,false)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"b":1,"d":1}"#,false)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"c":1,"d":1}"#,false)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"xx":1}"#,true)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"xx":1,"foox":1}"#,true)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"xx":1,"foo":1}"#,false)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"xx":1,"a":1}"#,false)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"xx":1,"b":1}"#,false)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"xx":1,"c":1}"#,false)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"xx":1,"d":1}"#,false)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"all":1}"#,true)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"all":1,"foo":1}"#,true)?
+    pattern_property_case(r#"{"$defs":{"one":{"oneOf":[{"$ref":"\u0023/$defs/two"},{"required":["b"],"properties":{"b":true}},{"required":["xx"],"patternProperties":{"x":true}},{"required":["all"],"unevaluatedProperties":true}]},"two":{"oneOf":[{"required":["c"],"properties":{"c":true}},{"required":["d"],"properties":{"d":true}}]}},"oneOf":[{"$ref":"\u0023/$defs/one"},{"required":["a"],"properties":{"a":true}}],"unevaluatedProperties":false}"#,r#"{"all":1,"a":1}"#,false)?
+    pattern_property_case(r#"{"if":{"patternProperties":{"foo":{"type":"string"}}},"unevaluatedProperties":false}"#,r#"{"foo":"a"}"#,true)?
+    pattern_property_case(r#"{"if":{"patternProperties":{"foo":{"type":"string"}}},"unevaluatedProperties":false}"#,r#"{"bar":"a"}"#,false)?
+    pattern_property_case(r#"{"properties":{"foo":{"patternProperties":{"^bar$":{"type":"string"}}}},"unevaluatedProperties":false}"#,r#"{"foo":{"bar":"foo"}}"#,true)?
+    pattern_property_case(r#"{"properties":{"foo":{"patternProperties":{"^bar$":{"type":"string"}}}},"unevaluatedProperties":false}"#,r#"{"foo":{"bar":"foo"},"bar":"bar"}"#,false)?
+}
+
+test "pattern property coverage combines all local and successful adjacent schemas" {
+    pattern_property_case(r#"{"properties":{"x":{"type":"integer"}},"patternProperties":{"^x":{"minimum":2}},"additionalProperties":false}"#,r#"{"x":2}"#,true)?
+    pattern_property_case(r#"{"properties":{"x":{"type":"integer"}},"patternProperties":{"^x":{"minimum":2}},"additionalProperties":false}"#,r#"{"x":1}"#,false)?
+    pattern_property_case(r#"{"properties":{"x":{"type":"integer"}},"patternProperties":{"^x":{"minimum":2}},"additionalProperties":false}"#,r#"{"x":"yes"}"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"x":{"type":"integer"},"^x":{"maximum":3}},"additionalProperties":false}"#,r#"{"x":2}"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"x":{"type":"integer"},"^x":{"maximum":3}},"additionalProperties":false}"#,r#"{"x":4}"#,false)?
+    pattern_property_case(r#"{"additionalProperties":false,"patternProperties":{"^x":true}}"#,r#"{"x":1}"#,true)?
+    pattern_property_case(r#"{"additionalProperties":false,"patternProperties":{"^x":false}}"#,r#"{"x":1}"#,false)?
+    pattern_property_case(r#"{"additionalProperties":false,"patternProperties":{"^x":true}}"#,r#"{"y":1}"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"oo":true},"additionalProperties":false}"#,r#"{"foo":1}"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"oo":true},"additionalProperties":false}"#,r#"{"FOO":1}"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"^x":{"type":"integer"}},"properties":{"known":true},"additionalProperties":{"type":"string"}}"#,r#"{"x":0,"known":false,"y":"yes"}"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"^x":{"type":"integer"}},"properties":{"known":true},"additionalProperties":{"type":"string"}}"#,r#"{"x":0,"known":false,"y":false}"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"^x":false}}"#,r#"null"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"^x":false}}"#,r#"[]"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"^x":false}}"#,r#"4"#,true)?
+    pattern_property_case(r#"{"patternProperties":{},"additionalProperties":false}"#,r#"{}"#,true)?
+    pattern_property_case(r#"{"patternProperties":{},"additionalProperties":false}"#,r#"{"x":1}"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"^x":true},"unevaluatedProperties":false}"#,r#"{"x":0}"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"^x":true},"unevaluatedProperties":false}"#,r#"{"x":0,"y":1}"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"^x":true},"additionalProperties":true,"unevaluatedProperties":false}"#,r#"{"x":0,"y":1}"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"^x":true},"propertyNames":{"type":"string"},"unevaluatedProperties":false}"#,r#"{"x":0,"y":1}"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"^x":true},"dependentRequired":{"x":["y"]},"unevaluatedProperties":false}"#,r#"{"x":0,"y":1}"#,false)?
+    pattern_property_case(r#"{"anyOf":[{"patternProperties":{"^a":true},"required":["missing"]},{"patternProperties":{"^b":true}}],"unevaluatedProperties":false}"#,r#"{"a":0,"b":1}"#,false)?
+    pattern_property_case(r#"{"anyOf":[{"patternProperties":{"^a":true},"required":["missing"]},{"patternProperties":{"^b":true}}],"unevaluatedProperties":false}"#,r#"{"b":1}"#,true)?
+    pattern_property_case(r#"{"anyOf":[{"patternProperties":{"^a":true}},{"patternProperties":{"^b":true}}],"unevaluatedProperties":false}"#,r#"{"a":0,"b":1}"#,true)?
+    pattern_property_case(r#"{"oneOf":[{"patternProperties":{"^a":true},"required":["a"]},{"patternProperties":{"^b":true},"required":["b"]}],"unevaluatedProperties":false}"#,r#"{"a":0}"#,true)?
+    pattern_property_case(r#"{"oneOf":[{"patternProperties":{"^a":true},"required":["a"]},{"patternProperties":{"^b":true},"required":["b"]}],"unevaluatedProperties":false}"#,r#"{"a":0,"b":1}"#,false)?
+    pattern_property_case(r#"{"allOf":[{"patternProperties":{"^a":true}},{"patternProperties":{"^b":true}}],"unevaluatedProperties":false}"#,r#"{"a":0,"b":1}"#,true)?
+    pattern_property_case(r#"{"if":{"patternProperties":{"^a":{"const":1}}},"then":{"patternProperties":{"^b":true}},"else":{"patternProperties":{"^c":true}},"unevaluatedProperties":false}"#,r#"{"a":1,"b":1}"#,true)?
+    pattern_property_case(r#"{"if":{"patternProperties":{"^a":{"const":1}}},"then":{"patternProperties":{"^b":true}},"else":{"patternProperties":{"^c":true}},"unevaluatedProperties":false}"#,r#"{"a":0,"c":1}"#,false)?
+    pattern_property_case(r#"{"properties":{"trigger":true},"dependentSchemas":{"trigger":{"patternProperties":{"^a":true}}},"unevaluatedProperties":false}"#,r#"{"trigger":null,"a":1}"#,true)?
+    pattern_property_case(r#"{"properties":{"trigger":true},"dependentSchemas":{"trigger":{"patternProperties":{"^a":true}}},"unevaluatedProperties":false}"#,r#"{"a":1}"#,false)?
+    pattern_property_case(r#"{"properties":{"outer":{"patternProperties":{"^x":true}}},"unevaluatedProperties":false}"#,r#"{"outer":{"x":1},"x":2}"#,false)?
+    pattern_property_case(r#"{"not":{"not":{"patternProperties":{"^x":true}}},"unevaluatedProperties":false}"#,r#"{"x":1}"#,false)?
+    pattern_property_case(r#"{"$defs":{"selected":{"patternProperties":{"^x":true}}},"$ref":"\u0023/$defs/selected","unevaluatedProperties":false}"#,r#"{"x":1}"#,true)?
+    pattern_property_case(r#"{"$defs":{"selected":{"patternProperties":{"^x":true}}},"$ref":"\u0023/$defs/selected","unevaluatedProperties":false}"#,r#"{"x":1,"y":2}"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"^a":{"const":1}},"$ref":"\u0023/patternProperties/%5Ea"}"#,r#"1"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"^a":{"const":1}},"$ref":"\u0023/patternProperties/%5Ea"}"#,r#"2"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"x/y":{"const":1}},"$ref":"\u0023/patternProperties/x~1y"}"#,r#"1"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"x/y":{"const":1}},"$ref":"\u0023/patternProperties/x~1y"}"#,r#"2"#,false)?
+    pattern_property_case(r#"{"patternProperties":{"^a":{"$id":"urn:wood:pattern","$anchor":"target","const":1}},"$ref":"urn:wood:pattern#target"}"#,r#"1"#,true)?
+    pattern_property_case(r#"{"patternProperties":{"^a":{"$id":"urn:wood:pattern","$anchor":"target","const":1}},"$ref":"urn:wood:pattern#target"}"#,r#"2"#,false)?
+    pattern_property_case(r#"{"allOf":[{"patternProperties":{"^x":true}}],"additionalProperties":false}"#,r#"{"x":1}"#,false)?
+}
+
+test "pattern property matching uses exact ECMAScript Unicode boundaries" {
+    pattern_property_ecma_case(r#"{"patternProperties":{"":true},"additionalProperties":false}"#,r#"{"":0,"xyz":1}"#,true)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"a$":true},"additionalProperties":false}"#,r#"{"a\n":1}"#,false)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"a$":true},"additionalProperties":false}"#,r#"{"a\r":1}"#,false)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"a$":true},"additionalProperties":false}"#,r#"{"a\u2028":1}"#,false)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"a$":true},"additionalProperties":false}"#,r#"{"a":1}"#,true)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"^.$":true},"additionalProperties":false}"#,r#"{"😀":1}"#,true)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"^.$":true},"additionalProperties":false}"#,r#"{"\r":1}"#,false)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"^.$":true},"unevaluatedProperties":false}"#,r#"{"\u2028":1}"#,false)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"^.$":true},"unevaluatedProperties":false}"#,r#"{"\u2029":1}"#,false)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"^.$":true},"unevaluatedProperties":false}"#,r#"{"😀":1}"#,true)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"^.$":true},"additionalProperties":false}"#,r#"{"":1}"#,false)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"^.$":true},"additionalProperties":false}"#,r#"{"ab":1}"#,false)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"^.{2}$":true},"additionalProperties":false}"#,r#"{"😀a":1}"#,true)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"[^]":true},"additionalProperties":false}"#,r#"{"\n":1}"#,true)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"^\\.$":true},"additionalProperties":false}"#,r#"{".":1}"#,true)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"^\\.$":true},"additionalProperties":false}"#,r#"{"a":1}"#,false)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"^[a&&b]$":true},"additionalProperties":false}"#,r#"{"&":1}"#,true)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"^[😀-🙏]$":true},"additionalProperties":false}"#,r#"{"😃":1}"#,true)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"^[😀-🙏]$":true},"additionalProperties":false}"#,r#"{"🦊":1}"#,false)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"^a{0}$":true},"unevaluatedProperties":false}"#,r#"{"":1}"#,true)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"^a{0}$":true},"unevaluatedProperties":false}"#,r#"{"a":1}"#,false)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"":true,"^.$":false},"additionalProperties":false}"#,r#"{"😀":1}"#,false)?
+    pattern_property_ecma_case(r#"{"patternProperties":{"":true,"^.$":false},"additionalProperties":false}"#,r#"{"\n":1}"#,true)?
+}
+
+
+test "typed pattern property construction retains text and evaluates all matching schemas" {
+    let schema=Schema.with_pattern_property(Schema.typed(.Object),"^a",Schema.boolean(true))?
+    let schema=Schema.with_pattern_property(move schema,"a$",Schema.typed(.Integer))?
+    let schema=Schema.with_additional_properties(move schema,Schema.boolean(false))?
+    assert schema.encode()==r#"{"type":"object","patternProperties":{"^a":true,"a$":{"type":"integer"}},"additionalProperties":false}"#
+    validate(schema,wood.json.parse(r#"{"a":1}"#)?,100000u64)?
+    let invalid=try {validate(schema,wood.json.parse(r#"{"a":"x"}"#)?,100000u64)?;false} catch {
+        ValidationError.Mismatch{schema_path,instance_path,keyword}=>schema_path=="/patternProperties/a$/type"&&instance_path=="/a"&&keyword=="type",_=>?,
+    }
+    assert invalid
+    let replaced=Schema.with_pattern_property(schema,"^a",Schema.boolean(false))?
+    assert replaced.encode()==r#"{"type":"object","patternProperties":{"^a":false,"a$":{"type":"integer"}},"additionalProperties":false}"#
+    let escaped=Schema.parse(r#"{"patternProperties":{"~/":{"type":"integer"}}}"#)?
+    let invalid=try {validate(escaped,wood.json.parse(r#"{"~/":false}"#)?,100000u64)?;false} catch {
+        ValidationError.Mismatch{schema_path,instance_path,keyword}=>schema_path=="/patternProperties/~0~1/type"&&instance_path=="/~0~1"&&keyword=="type",_=>?,
+    }
+    assert invalid
+    let bad_map=Schema.parse(r#"{"patternProperties":false}"#)?
+    let invalid=try {let _=Schema.with_pattern_property(bad_map,"^x",Schema.any())?;false} catch {Error.InvalidKeyword{..}=>true,_=>?}
+    assert invalid
+}
+
+test "pattern property syntax and nested schemas fail closed before instance evaluation" {
+    for pair in [
+        (r#"{"patternProperties":null}"#,"/patternProperties"),
+        (r#"{"patternProperties":[]}"#,"/patternProperties"),
+        (r#"{"patternProperties":{"[":true}}"#,"/patternProperties/["),
+        (r#"{"patternProperties":{"^x":null}}"#,"/patternProperties/^x"),
+    ] {
+        let (source,path)=pair
+        let invalid=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path==path,_=>?,
+        }
+        assert invalid
+    }
+    for pair in [
+        (r#"{"patternProperties":{"(x)":true}}"#,"/patternProperties/(x)"),
+        (r#"{"patternProperties":{"\\p{Letter}":true}}"#,"/patternProperties/\\p{Letter}"),
+        (r#"{"anyOf":[true,{"patternProperties":{"(?=a)a":true}}]}"#,"/anyOf/1/patternProperties/(?=a)a"),
+        (r#"{"patternProperties":{"^x":{"pattern":"(a)"}}}"#,"/patternProperties/^x/pattern"),
+    ] {
+        let (source,path)=pair
+        let refused=try {validate(Schema.parse(source)?,.Null,100000u64)?;false} catch {
+            ValidationError.Unsupported{schema_path}=>schema_path==path,_=>?,
+        }
+        assert refused
+    }
+    let budget=2u64
+    let raw=wood.json.parse(r#"{"patternProperties":{"^a*a*a*$":true}}"#)?
+    let limit=try {let _=local_pattern_property_covered(raw,"aaaaaaaa","",mut budget)?;false} catch {
+        ValidationError.Limit=>true,_=>?,
+    }
+    assert limit
+    let name=""
+    for _ in 0u64..2048u64{name.push("a")}
+    let remaining=1000u64
+    let limit=try {let _=local_pattern_property_covered(raw,name,"",mut remaining)?;false} catch {
+        ValidationError.Limit=>true,_=>?,
+    }
+    assert limit
+}

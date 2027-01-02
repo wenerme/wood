@@ -34,9 +34,51 @@ pub struct Catalog {
     pub types: Vec<ServiceType>
 }
 
+/// Exact instance metadata lookup, with no fallback to a configuration key.
+/// Refuse ambiguous IDs in a supplied snapshot instead of choosing its first.
 pub fn Catalog.find_instance(catalog: Catalog, id: str) -> Option<Instance> {
-    for item in catalog.instances { if item.id == id { return .Some(item.clone()) } }
-    .None
+    let found:Option<Instance>=.None
+    for item in catalog.instances {
+        if item.id==id {
+            if found.is_some(){return .None}
+            found=.Some(item.clone())
+        }
+    }
+    found
+}
+
+/// Canonical public instance metadata used by woctl catalog output.
+/// Read-only mode is descriptive, not an authorization claim.
+pub fn Instance.to_value(instance:Instance)->std.json.Value {
+    let info=std.json.object()
+    info.push("id",.Str{value:instance.id.clone()})
+    info.push("type",.Str{value:instance.type_id.clone()})
+    if instance.description is .Some(description){info.push("description",.Str{value:description.clone()})}
+    info.push("readOnly",.Bool{value:instance.read_only})
+    if instance.key is .Some(key){info.push("key",.Str{value:key.clone()})}
+    if instance.title is .Some(title){info.push("title",.Str{value:title.clone()})}
+    if instance.summary is .Some(summary){info.push("summary",.Str{value:summary.clone()})}
+    info.finish()
+}
+
+/// Admit one public metadata snapshot, independently of a registered type.
+/// No registration, endpoint, actual config values, credentials or routing.
+pub fn Instance.from_value(document:std.json.Value)->Instance fails {Error} {
+    wood.json.validate_unique_dom(document) catch {_=>fail .InvalidDefinition}
+    description_keys(document,["id","type","description","readOnly","key","title","summary"])?
+    let .Some(id)=description_string(document,"id")? else {fail .InvalidDefinition}
+    let .Some(type_id)=description_string(document,"type")? else {fail .InvalidDefinition}
+    let .Some(read_only)=description_bool(document,"readOnly")? else {fail .InvalidDefinition}
+    if id.trim().is_empty() || type_id.trim().is_empty(){fail .InvalidDefinition}
+    let key=description_string(document,"key")?
+    if key is .Some(value){if value.trim().is_empty(){fail .InvalidDefinition}}
+    Instance{
+        id:id.clone(),type_id:type_id.clone(),read_only,
+        description:description_string(document,"description")?,
+        key:move key,
+        title:description_string(document,"title")?,
+        summary:description_string(document,"summary")?,
+    }
 }
 
 /// Exact registered type lookup. Refuse duplicate descriptors rather than

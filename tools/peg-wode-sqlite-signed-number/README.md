@@ -45,5 +45,29 @@ This replaces the prior isolated generated number snapshot (no duplicated
 numeric parser or semantic hook); existing unsigned `generate.sh` delegates
 to this canonical generation entry point. Old unsigned oracle provenance is
 retained unchanged. The generated parser remains private, with no runtime
-PEG dependency or host capability. Source-only candidate pending Blood
-compiler, both old/new Native suites and freestanding importer proof.
+PEG dependency or host capability. Both old and new interfaces verified below.
+
+
+## Verified implementation receipt
+
+Exact Wood main `86edb217be96b38d915a8f2fad47d0c5ae0cea59` plus this
+isolated overlay, pinned Blood 0.0.30: library and new independent importer
+check/lint zero findings. Native lexical suite 13/13, including original
+963 unsigned outcomes and new 2,231 signed outcomes; both separate unsigned
+and signed consumers 1/1. Both independent oracle `--check` runs and
+canonical dual-start regeneration byte-identical. `blood pkg lock` verified
+five dependencies, lock byte-identical.
+
+Freestanding release `wasm32-unknown-unknown` actual Wasmtime and Node:
+
+- `wood.examples.sqlite_signed_number.wood_sqlite_signed_number_smoke`:
+  47,140 bytes, SHA-256
+  `dd7371d54d58219aacaef835a1630f3dde3594b23de8ab674e92fdc9b97d9689`;
+  return1, zero imports.
+- Existing `wood.examples.sqlite_number.wood_sqlite_number_smoke` recompiled
+  against the canonical dual-start program: 34,456 bytes, SHA-256
+  `50798ec792dcf35cb6ddf332123ecb5c204ee37975b40bf79dbffc6f9b75e712`;
+  return1, zero imports (previous single-start baseline 34,207 bytes).
+
+This verifies both typed lexical paths after consolidation, not full SQL or
+browser compatibility.

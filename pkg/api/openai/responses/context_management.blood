@@ -1,0 +1,69 @@
+namespace wood.api.openai.responses
+
+/// Open provider configuration type. Compaction is the only documented kind
+/// in the SDK pin. Metadata is not executed or interpreted.
+@derive(std.Eq)
+pub enum ContextManagementKind { Compaction, Unknown{wire:str} }
+pub fn ContextManagementKind.from_wire(s:str)->ContextManagementKind{
+    if s=="compaction"{return .Compaction}
+    .Unknown{wire:s.clone()}
+}
+pub fn ContextManagementKind.wire(v:ContextManagementKind)->str{
+    match v{.Compaction=>"compaction",.Unknown{wire}=>wire.clone()}
+}
+pub struct ContextManagement {
+    pub kind:ContextManagementKind
+    /// Provider-declared integer field; retain signed values within i64.
+    /// No local token accounting or threshold policy.
+    pub compact_threshold:std.FieldPatch<i64> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ContextManagement.compaction()->ContextManagement{
+    ContextManagement{kind:.Compaction}
+}
+pub fn ContextManagement.from_value(v:std.json.Value)->ContextManagement fails {wood.api.wire.WireError}{
+    ContextManagement{
+        kind:ContextManagementKind.from_wire(wood.api.wire.required_string(v,"type")?),
+        compact_threshold:wood.api.wire.field_i64(v,"compact_threshold")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["type","compact_threshold"])?,
+    }
+}
+pub fn ContextManagement.to_value(v:ContextManagement)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:v.kind.wire()})
+    match v.compact_threshold{
+        .Unchanged=>{},
+        .Clear=>{b.push("compact_threshold",.Null)},
+        .Set{value}=>{b.push("compact_threshold",.Number{value:std.json.Number{text:std.text.show(value)}})},
+    }
+    v.extensions.merge(b.finish(),["type","compact_threshold"])?
+}
+pub fn ContextManagement.decode(v:str)->ContextManagement fails {std.json.Bad,wood.api.wire.WireError}{
+    ContextManagement.from_value(wood.api.wire.parse_object(v)?)?
+}
+pub fn ContextManagement.encode(v:ContextManagement)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+priv fn read_context_management(v:std.json.Value)->std.FieldPatch<Vec<ContextManagement>> fails {wood.api.wire.WireError}{
+    match read_shape(v,"context_management",.Array)?{
+        .Unchanged=>.Unchanged,
+        .Clear=>.Clear,
+        .Set{value}=>{
+            let entries=Vec.new<ContextManagement>()
+            for i in 0u64..value.len(){
+                let .Some(item)=value.at_view(i) else{fail .OutOfRange{field:"context_management"}}
+                entries.push(ContextManagement.from_value(item.to_owned())?)
+            }
+            .Set{value:move entries}
+        },
+    }
+}
+priv fn emit_context_management(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<ContextManagement>>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},
+        .Clear=>{b.push("context_management",.Null)},
+        .Set{value}=>{
+            let entries=std.buf.new<std.json.Value>()
+            for item in value{entries.push(item.to_value()?)}
+            b.push("context_management",.List{items:move entries})
+        },
+    }
+}

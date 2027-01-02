@@ -112,3 +112,21 @@ pub fn composed_type_fixture()->bool fails {wood.service.Error,wood.jsonschema.V
 test "independent consumer combines public type snapshots without route or runtime" {
     assert composed_type_fixture()?
 }
+
+/// Reconstruct a caller-visible instance metadata snapshot, not its runtime
+/// or configuration. Separate type, identifier and optional short key.
+pub fn instance_metadata_fixture()->bool fails {wood.service.Error,std.json.Bad} {
+    let wire=r#"{"id":"fixture-route","type":"example.window","description":"Page window","readOnly":true,"key":"window"}"#
+    let instance=wood.service.Instance.from_value(std.json.Value.parse(wire)?)?
+    if instance.to_value().encode()!=wire{return false}
+    let registered=wood.service.ServiceType{id:"example.window",description:.None,public_config_schema:.None}
+    let catalog=wood.service.Catalog{instances:[instance],types:[registered]}
+    let .Some(found)=catalog.find_instance("fixture-route") else {return false}
+    let .Some(kind)=catalog.find_type(found.type_id) else {return false}
+    let .Some(short)=catalog.find_instance_by_key("window") else {return false}
+    kind.id=="example.window" && short.id==found.id && catalog.find_instance("window").is_none()
+}
+
+test "independent portable consumer imports instance metadata without registration or route resolution" {
+    assert instance_metadata_fixture()?
+}
