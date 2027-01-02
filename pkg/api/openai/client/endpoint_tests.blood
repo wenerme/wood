@@ -1,0 +1,56 @@
+namespace wood.api.openai.client
+
+priv fn fixture_operation()->wood.req.Operation {
+    wood.req.Operation{id:"models.list",method:.Some("GET"),path:[.Literal{value:"models"}],response_format:.Json,replay:.Idempotent}
+}
+
+test "optional provider binding rejects unrelated authorities, path escapes and routing headers" {
+    let endpoint=Endpoint.new("https://example.test/v1")?
+    let base_request=wood.req.resolve(endpoint.client(),fixture_operation(),wood.req.Options.new(),[])?
+    for url in [
+        "https://example.test.evil/v1/models",
+        "https://example.test@evil.test/v1/models",
+        "https://example.test:443/v1/models",
+        "http://example.test/v1/models",
+        "https://example.test/v10/models",
+        "https://example.test/v1/../models",
+        "https://example.test/v1/%2e%2E/models",
+        "https://example.test/v1/.%2e/models",
+        "https://example.test/v1/models#fragment",
+        "https://example.test/v1/\\unrelated.test/models",
+        "https://example.test/v1/models\n",
+    ] {
+        let request=base_request.clone()
+        request.url=url.clone()
+        let refused=try {let _=endpoint.bind(move request)?;false} catch {Error.EndpointMismatch=>true,_=>?}
+        assert refused
+    }
+    for name in ["Authorization","AUTHORIZATION","Host","Proxy-Authorization"] {
+        let request=base_request.clone()
+        request.headers.push(wood.req.Field{name:name.clone(),value:"fixture-only"})
+        let refused=try {let _=endpoint.bind(move request)?;false} catch {Error.RestrictedHeader=>true,_=>?}
+        assert refused
+    }
+    let declaration=endpoint.bind(base_request)?
+    let recovered=Declaration.into_request(move declaration)
+    assert recovered.url=="https://example.test/v1/models"&&recovered.headers.len()==0u64
+}
+
+test "bearer is explicit TLS-only and never included in declared defaults or error data" {
+    let http=Endpoint.new("http://127.0.0.1:8080/v1")?
+    let refused=try {let _=Endpoint.with_bearer(move http,"fixture")?;false} catch {Error.InsecureBearerEndpoint=>true,_=>?}
+    assert refused
+    for token in [""," ","fixture token","a\r\nb","a\tb","a=b","=","中文"] {
+        let endpoint=Endpoint.new("https://example.test/v1")?
+        let refused=try {let _=Endpoint.with_bearer(move endpoint,token)?;false} catch {Error.InvalidBearer=>true,_=>?}
+        assert refused
+    }
+    let endpoint=Endpoint.with_bearer(Endpoint.new("https://example.test/v1/")?,"fixture._~+/-==")?
+    assert endpoint.client().defaults.headers.len()==0u64
+    assert endpoint.base_url()=="https://example.test/v1"
+    let request=wood.req.resolve(endpoint.client(),fixture_operation(),wood.req.Options.new(),[])?
+    let declaration=endpoint.bind(move request)?
+    assert declaration.as_request().headers.len()==0u64
+    let invalid=try {let _=Endpoint.new("https://user@example.test/v1")?;false} catch {wood.req.RequestError.InvalidBaseUrl=>true,_=>?}
+    assert invalid
+}

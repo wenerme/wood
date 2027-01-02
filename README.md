@@ -39,7 +39,7 @@ Bootstrap downloads the pinned released compiler and optional Wasmtime host, val
 | pkg/api/anthropic, pkg/api/google | Native Messages, GenerateContent and Interactions DTOs, metadata and fixture contracts. |
 | pkg/api/jina | Rerank metadata and native request/response views. |
 | pkg/api/openai/operations | Direct Chat/Responses operation binding and typed outcomes over req. |
-| pkg/api/wecom, pkg/api/wecom/operations, pkg/client/wecom | Native token/user operations and optional stateful token lifecycle client. |
+| pkg/api/wecom, pkg/api/wecom/operations, pkg/api/wecom/client | Native token/user operations and optional stateful token lifecycle client. |
 | pkg/api/openrouter | Provider bindings to compatible existing wire protocols and explicit Responses state policy. |
 | pkg/api/catalog | Composition of protocol definitions and a separate provider catalog. |
 | pkg/json | Strict JSON, field presence, ordered edits and exact integers. |

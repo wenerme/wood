@@ -1,6 +1,6 @@
 # OpenAI operation declarations
 
-`wood.api.openai.operations` binds native Chat Completions and Responses definitions to `wood.req`. It is a capability-free consumer of the native wire models and request contract, not a `wood.client.openai` wrapper or an HTTP dependency. `wood.api.openai` remains independently useful without request/transport definitions.
+`wood.api.openai.operations` binds native Chat Completions and Responses definitions to `wood.req`. It is a capability-free consumer of the native wire models and request contract, not a `wood.api.openai.client` wrapper or an HTTP dependency. `wood.api.openai` remains independently useful without request/transport definitions.
 
 The declaration functions `chat_operation(stream)` and `responses_operation(stream)` preserve the endpoint identifiers from the native metadata. Operation path segments are relative to a configured API prefix; `default_client()` uses `https://api.openai.com/v1`, while OpenAI-compatible deployments may supply their own versioned prefix. The operation declares POST, JSON or stream response format, and a conservative non-idempotent replay hint.
 

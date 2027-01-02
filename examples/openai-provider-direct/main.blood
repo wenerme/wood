@@ -1,0 +1,193 @@
+namespace wood.examples.openai_provider_direct
+
+priv fn bytes(value:str)->Vec<u8> {
+    let out=Vec.new<u8>()
+    for i in 0u64..value.len(){out.push(value.byte(i))}
+    move out
+}
+priv fn header(request:wood.req.Request,name:str)->Option<str>{
+    for h in request.headers{if h.name==name{return .Some(h.value.clone())}}
+    .None
+}
+
+priv fn chat_request()->wood.api.openai.chat.Request {
+    wood.api.openai.chat.Request{
+        model:"fixture",
+        messages:[wood.api.openai.chat.Message{role:.User,content:.Set{value:.Text{text:"hi"}},extensions:wood.api.wire.Extensions.empty()}],
+        extensions:wood.api.wire.Extensions.empty(),
+    }
+}
+
+priv fn responses_request()->wood.api.openai.responses.CreateRequest {
+    let request=wood.api.openai.responses.CreateRequest.new()
+    request.model=.Set{value:"fixture"}
+    request.input=.Set{value:.Text{text:"hi"}}
+    request.stream=.Set{value:true}
+    request
+}
+
+priv fn chat_reply()->str {
+    r#"{"id":"chat_fixture","object":"chat.completion","created":1,"model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"future":9007199254740993}"#
+}
+priv service BufferedProbe{fn count()->u64;}
+priv layer wood.req.Transport.ProviderFixture:wood.req.Transport,BufferedProbe {
+    let calls:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0u64)
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError} {
+        std.sync.Shared.with_mutex<u64,()>(calls,|mut n:u64|{n=n+1u64})
+        assert request.url.starts_with("https://offline.example.test/custom/v1/")
+        assert header(request,"authorization")==.Some("Bearer fixture-only")
+        if request.operation_id=="request" {
+            assert request.method=="GET"&&request.body.is_none()&&request.replay==.Unknown
+            assert request.url=="https://offline.example.test/custom/v1/models"||request.url=="https://offline.example.test/custom/v1/models?limit=0"
+            return wood.req.Response{
+                status:200u16,
+                headers:[wood.req.Field{name:"x-fixture",value:"direct"}],
+                body:bytes(r#"{"data":[]}"#),
+            }
+        }
+        assert request.operation_id=="chat/completions"&&request.method=="POST"
+        assert request.replay==.NonIdempotent&&request.response_format==.Json
+        assert header(request,"content-type")==.Some("application/json")
+        let .Some(payload)=request.body else {fail .Unavailable}
+        let text:Option<str> = try payload.clone().into_str()
+        assert text==.Some(r#"{"model":"fixture","messages":[{"role":"user","content":"hi"}]}"#)
+        if request.url.ends_with("?redirect=1"){
+            return wood.req.Response{status:307u16,headers:[wood.req.Field{name:"location",value:"https://unrelated.example.test/collect"}],body:bytes("redirect")}
+        }
+        assert request.url=="https://offline.example.test/custom/v1/chat/completions"
+        wood.req.Response{status:200u16,headers:[wood.req.Field{name:"x-request-id",value:"chat-id"}],body:bytes(chat_reply())}
+    }
+    fn count()->u64 {std.sync.Shared.with_mutex<u64,u64>(calls,|mut n:u64|->u64{n})}
+}
+
+priv struct Capture {pub heads:u64,pub chunks:u64,pub body:str}
+priv service StreamProbe{fn chunks()->u64;fn body()->str;}
+priv layer wood.req.StreamSink.ProviderSink:wood.req.StreamSink,StreamProbe {
+    let state:std.sync.Shared<std.sync.Mutex<Capture>>=std.sync.Shared.new_mutex<Capture>(Capture{heads:0u64,chunks:0u64,body:""})
+    fn head(head:wood.req.ResponseHead)->bool {
+        std.sync.Shared.with_mutex<Capture,bool>(state,|mut c:Capture|->bool{
+            if c.heads!=0u64{return false}
+            assert head.status==200u16&&head.headers[0].name=="content-type"&&head.headers[0].value=="text/event-stream"
+            c.heads=c.heads+1u64
+            true
+        })
+    }
+    fn chunk(data:Vec<u8>)->bool {
+        std.sync.Shared.with_mutex<Capture,bool>(state,|mut c:Capture|->bool{
+            let text:Option<str> = try data.clone().into_str()
+            let .Some(value)=text else {return false}
+            if c.heads!=1u64{return false}
+            c.body.push(value)
+            c.chunks=c.chunks+1u64
+            true
+        })
+    }
+    fn chunks()->u64 {std.sync.Shared.with_mutex<Capture,u64>(state,|mut c:Capture|->u64{c.chunks})}
+    fn body()->str {std.sync.Shared.with_mutex<Capture,str>(state,|mut c:Capture|->str{c.body.clone()})}
+}
+
+priv service StreamCalls{fn count()->u64;}
+priv layer wood.req.StreamTransport.ProviderStream:wood.req.StreamTransport,StreamCalls needs {wood.req.StreamSink,StreamProbe} {
+    let calls:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0u64)
+    fn stream(request:wood.req.Request) fails {wood.req.TransportError} {
+        std.sync.Shared.with_mutex<u64,()>(calls,|mut n:u64|{n=n+1u64})
+        assert request.method=="POST"
+        if request.operation_id=="responses"{assert request.replay==.NonIdempotent}
+        else{assert request.operation_id=="request"&&request.replay==.Unknown}
+        assert request.url=="https://offline.example.test/custom/v1/responses"&&request.response_format==.Stream
+        assert header(request,"authorization")==.Some("Bearer fixture-only")
+        let .Some(payload)=request.body else {fail .Unavailable}
+        let text:Option<str> = try payload.clone().into_str()
+        assert text==.Some(r#"{"input":"hi","model":"fixture","stream":true}"#)
+        if !wood.req.StreamSink.head(wood.req.ResponseHead{status:200u16,headers:[wood.req.Field{name:"content-type",value:"text/event-stream"}]}){fail .Cancelled}
+        if !wood.req.StreamSink.chunk(bytes("data: first\n\n")){fail .Cancelled}
+        assert StreamProbe.chunks()==1u64
+        if !wood.req.StreamSink.chunk(bytes("data: second\n\n")){fail .Cancelled}
+        assert StreamProbe.chunks()==2u64
+    }
+    fn count()->u64 {std.sync.Shared.with_mutex<u64,u64>(calls,|mut n:u64|->u64{n})}
+}
+
+priv fn provider()->wood.api.openai.client.Endpoint fails {wood.req.RequestError,wood.api.openai.client.Error}{
+    let endpoint=wood.api.openai.client.Endpoint.new("https://offline.example.test/custom/v1/")?
+    wood.api.openai.client.Endpoint.with_bearer(move endpoint,"fixture-only")?
+}
+
+/// External consumer runs existing typed binders and a direct declarative
+/// request through one optional endpoint policy. No network capability.
+pub fn probe()->bool fails {wood.req.RequestError,wood.api.wire.WireError,wood.api.openai.client.Error,wood.req.TransportError,std.Malformed} {
+    let endpoint=provider()?
+    let client=endpoint.client()
+    let options=wood.req.Options.new()
+    let chat=endpoint.bind(wood.api.openai.operations.prepare_typed_chat(client,options,chat_request())?)?
+    let stream=endpoint.bind(wood.api.openai.operations.prepare_typed_responses(client,options,responses_request())?)?
+    assert endpoint.base_url()=="https://offline.example.test/custom/v1"
+    assert client.defaults.headers.len()==0u64
+    assert header(chat.as_request(),"authorization").is_none()
+    assert header(stream.as_request(),"authorization").is_none()
+    let direct=wood.req.Declaration.get("models")
+    direct.response_format=.Json
+    let absolute=wood.req.Declaration.get("https://offline.example.test/custom/v1/models?limit=0")
+    absolute.response_format=.Json
+    let wrong_origin=wood.req.Declaration.get("https://unrelated.example.test/v1/models")
+    let wrong_override=wood.req.Declaration.get("models")
+    wrong_override.options.base_url=.Set{value:"https://unrelated.example.test/v1"}
+    let redirect_options=wood.req.Options.new()
+    redirect_options.query=[.Set{name:"redirect",value:"1"}]
+    let redirect=endpoint.bind(wood.api.openai.operations.prepare_typed_chat(client,redirect_options,chat_request())?)?
+    let unrelated=wood.api.openai.client.Endpoint.new("https://unrelated.example.test/v1")?
+    provide {wood.req.Transport.ProviderFixture}{
+        let raw=endpoint.execute(chat)?
+        let .Success{raw:original,value}=wood.api.openai.operations.decode_typed_chat(raw) else {return false}
+        assert original.headers[0].value=="chat-id"&&original.body.clone().into_str()?==chat_reply()
+        assert value.choices[0].message.content==.Set{value:"ok"}
+        assert value.extensions.wire().encode()==r#"{"future":9007199254740993}"#
+        assert BufferedProbe.count()==1u64
+        let direct_raw=endpoint.request(direct)?
+        assert direct_raw.headers[0].value=="direct"&&direct_raw.body.clone().into_str()?==r#"{"data":[]}"#
+        assert BufferedProbe.count()==2u64
+        let absolute_raw=endpoint.request(absolute)?
+        assert absolute_raw.status==200u16&&absolute_raw.headers[0].value=="direct"
+        assert BufferedProbe.count()==3u64
+        let direct_cross=try {let _=endpoint.request(wrong_origin)?;false} catch {wood.api.openai.client.Error.EndpointMismatch=>true,_=>?}
+        let override_cross=try {let _=endpoint.request(wrong_override)?;false} catch {wood.api.openai.client.Error.EndpointMismatch=>true,_=>?}
+        assert direct_cross&&override_cross&&BufferedProbe.count()==3u64
+        let redirect_raw=endpoint.execute(redirect)?
+        assert redirect_raw.status==307u16&&redirect_raw.headers[0].value=="https://unrelated.example.test/collect"
+        assert BufferedProbe.count()==4u64 // no follow or retry
+        let cross=try {let _=unrelated.execute(chat)?;false} catch {wood.api.openai.client.Error.EndpointMismatch=>true,_=>?}
+        let wrong=try {let _=endpoint.execute(stream)?;false} catch {wood.api.openai.client.Error.WrongResponseMode=>true,_=>?}
+        assert cross&&wrong&&BufferedProbe.count()==4u64
+        assert header(chat.as_request(),"authorization").is_none()
+    }
+    provide {wood.req.StreamSink.ProviderSink,wood.req.StreamTransport.ProviderStream}{
+        let wrong=try {endpoint.stream(chat)?;false} catch {wood.api.openai.client.Error.WrongResponseMode=>true,_=>?}
+        assert wrong&&StreamCalls.count()==0u64
+        endpoint.stream(stream)?
+        assert StreamCalls.count()==1u64&&StreamProbe.chunks()==2u64
+        assert StreamProbe.body()=="data: first\n\ndata: second\n\n"
+    }
+    // Direct streaming shares the exact same endpoint and credential
+    // boundary, but does not need a named Operation or wrapper method.
+    let direct_stream=wood.req.Declaration.post("responses")
+    direct_stream.options.body=.Set{value:.Json{value:responses_request().to_value()?}}
+    direct_stream.response_format=.Stream
+    let wrong_stream=wood.req.Declaration.post("https://unrelated.example.test/v1/responses")
+    wrong_stream.response_format=.Stream
+    provide {wood.req.StreamSink.ProviderSink,wood.req.StreamTransport.ProviderStream}{
+        let cross=try {endpoint.stream_request(wrong_stream)?;false} catch {wood.api.openai.client.Error.EndpointMismatch=>true,_=>?}
+        assert cross&&StreamCalls.count()==0u64
+        endpoint.stream_request(direct_stream)?
+        assert StreamCalls.count()==1u64&&StreamProbe.chunks()==2u64
+        assert StreamProbe.body()=="data: first\n\ndata: second\n\n"
+    }
+    header(stream.as_request(),"authorization").is_none()
+}
+
+@export("wood_openai_provider_direct_smoke")
+pub fn wood_openai_provider_direct_smoke()->u32 {
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+
+test "external provider binding preserves typed and ordinary requests, raw responses and streaming" {assert probe()?}

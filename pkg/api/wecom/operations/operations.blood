@@ -21,11 +21,21 @@ pub fn token_request(input: wood.api.wecom.TokenRequest) -> wood.req.Request fai
     wood.req.resolve(endpoint(),get_token(),options,[])?
 }
 
-pub fn user_request(input: wood.api.wecom.UserRequest, token: str) -> wood.req.Request fails {InputError, wood.req.RequestError} {
+/// User-specific declaration, with no credential acquisition or injection.
+pub fn user_options(input: wood.api.wecom.UserRequest) -> wood.req.Options fails {InputError} {
     if input.userid.len() == 0 || input.userid.len() > 64 { fail .InvalidUser }
-    if token.len() == 0 { fail .InvalidToken }
     let options = wood.req.Options.new()
-    options.query = [.Set{name:"access_token",value:token.clone()},.Set{name:"userid",value:input.userid.clone()}]
+    options.query = [.Set{name:"userid",value:input.userid.clone()}]
+    options
+}
+
+pub fn user_request(input: wood.api.wecom.UserRequest, token: str) -> wood.req.Request fails {InputError, wood.req.RequestError} {
+    let options = user_options(input)?
+    if token.len() == 0 { fail .InvalidToken }
+    let query = Vec.new<wood.req.Edit>()
+    query.push(.Set{name:"access_token",value:token.clone()})
+    for edit in options.query { query.push(edit.clone()) }
+    options.query = move query
     wood.req.resolve(endpoint(),get_user(),options,[])?
 }
 

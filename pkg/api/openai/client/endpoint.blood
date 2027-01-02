@@ -1,0 +1,173 @@
+namespace wood.api.openai.client
+
+/// Optional provider binding, not another protocol or HTTP execution
+/// framework. The credential is never copied into Client.defaults or
+/// an inspectable Declaration. The supplied transport remains explicit.
+pub struct Endpoint {
+    priv base: str
+    priv bearer: Option<str>
+}
+
+/// A credential-free, endpoint-bound request. Callers can inspect it,
+/// or recover the ordinary request for their own execution policy.
+pub struct Declaration {
+    priv base: str
+    priv request: wood.req.Request
+}
+
+@derive(Copy, std.Eq)
+pub enum Error {
+    InvalidBearer
+    InsecureBearerEndpoint
+    EndpointMismatch
+    RestrictedHeader
+    WrongResponseMode
+}
+
+/// The explicit base includes the API prefix (e.g. /v1). Reuse
+/// wood.req's own base validation and normalization without executing
+/// an operation, rather than introducing a competing URL parser.
+pub fn Endpoint.new(base_url: str) -> Endpoint fails {wood.req.RequestError} {
+    let probe=wood.req.Operation{
+        id:"openai.endpoint",
+        method:.Some("GET"),
+        path:[],
+        response_format:.Bytes,
+        replay:.Unknown,
+    }
+    let resolved=wood.req.resolve(wood.req.Client.new(base_url),probe,wood.req.Options.new(),[])?
+    Endpoint{base:resolved.url.clone(),bearer:.None}
+}
+
+pub fn Endpoint.base_url(endpoint:Endpoint)->str {endpoint.base.clone()}
+
+/// A credential-free client for any existing declarative operation.
+/// Caller overrides are resolved normally, but bind refuses requests
+/// leaving this endpoint's exact configured base boundary.
+pub fn Endpoint.client(endpoint:Endpoint)->wood.req.Client {
+    wood.req.Client.new(endpoint.base)
+}
+
+// RFC 6750 bearer-token alphabet. No whitespace, control characters,
+// empty token or embedded padding. An explicit small header bound keeps
+// untrusted configuration from allocating an unbounded credential copy.
+priv fn valid_bearer(token:str)->bool {
+    if token.len()==0u64||token.len()>8192u64{return false}
+    let padding=false
+    let content=false
+    for i in 0u64..token.len(){
+        let c=token.byte(i)
+        if c==61u8{padding=true;continue}
+        if padding{return false}
+        if (c>=48u8&&c<=57u8)||(c>=65u8&&c<=90u8)||(c>=97u8&&c<=122u8)||
+            c==45u8||c==46u8||c==95u8||c==126u8||c==43u8||c==47u8 {
+            content=true
+        }else{return false}
+    }
+    content
+}
+
+/// Bind a bearer to this explicit TLS endpoint. No environment lookup,
+/// logging, token discovery, refresh, retries, or network effects.
+pub fn Endpoint.with_bearer(move endpoint:Endpoint,token:str)->Endpoint fails {Error} {
+    if !endpoint.base.starts_with("https://"){fail .InsecureBearerEndpoint}
+    if !valid_bearer(token){fail .InvalidBearer}
+    endpoint.bearer=.Some(token.clone())
+    move endpoint
+}
+
+priv fn matches_base(base:str,url:str)->bool {
+    if !url.starts_with(base){return false}
+    // A textual prefix is insufficient: host suffixes, userinfo and
+    // alternate ports must not be interpreted as the configured origin.
+    if url.len()>base.len(){
+        let next=url.byte(base.len())
+        if next!=47u8&&next!=63u8{return false}
+    }
+    for i in 0u64..url.len(){
+        let c=url.byte(i)
+        if c<=32u8||c>=127u8||c==92u8||c==35u8{return false}
+    }
+    // A caller can manually edit a public wood.req.Request. Reject
+    // URL dot-segment normalization tricks in the wire path rather
+    // than accepting a declaration that visibly escapes its prefix.
+    let suffix:Option<str> = try std.text.strip_prefix(url,base)
+    let .Some(tail)=suffix else {return false}
+    let query:Option<std.text.Pair> = try std.text.split_once(tail,"?")
+    let path=match query {.Some(parts)=>parts.before.clone(),.None=>tail.clone()}
+    for segment in std.text.split(path,"/"){
+        let lower=std.text.ascii_lower_str(segment)
+        if lower=="."||lower==".."||lower=="%2e"||lower==".%2e"||lower=="%2e."||lower=="%2e%2e"{return false}
+    }
+    true
+}
+
+/// Seal a resolved, credential-free request. Authorization and routing
+/// headers cannot be supplied through this convenience binding, even if
+/// the caller manually modified the ordinary Request.
+pub fn Endpoint.bind(endpoint:Endpoint,move request:wood.req.Request)->Declaration fails {Error,wood.req.RequestError} {
+    if !matches_base(endpoint.base,request.url){fail .EndpointMismatch}
+    let headers=wood.req.apply_edits(request.headers,[],true)?
+    for header in headers{
+        if header.name=="authorization"||header.name=="host"||header.name=="proxy-authorization"{
+            fail .RestrictedHeader
+        }
+    }
+    request.headers=move headers
+    Declaration{base:endpoint.base.clone(),request:move request}
+}
+
+pub fn Declaration.as_request(declaration:Declaration)->view wood.req.Request from {declaration} {
+    declaration.request
+}
+
+pub fn Declaration.into_request(move declaration:Declaration)->wood.req.Request {
+    let Declaration{request,..}=move declaration
+    move request
+}
+
+priv fn request_for(endpoint:Endpoint,declaration:Declaration,streaming:bool)->wood.req.Request fails {Error} {
+    if endpoint.base!=declaration.base{fail .EndpointMismatch}
+    if (declaration.request.response_format==.Stream)!=streaming{fail .WrongResponseMode}
+    let request=declaration.request.clone()
+    if endpoint.bearer is .Some(token){
+        // Inject only after the immutable declaration and actual endpoint
+        // have matched. Never mutate the inspectable original declaration.
+        let value="Bearer "
+        value.push(token)
+        request.headers.push(wood.req.Field{name:"authorization",value:move value})
+    }
+    move request
+}
+
+/// Execute one buffered request using the caller-provided direct
+/// transport. The raw response (including 3xx/4xx/5xx) is returned
+/// untouched; no redirect or retry policy is installed.
+pub fn Endpoint.execute(endpoint:Endpoint,declaration:Declaration)->wood.req.Response needs {wood.req.Transport} fails {Error,wood.req.TransportError} {
+    let request=request_for(endpoint,declaration,false)?
+    wood.req.execute(request)?
+}
+
+/// Stream once through the caller's explicit transport and sink.
+/// No buffering, SSE parsing, retry or replay is added here.
+pub fn Endpoint.stream(endpoint:Endpoint,declaration:Declaration) needs {wood.req.StreamTransport} fails {Error,wood.req.TransportError} {
+    let request=request_for(endpoint,declaration,true)?
+    wood.req.stream(request)?
+}
+
+/// Direct escape hatch for an ordinary HTTP declaration, without a
+/// named Operation. It uses the same resolution, endpoint binding,
+/// late credential injection, and single-send path as typed operations.
+pub fn Endpoint.request(endpoint:Endpoint,declaration:wood.req.Declaration)->wood.req.Response needs {wood.req.Transport} fails {Error,wood.req.RequestError,wood.req.TransportError} {
+    let request=wood.req.Declaration.resolve(declaration,endpoint.client())?
+    let bound=endpoint.bind(move request)?
+    endpoint.execute(bound)?
+}
+
+/// Direct streaming counterpart. Set the ordinary declaration's
+/// response_format to Stream; wrong mode still fails before I/O.
+pub fn Endpoint.stream_request(endpoint:Endpoint,declaration:wood.req.Declaration) needs {wood.req.StreamTransport} fails {Error,wood.req.RequestError,wood.req.TransportError} {
+    let request=wood.req.Declaration.resolve(declaration,endpoint.client())?
+    let bound=endpoint.bind(move request)?
+    endpoint.stream(bound)?
+}

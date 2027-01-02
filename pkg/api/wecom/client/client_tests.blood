@@ -1,0 +1,280 @@
+namespace wood.api.wecom.client
+
+priv fn bytes(text: str) -> Vec<u8> {
+    let result = Vec.new<u8>()
+    for i in 0u64..text.len() {result.push(text.byte(i))}
+    result
+}
+
+priv fn ok(text: str) -> wood.req.Response { wood.req.Response{status:200,headers:[],body:bytes(text)} }
+
+priv layer Clock.First: Clock {fn now_seconds() -> u64 {100}}
+priv layer Clock.BeforeExpiry: Clock {fn now_seconds() -> u64 {189}}
+priv layer Clock.AtExpiry: Clock {fn now_seconds() -> u64 {190}}
+priv layer Clock.Reversed: Clock {fn now_seconds() -> u64 {99}}
+
+priv layer wood.req.Transport.First: wood.req.Transport {
+    fn send(request: wood.req.Request) -> wood.req.Response fails {wood.req.TransportError} {
+        assert request.url == "https://qyapi.weixin.qq.com/cgi-bin/gettoken?corpid=fake-corp&corpsecret=fake-secret"
+        ok("{\"errcode\":0,\"access_token\":\"first\",\"expires_in\":100}")
+    }
+}
+
+priv layer wood.req.Transport.Cached: wood.req.Transport {
+    fn send(request: wood.req.Request) -> wood.req.Response fails {wood.req.TransportError} {
+        assert request.url == "https://qyapi.weixin.qq.com/cgi-bin/user/get?access_token=first&userid=alice"
+        ok("{\"errcode\":0,\"userid\":\"alice\",\"name\":\"Fixture\"}")
+    }
+}
+
+priv layer wood.req.Transport.Second: wood.req.Transport {
+    fn send(request: wood.req.Request) -> wood.req.Response fails {wood.req.TransportError} {
+        assert request.operation_id == "wecom.gettoken"
+        ok("{\"errcode\":0,\"access_token\":\"second\",\"expires_in\":100}")
+    }
+}
+
+priv layer wood.req.Transport.Invalid: wood.req.Transport {
+    fn send(request: wood.req.Request) -> wood.req.Response fails {wood.req.TransportError} {
+        assert request.operation_id == "wecom.user.get"
+        ok("{\"errcode\":42001,\"errmsg\":\"expired\"}")
+    }
+}
+
+priv layer wood.req.Transport.HttpFailure: wood.req.Transport {
+    fn send(request: wood.req.Request) -> wood.req.Response fails {wood.req.TransportError} {
+        assert request.operation_id == "wecom.user.get"
+        wood.req.Response{status:503,headers:[],body:bytes("{\"errcode\":0,\"userid\":\"alice\"}")}
+    }
+}
+
+priv layer wood.req.Transport.Busy: wood.req.Transport {
+    fn send(request: wood.req.Request) -> wood.req.Response fails {wood.req.TransportError} {
+        assert request.operation_id == "wecom.user.get"
+        ok("{\"errcode\":-1,\"errmsg\":\"system busy\"}")
+    }
+}
+
+priv fn client() -> Client {Client.new(wood.api.wecom.TokenRequest{corpid:"fake-corp",corpsecret:"fake-secret"},10)}
+
+test "token is reused until the exact early-expiry boundary; refresh is explicit transport" {
+    let c = client()
+    provide {Clock.First,wood.req.Transport.First} {
+        assert c.token()? == "first"
+    }
+    provide {Clock.BeforeExpiry,wood.req.Transport.Cached} {
+        let u = c.get_user(wood.api.wecom.UserRequest{userid:"alice"})?
+        assert u.userid()? == "alice"
+        assert u.name()? == .Set{value:"Fixture"}
+    }
+    provide {Clock.AtExpiry,wood.req.Transport.Second} {
+        assert c.token()? == "second"
+    }
+}
+
+test "server expiry invalidates cache but never transparently retries; other failures do not evict" {
+    let c = client()
+    let user = wood.api.wecom.UserRequest{userid:"alice"}
+    provide {Clock.First,wood.req.Transport.First} {assert c.token()? == "first"}
+    provide {Clock.First,wood.req.Transport.Busy} {
+        let failed = false
+        let _ = c.get_user(user) catch {
+            wood.api.wecom.BusinessError.Rejected{code,..} => {assert code == -1; failed = true; wood.api.wecom.UserResponse.from_value(wood.api.wire.parse_object("{\"errcode\":0,\"userid\":\"fixture\"}")?)?},
+            _ => ?
+        }
+        assert failed
+        assert c.token()? == "first"
+    }
+    provide {Clock.First,wood.req.Transport.HttpFailure} {
+        let failed = false
+        let _ = c.get_user(user) catch {
+            wood.req.ResponseError.HttpStatus{status} => {assert status == 503; failed = true; wood.api.wecom.UserResponse.from_value(wood.api.wire.parse_object("{\"errcode\":0,\"userid\":\"fixture\"}")?)?},
+            _ => ?
+        }
+        assert failed
+        assert c.token()? == "first"
+    }
+    provide {Clock.First,wood.req.Transport.Invalid} {
+        let result = c.get_user(user) catch {
+            wood.api.wecom.BusinessError.Rejected{code,message} => {
+                assert code == 42001
+                assert message == .Set{value:"expired"}
+                wood.api.wecom.UserResponse.from_value(wood.api.wire.parse_object("{\"errcode\":0,\"userid\":\"fixture\"}")?)?
+            },
+            _ => ?
+        }
+        assert result.userid()? == "fixture"
+    }
+    provide {Clock.First,wood.req.Transport.Second} { assert c.token()? == "second" }
+}
+
+test "clock reversal refuses reuse and invalid user does not acquire credentials" {
+    let c = client()
+    provide {Clock.First,wood.req.Transport.Cached} {
+        let invalid: Option<wood.api.wecom.UserResponse> = try c.get_user(wood.api.wecom.UserRequest{userid:""})
+        assert invalid.is_none()
+    }
+    provide {Clock.First,wood.req.Transport.First} {assert c.token()? == "first"}
+    provide {Clock.Reversed,wood.req.Transport.Cached} {
+        let backwards: Option<str> = try c.token()
+        assert backwards.is_none()
+    }
+    provide {Clock.First,wood.req.Transport.Second} {assert c.token()? == "second"}
+}
+
+priv layer wood.req.Transport.DirectGet: wood.req.Transport {
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        assert request.operation_id=="request"
+        assert request.method=="GET"
+        assert request.url=="https://qyapi.weixin.qq.com/cgi-bin/department/get?access_token=first&id=42&id=43"
+        assert request.timeout_ms==.Some(900u64) && request.body.is_none()
+        assert request.headers==[wood.req.Field{name:"x-trace",value:"offline"}]
+        ok(r#"{"errcode":0,"errmsg":"ok","department":{"id":42},"future_field":true}"#)
+    }
+}
+
+priv layer wood.req.Transport.DirectPost: wood.req.Transport {
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        assert request.operation_id=="request" && request.method=="POST"
+        assert request.url=="https://qyapi.weixin.qq.com/cgi-bin/tag/get?access_token=first"
+        assert request.body==.Some(bytes(r#"{"tagid":7}"#))
+        assert request.headers==[wood.req.Field{name:"content-type",value:"application/json"}]
+        ok(r#"{"errcode":0,"userlist":[]}"#)
+    }
+}
+
+priv layer wood.req.Transport.DirectExpired: wood.req.Transport {
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        assert request.operation_id=="request"
+        assert request.url=="https://qyapi.weixin.qq.com/cgi-bin/department/get?access_token=first"
+        ok(r#"{"errcode":40014,"errmsg":"invalid token"}"#)
+    }
+}
+
+priv layer wood.req.Transport.DirectMalformed: wood.req.Transport {
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        assert request.operation_id=="request"
+        ok(r#"{"errmsg":"no status"}"#)
+    }
+}
+
+priv layer wood.req.Transport.Never: wood.req.Transport {
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        // No token acquisition or endpoint call is allowed during preflight.
+        assert false
+        fail .Unavailable
+    }
+}
+
+test "direct relative and same-origin absolute declarations reuse the typed client cache"{
+    let c=client()
+    provide {Clock.First,wood.req.Transport.First}{assert c.token()?=="first"}
+    let get=wood.req.Declaration.get("/cgi-bin/department/get?id=4%32")
+    get.options.query=[.Append{name:"id",value:"43"}]
+    get.options.headers=[.Set{name:"X-Trace",value:"offline"}]
+    get.options.timeout_ms=.Set{value:900u64}
+    provide {Clock.First,wood.req.Transport.DirectGet}{
+        let value=c.request(get)?
+        assert wood.api.wire.field_bool(value,"future_field")?==.Set{value:true}
+    }
+    let post=wood.req.Declaration.post("https://qyapi.weixin.qq.com/cgi-bin/tag/get")
+    post.options.body=.Set{value:.Json{value:wood.api.wire.parse_object(r#"{"tagid":7}"#)?}}
+    provide {Clock.First,wood.req.Transport.DirectPost}{
+        let value=c.request(post)?
+        let _=wood.api.wire.required(value,"userlist")?
+    }
+    // Typed operations still use the exact existing operation and token.
+    provide {Clock.BeforeExpiry,wood.req.Transport.Cached}{
+        assert c.get_user(wood.api.wecom.UserRequest{userid:"alice"})?.userid()?=="alice"
+    }
+}
+
+test "direct preflight rejects off-origin auth collisions authority and streaming without acquiring token"{
+    let c=client()
+    provide {Clock.First,wood.req.Transport.Never}{
+        for url in ["https://else.invalid/cgi-bin/user/get","https://qyapi.weixin.qq.com.evil.invalid/cgi-bin/user/get","http://qyapi.weixin.qq.com/cgi-bin/user/get","/cgi-bin/user/get#frag"]{
+            let failed=false
+            let _=c.request(wood.req.Declaration.get(url)) catch{
+                RequestError.Origin=>{failed=true;std.json.Value.Null},
+                _=>?,
+            }
+            assert failed
+        }
+        // Equivalent-looking or ambiguous authority paths are outside this
+        // exact credential origin, even when a generic resolver rejects them.
+        for url in ["https://qyapi.weixin.qq.com@else.invalid/cgi-bin/user/get","//else.invalid/cgi-bin/user/get","https://qyapi.weixin.qq.com:443/cgi-bin/user/get","https://qyapi.weixin.qq.com./cgi-bin/user/get","/cgi-bin/user/get?id=%zz"]{
+            let invalid:Option<std.json.Value> =try c.request(wood.req.Declaration.get(url))
+            assert invalid.is_none()
+        }
+        // Inline keys go through the actual req percent-decoder and
+        // canonical encoder, not a substring check of the raw URL.
+        for url in ["/cgi-bin/user/get?access_token=caller","/cgi-bin/user/get?%61ccess_token=caller","/cgi-bin/user/get?ACCESS%5FTOKEN=caller","/cgi-bin/user/get?CoRpSeCrEt=caller","/cgi-bin/user/get?%2561ccess_token=caller"]{
+            let rejected=false
+            let _=c.request(wood.req.Declaration.get(url)) catch{
+                RequestError.CredentialOverride=>{rejected=true;std.json.Value.Null},
+                _=>?,
+            }
+            assert rejected
+        }
+        let alternate=wood.req.Declaration.get("/cgi-bin/user/get")
+        alternate.options.base_url=.Set{value:"https://else.invalid"}
+        let no_base:Option<std.json.Value> =try c.request(alternate)
+        assert no_base.is_none()
+        let auth=wood.req.Declaration.get("/cgi-bin/user/get")
+        auth.options.query=[.Append{name:"ACCESS_TOKEN",value:"caller"}]
+        let rejected=false
+        let _=c.request(auth) catch{
+            RequestError.CredentialOverride=>{rejected=true;std.json.Value.Null},
+            _=>?,
+        }
+        assert rejected
+        let removal=wood.req.Declaration.get("/cgi-bin/user/get")
+        removal.options.query=[.Remove{name:"corpsecret"}]
+        let no_remove:Option<std.json.Value> =try c.request(removal)
+        assert no_remove.is_none()
+        let spoof=wood.req.Declaration.get("/cgi-bin/user/get")
+        spoof.options.headers=[.Set{name:"Host",value:"else.invalid"}]
+        let blocked=false
+        let _=c.request(spoof) catch{
+            RequestError.AuthorityHeader=>{blocked=true;std.json.Value.Null},
+            _=>?,
+        }
+        assert blocked
+        let authorization=wood.req.Declaration.get("/cgi-bin/user/get")
+        authorization.options.headers=[.Set{name:"Authorization",value:"caller"}]
+        let no_authorization:Option<std.json.Value> =try c.request(authorization)
+        assert no_authorization.is_none()
+        let stream=wood.req.Declaration.get("/cgi-bin/user/get")
+        stream.response_format=.Stream
+        let no_stream=false
+        let _=c.request(stream) catch{
+            RequestError.StreamingUnsupported=>{no_stream=true;std.json.Value.Null},
+            _=>?,
+        }
+        assert no_stream
+    }
+}
+
+test "direct business expiry shares cache eviction and no replay with typed operations"{
+    let c=client()
+    provide {Clock.First,wood.req.Transport.First}{assert c.token()?=="first"}
+    let declaration=wood.req.Declaration.get("/cgi-bin/department/get")
+    provide {Clock.First,wood.req.Transport.DirectMalformed}{
+        let malformed:Option<std.json.Value> =try c.request(declaration)
+        assert malformed.is_none()
+        assert c.token()?=="first"
+    }
+    provide {Clock.First,wood.req.Transport.DirectExpired}{
+        let failed=false
+        let _=c.request(declaration) catch{
+            wood.api.wecom.BusinessError.Rejected{code,message}=>{
+                assert code==40014 && message==.Set{value:"invalid token"}
+                failed=true;std.json.Value.Null
+            },
+            _=>?,
+        }
+        assert failed
+    }
+    // The expiry response was not transparently replayed. New call refreshes.
+    provide {Clock.First,wood.req.Transport.Second}{assert c.token()?=="second"}
+}

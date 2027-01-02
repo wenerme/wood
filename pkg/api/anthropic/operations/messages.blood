@@ -16,27 +16,34 @@ pub fn messages_operation(stream:bool)->wood.req.Operation {
 pub fn prepare_messages(client:wood.req.Client,options:wood.req.Options,value:wood.api.anthropic.messages.Request)->wood.req.Request fails {wood.req.RequestError,wood.api.wire.WireError} {
     let body=value.to_value()?
     let stream=match value.stream {.Set{value:enabled}=>enabled,_=>false}
+    prepare_body(client,options,messages_operation(stream),move body)?
+}
+/// Common provider operation binding; the operation owns method and
+/// the supplied typed native document owns its body.
+priv fn prepare_body(client:wood.req.Client,options:wood.req.Options,operation:wood.req.Operation,move body:std.json.Value)->wood.req.Request fails {wood.req.RequestError}{
     let configured=options.clone()
     configured.method=.Set{value:"POST"}
     configured.body=.Set{value:.Json{value:move body}}
-    wood.req.resolve(client,messages_operation(stream),configured,[])?
+    wood.req.resolve(client,operation,configured,[])?
 }
 @derive(Copy,std.Eq)
 pub enum InvalidResponse { InvalidUtf8, InvalidNativeBody }
 /// Raw status, headers and bytes retained in every outcome.
-pub enum Outcome {
-    Success{raw:wood.req.Response,value:wood.api.anthropic.messages.Response}
+pub enum Outcome<T> {
+    Success{raw:wood.req.Response,value:T}
     HttpError{raw:wood.req.Response,native:Option<wood.api.anthropic.ErrorResponse>}
     InvalidBody{raw:wood.req.Response,reason:InvalidResponse}
 }
-pub fn decode_messages(raw:wood.req.Response)->Outcome {
+priv fn http_error<T>(raw:wood.req.Response)->Outcome<T>{
     let text:Option<str> = try raw.body.clone().into_str()
-    if raw.status<200u16 || raw.status>299u16 {
-        let native:Option<wood.api.anthropic.ErrorResponse> = match text {
-            .Some(s)=>try wood.api.anthropic.ErrorResponse.decode(s),.None=>.None,
-        }
-        return .HttpError{raw:raw.clone(),native:move native}
+    let native:Option<wood.api.anthropic.ErrorResponse> = match text {
+        .Some(s)=>try wood.api.anthropic.ErrorResponse.decode(s),.None=>.None,
     }
+    .HttpError{raw:raw.clone(),native:move native}
+}
+pub fn decode_messages(raw:wood.req.Response)->Outcome<wood.api.anthropic.messages.Response> {
+    if raw.status<200u16 || raw.status>299u16{return http_error(raw)}
+    let text:Option<str> = try raw.body.clone().into_str()
     let .Some(s)=text else {return .InvalidBody{raw:raw.clone(),reason:.InvalidUtf8}}
     let value:Option<wood.api.anthropic.messages.Response> = try wood.api.anthropic.messages.Response.decode(s)
     let .Some(parsed)=value else {return .InvalidBody{raw:raw.clone(),reason:.InvalidNativeBody}}

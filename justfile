@@ -60,7 +60,7 @@ clean:
 ci:
     ./scripts/wood ci
 
-# woctl portable executable; the existing wood command is unchanged.
+# woctl portable product executable; Woody is the separate developer toolchain.
 woctl *args:
     ./scripts/wood woctl "$@"
 

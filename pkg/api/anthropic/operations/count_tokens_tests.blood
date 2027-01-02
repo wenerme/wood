@@ -1,0 +1,64 @@
+namespace wood.api.anthropic.operations
+
+priv fn count_bytes(text:str)->Vec<u8>{
+    std.text.into_bytes(text.clone()).into_vec()
+}
+priv fn count_request()->wood.api.anthropic.messages.CountTokensRequest {
+    let value=wood.api.anthropic.messages.CountTokensRequest.new("fixture",[wood.api.anthropic.messages.MessageParam.user(.Text{value:"雪"})])
+    value.system=.Set{value:.Text{value:"fixture system"}}
+    value
+}
+priv fn count_wire()->str {
+    r#"{"model":"fixture","messages":[{"role":"user","content":"雪"}],"system":"fixture system"}"#
+}
+priv fn count_reply()->str {
+    r#"{"input_tokens":9007199254740993,"future":1.00e50}"#
+}
+priv layer wood.req.Transport.AnthropicCountFixture:wood.req.Transport {
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        assert request.method=="POST" && request.operation_id=="messages/count_tokens"
+        assert request.url=="https://fixture.invalid/v1/messages/count_tokens"
+        assert request.response_format==.Json && request.replay==.Unknown
+        assert request.timeout_ms==.Some(0u64)
+        assert request.metadata==[wood.req.Field{name:"trace",value:"count-fixture"}]
+        let version=false
+        let mime=false
+        for field in request.headers {
+            if std.text.ascii_lower_str(field.name)=="anthropic-version"{version=field.value=="2023-06-01"}
+            if std.text.ascii_lower_str(field.name)=="content-type"{mime=field.value=="application/json"}
+        }
+        assert version && mime
+        let .Some(body)=request.body else {fail .Unavailable}
+        let text:Option<str> = try body.clone().into_str()
+        assert text==.Some(count_wire())
+        wood.req.Response{status:200u16,headers:[wood.req.Field{name:"request-id",value:"fixture"}],body:count_bytes(count_reply())}
+    }
+}
+test "Anthropic Count Tokens declared POST exact typed request and response through mock transport" {
+    let client=wood.req.Client.new("https://fixture.invalid/v1")
+    client.defaults.headers=[.Set{name:"anthropic-version",value:"fixture-default"}]
+    let options=wood.req.Options.new()
+    options.headers=[.Set{name:"Anthropic-Version",value:"2023-06-01"}]
+    options.method=.Set{value:"GET"}
+    options.body=.Set{value:.Raw{bytes:[0u8]}}
+    options.timeout_ms=.Set{value:0}
+    options.metadata=[.Set{name:"trace",value:"count-fixture"}]
+    let a=prepare_count_tokens(client,options,count_request())?
+    provide {wood.req.Transport.AnthropicCountFixture}{
+        let .Success{raw,value}=decode_count_tokens(wood.req.execute(a)?) else {assert false;return}
+        assert raw.status==200u16 && raw.headers[0].value=="fixture"
+        assert raw.body.clone().into_str()?==count_reply()
+        assert value.input_tokens==9007199254740993u64 && value.extensions.wire().encode()==r#"{"future":1.00e50}"#
+    }
+}
+test "Count Tokens HTTP status takes precedence and invalid native response retains original bytes" {
+    let error=r#"{"type":"error","error":{"type":"rate_limit_error","message":"offline fixture"},"request_id":"fixture"}"#
+    let .HttpError{raw,native:.Some(provider)}=decode_count_tokens(wood.req.Response{status:429u16,headers:[],body:count_bytes(error)}) else {assert false;return}
+    assert raw.body.clone().into_str()?==error && provider.error.message=="offline fixture"
+    let .HttpError{raw:non_json,native:.None}=decode_count_tokens(wood.req.Response{status:502u16,headers:[],body:[255u8]}) else {assert false;return}
+    assert non_json.body==[255u8]
+    let .InvalidBody{raw:invalid,reason}=decode_count_tokens(wood.req.Response{status:200u16,headers:[],body:[255u8]}) else {assert false;return}
+    assert reason==.InvalidUtf8 && invalid.body==[255u8]
+    let .InvalidBody{raw:negative,reason:kind}=decode_count_tokens(wood.req.Response{status:200u16,headers:[],body:count_bytes(r#"{"input_tokens":-1}"#)}) else {assert false;return}
+    assert kind==.InvalidNativeBody && negative.body.clone().into_str()?==r#"{"input_tokens":-1}"#
+}

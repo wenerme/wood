@@ -1,0 +1,33 @@
+namespace wood.api.google.operations
+
+test "same unversioned client resolves native Interactions and GenerateContent routes" {
+    let client=wood.req.Client.new("https://fixture.invalid")
+    client.defaults.query=[.Set{name:"trace",value:"fixture"}]
+    client.defaults.headers=[.Set{name:"content-type",value:"text/plain"}]
+    let opts=wood.req.Options.new()
+    let body=wood.api.google.generate_content.Request.decode(r#"{"contents":[{"role":"user","parts":[{"text":"Color?"}]}],"generationConfig":{}}"#)?
+    let gen=prepare_generate_versioned(client,opts,"v1beta","fixture",body,true)?
+    let native=prepare_generate_versioned(client,opts,"v1beta","models/fixture",body,true)?
+    assert gen.url=="https://fixture.invalid/v1beta/models/fixture:streamGenerateContent?trace=fixture&alt=sse" && gen.url==native.url
+    assert gen.method=="POST" && gen.response_format==.Stream
+    let content_type=false
+    for f in gen.headers{if f.name=="content-type"{assert f.value=="application/json";content_type=true}}
+    assert content_type
+    let interaction=prepare_interaction_create(client,opts,"v1beta",.Model{value:wood.api.google.interactions.CreateModelRequest.new("fixture")})?
+    assert interaction.url=="https://fixture.invalid/v1beta/interactions?trace=fixture"
+    let legacy=prepare_generate(wood.req.Client.new("https://fixture.invalid/v1beta"),opts,"models/fixture",body,false)?
+    assert legacy.url=="https://fixture.invalid/v1beta/models/fixture:generateContent"
+    let invalid:Option<wood.req.Request> = try prepare_generate_versioned(client,opts,"v1beta","projects/x",body,false)
+    assert invalid is .None
+}
+test "Interactions create owns body stream mode and clears inherited conflicting GET stream cursor" {
+    let client=wood.req.Client.new("https://fixture.invalid")
+    client.defaults.query=[.Set{name:"stream",value:"true"},.Set{name:"last_event_id",value:"fixture"},.Set{name:"trace",value:"keep"}]
+    let opts=wood.req.Options.new()
+    let body=wood.api.google.interactions.CreateModelRequest.new("fixture")
+    body.stream=.Set{value:false}
+    let create=prepare_interaction_create(client,opts,"v1beta",.Model{value:body})?
+    assert create.url=="https://fixture.invalid/v1beta/interactions?trace=keep" && create.response_format==.Json
+    let get=prepare_interaction_get(client,opts,"v1beta","fixture",GetInteractionQuery{include_input:.Some(false),stream:.Some(false)})?
+    assert get.url=="https://fixture.invalid/v1beta/interactions/fixture?trace=keep&include_input=false&stream=false"
+}

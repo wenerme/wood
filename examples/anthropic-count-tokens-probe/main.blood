@@ -13,5 +13,22 @@ pub fn probe()->bool fails {wood.api.wire.WireError}{
     response.encode()=="{\"input_tokens\":9007199254740993}"&&response.typed()?.input_tokens==9007199254740993
 }
 @export("wood_anthropic_count_tokens_probe")
-pub fn wood_anthropic_count_tokens_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+pub fn wood_anthropic_count_tokens_probe()->u32{let ok:Option<bool> = try all_probes();if ok==.Some(true){1u32}else{0u32}}
 test "external native Anthropic count tokens DOM bridge probe"{assert probe()?}
+
+/// External consumer binds the typed DTO without a JSON compatibility wrapper.
+priv fn operation_probe()->bool fails {wood.req.RequestError,wood.api.wire.WireError} {
+    let request=wood.api.anthropic.messages.CountTokensRequest.new("fixture",[wood.api.anthropic.messages.MessageParam.user(.Text{value:"雪"})])
+    let options=wood.req.Options.new()
+    options.headers=[.Set{name:"anthropic-version",value:"2023-06-01"}]
+    let bound=wood.api.anthropic.operations.prepare_count_tokens(wood.req.Client.new("https://fixture.invalid/v1"),options,request)?
+    if bound.method!="POST" || bound.url!="https://fixture.invalid/v1/messages/count_tokens" || bound.response_format!=.Json || bound.replay!=.Unknown {return false}
+    let .Some(body)=bound.body else {return false}
+    let text:Option<str> = try body.clone().into_str()
+    if text!=.Some(r#"{"model":"fixture","messages":[{"role":"user","content":"雪"}]}"#){return false}
+    let raw=wood.req.Response{status:200u16,headers:[],body:std.text.into_bytes(r#"{"input_tokens":9007199254740993}"#).into_vec()}
+    let .Success{value,..}=wood.api.anthropic.operations.decode_count_tokens(raw) else {return false}
+    value.input_tokens==9007199254740993u64
+}
+priv fn all_probes()->bool fails {wood.req.RequestError,wood.api.wire.WireError} {probe()? && operation_probe()?}
+test "external native Anthropic count tokens declarative operation probe" {assert operation_probe()?}

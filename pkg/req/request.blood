@@ -95,6 +95,7 @@ pub enum RequestError {
     InvalidMethod
     InvalidHeaderName
     InvalidHeaderValue
+    InvalidQuery
     InvalidPathSegment
     MissingParameter { name: str }
     DuplicateParameter { name: str }
@@ -220,6 +221,53 @@ priv fn base_url(value: str) -> str fails { RequestError } {
     match no_trailing { .Some(s) => s, .None => value.clone() }
 }
 
+// Compare validated HTTP(S) origins, not path prefixes. DNS host case
+// and explicit default ports are equivalent; different schemes, host
+// spellings (including a trailing dot), or nondefault ports are not.
+// Invalid/unbound default origins cannot authorize inheritance.
+priv struct Origin {
+    secure: bool
+    host: str
+    port: u64
+}
+
+priv fn origin(value: str) -> Origin fails {RequestError} {
+    let valid = base_url(value)?
+    let https: Option<str> = try std.text.strip_prefix(valid, "https://")
+    let secure = https.is_some()
+    let rest = match https {
+        .Some(s) => s,
+        .None => std.text.strip_prefix(valid, "http://") catch {_ => fail .InvalidBaseUrl},
+    }
+    let split: Option<std.text.Pair> = try std.text.split_once(rest, "/")
+    let authority = match split {
+        .Some(p) => p.before.clone(),
+        .None => rest.clone(),
+    }
+    let host_port: Option<std.text.Pair> = try std.text.split_once(authority, ":")
+    match host_port {
+        .Some(p) => Origin {
+            secure,
+            host: std.text.ascii_lower_str(p.before),
+            port: std.text.parse_u64(p.after) catch {_ => fail .InvalidBaseUrl},
+        },
+        .None => Origin {
+            secure,
+            host: std.text.ascii_lower_str(authority),
+            port: if secure {443u64} else {80u64},
+        },
+    }
+}
+
+priv fn inherits_origin(bound: std.FieldPatch<str>, current: str) -> bool {
+    let .Set{value} = bound else {return false}
+    let original: Option<Origin> = try origin(value)
+    let target: Option<Origin> = try origin(current)
+    let .Some(a) = original else {return false}
+    let .Some(b) = target else {return false}
+    a.secure == b.secure && a.host == b.host && a.port == b.port
+}
+
 priv fn normalized(name: str, headers: bool) -> str fails { RequestError } {
     if !headers { return name.clone() }
     if !is_token(name) { fail .InvalidHeaderName }
@@ -301,10 +349,17 @@ priv fn path_value(segment: PathSegment, parameters: Vec<Field>) -> str fails { 
 }
 
 pub fn resolve(client: Client, operation: Operation, options: Options, parameters: Vec<Field>) -> Request fails { RequestError } {
+    resolve_request(client,operation,options,parameters,false)?
+}
+
+// Shared declaration/operation resolution. trailing_slash is separate from
+// the segment representation so a literal empty segment is never admitted.
+priv fn resolve_request(client: Client, operation: Operation, options: Options, parameters: Vec<Field>, trailing_slash: bool) -> Request fails { RequestError } {
     if operation.id.len() == 0 { fail .InvalidOperation }
     let defaults = client.defaults
     let .Some(base) = patched(patched(.None, defaults.base_url), options.base_url) else { fail .MissingBaseUrl }
     let url = std.text.Builder.from_str(base_url(base)?)
+    let inherit = inherits_origin(defaults.base_url, base)
     let declared_method = patched(patched(.Some("GET"), defaults.method),
         match operation.method { .Some(m) => .Set { value: m.clone() }, .None => .Unchanged })
     let method = match patched(declared_method, options.method) {
@@ -336,10 +391,13 @@ pub fn resolve(client: Client, operation: Operation, options: Options, parameter
         }
         index = index + 1u64
     }
-    let query = apply_edits(apply_edits([], defaults.query, false)?, options.query, false)?
+    if trailing_slash {url.push_byte(47u8)}
+    let inherited_query: Vec<Field> = if inherit {apply_edits([], defaults.query, false)?} else {[]}
+    let query = apply_edits(inherited_query, options.query, false)?
     if query.len() > 0 { url.push_byte(63u8); url.push_str(encode_query(query)) }
     let derived = Vec.new<Field>()
-    let body: Option<Vec<u8>> = match patched(patched(.None, defaults.body), options.body) {
+    let inherited_body: Option<Body> = if inherit {patched(.None, defaults.body)} else {.None}
+    let body: Option<Vec<u8>> = match patched(inherited_body, options.body) {
         .None => .None,
         .Some(spec) => match spec {
             .Json { value } => {
@@ -360,7 +418,9 @@ pub fn resolve(client: Client, operation: Operation, options: Options, parameter
         operation_id: operation.id.clone(),
         method: method.clone(),
         url: url.finish(),
-        headers: apply_edits(apply_edits(derived, defaults.headers, true)?, options.headers, true)?,
+        headers: apply_edits(
+            if inherit {apply_edits(derived, defaults.headers, true)?} else {derived},
+            options.headers, true)?,
         body: move body,
         timeout_ms: patched(patched(.None, defaults.timeout_ms), options.timeout_ms),
         metadata: apply_edits(apply_edits([], defaults.metadata, false)?, options.metadata, false)?,

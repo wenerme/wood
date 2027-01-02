@@ -1,0 +1,144 @@
+namespace wood.req
+
+/// Ordinary HTTP declaration, independent of named operations. The URL is
+/// relative to an API base (leading slash does not reset its path) or an
+/// absolute HTTP(S) URL in the supported static-path subset. An optional
+/// embedded query is parsed as ordered fields before explicit query edits.
+pub struct Declaration {
+    pub url: str
+    pub options: Options
+    pub response_format: ResponseFormat
+}
+
+/// Inherit the client method or fall back to GET. No ambient transport or
+/// provider is selected; buffered bytes are the default response format.
+pub fn Declaration.new(url: str) -> Declaration {
+    Declaration {url: url.clone(), options: Options.new(), response_format: .Bytes}
+}
+
+pub fn Declaration.with_method(method: str, url: str) -> Declaration {
+    let declaration=Declaration.new(url)
+    declaration.options.method=.Set{value:method.clone()}
+    declaration
+}
+
+pub fn Declaration.get(url: str) -> Declaration {Declaration.with_method("GET",url)}
+pub fn Declaration.post(url: str) -> Declaration {Declaration.with_method("POST",url)}
+
+/// An unbound, empty defaults container for direct absolute requests.
+pub fn Client.empty() -> Client {
+    Client {defaults: Options.new()}
+}
+
+priv fn is_absolute(url: str)->bool {
+    let https:Option<str>=try std.text.strip_prefix(url,"https://")
+    let http:Option<str>=try std.text.strip_prefix(url,"http://")
+    https.is_some() || http.is_some()
+}
+
+priv fn hex_digit(byte:u8)->u8 fails {RequestError} {
+    if byte>=48u8 && byte<=57u8{return byte-48u8}
+    if byte>=65u8 && byte<=70u8{return byte-55u8}
+    if byte>=97u8 && byte<=102u8{return byte-87u8}
+    fail .InvalidQuery
+}
+
+// Match go-req's form-style query parsing, but reject invalid syntax
+// instead of accepting a partially decoded map. Re-encoding uses the
+// shared RFC 3986 component encoder (space becomes %20, not '+').
+priv fn decode_query_part(text:str)->str fails {RequestError} {
+    let bytes=Vec.new<u8>()
+    let index=0u64
+    while index<text.len() {
+        let byte=text.byte(index)
+        if byte==37u8 {
+            if text.len()-index<3u64 {fail .InvalidQuery}
+            bytes.push(hex_digit(text.byte(index+1u64))?*16u8+hex_digit(text.byte(index+2u64))?)
+            index=index+3u64
+        } else {
+            // A raw fragment marker belongs to the URL, not its query.
+            // Refuse raw controls and ambiguous semicolon separators.
+            if byte==35u8 || byte==59u8 || byte<32u8 || byte==127u8 {fail .InvalidQuery}
+            bytes.push(if byte==43u8 {32u8} else {byte})
+            index=index+1u64
+        }
+    }
+    std.bytes.to_str(bytes.view_of()) catch {_=>fail .InvalidQuery}
+}
+
+// An explicit embedded key replaces the inherited values at its first
+// occurrence; subsequent occurrences append in URL order. Call edits
+// then apply last, including explicit removals. No raw query bypass.
+priv fn query_edits(text:str)->Vec<Edit> fails {RequestError} {
+    let edits=Vec.new<Edit>()
+    let seen=Vec.new<str>()
+    for pair in std.text.split(text,"&") {
+        if pair.len()==0u64{continue}
+        let split:Option<std.text.Pair>=try std.text.split_once(pair,"=")
+        let (name,value)=match split {
+            .Some(p)=>(decode_query_part(p.before)?,decode_query_part(p.after)?),
+            .None=>(decode_query_part(pair)?,""),
+        }
+        let repeated=false
+        for old in seen {if old==name {repeated=true}}
+        if repeated {edits.push(.Append{name:name.clone(),value:move value})}
+        else {
+            seen.push(name.clone())
+            edits.push(.Set{name:move name,value:move value})
+        }
+    }
+    edits
+}
+
+/// Resolve an ordinary request through exactly the same body, header,
+/// query, method and timeout machinery as a named Operation. No replay
+/// hint is inferred. Explicit absolute URL wins over a call base override.
+pub fn Declaration.resolve(declaration: Declaration, client: Client) -> Request fails {RequestError} {
+    let options=declaration.options.clone()
+    let split:Option<std.text.Pair>=try std.text.split_once(declaration.url,"?")
+    let url=match split {
+        .Some(p)=>{
+            let edits=query_edits(p.after)?
+            for edit in options.query {edits.push(edit.clone())}
+            options.query=edits
+            p.before.clone()
+        },
+        .None=>declaration.url.clone(),
+    }
+    let path=Vec.new<PathSegment>()
+    let suffix:Option<str>=try std.text.strip_suffix(url,"/")
+    let trailing=suffix.is_some()
+    if is_absolute(url) {
+        // Keep the caller's absolute path at its own origin. The common
+        // base validator rejects fragments, ambiguous paths. Query was already parsed above.
+        options.base_url=.Set{value:url.clone()}
+    } else {
+        let leading:Option<str>=try std.text.strip_prefix(url,"/")
+        let relative=match leading {.Some(s)=>s,.None=>url.clone()}
+        if relative.len()>0u64 {
+            let parts=std.text.split(relative,"/")
+            let index=0u64
+            for part in parts {
+                if part.len()==0u64 {
+                    if trailing && index+1u64==parts.len() {continue}
+                    fail .InvalidPathSegment
+                }
+                // Deliberate common static URI path subset. Dynamic values
+                // and custom verbs use Operation path segments instead.
+                for i in 0u64..part.len() {
+                    if !is_unreserved(part.byte(i)){fail .InvalidPathSegment}
+                }
+                path.push(.Literal{value:part.clone()})
+                index=index+1u64
+            }
+        }
+    }
+    let operation=Operation {
+        id:"request",
+        method:.None,
+        path:move path,
+        response_format: declaration.response_format,
+        replay:.Unknown,
+    }
+    resolve_request(client,operation,options,[],trailing)?
+}

@@ -1,0 +1,99 @@
+namespace wood.req
+
+test "ordinary declaration preserves API base and explicit trailing slash" {
+    let client=Client.new("https://example.test/api/v1/")
+    assert Declaration.new("models").resolve(client)?.url=="https://example.test/api/v1/models"
+    assert Declaration.new("/models/").resolve(client)?.url=="https://example.test/api/v1/models/"
+    assert Declaration.new("/").resolve(client)?.url=="https://example.test/api/v1/"
+    assert Declaration.new("").resolve(client)?.url=="https://example.test/api/v1"
+    let direct=Declaration.new("https://example.test/other/").resolve(client)?
+    assert direct.url=="https://example.test/other/"
+    assert direct.method=="GET"
+    assert direct.replay==.Unknown
+    assert direct.response_format==.Bytes
+    assert direct.operation_id=="request"
+    assert Declaration.get("https://example.test").resolve(Client.empty())?.url=="https://example.test"
+    assert Declaration.get("https://example.test/").resolve(Client.empty())?.url=="https://example.test/"
+    assert (try Declaration.new("/models").resolve(Client.empty())).is_err()
+    for url in ["//other.test/models","https://user@other.test","https://other.test/a%2fb","https://other.test/a//b","/a/../b","/a#frag","/a%2fb","/a//","file://other.test"] {
+        assert (try Declaration.new(url).resolve(client)).is_err()
+    }
+}
+
+test "ordinary declaration reuses typed ordered defaults and body encoding" {
+    let client=Client.new("https://example.test/api")
+    client.defaults.method=.Set{value:"PATCH"}
+    client.defaults.query=[.Set{name:"lang",value:"old"},.Append{name:"r",value:"one"}]
+    client.defaults.headers=[.Set{name:"X-Trace",value:"old"}]
+    client.defaults.timeout_ms=.Set{value:1200u64}
+    let declaration=Declaration.post("/users/")
+    declaration.options.query=[.Set{name:"lang",value:"雪 +&"},.Append{name:"r",value:"two"}]
+    declaration.options.headers=[.Set{name:"x-trace",value:"new"}]
+    declaration.options.body=.Set{value:.Json{value:wood.json.parse(r#"{"n":9007199254740993,"ok":false}"#)?}}
+    declaration.response_format=.Json
+    let request=declaration.resolve(client)?
+    assert request.method=="POST"
+    assert request.url=="https://example.test/api/users/?r=one&lang=%E9%9B%AA%20%2B%26&r=two"
+    assert request.headers.len()==2u64
+    assert request.headers[0]==Field{name:"content-type",value:"application/json"}
+    assert request.headers[1]==Field{name:"x-trace",value:"new"}
+    let .Some(body)=request.body else {assert false;return}
+    assert body.clone().into_str()?==r#"{"n":9007199254740993,"ok":false}"#
+    assert request.timeout_ms==.Some(1200u64)
+    assert Declaration.new("models").resolve(client)?.method=="PATCH"
+    assert Declaration.get("models").resolve(client)?.method=="GET"
+    declaration.options.method=.Clear
+    assert declaration.resolve(client)?.method=="GET"
+}
+
+test "origin changes discard all inherited wire data; explicit call data remains caller-owned" {
+    let client=Client.new("https://Example.Test/api")
+    client.defaults.headers=[.Set{name:"Authorization",value:"synthetic"},.Set{name:"X-Unrecognized-Credential",value:"fixture"},.Set{name:"Cookie",value:"fixture"}]
+    client.defaults.query=[.Set{name:"opaque",value:"synthetic"}]
+    client.defaults.body=.Set{value:.Raw{bytes:[42u8]}}
+    client.defaults.timeout_ms=.Set{value:5u64}
+    let same=Declaration.get("https://example.test:443/other").resolve(client)?
+    assert same.headers.len()==3u64
+    assert same.url=="https://example.test:443/other?opaque=synthetic"
+    assert same.body.is_some()
+    for target in ["https://other.test/other","http://example.test/other","https://example.test:444/other","https://example.test./other"] {
+        let declaration=Declaration.new(target)
+        declaration.options.headers=[.Set{name:"X-Explicit",value:"allowed"}]
+        declaration.options.query=[.Set{name:"public",value:"ok"}]
+        let request=declaration.resolve(client)?
+        assert request.headers.len()==1u64 && request.headers[0]==Field{name:"x-explicit",value:"allowed"}
+        let expected=std.text.Builder.from_str(target)
+        expected.push_str("?public=ok")
+        assert request.url==expected.finish()
+        assert request.body.is_none()
+        assert request.timeout_ms==.Some(5u64)
+    }
+    // The older named operation path has the same inheritance boundary.
+    let opts=Options.new()
+    opts.base_url=.Set{value:"https://other.test"}
+    let operation=Operation{id:"sample",method:.Some("GET"),path:[.Literal{value:"x"}],response_format:.Bytes,replay:.Unknown}
+    let cross=resolve(client,operation,opts,[])?
+    assert cross.url=="https://other.test/x" && cross.headers.is_empty() && cross.body.is_none()
+    let unbound=Client.empty()
+    unbound.defaults.headers=client.defaults.headers.clone()
+    unbound.defaults.query=client.defaults.query.clone()
+    assert Declaration.new("https://other.test").resolve(unbound)?.headers.is_empty()
+    // Resolve never consumes defaults for later same-origin calls.
+    assert Declaration.get("models").resolve(client)?.headers.len()==3u64
+}
+
+
+test "embedded query parses repeated values and applies explicit edits last" {
+    let client=Client.new("https://example.test/api/")
+    client.defaults.query=[.Set{name:"default",value:"keep"},.Set{name:"repeat",value:"old"}]
+    let declaration=Declaration.get("/items/?repeat=one&other=a+b&repeat=two&empty&escaped=%E9%9B%AA&%72epeat=three&plus=%2B&remove=1")
+    declaration.options.query=[.Append{name:"repeat",value:"four"},.Remove{name:"remove"},.Set{name:"other",value:"changed"}]
+    assert declaration.resolve(client)?.url=="https://example.test/api/items/?default=keep&repeat=one&repeat=two&empty=&escaped=%E9%9B%AA&repeat=three&plus=%2B&repeat=four&other=changed"
+    let absolute=Declaration.get("https://other.test/path?x=1&x=2&v=a%26b%3Dc").resolve(client)?
+    assert absolute.url=="https://other.test/path?x=1&x=2&v=a%26b%3Dc"
+    assert Declaration.get("?x=1").resolve(client)?.url=="https://example.test/api?default=keep&repeat=old&x=1"
+    assert Declaration.with_method("DELETE","/items").resolve(client)?.method=="DELETE"
+    for url in ["/a?x=%","/a?x=%GG","/a?x=%ff","/a?x=foo#fragment","/a?x=1;other=2","/a?x=\r\n"] {
+        assert (try Declaration.new(url).resolve(client)).is_err()
+    }
+}

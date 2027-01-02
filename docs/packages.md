@@ -22,7 +22,7 @@ Wood's extended standard-library and application infrastructure use a semantic `
 | wood.api.openai.operations | pkg/api/openai/operations | direct request/response operation bindings; req, wire, OpenAI |
 | wood.api.wecom | pkg/api/wecom | native token/user schema and signed business errors; wire |
 | wood.api.wecom.operations | pkg/api/wecom/operations | direct GetToken/GetUser operations; req, wire, WeCom |
-| wood.client.wecom | pkg/client/wecom | optional token cache and provider handling; req, wire, WeCom and operations |
+| wood.api.wecom.client | pkg/api/wecom/client | optional token cache and provider handling; req, wire, WeCom and operations |
 | wood.api.catalog | pkg/api/catalog | optional composition of metadata; schema and all five providers |
 | wood.api.genmsg | pkg/api/genmsg | normalized capability schema; schema |
 | wood.api.genmsg.collect | pkg/api/genmsg/collect | pure event collection; genmsg |
@@ -45,7 +45,7 @@ Wood's extended standard-library and application infrastructure use a semantic `
 | wood.app.woody | apps/woody | native composition root; common, schema, catalog, OpenAI, wire, retry |
 | wood.examples.retry_wasm, wood.examples.protocol_wasm, wood.examples.jsonschema_wasm, wood.examples.req_wasm, wood.examples.protocol_families_wasm, wood.examples.wecom_wasm | examples/* | explicit host/FFI boundaries around reusable portable packages; protocol example consumes internal common |
 
-All portable reusable members here declare caps: []; optional host adapter wood.req.http and native woctl have explicit official HTTP capability ceilings. Native wood declares Stdio/Env; woctl additionally declares Fs and the explicit native HTTP capabilities; the freestanding retry example declares its explicit FFI export and the WASI protocol example grants Stdio. Read the current verified graph with `just doctor`. Existing external wire identifiers/fixtures and executable name `wood` are unchanged.
+All portable reusable members here declare caps: []; optional host adapter wood.req.http and native woctl have explicit official HTTP capability ceilings. Native Woody declares Stdio/Env/Fs and explicit process capabilities; woctl additionally declares Fs and the explicit native HTTP capabilities; the freestanding retry example declares its explicit FFI export and the WASI protocol example grants Stdio. Read the current verified graph with `just doctor`. Existing external wire identifiers/fixtures are preserved; the developer executable is `woody`.
 
 ## Compiler evidence and package granularity
 
@@ -63,4 +63,4 @@ Technical foundations: wood.strings/bytes/encoding/time/retry/resilience/ratelim
 
 wood.fnd is reserved for business-level identity/account/organization/tenant/permission/audit/payment/billing/subscription/notification/document/approval/workflow/case/channel semantics, not shared JSON or HTTP. No business package is implemented just to match the proposed tree.
 
-Allowed direction: portable domain primitives → no provider/runtime dependencies; native protocol schemas depend on portable primitives/schema only; capability IR independent of native protocols; adapters depend on both; clients depend on req + native schemas, runtime policies above clients, apps own composition roots. Optional catalogs are not required for a specific provider. The current wood.client.wecom package is transitional: move to wood.api.wecom.client while retaining schema independence. Direct operation definitions and codecs should work without a dedicated provider client; create client wrappers only for real ergonomic/stateful value. Isolate platform FFI, IO and host APIs. Do not split solely because a JavaScript bundler would; use reproducible size/compilation evidence.
+Allowed direction: portable domain primitives → no provider/runtime dependencies; native protocol schemas depend on portable primitives/schema only; capability IR independent of native protocols; adapters depend on both; clients depend on req + native schemas, runtime policies above clients, apps own composition roots. Optional catalogs are not required for a specific provider. The optional wood.api.wecom.client package keeps its provider-native schema independently usable. Direct operation definitions and codecs should work without a dedicated provider client; create client wrappers only for real ergonomic/stateful value. Isolate platform FFI, IO and host APIs. Do not split solely because a JavaScript bundler would; use reproducible size/compilation evidence.

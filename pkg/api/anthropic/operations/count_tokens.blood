@@ -1,0 +1,24 @@
+namespace wood.api.anthropic.operations
+
+/// Input token estimation is a distinct JSON operation. No generation
+/// controls, streaming binding, client-side estimation or automatic retry.
+/// Replay remains unknown, not asserted idempotent merely because it counts.
+pub fn count_tokens_operation()->wood.req.Operation {
+    wood.req.Operation{
+        id:"messages/count_tokens",method:.Some("POST"),
+        path:[.Literal{value:"messages"},.Literal{value:"count_tokens"}],
+        response_format:.Json,replay:.Unknown,
+    }
+}
+/// Same explicit client options/header contract as Messages.
+pub fn prepare_count_tokens(client:wood.req.Client,options:wood.req.Options,value:wood.api.anthropic.messages.CountTokensRequest)->wood.req.Request fails {wood.req.RequestError,wood.api.wire.WireError} {
+    prepare_body(client,options,count_tokens_operation(),value.to_value()?)?
+}
+pub fn decode_count_tokens(raw:wood.req.Response)->Outcome<wood.api.anthropic.messages.CountTokensResponse> {
+    if raw.status<200u16 || raw.status>299u16{return http_error(raw)}
+    let text:Option<str> = try raw.body.clone().into_str()
+    let .Some(s)=text else {return .InvalidBody{raw:raw.clone(),reason:.InvalidUtf8}}
+    let decoded:Option<wood.api.anthropic.messages.CountTokensResponse> = try wood.api.anthropic.messages.CountTokensResponse.decode(s)
+    let .Some(value)=decoded else {return .InvalidBody{raw:raw.clone(),reason:.InvalidNativeBody}}
+    .Success{raw:raw.clone(),value:move value}
+}

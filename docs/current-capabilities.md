@@ -63,6 +63,23 @@ An offline end-to-end [Responses function workflow](../examples/responses-functi
 
 An offline [Anthropic Messages function workflow](../examples/anthropic-function-workflow/README.md) demonstrates typed operation dispatch and tool-result continuation; [Google SDK references](google-sdk-reference.md) compare official and Vercel SDK requests and native replay fixtures.
 
+## Declarative requests and optional provider clients
+
+`wood.req.Declaration.get/post/new(url)` resolves an ordinary request,
+without requiring operation metadata. It retains API-base joining, query
+and header edits, explicit absolute overrides, and buffered or streamed
+transport selection. The shared resolver drops inherited wire defaults
+when an origin changes. See [request contract](req.md) for the intentionally
+bounded URI syntax.
+
+`wood.api.wecom.client` provides typed GetUser and a direct JSON endpoint
+request through shared token caching and business-error handling.
+`wood.api.openai.client` optionally binds existing typed or direct
+declarations to an explicit endpoint and injects a bearer only at execution.
+Neither is required to consume the native schemas. Anthropic Messages and
+Count Tokens and Google versioned operation bindings remain directly usable.
+No live provider, implicit retry or redirect behavior is claimed.
+
 ## JSON and JSON Schema
 
 Strict JSON preserves lexical numeric/presence distinctions, rejects

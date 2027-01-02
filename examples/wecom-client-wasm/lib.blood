@@ -1,0 +1,53 @@
+namespace wood.examples.wecom_client_wasm
+
+priv fn bytes(text:str)->Vec<u8>{
+    let out=Vec.new<u8>()
+    for i in 0u64..text.len(){out.push(text.byte(i))}
+    out
+}
+priv fn reply(text:str)->wood.req.Response{
+    wood.req.Response{status:200u16,headers:[],body:bytes(text)}
+}
+priv layer wood.api.wecom.client.Clock.OfflineWeCom:wood.api.wecom.client.Clock{
+    fn now_seconds()->u64{100u64}
+}
+priv layer wood.req.Transport.OfflineDirectWeCom:wood.req.Transport{
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        if request.operation_id=="wecom.gettoken"{
+            assert request.url=="https://qyapi.weixin.qq.com/cgi-bin/gettoken?corpid=fake%26corp&corpsecret=fake%20secret"
+            return reply(r#"{"errcode":0,"access_token":"A&B ?中","expires_in":120}"#)
+        }
+        assert request.operation_id=="request"
+        assert request.url=="https://qyapi.weixin.qq.com/cgi-bin/department/get?access_token=A%26B%20%3F%E4%B8%AD&id=42"
+        reply(r#"{"errcode":0,"department":{"id":42},"unknown":true}"#)
+    }
+}
+priv layer wood.req.Transport.OfflineTypedWeCom:wood.req.Transport{
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        // If the typed method bypasses/re-acquires the shared cache this
+        // layer cannot service the unexpected token acquisition.
+        assert request.operation_id=="wecom.user.get"
+        assert request.url=="https://qyapi.weixin.qq.com/cgi-bin/user/get?access_token=A%26B%20%3F%E4%B8%AD&userid=alice"
+        reply(r#"{"errcode":0,"userid":"alice","name":"Offline fixture"}"#)
+    }
+}
+
+pub fn run()->bool fails {wood.api.wecom.client.RequestError,wood.api.wecom.client.CacheError,wood.api.wecom.operations.InputError,wood.req.RequestError,wood.req.TransportError,wood.req.ResponseError,wood.api.wire.WireError,wood.api.wecom.BusinessError}{
+    let c=wood.api.wecom.client.Client.new(wood.api.wecom.TokenRequest{corpid:"fake&corp",corpsecret:"fake secret"},10u64)
+    let declaration=wood.req.Declaration.get("/cgi-bin/department/get")
+    declaration.options.query=[.Set{name:"id",value:"42"}]
+    provide {wood.api.wecom.client.Clock.OfflineWeCom,wood.req.Transport.OfflineDirectWeCom}{
+        let value=c.request(declaration)?
+        if wood.api.wire.field_bool(value,"unknown")?!=(.Set{value:true}){return false}
+    }
+    provide {wood.api.wecom.client.Clock.OfflineWeCom,wood.req.Transport.OfflineTypedWeCom}{
+        let user=c.get_user(wood.api.wecom.UserRequest{userid:"alice"})?
+        return user.userid()?=="alice" && user.name()?==.Set{value:"Offline fixture"}
+    }
+}
+
+@export("wood_wecom_client_smoke")
+pub fn wood_wecom_client_smoke()->u32{
+    let ok:Option<bool> =try run()
+    if ok==.Some(true){1u32}else{0u32}
+}

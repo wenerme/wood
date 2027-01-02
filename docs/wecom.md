@@ -1,4 +1,4 @@
-# WeCom: operation-first credentials and user lookup
+# WeCom: declarative operation and client credentials
 
 The initial offline slice consists of three packages, all with no
 intrinsic capabilities:
@@ -8,9 +8,10 @@ intrinsic capabilities:
 - `wood.api.wecom.operations`: direct GET declarations for
   `/cgi-bin/gettoken` and `/cgi-bin/user/get`, deterministic query encoding,
   typed response decoding through an injected `wood.req.Transport`.
-- `wood.client.wecom`: optional, application-owned state with one credential
+- `wood.api.wecom.client`: optional, application-owned state with one credential
   scope, one cached access token, and an injected monotonic seconds `Clock`.
   Call operations directly when an application already manages credentials.
+  There is no dependency from the native schema back into the optional client.
 
 This follows [go-wecom at 16c85f1b](https://github.com/wenerme/go-wecom/tree/16c85f1beb80b1f9fc54dfa1c86eb7563f3b4962/wecom):
 `client.go` (GetToken, expiry), `client_contacts_user.go` (GetUser and response
@@ -22,6 +23,14 @@ links are [GetToken](https://developer.work.weixin.qq.com/document/path/91039),
 Those official pages were attempted but were not reachable from the research
 environment; endpoint and field details are based on the pinned Go source.
 No live service or credentials were contacted.
+
+The client API follows the explicit injection and business-response handling
+in [go-wecom request.go](https://github.com/wenerme/go-wecom/blob/16c85f1beb80b1f9fc54dfa1c86eb7563f3b4962/wecom/request.go)
+(blob `def7aabc`) and [client.go](https://github.com/wenerme/go-wecom/blob/16c85f1beb80b1f9fc54dfa1c86eb7563f3b4962/wecom/client.go)
+(blob `547e9a2a`), and the declarative request escape hatch in
+[Wode WecomCorpClient.ts](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-client/src/wecom/server/WecomCorpClient.ts).
+The Blood client uses typed declarations and explicit service injection,
+not the Go middleware or TypeScript class runtime.
 
 ## Contract and lifecycle
 
@@ -57,10 +66,45 @@ not implemented. A new client is required for different credentials. An
 explicit invalidate method is provided.
 
 Error 40014 or 42001 evicts a cache entry **without replaying the failed
-user operation**. A subsequent caller-initiated operation can obtain a new
+operation**, whether a typed operation or a direct declaration. A subsequent caller-initiated operation can obtain a new
 token. Other business failures, HTTP failures, and transport errors return
 without cache eviction or retry. Full provider-specific error taxonomy,
 third-party applications, pagination, and live auth remain future work.
+
+## Direct request escape hatch
+
+For a JSON-envelope endpoint without a dedicated operation binding:
+
+```blood
+let declaration = wood.req.Declaration.get("/cgi-bin/department/get")
+declaration.options.query = [.Set{name:"id",value:"42"}]
+let result = c.request(declaration)?
+```
+
+The caller owns the mutable client and composes its Clock and Transport
+services. `Client.request` resolves a declaration once, acquires/reuses
+the same cached corporate access token as `get_user`, injects it as an
+encoded query field, executes once, requires HTTP 2xx, then checks the
+WeCom business envelope and returns the decoded JSON value (including
+unknown fields). Other request options such as method, explicit body,
+headers, timeout and metadata are preserved. The typed user method uses
+the independent operation declaration and the same authenticated sender.
+
+The provider wrapper deliberately has a narrower authority boundary than
+generic `wood.req`: it only injects a corporate token into exact
+`https://qyapi.weixin.qq.com/` requests, using API-relative or exact
+same-origin absolute paths. It rejects base URL overrides, fragments,
+caller edits or embedded URL spellings of corporate/suite/provider token
+or credential query keys (case-insensitive), authority/authentication
+headers and streaming before token acquisition. Ordinary embedded query
+fields use req's decode/re-encode and merge rules; this client also refuses
+residual percent-escaped **key** spellings to avoid multiply encoded key
+ambiguity. Query values may contain arbitrary escaped text.
+Call the independent req/operations APIs with explicitly managed credentials
+for other origins, token types, raw/binary responses or streams. A supplied
+transport still owns endpoint/redirect authorization; this wrapper does
+not make an arbitrary transport trustworthy. It never retries, follows
+redirects or logs token URLs.
 
 ## Verification
 
@@ -68,8 +112,15 @@ The sibling native tests use fake credentials and deterministic transport
 and clock layer replacements; cover escaped non-ASCII query data, signed
 business status, missing/duplicate/wrong-type fields, extensions, optional
 field presence, TTL boundary, explicit eviction, no transparent retry,
-clock regression, and preflight invalid-input rejection.
+clock regression, and preflight invalid-input rejection. Direct declarations
+add offline relative and same-origin absolute GET/POST, body/query/header
+preservation, rejection before token acquisition, cache sharing and
+business-expiry eviction without replay.
 
 The optional `wood.examples.wecom_wasm.wood_wecom_smoke` export tests
 portable resolution and signed wire status in a freestanding wasm32 host.
-It does not perform HTTP or browser access.
+It does not perform HTTP or browser access. A separate
+`wood.examples.wecom_client_wasm.wood_wecom_client_smoke` imports the optional
+client, uses only fixture transport/clock layers, and exercises initially
+uncached direct auth (including token escaping) followed by a cache-sharing
+typed lookup. Neither example depends on native HTTP.

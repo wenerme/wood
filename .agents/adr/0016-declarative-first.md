@@ -1,6 +1,6 @@
 # ADR 0016 — Declarative First and provider-aware request composition
 
-Status: accepted; incremental implementation pending.
+Status: accepted; initial ordinary declaration and provider client slices implemented incrementally.
 
 Wood favors readable declarations, sensible defaults and explicit composition.
 Separate declaration, resolution, validation, auth/signing, execution and
