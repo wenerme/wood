@@ -1,0 +1,18 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn unevaluated_properties_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.with_property(wood.jsonschema.Schema.typed(.Object),"known",wood.jsonschema.Schema.boolean(true))?
+    let schema=wood.jsonschema.Schema.with_unevaluated_properties(move schema,wood.jsonschema.Schema.typed(.String))?
+    let prepared=wood.jsonschema.prepare_schema(move schema,100000u64)?
+    wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"{"known":0,"~/雪":"x"}"#)?,100000u64)?
+    let invalid=try {wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"{"known":0,"~/雪":false}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/~0~1雪"&&schema_path=="/unevaluatedProperties/type"&&keyword=="type",_=>?,
+    }
+    let cross=wood.jsonschema.Schema.parse(r#"{"unevaluatedProperties":false,"allOf":[{"properties":{"a":true}}]}"#)?
+    let unsupported=try {wood.jsonschema.check_schema(cross,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Unsupported{schema_path}=>schema_path=="/unevaluatedProperties",_=>?,
+    }
+    invalid&&unsupported
+}
+
+test "portable local unevaluatedProperties coverage and cross-applicator boundary" {assert unevaluated_properties_fixture()?}
