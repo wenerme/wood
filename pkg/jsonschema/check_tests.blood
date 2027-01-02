@@ -1,0 +1,115 @@
+namespace wood.jsonschema
+
+priv fn schema_case(source:str,expected:bool,path:str) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let actual=try {check_schema(schema,1000000u64)?;true} catch {
+        ValidationError.InvalidSchema{schema_path}=>{
+            assert schema_path==path
+            false
+        },
+        _=>?,
+    }
+    assert actual==expected
+}
+
+test "schema-only check admits valid shapes independently of satisfiability" {
+    schema_case(r#"true"#,true,"")?
+    schema_case(r#"false"#,true,"")?
+    schema_case(r#"{}"#,true,"")?
+    schema_case(r#"{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}}"#,true,"")?
+    schema_case(r#"{"type":["integer","null"]}"#,true,"")?
+    schema_case(r#"{"type":"array","minItems":3,"maxItems":1}"#,true,"")?
+    schema_case(r#"{"allOf":[true,false]}"#,true,"")?
+    schema_case(r#"{"oneOf":[true,true]}"#,true,"")?
+    schema_case(r#"{"type":"number","minimum":3,"exclusiveMaximum":3}"#,true,"")?
+    schema_case(r#"{"required":[],"dependentRequired":{"x":[]}}"#,true,"")?
+    schema_case(r#"{"if":{"type":"string"}}"#,true,"")?
+    schema_case(r#"{"then":false}"#,true,"")?
+    schema_case(r#"{"format":"custom","deprecated":true,"readOnly":true,"writeOnly":true}"#,true,"")?
+    schema_case(r#"{"$defs":{"x":{"type":"integer"}},"$ref":"\u0023/$defs/x"}"#,true,"")?
+    schema_case(r#"{"$ref":"\u0023"}"#,true,"")?
+}
+
+test "schema-only check reports exact malformed member paths" {
+    schema_case(r#"{"type":[]}"#,false,"/type")?
+    schema_case(r#"{"type":"future"}"#,false,"/type")?
+    schema_case(r#"{"type":["string","future"]}"#,false,"/type/1")?
+    schema_case(r#"{"type":["number",null]}"#,false,"/type/1")?
+    schema_case(r#"{"type":["integer","null","integer"]}"#,false,"/type/2")?
+    schema_case(r#"{"required":false}"#,false,"/required")?
+    schema_case(r#"{"required":["id",0]}"#,false,"/required/1")?
+    schema_case(r#"{"required":["id","id"]}"#,false,"/required/1")?
+    schema_case(r#"{"properties":{"~/":{"required":["x","x"]}}}"#,false,"/properties/~0~1/required/1")?
+    schema_case(r#"{"allOf":[true,{"type":["string",{}]}]}"#,false,"/allOf/1/type/1")?
+    schema_case(r#"{"oneOf":[]}"#,false,"/oneOf")?
+    schema_case(r#"{"items":null}"#,false,"/items")?
+    schema_case(r#"{"dependentRequired":{"x":["y","y"]}}"#,false,"/dependentRequired/x/1")?
+    schema_case(r#"{"properties":{"x":true,"y":[]}}"#,false,"/properties/y")?
+    schema_case(r#"{"multipleOf":0}"#,false,"/multipleOf")?
+    schema_case(r#"{"minimum":"0"}"#,false,"/minimum")?
+    schema_case(r#"{"maxItems":-1}"#,false,"/maxItems")?
+    schema_case(r#"{"if":true,"else":{"readOnly":1}}"#,false,"/else/readOnly")?
+}
+
+test "schema-only check rejects unsupported ref and malformed target without evaluation" {
+    // Wood deliberately rejects empty enum even though the external
+    // meta-schema permits it; retain the existing bounded subset policy.
+    let empty_enum=Schema.parse(r#"{"enum":[]}"#)?
+    let strict=try {check_schema(empty_enum,100000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/enum",_=>?,
+    }
+    assert strict
+    for source in [
+        r#"{"properties":{"absent":{"pattern":"[a-z]"}}}"#,
+        r#"{"not":{"$ref":"https://example.invalid/schema"}}"#,
+        r#"{"$ref":"\u0023anchor"}"#,
+        r#"{"$ref":"\u0023/default","default":true}"#,
+    ] {
+        let failure=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {
+            ValidationError.Unsupported{..}=>true,_=>?,
+        }
+        assert failure
+    }
+    let bad=Schema.parse(r#"{"if":true,"else":{"$ref":"\u0023/properties/missing"}}"#)?
+    let failure=try {check_schema(bad,100000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/else/$$ref",_=>?,
+    }
+    assert failure
+    let cyclic=Schema.parse(r#"{"$ref":"\u0023"}"#)?
+    check_schema(cyclic,100000u64)?
+    let limited=try {validate(cyclic,.Null,100000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limited
+}
+
+test "schema admission uses same shared budget and diagnostics as instance validation" {
+    let schema=Schema.parse(r#"{"properties":{"x":{"type":["string","string"]}}}"#)?
+    let checked=try {check_schema(schema,100000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/properties/x/type/1",_=>?,
+    }
+    let validated=try {validate(schema,.Null,100000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/properties/x/type/1",_=>?,
+    }
+    let admitted=admit_instance(.Null,100000u64)?
+    let staged=try {validate_admitted(schema,admitted)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/properties/x/type/1",_=>?,
+    }
+    assert checked&&validated&&staged
+    let schema=Schema.parse(r#"{"properties":{"x":{"type":"number"}}}"#)?
+    let limited=try {check_schema(schema,0u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limited
+    let work=1u64
+    while work<1000u64 {
+        let ok=try {check_schema(schema,work)?;true} catch {ValidationError.Limit=>false,_=>?}
+        if ok {break}
+        work=work+1u64
+    }
+    assert work<1000u64
+    check_schema(schema,work)?
+    // Admission alone consumed this minimum sufficient limit. Validating
+    // an instance with the same total budget must still exhaust it.
+    let insufficient=try {validate(schema,.Null,work)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert insufficient
+    let admitted=admit_instance(.Null,work)?
+    let staged_insufficient=try {validate_admitted(schema,admitted)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert staged_insufficient
+}

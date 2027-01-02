@@ -113,6 +113,22 @@ returns an owned Option<Value>: `None` is absence, while `Some(Null)`,
 
 ## Structural validation (explicit subset)
 
+For schema authoring and discovery, `wood.jsonschema.check_schema(schema,
+work_limit)` admits the complete document against the same supported
+structural subset without supplying or evaluating an instance. In particular,
+`false`, contradictory numeric/cardinality constraints and a local cyclic
+reference may be structurally valid. No validation of a sample, service
+invocation, caching, access authorization or meta-schema completeness is
+implied. This allows consumers of `Operation.typed<I,O>()` or externally
+discovered contracts to explicitly inspect their input/output schemas
+independently of typed decoding or dispatch.
+
+Both schema-only preflight and ordinary/staged instance validation use one
+shared schema admission path. The given limit covers DOM admission and
+preflight; invoking validation later starts a separate budget and rechecks
+the schema. A staged instance retains only the remainder of its own
+aggregate work budget.
+
 The separate `wood.jsonschema.validate(schema, instance, work_limit)` accepts
 an already admitted `Schema` and a `std.json.Value` and returns unit on a
 match or a structured `ValidationError`. The supported constraints are:
@@ -142,7 +158,11 @@ resource IDs/anchors, nested `$defs`, legacy dependencies, format assertions,
 regex/patterns, legacy array-form items, additionalItems, unevaluatedItems
 and any other keyword are currently
 unsupported. Representation remains able to carry these keywords. Invalid
-keyword shapes return `InvalidSchema`. This is a subset of 2020-12 semantics,
+keyword shapes return `InvalidSchema`. An invalid or duplicate member in
+a `type` array or `required` now points to its exact index (not the whole
+array); empty/invalid container shapes still point to the keyword. Wood
+retains the existing stricter empty-enum rejection although the general
+2020-12 meta-schema admits it. This is a subset of 2020-12 semantics,
 not a claim of full compliance or meta-schema validation.
 
 `Mismatch` identifies the first failing constraint in deterministic document
@@ -693,3 +713,19 @@ without `contains`, remain valid but inert as defined by Draft 2020-12
 and [Validation §6](https://json-schema.org/draft/2020-12/json-schema-validation).
 No new evaluator semantics, hidden defaults, provider restrictions or
 duplicate typed metadata store are introduced.
+
+
+The schema-only differential test uses pinned jsonschema 4.26.0's
+`Draft202012Validator.check_schema` for 15 well-formed and 18 malformed
+schema shapes. This checks their shared meta-schema admission behavior;
+Wood-specific unknown-vocabulary rejection, local pointer target
+resolution, exact diagnostic paths, empty-enum rejection and work limits
+remain separate tests. It does not claim full compatibility with the
+meta-schema or exercise a provider's execution policy.
+
+The distinction between schema inspection and instance execution is
+motivated by Wode's input/output schema exports
+([service contract example at 52f5cf4](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/apollo/ApolloServiceContract.ts));
+the native Blood `std.JsonSchema` output contract is still the source of
+derived schema metadata. Wood's existing typed service discovery tests
+exercise this explicit admission without adding a new runtime policy.

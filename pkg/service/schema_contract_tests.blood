@@ -124,3 +124,17 @@ test "generated service schema is descriptive and cannot replace the pinned type
     wood.jsonschema.validate(operation.input_schema, wire, 100000u64)?
     assert (try { let _=decode_input<PageOptions>(wire)?; false } catch { Error.InvalidInput=>true,_=>? })
 }
+
+
+test "schema-only admission checks typed discovery contracts without a sample or invocation" {
+    let operation=page_operation()?
+    wood.jsonschema.check_schema(operation.input_schema,100000u64)?
+    let .Some(output_schema)=operation.output_schema else {assert false;return}
+    wood.jsonschema.check_schema(output_schema,100000u64)?
+    // The input requires a selection. Admitted contract does not imply an
+    // arbitrary null or empty input is valid or permit an invocation.
+    let missing=try {wood.jsonschema.validate(operation.input_schema,.Null,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{..}=>true,_=>?,
+    }
+    assert missing
+}

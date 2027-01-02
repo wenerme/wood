@@ -1,0 +1,16 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn check_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let impossible=wood.jsonschema.Schema.boolean(false)
+    wood.jsonschema.check_schema(impossible,10000u64)?
+    let mismatch=try {wood.jsonschema.validate(impossible,.Null,10000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{keyword,..}=>keyword=="false",_=>?,
+    }
+    let malformed=wood.jsonschema.Schema.parse(r#"{"properties":{"a/b":{"required":["x","x"]}}}"#)?
+    let denied=try {wood.jsonschema.check_schema(malformed,10000u64)?;false} catch {
+        wood.jsonschema.ValidationError.InvalidSchema{schema_path}=>schema_path=="/properties/a~1b/required/1",_=>?,
+    }
+    mismatch&&denied
+}
+
+test "portable schema-only preflight is not instance evaluation" {assert check_fixture()?}
