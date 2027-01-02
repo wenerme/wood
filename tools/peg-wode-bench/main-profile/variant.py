@@ -111,10 +111,32 @@ def build(a):
     result={"blood":version,"compiler":compiler,"blood_jobs":env["BLOOD_JOBS"],"host":b.host_info(),
             "manifest_sha256":sha(out/"manifest.json"),"variants":{},"js_anchor":{},"timed_samples":0}
     for variant in ("baseline","candidate"):
-        work=out/variant;dest=work/"target";dest.mkdir(exist_ok=False)
-        native=dest/"native-bench";wasm=dest/"bench.wasm"
-        _,native_ns=b.run([a.blood,"--frozen","build","wood.examples.peg_broader_bench_native.main","--release","-o",native],work,env)
-        _,wasm_ns=b.run([a.blood,"--frozen","build","wood.examples.peg_broader_bench_kernel.bench_run","--release","--emit","cdylib","--target","wasm32-unknown-unknown","-o",wasm],work,env)
+        work=out/variant;dest=work/"target"
+        native=dest/"native-bench";wasm=dest/"bench.wasm";provenance={}
+        if variant=="baseline" and a.reuse_baseline_work:
+            prior=a.reuse_baseline_work.resolve()
+            require(sha(prior/"preflight.json")==EXPECTED_PREFLIGHT,"unreviewed baseline artifact source")
+            require(tree(prior)==m["sources"]["baseline"],"prior artifact source tree differs")
+            dest.mkdir(exist_ok=True)
+            for fn,field in (("native-bench","native_sha256"),("bench.wasm","wasm_sha256")):
+                retained=prior/"target"/fn;output=dest/fn
+                expected=pre["artifacts"][field]
+                require(sha(retained)==expected,"prior artifact hash mismatch")
+                if output.exists():
+                    require(sha(output)==expected,"existing baseline artifact differs")
+                    provenance[fn]="existing byte-identical baseline artifact"
+                else:
+                    shutil.copyfile(retained,output);output.chmod(retained.stat().st_mode)
+                    provenance[fn]="reused historical exact artifact"
+                require(sha(output)==expected,"baseline copy hash mismatch")
+            native_ns=wasm_ns=None
+            provenance["prior_preflight_sha256"]=EXPECTED_PREFLIGHT
+            provenance["note"]="No controlled baseline build timing; exact preflight rerun on these artifacts."
+        else:
+            dest.mkdir(exist_ok=False)
+            _,native_ns=b.run([a.blood,"--frozen","build","wood.examples.peg_broader_bench_native.main","--release","-o",native],work,env)
+            _,wasm_ns=b.run([a.blood,"--frozen","build","wood.examples.peg_broader_bench_kernel.bench_run","--release","--emit","cdylib","--target","wasm32-unknown-unknown","-o",wasm],work,env)
+            provenance={"native-bench":"rebuilt from exact variant source","bench.wasm":"rebuilt from exact variant source"}
         b.run([native,"--preflight-only"],work,env)
         ready={"native":{"exact_capture_and_resource_preflight":True,"timed_samples":0}}
         for host in ("node","bun"):
@@ -123,7 +145,7 @@ def build(a):
             ready[host+"/wasm"]={"runtime":r["runtime"],"exact_capture_preflight":True,"timed_samples":0}
         result["variants"][variant]={"artifacts":{"native_sha256":sha(native),"wasm_sha256":sha(wasm),
             "native_bytes":native.stat().st_size,"wasm_bytes":wasm.stat().st_size},
-            "build_wall_ns":{"native":native_ns,"wasm":wasm_ns},"preflight":ready}
+            "build_wall_ns":{"native":native_ns,"wasm":wasm_ns},"artifact_provenance":provenance,"preflight":ready}
     for host in ("node","bun"):
         r=json.loads(b.run(host_args(a,repo,"js",host=host)+["--preflight-only"],repo,env)[0])
         exact_host(r,pre["checksum_per_round"],host);require(not r["samples"],"preflight unexpectedly timed")
@@ -199,6 +221,7 @@ def main():
     p.add_argument("mode",choices=("prepare","build","measure"));p.add_argument("--repo",type=Path,default=DEFAULT_REPO)
     p.add_argument("--out",type=Path,required=True);p.add_argument("--work",type=Path);p.add_argument("--candidate-hooks",type=Path)
     p.add_argument("--phases",action="store_true")
+    p.add_argument("--reuse-baseline-work",type=Path,help="only the exact reviewed historical Main baseline scratch; rerun preflight, no build timing")
     p.add_argument("--blood",default=os.environ.get("BLOOD_BIN","blood"))
     p.add_argument("--node",default="node");p.add_argument("--bun",default="bun")
     p.add_argument("--release-file",type=Path)

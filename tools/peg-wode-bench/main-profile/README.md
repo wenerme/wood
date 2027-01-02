@@ -66,6 +66,13 @@ LLD19 and `PEGGY_MODULE` for Peggy 5.1.1. Then:
 
 Build records toolchain identity, source manifest hash, both native and
 WASM hashes, and exact artifact preflights in `build-preflight.json`.
+If the baseline rebuild is interrupted or not needed, add
+`--reuse-baseline-work /path/to/exact/retained/main-bench-work` to reuse
+only the SHA-pinned historical baseline artifacts (or an already rebuilt
+byte-identical artifact). The source tree and prior preflight hash must
+match; baseline build time is recorded as null and the artifact
+provenance as reused/existing. The candidate is always actually built.
+All reused artifacts rerun the same exact preflight.
 Both variants must verify all 301 benchmark inputs and nine group checksums
 plus the prior wrapper/resource oracle; both WASM hosts must have zero
 imports. Exact Node and Bun Peggy reference anchors must also pass.
