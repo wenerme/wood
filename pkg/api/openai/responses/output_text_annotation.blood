@@ -1,0 +1,110 @@
+namespace wood.api.openai.responses
+
+/// Native pointer/citation metadata only. URL and file identifiers remain opaque;
+/// indexes preserve their documented coordinates without slicing text or loading files.
+/// URL citation coordinates count Unicode code points.
+pub enum OutputTextAnnotation {
+    FileCitation{file_id:str,filename:str,index:u64,extensions:wood.api.wire.Extensions}
+    UrlCitation{end_index:u64,start_index:u64,title:str,url:str,extensions:wood.api.wire.Extensions}
+    ContainerFileCitation{container_id:str,end_index:u64,file_id:str,filename:str,start_index:u64,extensions:wood.api.wire.Extensions}
+    FilePath{file_id:str,index:u64,extensions:wood.api.wire.Extensions}
+    Opaque{kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn OutputTextAnnotation.from_value(v:std.json.Value)->OutputTextAnnotation fails {wood.api.wire.WireError}{
+    let tag=wood.api.wire.required_string(v,"type")?
+    match tag{
+        "file_citation"=>.FileCitation{
+            file_id:wood.api.wire.required_string(v,"file_id")?,
+            filename:wood.api.wire.required_string(v,"filename")?,
+            index:wood.api.wire.required_u64(v,"index")?,
+            extensions:wood.api.wire.Extensions.from_object(v,["type","file_id","filename","index"])?,
+        },
+        "url_citation"=>.UrlCitation{
+            end_index:wood.api.wire.required_u64(v,"end_index")?,
+            start_index:wood.api.wire.required_u64(v,"start_index")?,
+            title:wood.api.wire.required_string(v,"title")?,
+            url:wood.api.wire.required_string(v,"url")?,
+            extensions:wood.api.wire.Extensions.from_object(v,["type","end_index","start_index","title","url"])?,
+        },
+        "container_file_citation"=>.ContainerFileCitation{
+            container_id:wood.api.wire.required_string(v,"container_id")?,
+            end_index:wood.api.wire.required_u64(v,"end_index")?,
+            file_id:wood.api.wire.required_string(v,"file_id")?,
+            filename:wood.api.wire.required_string(v,"filename")?,
+            start_index:wood.api.wire.required_u64(v,"start_index")?,
+            extensions:wood.api.wire.Extensions.from_object(v,["type","container_id","end_index","file_id","filename","start_index"])?,
+        },
+        "file_path"=>.FilePath{
+            file_id:wood.api.wire.required_string(v,"file_id")?,
+            index:wood.api.wire.required_u64(v,"index")?,
+            extensions:wood.api.wire.Extensions.from_object(v,["type","file_id","index"])?,
+        },
+        _=>.Opaque{kind:tag.clone(),extensions:wood.api.wire.Extensions.from_object(v,["type"])?},
+    }
+}
+pub fn OutputTextAnnotation.to_value(v:OutputTextAnnotation)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v{
+        .FileCitation{file_id,filename,index,extensions}=>{
+            b.push("type",.Str{value:"file_citation"})
+            b.push("file_id",.Str{value:file_id.clone()})
+            b.push("filename",.Str{value:filename.clone()})
+            b.push("index",count_json(index))
+            extensions.merge(b.finish(),["type","file_id","filename","index"])?
+        },
+        .UrlCitation{end_index,start_index,title,url,extensions}=>{
+            b.push("type",.Str{value:"url_citation"})
+            b.push("end_index",count_json(end_index))
+            b.push("start_index",count_json(start_index))
+            b.push("title",.Str{value:title.clone()})
+            b.push("url",.Str{value:url.clone()})
+            extensions.merge(b.finish(),["type","end_index","start_index","title","url"])?
+        },
+        .ContainerFileCitation{container_id,end_index,file_id,filename,start_index,extensions}=>{
+            b.push("type",.Str{value:"container_file_citation"})
+            b.push("container_id",.Str{value:container_id.clone()})
+            b.push("end_index",count_json(end_index))
+            b.push("file_id",.Str{value:file_id.clone()})
+            b.push("filename",.Str{value:filename.clone()})
+            b.push("start_index",count_json(start_index))
+            extensions.merge(b.finish(),["type","container_id","end_index","file_id","filename","start_index"])?
+        },
+        .FilePath{file_id,index,extensions}=>{
+            b.push("type",.Str{value:"file_path"})
+            b.push("file_id",.Str{value:file_id.clone()})
+            b.push("index",count_json(index))
+            extensions.merge(b.finish(),["type","file_id","index"])?
+        },
+
+        .Opaque{kind,extensions}=>{
+            if kind=="file_citation"||kind=="url_citation"||kind=="container_file_citation"||kind=="file_path"{fail .WrongProtocol{expected:"typed output annotation"}}
+            b.push("type",.Str{value:kind.clone()})
+            extensions.merge(b.finish(),["type"])?
+        },
+    }
+}
+pub fn OutputTextAnnotation.decode(text:str)->OutputTextAnnotation fails {std.json.Bad,wood.api.wire.WireError}{OutputTextAnnotation.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn OutputTextAnnotation.encode(v:OutputTextAnnotation)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+priv fn read_output_annotations(v:std.json.Value)->std.FieldPatch<Vec<OutputTextAnnotation>> fails {wood.api.wire.WireError}{
+    match read_shape(v,"annotations",.Array)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{
+            let out=Vec.new<OutputTextAnnotation>()
+            for i in 0u64..value.len(){
+                let .Some(item)=value.at_view(i) else {fail .OutOfRange{field:"annotations"}}
+                out.push(OutputTextAnnotation.from_value(item.to_owned())?)
+            }
+            .Set{value:move out}
+        },
+    }
+}
+priv fn emit_output_annotations(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<OutputTextAnnotation>>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("annotations",.Null)},
+        .Set{value}=>{
+            let out=std.buf.new<std.json.Value>()
+            for item in value{out.push(item.to_value()?)}
+            b.push("annotations",.List{items:move out})
+        },
+    }
+}

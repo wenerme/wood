@@ -1,0 +1,92 @@
+namespace wood.api.openai.responses
+
+/// Streaming alternatives omit final byte vectors and allow absent/null token
+/// and probability. Do not silently synthesize missing final-token data.
+pub struct StreamTextTopLogprob {
+    pub token:std.FieldPatch<str> = .Unchanged
+    pub logprob:std.FieldPatch<std.json.Number> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn StreamTextTopLogprob.new()->StreamTextTopLogprob{StreamTextTopLogprob{}}
+pub fn StreamTextTopLogprob.from_value(v:std.json.Value)->StreamTextTopLogprob fails {wood.api.wire.WireError}{
+    StreamTextTopLogprob{
+        token:wood.api.wire.field_string(v,"token")?,
+        logprob:read_number(v,"logprob")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["token","logprob"])?,
+    }
+}
+pub fn StreamTextTopLogprob.to_value(v:StreamTextTopLogprob)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_str(mut b,"token",v.token)
+    emit_number(mut b,"logprob",v.logprob)
+    v.extensions.merge(b.finish(),["token","logprob"])?
+}
+pub fn StreamTextTopLogprob.decode(text:str)->StreamTextTopLogprob fails {std.json.Bad,wood.api.wire.WireError}{StreamTextTopLogprob.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn StreamTextTopLogprob.encode(v:StreamTextTopLogprob)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+pub struct StreamTextLogprob {
+    pub token:str
+    pub logprob:std.json.Number
+    pub top_logprobs:std.FieldPatch<Vec<StreamTextTopLogprob>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn StreamTextLogprob.new(token:str,logprob:std.json.Number)->StreamTextLogprob{
+    StreamTextLogprob{token:token.clone(),logprob:logprob.clone()}
+}
+pub fn StreamTextLogprob.from_value(v:std.json.Value)->StreamTextLogprob fails {wood.api.wire.WireError}{
+    let top:std.FieldPatch<Vec<StreamTextTopLogprob>> = match read_shape(v,"top_logprobs",.Array)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{
+            let out=Vec.new<StreamTextTopLogprob>()
+            for i in 0u64..value.len(){
+                let .Some(item)=value.at_view(i) else{fail .OutOfRange{field:"top_logprobs"}}
+                out.push(StreamTextTopLogprob.from_value(item.to_owned())?)
+            }
+            .Set{value:move out}
+        },
+    }
+    StreamTextLogprob{
+        token:wood.api.wire.required_string(v,"token")?,
+        logprob:required_text_logprob(v)?,
+        top_logprobs:move top,
+        extensions:wood.api.wire.Extensions.from_object(v,["token","logprob","top_logprobs"])?,
+    }
+}
+pub fn StreamTextLogprob.to_value(v:StreamTextLogprob)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("token",.Str{value:v.token.clone()})
+    b.push("logprob",.Number{value:v.logprob.clone()})
+    match v.top_logprobs{
+        .Unchanged=>{},.Clear=>{b.push("top_logprobs",.Null)},
+        .Set{value}=>{
+            let out=std.buf.new<std.json.Value>()
+            for item in value{out.push(item.to_value()?)}
+            b.push("top_logprobs",.List{items:move out})
+        },
+    }
+    v.extensions.merge(b.finish(),["token","logprob","top_logprobs"])?
+}
+pub fn StreamTextLogprob.decode(text:str)->StreamTextLogprob fails {std.json.Bad,wood.api.wire.WireError}{StreamTextLogprob.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn StreamTextLogprob.encode(v:StreamTextLogprob)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+priv fn read_stream_text_logprobs(v:std.json.Value)->std.FieldPatch<Vec<StreamTextLogprob>> fails {wood.api.wire.WireError}{
+    match read_shape(v,"logprobs",.Array)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{
+            let out=Vec.new<StreamTextLogprob>()
+            for i in 0u64..value.len(){
+                let .Some(item)=value.at_view(i) else{fail .OutOfRange{field:"logprobs"}}
+                out.push(StreamTextLogprob.from_value(item.to_owned())?)
+            }
+            .Set{value:move out}
+        },
+    }
+}
+priv fn emit_stream_text_logprobs(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<StreamTextLogprob>>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("logprobs",.Null)},
+        .Set{value}=>{
+            let out=std.buf.new<std.json.Value>()
+            for item in value{out.push(item.to_value()?)}
+            b.push("logprobs",.List{items:move out})
+        },
+    }
+}

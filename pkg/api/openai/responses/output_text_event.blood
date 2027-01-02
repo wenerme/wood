@@ -1,0 +1,93 @@
+namespace wood.api.openai.responses
+
+/// Native text event payloads have separate delta and done semantics.
+/// Compatibility permits omitted logprobs on older fixtures; strict shape
+/// validation requires the pinned SDK's non-null array.
+pub enum OutputTextEventPayload {
+    Delta{delta:str,logprobs:std.FieldPatch<Vec<StreamTextLogprob>>}
+    Done{text:str,logprobs:std.FieldPatch<Vec<StreamTextLogprob>>}
+    AnnotationAdded{annotation_index:u64,annotation:std.FieldPatch<OutputTextAnnotation>}
+}
+pub fn OutputTextEventPayload.wire(v:OutputTextEventPayload)->str{
+    match v{
+        .Delta{..}=>"response.output_text.delta",
+        .Done{..}=>"response.output_text.done",
+        .AnnotationAdded{..}=>"response.output_text.annotation.added",
+    }
+}
+pub struct OutputTextEvent {
+    pub item_id:str
+    pub output_index:u64
+    pub content_index:u64
+    pub sequence_number:u64
+    pub payload:OutputTextEventPayload
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn OutputTextEvent.new(item_id:str,output_index:u64,content_index:u64,sequence_number:u64,payload:OutputTextEventPayload)->OutputTextEvent{
+    OutputTextEvent{item_id:item_id.clone(),output_index,content_index,sequence_number,payload:payload.clone()}
+}
+priv fn output_text_event_keys(payload:OutputTextEventPayload)->Vec<str>{
+    match payload{
+        .Delta{..}=>["type","item_id","output_index","content_index","sequence_number","delta","logprobs"],
+        .Done{..}=>["type","item_id","output_index","content_index","sequence_number","text","logprobs"],
+        .AnnotationAdded{..}=>["type","item_id","output_index","content_index","sequence_number","annotation_index","annotation"],
+    }
+}
+priv fn read_annotation_event(v:std.json.Value)->std.FieldPatch<OutputTextAnnotation> fails {wood.api.wire.WireError}{
+    match read_shape(v,"annotation",.Object)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:OutputTextAnnotation.from_value(value)?},
+    }
+}
+pub fn OutputTextEvent.from_value(v:std.json.Value)->OutputTextEvent fails {wood.api.wire.WireError}{
+    let payload:OutputTextEventPayload=match wood.api.wire.required_string(v,"type")?{
+        "response.output_text.delta"=>.Delta{delta:wood.api.wire.required_string(v,"delta")?,logprobs:read_stream_text_logprobs(v)?},
+        "response.output_text.done"=>.Done{text:wood.api.wire.required_string(v,"text")?,logprobs:read_stream_text_logprobs(v)?},
+        "response.output_text.annotation.added"=>.AnnotationAdded{annotation_index:wood.api.wire.required_u64(v,"annotation_index")?,annotation:read_annotation_event(v)?},
+        _=>fail .WrongProtocol{expected:"output text or annotation event"},
+    }
+    let keys=output_text_event_keys(payload)
+    OutputTextEvent{
+        item_id:wood.api.wire.required_string(v,"item_id")?,
+        output_index:wood.api.wire.required_u64(v,"output_index")?,
+        content_index:wood.api.wire.required_u64(v,"content_index")?,
+        sequence_number:wood.api.wire.required_u64(v,"sequence_number")?,
+        payload:move payload,
+        extensions:wood.api.wire.Extensions.from_object(v,keys)?,
+    }
+}
+pub fn OutputTextEvent.to_value(v:OutputTextEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:v.payload.wire()})
+    b.push("item_id",.Str{value:v.item_id.clone()})
+    b.push("output_index",count_json(v.output_index))
+    b.push("content_index",count_json(v.content_index))
+    b.push("sequence_number",count_json(v.sequence_number))
+    match v.payload{
+        .Delta{delta,logprobs}=>{
+            b.push("delta",.Str{value:delta.clone()})
+            emit_stream_text_logprobs(mut b,logprobs)?
+        },
+        .Done{text,logprobs}=>{
+            b.push("text",.Str{value:text.clone()})
+            emit_stream_text_logprobs(mut b,logprobs)?
+        },
+        .AnnotationAdded{annotation_index,annotation}=>{
+            b.push("annotation_index",count_json(annotation_index))
+            match annotation{.Unchanged=>{},.Clear=>{b.push("annotation",.Null)},.Set{value}=>{b.push("annotation",value.to_value()?)}}
+        },
+    }
+    v.extensions.merge(b.finish(),output_text_event_keys(v.payload))?
+}
+pub fn OutputTextEvent.decode(text:str)->OutputTextEvent fails {std.json.Bad,wood.api.wire.WireError}{OutputTextEvent.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn OutputTextEvent.encode(v:OutputTextEvent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+priv fn require_event_logprobs(p:std.FieldPatch<Vec<StreamTextLogprob>>) fails {wood.api.wire.WireError}{
+    if p is .Unchanged{fail .Missing{field:"logprobs"}}
+    if p is .Clear{fail .WrongType{field:"logprobs",expected:"array"}}
+}
+pub fn OutputTextEvent.validate_shape(v:OutputTextEvent) fails {wood.api.wire.WireError}{
+    match v.payload{
+        .Delta{logprobs,..}=>require_event_logprobs(logprobs)?,
+        .Done{logprobs,..}=>require_event_logprobs(logprobs)?,
+        .AnnotationAdded{..}=>{},
+    }
+}

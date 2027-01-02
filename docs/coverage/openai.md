@@ -254,3 +254,14 @@ synthesis or policy is implied. The canonical CreateRequest template emits
 infallible custom fields without an unnecessary failure effect. Native and
 freestanding fixtures establish the typed contract and 57 reviewed SDK site
 updates, not live cache semantics.
+
+
+Native Responses output-text annotations and final token log probabilities now
+have typed representations, with four annotation kinds and preserved future
+opaque tags. Separate stream logprob shapes do not fabricate final byte data.
+Typed standalone text delta/done/annotation-added events preserve exact fields;
+assistant replay gains typed output-text and refusal alternatives. Existing
+sparse tolerant decoding is separate from opt-in strict shape validation.
+No URL/file access, provider inference, full aggregate event dispatcher or
+GenMsg collector completion claim. The 135 additional reviewed SDK sites
+exclude duplicated annotation aliases and rely on actual native/portable tests.

@@ -1,0 +1,34 @@
+namespace wood.examples.responses_output_text_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let annotation:wood.api.openai.responses.OutputTextAnnotation=.FilePath{file_id:"fixture_file",index:0,extensions:wood.api.wire.Extensions.empty()}
+    let text=wood.api.openai.responses.OutputText.new("x")
+    text.annotations=.Set{value:[annotation]}
+    text.logprobs=.Set{value:[wood.api.openai.responses.OutputTextLogprob.new("x",[120u8],std.json.Number{text:"-1.00"},[])]}
+    text.validate_param_shape()?
+    let golden=r#"{"type":"output_text","text":"x","annotations":[{"type":"file_path","file_id":"fixture_file","index":0}],"logprobs":[{"token":"x","bytes":[120],"logprob":-1.00,"top_logprobs":[]}]}"#
+    if text.encode()?!=golden{return false}
+    let replay=wood.api.openai.responses.InputMessage.new("assistant",.Parts{parts:[.OutputText{value:text}]})
+    replay.message_type=.Set{value:"message"}
+    replay.id=.Set{value:"fixture_message"}
+    replay.status=.Set{value:"completed"}
+    let req=wood.api.openai.responses.CreateRequest.new()
+    req.input=.Set{value:.Items{items:[.Message{value:replay}]}}
+    let read=wood.api.openai.responses.CreateRequest.decode(req.encode()?)?
+    let .Set{value:.Items{items}}=read.input else{return false}
+    let .Message{value:returned}=items[0] else{return false}
+    let .Parts{parts}=returned.content else{return false}
+    let .OutputText{value:actual}=parts[0] else{return false}
+    let event=wood.api.openai.responses.OutputTextEvent.new("fixture_message",0,0,1,.Done{
+        text:"x",logprobs:.Set{value:[wood.api.openai.responses.StreamTextLogprob.new("x",std.json.Number{text:"-1.00"})]},
+    })
+    event.validate_shape()?
+    let expected=r#"{"type":"response.output_text.done","item_id":"fixture_message","output_index":0,"content_index":0,"sequence_number":1,"text":"x","logprobs":[{"token":"x","logprob":-1.00}]}"#
+    actual.encode()?==golden&&event.encode()?==expected&&(wood.api.openai.responses.OutputTextEvent.decode(expected)?.payload is .Done{..})
+}
+@export("wood_responses_output_text_probe")
+pub fn wood_responses_output_text_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Responses output text probe" {assert probe()?}

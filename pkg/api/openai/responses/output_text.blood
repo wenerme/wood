@@ -1,11 +1,12 @@
 namespace wood.api.openai.responses
 
-// Annotation/logprob nested item DTOs are a follow-up; retain the declared arrays.
+/// Native final text. Compatibility preserves missing/null annotations,
+/// while strict replay validation requires a non-null array.
 pub struct OutputText {
     pub text: str
-    pub annotations: std.FieldPatch<std.json.Value>
-    pub logprobs: std.FieldPatch<std.json.Value>
-    pub extensions: wood.api.wire.Extensions
+    pub annotations: std.FieldPatch<Vec<OutputTextAnnotation>> = .Unchanged
+    pub logprobs: std.FieldPatch<Vec<OutputTextLogprob>> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
 }
 priv fn output_text_keys() -> Vec<str> { ["type","text","annotations","logprobs"] }
 pub fn OutputText.new(text: str) -> OutputText {
@@ -15,8 +16,8 @@ pub fn decode_output_text_value(v:std.json.Value) -> OutputText fails {wood.api.
     if wood.api.wire.required_string(v,"type")? != "output_text" {fail .WrongProtocol{expected:"output_text"}}
     OutputText {
         text:wood.api.wire.required_string(v,"text")?,
-        annotations:read_shape(v,"annotations",.Array)?,
-        logprobs:read_shape(v,"logprobs",.Array)?,
+        annotations:read_output_annotations(v)?,
+        logprobs:read_output_logprobs(v)?,
         extensions:wood.api.wire.Extensions.from_object(v,output_text_keys().view_of())?,
     }
 }
@@ -24,7 +25,22 @@ pub fn OutputText.wire(x:OutputText) -> std.json.Value fails {wood.api.wire.Wire
     let b=std.json.object()
     b.push("type",.Str{value:"output_text"})
     b.push("text",.Str{value:x.text.clone()})
-    emit_shape(mut b,"annotations",x.annotations,.Array)?
-    emit_shape(mut b,"logprobs",x.logprobs,.Array)?
+    emit_output_annotations(mut b,x.annotations)?
+    emit_output_logprobs(mut b,x.logprobs)?
     x.extensions.merge(b.finish(),output_text_keys().view_of())?
+}
+
+pub fn OutputText.from_value(v:std.json.Value)->OutputText fails {wood.api.wire.WireError}{decode_output_text_value(v)?}
+pub fn OutputText.to_value(v:OutputText)->std.json.Value fails {wood.api.wire.WireError}{v.wire()?}
+pub fn OutputText.decode(text:str)->OutputText fails {std.json.Bad,wood.api.wire.WireError}{OutputText.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn OutputText.encode(v:OutputText)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+/// Pinned returned shape requires annotations; logprobs may be omitted or null.
+pub fn OutputText.validate_result_shape(v:OutputText) fails {wood.api.wire.WireError}{
+    if v.annotations is .Unchanged{fail .Missing{field:"annotations"}}
+    if v.annotations is .Clear{fail .WrongType{field:"annotations",expected:"array"}}
+}
+/// SDK replay Param requires annotations and makes logprobs optional/non-null.
+pub fn OutputText.validate_param_shape(v:OutputText) fails {wood.api.wire.WireError}{
+    v.validate_result_shape()?
+    if v.logprobs is .Clear{fail .WrongType{field:"logprobs",expected:"array"}}
 }

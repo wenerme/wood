@@ -1,0 +1,113 @@
+namespace wood.api.openai.responses
+
+/// Required final token log probability, preserving number lexeme rather
+/// than f64 conversion. Bytes remain a byte vector, never decoded as text.
+pub struct OutputTextTopLogprob {
+    pub token:str
+    pub bytes:Vec<u8>
+    pub logprob:std.json.Number
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn OutputTextTopLogprob.new(token:str,bytes:Vec<u8>,logprob:std.json.Number)->OutputTextTopLogprob{
+    OutputTextTopLogprob{token:token.clone(),bytes:bytes.clone(),logprob:logprob.clone()}
+}
+priv fn required_text_logprob(v:std.json.Value)->std.json.Number fails {wood.api.wire.WireError}{
+    match wood.api.wire.field_number(v,"logprob")?{
+        .Set{value}=>value.clone(),
+        .Unchanged=>fail .Missing{field:"logprob"},
+        .Clear=>fail .WrongType{field:"logprob",expected:"number"},
+    }
+}
+priv fn required_text_bytes(v:std.json.Value)->Vec<u8> fails {wood.api.wire.WireError}{
+    let values=wood.api.wire.required_kind(v,"bytes",.Array)?
+    let out=Vec.new<u8>()
+    for i in 0u64..values.len(){
+        let .Some(item)=values.at_view(i) else {fail .OutOfRange{field:"bytes"}}
+        let .Some(n)=wood.json.exact_u64(item.to_owned()) else {fail .WrongType{field:"bytes",expected:"unsigned byte integer"}}
+        if n>255u64{fail .OutOfRange{field:"bytes"}}
+        out.push(n.to_u8())
+    }
+    move out
+}
+priv fn text_bytes_value(v:Vec<u8>)->std.json.Value{
+    let out=std.buf.new<std.json.Value>()
+    for n in v{out.push(count_json(n.to_u64()))}
+    .List{items:move out}
+}
+pub fn OutputTextTopLogprob.from_value(v:std.json.Value)->OutputTextTopLogprob fails {wood.api.wire.WireError}{
+    OutputTextTopLogprob{
+        token:wood.api.wire.required_string(v,"token")?,
+        bytes:required_text_bytes(v)?,
+        logprob:required_text_logprob(v)?,
+        extensions:wood.api.wire.Extensions.from_object(v,["token","bytes","logprob"])?,
+    }
+}
+pub fn OutputTextTopLogprob.to_value(v:OutputTextTopLogprob)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("token",.Str{value:v.token.clone()})
+    b.push("bytes",text_bytes_value(v.bytes))
+    b.push("logprob",.Number{value:v.logprob.clone()})
+    v.extensions.merge(b.finish(),["token","bytes","logprob"])?
+}
+pub fn OutputTextTopLogprob.decode(text:str)->OutputTextTopLogprob fails {std.json.Bad,wood.api.wire.WireError}{OutputTextTopLogprob.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn OutputTextTopLogprob.encode(v:OutputTextTopLogprob)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+pub struct OutputTextLogprob {
+    pub token:str
+    pub bytes:Vec<u8>
+    pub logprob:std.json.Number
+    pub top_logprobs:Vec<OutputTextTopLogprob>
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn OutputTextLogprob.new(token:str,bytes:Vec<u8>,logprob:std.json.Number,top_logprobs:Vec<OutputTextTopLogprob>)->OutputTextLogprob{
+    OutputTextLogprob{token:token.clone(),bytes:bytes.clone(),logprob:logprob.clone(),top_logprobs:top_logprobs.clone()}
+}
+pub fn OutputTextLogprob.from_value(v:std.json.Value)->OutputTextLogprob fails {wood.api.wire.WireError}{
+    let values=wood.api.wire.required_kind(v,"top_logprobs",.Array)?
+    let out=Vec.new<OutputTextTopLogprob>()
+    for i in 0u64..values.len(){
+        let .Some(item)=values.at_view(i) else{fail .OutOfRange{field:"top_logprobs"}}
+        out.push(OutputTextTopLogprob.from_value(item.to_owned())?)
+    }
+    OutputTextLogprob{
+        token:wood.api.wire.required_string(v,"token")?,
+        bytes:required_text_bytes(v)?,
+        logprob:required_text_logprob(v)?,
+        top_logprobs:move out,
+        extensions:wood.api.wire.Extensions.from_object(v,["token","bytes","logprob","top_logprobs"])?,
+    }
+}
+pub fn OutputTextLogprob.to_value(v:OutputTextLogprob)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("token",.Str{value:v.token.clone()})
+    b.push("bytes",text_bytes_value(v.bytes))
+    b.push("logprob",.Number{value:v.logprob.clone()})
+    let out=std.buf.new<std.json.Value>()
+    for item in v.top_logprobs{out.push(item.to_value()?)}
+    b.push("top_logprobs",.List{items:move out})
+    v.extensions.merge(b.finish(),["token","bytes","logprob","top_logprobs"])?
+}
+pub fn OutputTextLogprob.decode(text:str)->OutputTextLogprob fails {std.json.Bad,wood.api.wire.WireError}{OutputTextLogprob.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn OutputTextLogprob.encode(v:OutputTextLogprob)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+priv fn read_output_logprobs(v:std.json.Value)->std.FieldPatch<Vec<OutputTextLogprob>> fails {wood.api.wire.WireError}{
+    match read_shape(v,"logprobs",.Array)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{
+            let out=Vec.new<OutputTextLogprob>()
+            for i in 0u64..value.len(){
+                let .Some(item)=value.at_view(i) else{fail .OutOfRange{field:"logprobs"}}
+                out.push(OutputTextLogprob.from_value(item.to_owned())?)
+            }
+            .Set{value:move out}
+        },
+    }
+}
+priv fn emit_output_logprobs(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<OutputTextLogprob>>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("logprobs",.Null)},
+        .Set{value}=>{
+            let out=std.buf.new<std.json.Value>()
+            for item in value{out.push(item.to_value()?)}
+            b.push("logprobs",.List{items:move out})
+        },
+    }
+}

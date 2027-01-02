@@ -1,0 +1,93 @@
+namespace wood.api.openai.responses
+
+test "typed Responses native text delta annotation done and content part share exact metadata" {
+    let top=StreamTextTopLogprob.new()
+    top.token=.Set{value:"alternative"}
+    top.logprob=.Set{value:std.json.Number{text:"-2.00"}}
+    let probability=StreamTextLogprob.new("雪",std.json.Number{text:"-1.00e-2"})
+    probability.top_logprobs=.Set{value:[top]}
+    let delta=OutputTextEvent.new("m",2,1,9007199254740993,.Delta{delta:"雪",logprobs:.Set{value:[probability]}})
+    delta.validate_shape()?
+    let delta_gold=r#"{"type":"response.output_text.delta","item_id":"m","output_index":2,"content_index":1,"sequence_number":9007199254740993,"delta":"雪","logprobs":[{"token":"雪","logprob":-1.00e-2,"top_logprobs":[{"token":"alternative","logprob":-2.00}]}]}"#
+    assert delta.encode()?==delta_gold
+    let returned=OutputTextEvent.decode(delta_gold)?
+    assert returned.item_id=="m"&&returned.output_index==2u64&&returned.content_index==1u64&&returned.sequence_number==9007199254740993u64
+    let .Delta{delta:fragment,logprobs:.Set{value:probs}}=returned.payload else{assert false;return}
+    assert fragment=="雪"&&probs[0].token=="雪"&&probs[0].logprob.text=="-1.00e-2"
+    let .Set{value:tops}=probs[0].top_logprobs else{assert false;return}
+    assert tops[0].token==.Set{value:"alternative"}
+    let .Set{value:top_number}=tops[0].logprob else{assert false;return}
+    assert top_number.text=="-2.00"
+    let annotation:OutputTextAnnotation=.FilePath{file_id:"fixture_file",index:0,extensions:wood.api.wire.Extensions.empty()}
+    let ev=OutputTextEvent.new("m",2,1,9007199254740994,.AnnotationAdded{annotation_index:0,annotation:.Set{value:annotation}})
+    let annotation_gold=r#"{"type":"response.output_text.annotation.added","item_id":"m","output_index":2,"content_index":1,"sequence_number":9007199254740994,"annotation_index":0,"annotation":{"type":"file_path","file_id":"fixture_file","index":0}}"#
+    assert ev.encode()?==annotation_gold
+    let read_annotation=OutputTextEvent.decode(annotation_gold)?
+    let .AnnotationAdded{annotation_index,annotation:.Set{value:actual}}=read_annotation.payload else{assert false;return}
+    assert annotation_index==0u64&&actual is .FilePath{..}
+    let done=OutputTextEvent.new("m",2,1,9007199254740995,.Done{text:"雪",logprobs:.Set{value:probs.clone()}})
+    done.validate_shape()?
+    let done_gold=r#"{"type":"response.output_text.done","item_id":"m","output_index":2,"content_index":1,"sequence_number":9007199254740995,"text":"雪","logprobs":[{"token":"雪","logprob":-1.00e-2,"top_logprobs":[{"token":"alternative","logprob":-2.00}]}]}"#
+    assert done.encode()?==done_gold
+    let read_done=OutputTextEvent.decode(done_gold)?
+    let .Done{text,logprobs:.Set{value:done_probs}}=read_done.payload else{assert false;return}
+    assert text==fragment&&done_probs[0].logprob.text=="-1.00e-2"
+    let final_text=OutputText.new(text)
+    final_text.annotations=.Set{value:[actual.clone()]}
+    // Final token bytes are supplied by the final native DTO, not invented from the event.
+    final_text.logprobs=.Set{value:[OutputTextLogprob.new("雪",[233u8,155u8,170u8],std.json.Number{text:"-1.00e-2"},[])]}
+    let completed=ContentPartEvent.new(.Done,"m",2,1,9007199254740996,.Text{value:final_text})
+    let part=ContentPartEvent.decode(completed.encode()?)?
+    let .Text{value:returned_part}=part.part else{assert false;return}
+    assert returned_part.text==text
+    let .Set{value:final_probs}=returned_part.logprobs else{assert false;return}
+    assert final_probs[0].bytes.len()==3u64&&final_probs[0].bytes[0]==233u8&&final_probs[0].bytes[1]==155u8&&final_probs[0].bytes[2]==170u8
+}
+
+test "typed Responses text event tolerates missing and null logprobs and optional annotations without fabricating arrays" {
+    let raw=r#"{"type":"response.output_text.delta","item_id":"m","output_index":0,"content_index":0,"sequence_number":0,"delta":""}"#
+    let delta=OutputTextEvent.decode(raw)?
+    let .Delta{logprobs,..}=delta.payload else{assert false;return}
+    assert logprobs is .Unchanged&&delta.encode()?==raw&&(try delta.validate_shape()).is_err()
+    let cleared=r#"{"type":"response.output_text.done","item_id":"m","output_index":0,"content_index":0,"sequence_number":1,"text":"","logprobs":null}"#
+    let done=OutputTextEvent.decode(cleared)?
+    let .Done{logprobs:nullable,..}=done.payload else{assert false;return}
+    assert nullable is .Clear&&done.encode()?==cleared&&(try done.validate_shape()).is_err()
+    let empty=OutputTextEvent.new("m",0,0,2,.Done{text:"",logprobs:.Set{value:[]}})
+    empty.validate_shape()?
+    assert empty.encode()?==r#"{"type":"response.output_text.done","item_id":"m","output_index":0,"content_index":0,"sequence_number":2,"text":"","logprobs":[]}"#
+    let added=r#"{"type":"response.output_text.annotation.added","item_id":"m","output_index":0,"content_index":0,"sequence_number":3,"annotation_index":0,"annotation":null}"#
+    let explicit=OutputTextEvent.new("m",0,0,3,.AnnotationAdded{annotation_index:0,annotation:.Clear})
+    assert explicit.encode()?==added
+    let annotation=OutputTextEvent.decode(added)?
+    let .AnnotationAdded{annotation:optional,..}=annotation.payload else{assert false;return}
+    assert optional is .Clear&&annotation.encode()?==added
+    annotation.validate_shape()?
+    let absent=OutputTextEvent.new("m",0,0,3,.AnnotationAdded{annotation_index:0,annotation:.Unchanged})
+    let missing_annotation=OutputTextEvent.decode(absent.encode()?)?
+    assert missing_annotation.payload is .AnnotationAdded{annotation:.Unchanged,..}
+    let unknown=r#"{"type":"response.output_text.annotation.added","item_id":"m","output_index":0,"content_index":0,"sequence_number":4,"annotation_index":9007199254740993,"annotation":{"type":"future_tag","n":1.00e50},"vendor":false}"#
+    let future=OutputTextEvent.decode(unknown)?
+    assert future.encode()?==unknown
+    let .AnnotationAdded{annotation_index,annotation:.Set{value:opaque}}=future.payload else{assert false;return}
+    assert annotation_index==9007199254740993u64&&opaque is .Opaque{..}
+    let detail=r#"{"token":"x","logprob":-3.00e-2,"top_logprobs":[{},{"token":null,"logprob":null,"vendor":1.00e50}],"bytes":[0],"vendor":false}"#
+    let record=StreamTextLogprob.decode(detail)?
+    assert record.encode()?==detail
+    let .Set{value:tops}=record.top_logprobs else{assert false;return}
+    assert tops[0].token is .Unchanged&&tops[0].logprob is .Unchanged&&tops[1].token is .Clear&&tops[1].logprob is .Clear
+}
+
+test "typed Responses text events reject malformed documented fields" {
+    for raw in [
+        r#"{"type":"response.output_text.delta","item_id":"m","output_index":0,"content_index":0,"sequence_number":0,"delta":null}"#,
+        r#"{"type":"response.output_text.done","item_id":"m","output_index":0,"content_index":0,"sequence_number":0,"text":"","logprobs":[{"token":"x","logprob":false}]}"#,
+        r#"{"type":"response.output_text.done","item_id":"m","output_index":0,"content_index":0,"sequence_number":0,"text":"","logprobs":[{"token":"x","logprob":0,"top_logprobs":[{"logprob":"x"}]}]}"#,
+        r#"{"type":"response.output_text.annotation.added","item_id":"m","output_index":0,"content_index":0,"sequence_number":0,"annotation_index":-1,"annotation":null}"#,
+        r#"{"type":"response.output_text.annotation.added","item_id":"m","output_index":0,"content_index":0,"sequence_number":0,"annotation_index":0,"annotation":{"type":"file_path","index":0}}"#,
+        r#"{"type":"response.output_text.delta","item_id":"m","output_index":0,"content_index":0,"sequence_number":18446744073709551616,"delta":"x"}"#,
+    ]{
+        let bad:Option<OutputTextEvent> = try OutputTextEvent.decode(raw)
+        assert bad.is_none()
+    }
+}

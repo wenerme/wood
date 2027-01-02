@@ -1,0 +1,98 @@
+namespace wood.api.openai.responses
+
+test "typed Responses output annotations and final logprobs roundtrip response and assistant replay" {
+    let extensions=wood.api.wire.Extensions.empty()
+    let annotations:Vec<OutputTextAnnotation> = [
+        .FileCitation{file_id:"file_fixture",filename:"fixture.txt",index:0,extensions:extensions.clone()},
+        .UrlCitation{start_index:0,end_index:1,title:"fixture",url:"https://example.invalid/fixture",extensions:extensions.clone()},
+        .ContainerFileCitation{container_id:"container_fixture",file_id:"file_fixture",filename:"fixture.txt",start_index:0,end_index:1,extensions:extensions.clone()},
+        .FilePath{file_id:"file_fixture",index:1,extensions:extensions.clone()},
+    ]
+    let top=OutputTextTopLogprob.new("A",[65u8],std.json.Number{text:"-2.00"})
+    let probability=OutputTextLogprob.new("雪",[233u8,155u8,170u8],std.json.Number{text:"-1.00e-2"},[top])
+    let text=OutputText.new("雪")
+    text.annotations=.Set{value:annotations}
+    text.logprobs=.Set{value:[probability]}
+    text.validate_param_shape()?
+    let gold=r#"{"type":"output_text","text":"雪","annotations":[{"type":"file_citation","file_id":"file_fixture","filename":"fixture.txt","index":0},{"type":"url_citation","end_index":1,"start_index":0,"title":"fixture","url":"https://example.invalid/fixture"},{"type":"container_file_citation","container_id":"container_fixture","end_index":1,"file_id":"file_fixture","filename":"fixture.txt","start_index":0},{"type":"file_path","file_id":"file_fixture","index":1}],"logprobs":[{"token":"雪","bytes":[233,155,170],"logprob":-1.00e-2,"top_logprobs":[{"token":"A","bytes":[65],"logprob":-2.00}]}]}"#
+    assert text.encode()?==gold
+    let message=OutputMessage.new("assistant",[.Text{value:text}])
+    let response=Response.new("r",[.Message{value:message}])
+    let returned=Response.decode(response.encode()?)?
+    let .Message{value:m}=returned.output[0] else{assert false;return}
+    let .Text{value:content}=m.content[0] else{assert false;return}
+    assert content.text=="雪"&&content.encode()?==gold
+    let .Set{value:items}=content.annotations else{assert false;return}
+    let .FileCitation{file_id,filename,index,..}=items[0] else{assert false;return}
+    assert file_id=="file_fixture"&&filename=="fixture.txt"&&index==0u64
+    let .UrlCitation{start_index,end_index,title,url,..}=items[1] else{assert false;return}
+    assert start_index==0u64&&end_index==1u64&&title=="fixture"&&url=="https://example.invalid/fixture"
+    let .ContainerFileCitation{container_id,file_id:cid,filename:fname,start_index:begin,end_index:finish,..}=items[2] else{assert false;return}
+    assert container_id=="container_fixture"&&cid=="file_fixture"&&fname=="fixture.txt"&&begin==0u64&&finish==1u64
+    let .FilePath{file_id:path_file,index:path_index,..}=items[3] else{assert false;return}
+    assert path_file=="file_fixture"&&path_index==1u64
+    let .Set{value:probs}=content.logprobs else{assert false;return}
+    assert probs[0].token=="雪"&&probs[0].bytes.len()==3u64&&probs[0].bytes[0]==233u8&&probs[0].bytes[1]==155u8&&probs[0].bytes[2]==170u8&&probs[0].logprob.text=="-1.00e-2"
+    assert probs[0].top_logprobs[0].token=="A"&&probs[0].top_logprobs[0].bytes.len()==1u64&&probs[0].top_logprobs[0].bytes[0]==65u8&&probs[0].top_logprobs[0].logprob.text=="-2.00"
+    let replay=InputMessage.new("assistant",.Parts{parts:[.OutputText{value:content.clone()},.OutputRefusal{value:OutputRefusal.new("fixture refusal")} ]})
+    replay.message_type=.Set{value:"message"}
+    replay.id=.Set{value:"m"}
+    replay.status=.Set{value:"completed"}
+    let req=CreateRequest.new()
+    req.input=.Set{value:.Items{items:[.Message{value:replay}]}}
+    let decoded=CreateRequest.decode(req.encode()?)?
+    let .Set{value:.Items{items:input_items}}=decoded.input else{assert false;return}
+    let .Message{value:replayed}=input_items[0] else{assert false;return}
+    let .Parts{parts}=replayed.content else{assert false;return}
+    let .OutputText{value:typed_text}=parts[0] else{assert false;return}
+    let .OutputRefusal{value:typed_refusal}=parts[1] else{assert false;return}
+    typed_text.validate_param_shape()?
+    assert typed_text.encode()?==gold&&typed_refusal.refusal=="fixture refusal"
+}
+
+test "typed Responses text preserves optionality unknown annotations and exact nested extensions" {
+    let empty=OutputText.new("")
+    assert empty.encode()?==r#"{"type":"output_text","text":""}"#
+    assert empty.annotations is .Unchanged&&empty.logprobs is .Unchanged
+    assert (try empty.validate_param_shape()).is_err()
+    empty.annotations=.Set{value:[]}
+    empty.validate_param_shape()?
+    empty.logprobs=.Clear
+    empty.validate_result_shape()?
+    assert (try empty.validate_param_shape()).is_err()
+    assert empty.encode()?==r#"{"type":"output_text","text":"","annotations":[],"logprobs":null}"#
+    let raw=r#"{"type":"output_text","text":"","annotations":[{"type":"future_annotation","data":{"n":9007199254740993,"n":0}},{"type":"file_path","file_id":"fixture","index":9007199254740993,"vendor":1.00e50}],"logprobs":[{"token":"","bytes":[],"logprob":-1.00e-9,"top_logprobs":[],"vendor":false}],"vendor":null}"#
+    let future=OutputText.decode(raw)?
+    assert future.encode()?==raw
+    let .Set{value:ann}=future.annotations else{assert false;return}
+    assert ann[0] is .Opaque{..}
+    let .FilePath{index,..}=ann[1] else{assert false;return}
+    assert index==9007199254740993u64
+    future.text="changed"
+    let changed=OutputText.decode(future.encode()?)?
+    changed.text=""
+    assert changed.encode()?==raw
+    let nullable=OutputText.decode(r#"{"type":"output_text","text":"","annotations":null}"#)?
+    assert nullable.annotations is .Clear
+    assert (try nullable.validate_param_shape()).is_err()
+}
+
+test "typed Responses text rejects malformed annotation and logprob members" {
+    for raw in [
+        r#"{"type":"output_text","text":"x","annotations":[{"type":"file_citation","file_id":"fixture","index":0}]}"#,
+        r#"{"type":"output_text","text":"x","annotations":[{"type":"url_citation","start_index":-1,"end_index":1,"title":"fixture","url":"fixture"}]}"#,
+        r#"{"type":"output_text","text":"x","annotations":[{"type":"file_path","file_id":"fixture","index":0,"index":1}]}"#,
+        r#"{"type":"output_text","text":"x","logprobs":[{"token":"x","bytes":[256],"logprob":0,"top_logprobs":[]}]}"#,
+        r#"{"type":"output_text","text":"x","logprobs":[{"token":"x","bytes":[1.5],"logprob":0,"top_logprobs":[]}]}"#,
+        r#"{"type":"output_text","text":"x","logprobs":[{"token":"x","bytes":[],"logprob":null,"top_logprobs":[]}]}"#,
+        r#"{"type":"output_text","text":"x","logprobs":[{"token":"x","bytes":[],"logprob":0}]}"#,
+        r#"{"type":"output_text","text":"x","logprobs":[{"token":"x","bytes":[],"logprob":0,"top_logprobs":[{"token":"x","bytes":null,"logprob":0}]}]}"#,
+    ] {
+        let bad:Option<OutputText> = try OutputText.decode(raw)
+        assert bad.is_none()
+    }
+    let invalid:OutputTextAnnotation=.Opaque{kind:"file_citation",extensions:wood.api.wire.Extensions.empty()}
+    assert (try invalid.encode()).is_err()
+    let forged:InputPart=.Opaque{value:wood.api.wire.parse_object(r#"{"type":"output_text"}"#)?}
+    assert (try forged.wire()).is_err()
+}
