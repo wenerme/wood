@@ -162,7 +162,7 @@ All schema positions are preflighted **before** instance evaluation; even an
 unsupported keyword inside an absent property fails with `Unsupported`. This
 is deliberately stricter than a general dialect implementation that can treat
 unknown vocabulary as annotations. External and non-schema-location references,
-relative resource IDs without an admitted hierarchical base, dynamic-reference overrides (see bounded static fallback below),
+relative resource IDs without an admitted hierarchical base,
 legacy dependencies, format assertions, general regex beyond the bounded
 sequence pattern subset (including patternProperties keys), legacy
 array-form items, additionalItems, and unknown keywords are currently
@@ -1746,7 +1746,7 @@ backspace, NUL, and object selectors. These are additional Wood
 goldens, not new claims of official test-suite coverage.
 
 
-### Bounded local dynamic-reference static fallback
+### Bounded local dynamic-reference static fallback (historical milestone)
 
 Draft 2020-12 [Core §8.2.3.2](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.3.2)
 defines dynamic references in terms of an initial static resolution and a
@@ -1792,3 +1792,62 @@ cases. Both divergences are asserted explicitly, and the equivalent
 static-`$anchor` schema is independently checked against the official
 goldens (25/25).
 The full suite remains a future target, not a compliance claim.
+
+
+### Document-local dynamic resource scopes
+
+The bounded static-fallback milestone above is superseded for
+document-local resources. Draft 2020-12 Core §8.2.3.2 requires an
+initial static reference resolution before dynamic resolution can
+select an outer resource's matching dynamic anchor. Wood now retains
+the actual resource evaluation path, outermost first. A plain-name
+fragment whose initial target is a dynamic anchor selects the first
+matching dynamic anchor among those resources. Ordinary `$anchor`
+does not participate; pointer fragments and initial plain-anchor
+targets remain static, as does ordinary `$ref`.
+
+The evaluator and annotation-coverage replay share one private scope
+representation. Entering a schema uses its nearest lexical document
+resource, while reference jumps do not enter the physical ancestors
+between document root and target. Descending through evaluated
+subschemas, references, conditions and dependencies enters the
+selected resource. Leaving a branch restores the caller's scope
+because every nested scope is a path-local value, not a mutable
+global registry. This also applies to replay of successful branches
+for `unevaluatedItems` and `unevaluatedProperties`: their references
+resolve with the same active resource order as assertions.
+
+Preflight validates the initial static targets and all local anchor
+declarations, but does not evaluate a dynamic path or reject two
+different resources merely for declaring the same dynamic anchor
+name. Duplicate names in one static resource still fail. Admission
+records the presence of `$dynamicRef`; PreparedSchema retains that
+private metadata and charges the same original admission work as
+ordinary validation. Documents without dynamic references use the
+disabled scope and retain original logical evaluator charges.
+Dynamic resource lookup, scope entry and copies, and anchor searches
+all share the original budget; the 128-depth evaluation limit,
+129-entry scope cap and URI/pointer/path bounds remain explicit.
+Scope tracking is intentionally straightforward and bounded rather
+than indexed or memoized; performance measurements should guide
+future changes.
+
+Evidence: all 18 local modern groups / 35 cases from pinned
+`dynamicRef.json` now have native contract vectors, including
+multiple paths, outermost precedence, skipped physical resources,
+ordinary ref fallback, and leaving a conditional resource.
+Thirteen Wood cases extend these with document-bundled strict-tree
+recursion, annotation replay and static-fallback controls.
+The pinned Python reference agrees directly on 46/48 cases; the two
+previously documented ordinary-`$ref` reference divergences are
+also checked through equivalent static-anchor-only contracts.
+Prepared and ordinary validation share the same budget and
+dynamic-target diagnostics. The portable smoke exercises an
+overridden resource and rejects an unevaluated property.
+
+External-schema groups remain outside this validator's contract:
+no network retrieval, external registry, cross-document loading,
+or nested dialect support is introduced. The five external groups
+/ thirteen cases in the pinned suite are not claimed as covered.
+A document can explicitly bundle local resources with the correct
+identities, but this is not an implicit bundling operation.

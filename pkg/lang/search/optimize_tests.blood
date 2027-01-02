@@ -1,0 +1,38 @@
+namespace wood.lang.search
+
+test "full optimizer removes unused comments/group and flattens same logical operators"{
+    let q=parse_text("/**/ (a AND (b AND c)) NOT NOT x NOT is:=ok",Limits.defaults())?
+    let out=optimize(q,OptimizeLimits.defaults())?
+    let expected=parse_text("a AND b AND c x is:!=ok",Limits.defaults())?
+    let equal_budget=format_budget(FormatLimits.defaults())?
+    assert format_equal_exprs(out.items,expected.items,mut equal_budget)?
+    assert q.items[0] is .Comment{..}
+}
+test "full optimizer preserves operator adjacency and unwriteable keyword toggle"{
+    let q=parse_text("(a /**/)OR b NOT --a",Limits.defaults())?
+    let out=optimize(q,OptimizeLimits.defaults())?
+    let equality=format_budget(FormatLimits.defaults())?
+    assert format_equal_exprs(q.items,out.items,mut equality)?
+    let q2=parse_text("NOT \"a b\"",Limits.defaults())?
+    let out2=optimize(q2,OptimizeLimits.defaults())?
+    assert out2.items.len()==1u64
+    let .Keyword{value,negative,exact}=out2.items[0] else{assert false;return}
+    assert value.to_utf8()?=="a b"&&negative&&exact
+}
+test "full optimizer has cumulative resource bounds and protects original subtrees"{
+    let q=parse_text("(-x:>1 /**/)OR b",Limits.defaults())?
+    let out=optimize(q,OptimizeLimits.defaults())?
+    let equality=format_budget(FormatLimits.defaults())?
+    assert format_equal_exprs(q.items,out.items,mut equality)?
+    let tiny:Result<Query,OptimizeError> =try optimize(q,OptimizeLimits{max_steps:1,max_depth:128,max_value_units:100,max_probe_work:4000000})
+    assert tiny is .Err{error:.StepLimit}
+    let depth:Result<Query,OptimizeError> =try optimize(q,OptimizeLimits{max_steps:65536,max_depth:0,max_value_units:100,max_probe_work:4000000})
+    assert depth is .Err{error:.DepthLimit}
+    let value:Result<Query,OptimizeError> =try optimize(q,OptimizeLimits{max_steps:65536,max_depth:128,max_value_units:0,max_probe_work:4000000})
+    assert value is .Err{error:.ValueLimit}
+    let word=parse_text("NOT x",Limits.defaults())?
+    let probe:Result<Query,OptimizeError> =try optimize(word,OptimizeLimits{max_steps:65536,max_depth:128,max_value_units:100,max_probe_work:0})
+    assert probe is .Err{error:.ProbeLimit}
+    let invalid:Result<Query,OptimizeError> =try optimize(word,OptimizeLimits{max_steps:65536,max_depth:128,max_value_units:100,max_probe_work:16000001})
+    assert invalid is .Err{error:.InvalidLimits}
+}

@@ -46,7 +46,7 @@ priv struct AnchorMatch {
     pub dynamic:bool
 }
 priv fn search_anchor(current:std.json.Value,name:str,path:str,scope:StaticResource,depth:u64,
-    global_dynamic:bool,ref_path:str,mut found:Option<AnchorMatch>,mut budget:u64) fails {ValidationError} {
+    mut found:Option<AnchorMatch>,mut budget:u64) fails {ValidationError} {
     // DOM admission already limits tree depth. During evaluation the
     // search counts from the caller's existing evaluation depth, so its
     // temporary stack cannot exceed the shared recursion bound.
@@ -54,7 +54,7 @@ priv fn search_anchor(current:std.json.Value,name:str,path:str,scope:StaticResou
     spend(mut budget,1u64)?
     let .Object{keys,values}=current else {return}
     spend(mut budget,path.len()+scope.path.len()+1u64)?
-    if !global_dynamic&&path!=scope.path {
+    if path!=scope.path {
         lookup_cost(current,"$$id",mut budget)?
         // A nested resource owns its own anchors. Never search across
         // that boundary, independently of member order.
@@ -70,12 +70,10 @@ priv fn search_anchor(current:std.json.Value,name:str,path:str,scope:StaticResou
         spend(mut budget,key.len()+1u64)?
         match key {
             "$$anchor" | "$$dynamicAnchor"=>{
-                if global_dynamic&&key!="$$dynamicAnchor"{continue}
                 if value is .Str{value:declared} {
                     spend(mut budget,declared.len()+name.len()+1u64)?
                     if declared==name {
                         if found.is_some(){
-                            if global_dynamic{fail .Unsupported{schema_path:ref_path.clone()}}
                             fail .InvalidSchema{schema_path:anchor_child_path(path,key,mut budget)?}
                         }
                         spend(mut budget,path.len()+1u64)?
@@ -92,7 +90,7 @@ priv fn search_anchor(current:std.json.Value,name:str,path:str,scope:StaticResou
                     let container=anchor_child_path(path,key,mut budget)?
                     for j in 0u64..names.len(){
                         let child=anchor_child_path(container,names.get(j),mut budget)?
-                        search_anchor(schemas.get(j),name,child,scope,depth+1u64,global_dynamic,ref_path,mut found,mut budget)?
+                        search_anchor(schemas.get(j),name,child,scope,depth+1u64,mut found,mut budget)?
                     }
                 }
             },
@@ -101,40 +99,33 @@ priv fn search_anchor(current:std.json.Value,name:str,path:str,scope:StaticResou
                     let container=anchor_child_path(path,key,mut budget)?
                     for j in 0u64..items.len(){
                         let child=anchor_child_path(container,std.text.show(j),mut budget)?
-                        search_anchor(items.get(j),name,child,scope,depth+1u64,global_dynamic,ref_path,mut found,mut budget)?
+                        search_anchor(items.get(j),name,child,scope,depth+1u64,mut found,mut budget)?
                     }
                 }
             },
             "items" | "contains" | "unevaluatedItems" | "additionalProperties" | "unevaluatedProperties" | "propertyNames" | "not" | "if" | "then" | "else" | "contentSchema"=>{
                 let child=anchor_child_path(path,key,mut budget)?
-                search_anchor(value,name,child,scope,depth+1u64,global_dynamic,ref_path,mut found,mut budget)?
+                search_anchor(value,name,child,scope,depth+1u64,mut found,mut budget)?
             },
             _=>{}, // Other values are never interpreted as subschemas.
         }
     }
 }
 
-priv fn locate_anchor(root:std.json.Value,name:str,ref_path:str,scope:StaticResource,depth:u64,mut budget:u64)->AnchorMatch fails {ValidationError} {
+priv fn find_anchor(root:std.json.Value,name:str,ref_path:str,scope:StaticResource,depth:u64,mut budget:u64)->Option<AnchorMatch> fails {ValidationError} {
     let found:Option<AnchorMatch>=.None
     if scope.path.is_empty(){
-        search_anchor(root,name,"",scope,depth,false,ref_path,mut found,mut budget)?
+        search_anchor(root,name,"",scope,depth,mut found,mut budget)?
     } else {
         let reference=parse_pointer_fragment(scope.path,ref_path,mut budget)?
         let resolved_depth=depth
         let resource=resolve_reference_target(root,reference,0u64,ref_path,mut resolved_depth,mut budget)?
-        search_anchor(resource,name,scope.path,scope,resolved_depth,false,ref_path,mut found,mut budget)?
+        search_anchor(resource,name,scope.path,scope,resolved_depth,mut found,mut budget)?
     }
-    let .Some(target)=found else {fail .InvalidSchema{schema_path:ref_path.clone()}}
-    move target
+    move found
 }
 
-// A dynamic reference whose initial target is a dynamic anchor can use
-// the static target only when no different dynamic anchor with the same
-// name exists in any resource in this document. Otherwise the dynamic
-// evaluation path could affect the result; refuse rather than guessing.
-// This bounded proof walks schema positions, never external resources.
-priv fn prove_unique_dynamic_anchor(root:std.json.Value,name:str,ref_path:str,depth:u64,mut budget:u64) fails {ValidationError} {
-    let found:Option<AnchorMatch>=.None
-    search_anchor(root,name,"",StaticResource{path:"",identity:""},depth,true,ref_path,mut found,mut budget)?
-    if found.is_none(){fail .InvalidSchema{schema_path:ref_path.clone()}}
+priv fn locate_anchor(root:std.json.Value,name:str,ref_path:str,scope:StaticResource,depth:u64,mut budget:u64)->AnchorMatch fails {ValidationError} {
+    let .Some(target)=find_anchor(root,name,ref_path,scope,depth,mut budget)? else {fail .InvalidSchema{schema_path:ref_path.clone()}}
+    move target
 }

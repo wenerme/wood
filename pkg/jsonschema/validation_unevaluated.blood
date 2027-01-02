@@ -2,8 +2,8 @@ namespace wood.jsonschema
 
 // Admit local coverage and successful disjunction, conjunction, conditional and triggered dependency branches.
 // Static same-document references share the bounded resolver. "not"
-// discards its annotations; external retrieval and dynamic override scopes remain unsupported.
-priv fn preflight_local_unevaluated(root:std.json.Value,schema:std.json.Value,nested:std.json.Value,sp:str,path:str,mut budget:u64) fails {ValidationError} {
+// discards its annotations; external retrieval remains unsupported; dynamic references replay active resource scope.
+priv fn preflight_local_unevaluated(root:std.json.Value,schema:std.json.Value,nested:std.json.Value,sp:str,path:str,mut uses_dynamic:bool,mut budget:u64) fails {ValidationError} {
     // Preserve the original lookup order for documents without these
     // branch applicators. Only admitted branch groups are descended.
     for adjacent in ["allOf","anyOf","oneOf"] {
@@ -15,14 +15,14 @@ priv fn preflight_local_unevaluated(root:std.json.Value,schema:std.json.Value,ne
     lookup_cost(schema,"$$ref",mut budget)?
     lookup_cost(schema,"$$dynamicRef",mut budget)?
     preflight_coverage_dependencies(schema,sp,0u64,mut budget)?
-    preflight(root,nested,path,mut budget)?
+    preflight(root,nested,path,mut uses_dynamic,mut budget)?
 }
 
 // Called only after all ordinary sibling assertions have succeeded.
 // Coverage here is local: prefixItems covers its existing prefix, items
 // covers all remaining indices, contains covers matching children.
 // Adjacent successful conjunction/disjunction branches can also cover individual indices.
-priv fn evaluate_local_unevaluated(root:std.json.Value,schema:std.json.Value,nested:std.json.Value,
+priv fn evaluate_local_unevaluated(root:std.json.Value,scope:DynamicScope,schema:std.json.Value,nested:std.json.Value,
     value:std.json.Value,sp:str,ip:str,depth:u64,has_all_of:bool,has_disjunction:bool,has_if:bool,has_reference:bool,mut budget:u64,
 )->Option<Nonmatch> fails {ValidationError} {
     let .List{items}=value else {return .None}
@@ -51,12 +51,12 @@ priv fn evaluate_local_unevaluated(root:std.json.Value,schema:std.json.Value,nes
             // contains may have already stopped after its minimum match
             // count; determine this remaining index's coverage explicitly.
             // Only a normal nonmatch means this item is unevaluated.
-            if evaluate_at(root,candidate,items.get(i),contains_path,child_path,depth+1u64,mut budget)?.is_none(){
+            if evaluate_at(root,scope,candidate,items.get(i),contains_path,child_path,depth+1u64,mut budget)?.is_none(){
                 continue
             }
         }
-        if adjacent_item_covered(root,schema,value,items.get(i),i,sp,ip,child_path,depth,has_all_of,has_disjunction,has_if,has_reference,mut budget)?{continue}
-        if evaluate_at(root,nested,items.get(i),path,child_path,depth+1u64,mut budget)? is .Some(f){return .Some(f)}
+        if adjacent_item_covered(root,scope,schema,value,items.get(i),i,sp,ip,child_path,depth,has_all_of,has_disjunction,has_if,has_reference,mut budget)?{continue}
+        if evaluate_at(root,scope,nested,items.get(i),path,child_path,depth+1u64,mut budget)? is .Some(f){return .Some(f)}
     }
     .None
 }
@@ -67,7 +67,7 @@ priv fn evaluate_local_unevaluated(root:std.json.Value,schema:std.json.Value,nes
 // additionalProperties marks all remaining members in this local schema.
 // required, propertyNames and dependentRequired do not mark any member.
 // Successful adjacent admitted applicators can also cover members.
-priv fn evaluate_local_unevaluated_properties(root:std.json.Value,schema:std.json.Value,nested:std.json.Value,
+priv fn evaluate_local_unevaluated_properties(root:std.json.Value,scope:DynamicScope,schema:std.json.Value,nested:std.json.Value,
     value:std.json.Value,sp:str,ip:str,depth:u64,has_all_of:bool,has_disjunction:bool,has_if:bool,has_dependencies:bool,has_reference:bool,mut budget:u64,
 )->Option<Nonmatch> fails {ValidationError} {
     let .Object{keys,values}=value else {return .None}
@@ -89,10 +89,10 @@ priv fn evaluate_local_unevaluated_properties(root:std.json.Value,schema:std.jso
         if patterns is .Some(mapping) {
             if pattern_property_map_covers(mapping,name,sp,mut budget)?{continue}
         }
-        if adjacent_property_covered(root,schema,value,name,sp,ip,depth,has_all_of,has_disjunction,has_if,has_dependencies,has_reference,mut budget)?{continue}
+        if adjacent_property_covered(root,scope,schema,value,name,sp,ip,depth,has_all_of,has_disjunction,has_if,has_dependencies,has_reference,mut budget)?{continue}
         spend(mut budget,ip.len()+2u64*name.len()+1u64)?
         let child_path=pointer(ip,name)
-        if evaluate_at(root,nested,values.get(i),path,child_path,depth+1u64,mut budget)? is .Some(f){
+        if evaluate_at(root,scope,nested,values.get(i),path,child_path,depth+1u64,mut budget)? is .Some(f){
             return .Some(f)
         }
     }

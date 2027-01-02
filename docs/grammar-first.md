@@ -518,3 +518,12 @@ scoped independent Peggy oracle checks 2,676 outcomes, with 1,784
 Native envelope/location-mode cases and all prior lexical regressions.
 No signed expression, boolean, clock, SQL execution or full PrimaryExpr
 support is implied.
+
+[Search's opt-in full optimizer](../tools/peg-wode-search-optimize/README.md)
+matches 679 independently evaluated pinned Wode AST cases (including
+unformattable outputs), with bounded fixed-point, grouping/comment
+removal, same-operator flattening and guarded comparison/keyword toggles.
+Existing shape-preserving comparison normalization remains separate and
+its 371-case oracle is unchanged. The representative importing Native
+and freestanding WASM consumer executes the optimized AST contract; this
+does not imply provider query execution or evaluation semantics.

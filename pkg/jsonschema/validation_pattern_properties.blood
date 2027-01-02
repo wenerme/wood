@@ -3,20 +3,20 @@ namespace wood.jsonschema
 // Both pattern syntax and every nested schema must be admitted even
 // if the object has no matching members or the instance is not an
 // object. Pattern keys have their own canonical schema locations.
-priv fn preflight_pattern_properties(root:std.json.Value,raw:std.json.Value,sp:str,mut budget:u64) fails {ValidationError} {
+priv fn preflight_pattern_properties(root:std.json.Value,raw:std.json.Value,sp:str,mut uses_dynamic:bool,mut budget:u64) fails {ValidationError} {
     let .Object{keys,values}=raw else {fail .InvalidSchema{schema_path:sp.clone()}}
     for i in 0u64..keys.len() {
         let pattern=keys.get(i)
         let path=coverage_path(sp,pattern,mut budget)?
         let _=compile_pattern(pattern,path,mut budget)?
-        preflight(root,values.get(i),path,mut budget)?
+        preflight(root,values.get(i),path,mut uses_dynamic,mut budget)?
     }
 }
 
 // A name may match multiple patterns and a named property at once.
 // Every matching subschema applies. Compile each pattern once for
 // this assertion pass, then match its entire object member set.
-priv fn evaluate_pattern_properties(root:std.json.Value,raw:std.json.Value,value:std.json.Value,
+priv fn evaluate_pattern_properties(root:std.json.Value,scope:DynamicScope,raw:std.json.Value,value:std.json.Value,
     sp:str,ip:str,depth:u64,mut budget:u64,
 )->Option<Nonmatch> fails {ValidationError} {
     let .Object{keys:instance_keys,values:instance_values}=value else {return .None}
@@ -31,7 +31,7 @@ priv fn evaluate_pattern_properties(root:std.json.Value,raw:std.json.Value,value
             let name=instance_keys.get(j)
             if match_pattern(plan,name,mut budget)? {
                 let child=coverage_path(ip,name,mut budget)?
-                if evaluate_at(root,schemas.get(i),instance_values.get(j),path,child,depth+1u64,mut budget)? is .Some(f){
+                if evaluate_at(root,scope,schemas.get(i),instance_values.get(j),path,child,depth+1u64,mut budget)? is .Some(f){
                     return .Some(f)
                 }
             }

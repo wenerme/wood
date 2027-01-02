@@ -128,12 +128,15 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
         assert json.loads(run('--context','loopback','service','list','--type','REMOTE','--details')) == {
           'context':'loopback','backend':'remote','source':'remote-config','instances':[],'types':[]}
         run('--context','loopback','service','list','--type','',code=2)
-        assert json.loads(run('service','type','list'))==[{'id':'builtin.retry','description':'Retry policy','hasPublicConfigSchema':False,'declaredMethodCount':1}]
+        assert json.loads(run('service','type','list'))==[{'id':'builtin.retry','description':'Retry policy','hasPublicConfigSchema':True,'declaredMethodCount':1}]
         assert json.loads(run('service','type','list','--query','missing'))==[]
         assert json.loads(run('--context','invalid-http','service','type','list',auth=False))==[{'id':'remote','hasPublicConfigSchema':False}]
         assert not requests
-        assert json.loads(run('service','type','info','builtin.retry'))=={'id':'builtin.retry','description':'Retry policy'}
-        run('service','type','info','builtin.retry','--schema',code=2)
+        retry_schema=json.loads('{"type":"object","properties":{"initial_ms":{"type":"integer","minimum":1,"maximum":18446744073709551615},"maximum_ms":{"type":"integer","minimum":1,"maximum":18446744073709551615}},"required":["initial_ms","maximum_ms"],"additionalProperties":false}')
+        assert json.loads(run('service','type','info','builtin.retry'))=={'id':'builtin.retry','description':'Retry policy','publicConfigSchema':retry_schema}
+        assert json.loads(run('service','type','info','builtin.retry','--schema'))==retry_schema
+        assert json.loads(run('service','type','validate-config','builtin.retry','--input','{"initial_ms":10,"maximum_ms":25}'))=={'valid':True}
+        run('service','type','validate-config','builtin.retry','--input','{"initial_ms":0,"maximum_ms":25}',code=2)
         run('service','type','validate-config','builtin.retry','--input','-',code=2,input_bytes=b'not JSON')
         run('--context','invalid-http','service','type','validate-config','remote','--input','-',code=2,auth=False,input_bytes=b'not JSON')
         assert not requests

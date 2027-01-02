@@ -1,0 +1,20 @@
+namespace wood.examples.search_optimize
+
+priv fn smoke()->bool{
+    let parsed:Result<wood.lang.search.Query,wood.lang.search.ParseError> =try wood.lang.search.parse_text("/**/ (a AND (b AND c)) NOT x NOT is:=ok NOT --a",wood.lang.search.Limits.defaults())
+    let .Ok{value:q}=parsed else{return false}
+    let optimized:Result<wood.lang.search.Query,wood.lang.search.OptimizeError> =try wood.lang.search.optimize(q,wood.lang.search.OptimizeLimits.defaults())
+    let .Ok{value:out}=optimized else{return false}
+    if out.items.len()!=4u64||!(q.items[0] is .Comment{..}){return false}
+    let .Logical{operator,items}=out.items[0] else{return false}
+    if operator!=.And||items.len()!=3u64{return false}
+    let .Keyword{value,negative,exact}=out.items[1] else{return false}
+    if !negative||exact||value.utf16()!=[120u16]{return false}
+    let .Compare{value:compare}=out.items[2] else{return false}
+    if compare.negative||!(compare.condition is .Compare{operator:.Ne,..}){return false}
+    out.items[3] is .Not{..}
+}
+@export("wood_search_optimize_smoke")
+pub fn wood_search_optimize_smoke()->u32{if smoke(){1u32}else{0u32}}
+pub fn main()->u8{if smoke(){0u8}else{1u8}}
+test "external portable Search optimizer consumer"{assert smoke()}

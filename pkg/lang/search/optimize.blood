@@ -1,0 +1,220 @@
+namespace wood.lang.search
+
+/// Separate fixed-point optimizer limits. Node visits and copied value
+/// units accumulate across passes and preserved subtrees. Probe work also
+/// bounds exact equality checks and standalone keyword parse-back.
+@derive(Copy,Eq,Show)
+pub struct OptimizeLimits {
+    pub max_steps:u64
+    pub max_depth:u64
+    pub max_value_units:u64
+    pub max_probe_work:u64
+}
+pub fn OptimizeLimits.defaults()->OptimizeLimits{
+    OptimizeLimits{max_steps:65536,max_depth:128,max_value_units:1048576,max_probe_work:4000000}
+}
+@derive(Copy,Eq,Show)
+pub enum OptimizeError {
+    InvalidLimits
+    StepLimit
+    DepthLimit
+    ValueLimit
+    ProbeLimit
+    Invariant
+}
+priv fn optimize_error(error:NormalizeError)->OptimizeError{
+    match error{
+        .InvalidLimits=>.InvalidLimits,.StepLimit=>.StepLimit,.DepthLimit=>.DepthLimit,
+        .ValueLimit=>.ValueLimit,.Invariant=>.Invariant,
+    }
+}
+priv fn visit_optimize(mut budget:NormalizeBudget,depth:u64) fails {OptimizeError}{
+    normalize_visit(mut budget,depth) catch {error=>fail optimize_error(error)}
+}
+priv fn charge_optimize(mut budget:NormalizeBudget,count:u64) fails {OptimizeError}{
+    normalize_charge_units(mut budget,count) catch {error=>fail optimize_error(error)}
+}
+priv fn optimize_compare(value:Comparison,invert:bool,mut budget:NormalizeBudget)->Comparison fails {OptimizeError}{
+    normalize_comparison(value,invert,mut budget) catch {error=>fail optimize_error(error)}
+}
+priv fn probe_error(error:FormatError)->OptimizeError{
+    match error{
+        .InvalidLimits=>.InvalidLimits,
+        .Invariant=>.Invariant,
+        _=>.ProbeLimit,
+    }
+}
+/// Visit original values before cloning an adjacency-protected subtree.
+/// Unlike normalize_comparisons, this path must not rewrite any comparison.
+priv fn charge_preserved_literal(value:Literal,mut budget:NormalizeBudget) fails {OptimizeError}{
+    match value{
+        .Text{value:text}=>charge_optimize(mut budget,text.units.len())?,
+        .Date{raw,..}=>charge_optimize(mut budget,std.text.utf16_count(raw,.Some(budget.remaining_units+1u64)))?,
+        .Number{..}=>{},
+    }
+}
+priv fn charge_preserved_bound(value:Option<Literal>,mut budget:NormalizeBudget) fails {OptimizeError}{
+    if value is .Some(literal){charge_preserved_literal(literal,mut budget)?}
+}
+priv fn charge_preserved_comparison(value:Comparison,mut budget:NormalizeBudget) fails {OptimizeError}{
+    charge_optimize(mut budget,value.field.name.len())?
+    match value.condition{
+        .Match{value:literal}|.Compare{value:literal,..}=>charge_preserved_literal(literal,mut budget)?,
+        .Mention{value:mention,..}=>charge_optimize(mut budget,mention.name.len())?,
+        .MentionQualifier{value:text}=>charge_optimize(mut budget,text.units.len())?,
+        .Range{value:range}=>{
+            charge_preserved_bound(range.minimum,mut budget)?
+            charge_preserved_bound(range.maximum,mut budget)?
+        },
+    }
+}
+priv fn charge_preserved(e:Expr,depth:u64,mut budget:NormalizeBudget) fails {OptimizeError}{
+    visit_optimize(mut budget,depth)?
+    match e{
+        .Comment{value}|.Keyword{value,..}=>charge_optimize(mut budget,value.units.len())?,
+        .Compare{value}=>charge_preserved_comparison(value,mut budget)?,
+        .Group{items}|.Logical{items,..}=>{for item in items{charge_preserved(item,depth+1u64,mut budget)?}},
+        .Not{operand}=>charge_preserved(operand.view(),depth+1u64,mut budget)?,
+    }
+}
+priv fn preserve_optimize(e:Expr,depth:u64,mut budget:NormalizeBudget)->Expr fails {OptimizeError}{
+    charge_preserved(e,depth,mut budget)?
+    e.clone()
+}
+priv fn optimizer_ends_group(e:Expr,depth:u64,mut budget:NormalizeBudget)->bool fails {OptimizeError}{
+    visit_optimize(mut budget,depth)?
+    match e{
+        .Group{..}=>true,
+        .Not{operand}=>optimizer_ends_group(operand.view(),depth+1u64,mut budget)?,
+        .Logical{items,..}=>if items.is_empty(){false}else{optimizer_ends_group(items[items.len()-1u64],depth+1u64,mut budget)?},
+        _=>false,
+    }
+}
+priv fn empty_comment(value:Expr)->bool{
+    if value is .Comment{value:text}{text.units.is_empty()}else{false}
+}
+priv fn append_optimized(mut out:Vec<Expr>,move items:Vec<Expr>){
+    for item in move items{out.push(move item)}
+}
+/// Non-exact Wode keyword toggle is allowed only if its exact standalone
+/// spelling parses back to the same single keyword. Never guess from a regex.
+priv fn toggled_keyword(value:Text,negative:bool,mut probe:FormatBudget)->bool fails {OptimizeError}{
+    let units=Vec.new<u16>()
+    if negative{emit_unit(mut units,45u16,mut probe) catch {error=>fail probe_error(error)}}
+    emit_text(mut units,value,mut probe) catch {error=>fail probe_error(error)}
+    let result=formatter_probe(units,false,mut probe) catch {error=>fail probe_error(error)}
+    let .Some(query)=result else{return false}
+    if query.items.len()!=1u64{return false}
+    let .Keyword{value:parsed,negative:n,exact}=query.items[0] else{return false}
+    !exact&&n==negative&&parsed.units==value.units
+}
+priv fn optimize_list(items:Vec<Expr>,depth:u64,mut budget:NormalizeBudget,mut probe:FormatBudget)->Vec<Expr> fails {OptimizeError}{
+    let out=Vec.new<Expr>()
+    let i=0u64
+    while i<items.len(){
+        visit_optimize(mut budget,depth)?
+        let item=items[i]
+        let next=i+1u64
+        while next<items.len()&&empty_comment(items[next]){
+            visit_optimize(mut budget,depth)?
+            next=next+1u64
+        }
+        let adjacent=next<items.len()&&keyword_operator(items[next])
+        if next>i+1u64{
+            if adjacent{
+                for j in i..next{out.push(preserve_optimize(items[j],depth,mut budget)?)}
+            }else{
+                append_optimized(mut out,optimize_expr(item,depth,mut budget,mut probe)?)
+            }
+            i=next
+            continue
+        }
+        if adjacent&&optimizer_ends_group(item,depth,mut budget)?{
+            out.push(preserve_optimize(item,depth,mut budget)?)
+        }else{
+            let result=optimize_expr(item,depth,mut budget,mut probe)?
+            // Same adjacency safeguard as upstream; the earlier ends-group
+            // branch ordinarily already protects these direct groups.
+            let was_single=if item is .Group{items:children}{children.len()==1u64}else{false}
+            if adjacent&&was_single&&result.len()==1u64{out.push(.Group{items:move result})}
+            else{append_optimized(mut out,move result)}
+        }
+        i=i+1u64
+    }
+    move out
+}
+priv fn optimize_logical(operator:LogicalOp,move items:Vec<Expr>)->Vec<Expr> fails {OptimizeError}{
+    let out=Vec.new<Expr>()
+    for item in move items{
+        if item is .Comment{..}{continue}
+        let flatten=if item is .Logical{operator:op,..}{op==operator}else{false}
+        if flatten{
+            let .Logical{items:children,..}=move item else{fail .Invariant}
+            append_optimized(mut out,move children)
+        }else{out.push(move item)}
+    }
+    if out.len()<2u64{move out}else{[.Logical{operator,items:move out}]}
+}
+priv fn optimize_negation(operand:Expr,depth:u64,mut budget:NormalizeBudget,mut probe:FormatBudget)->Vec<Expr> fails {OptimizeError}{
+    let inner=optimize_expr(operand,depth+1u64,mut budget,mut probe)?
+    let values=Vec.new<Expr>()
+    for item in move inner{if !(item is .Comment{..}){values.push(move item)}}
+    if values.is_empty(){return []}
+    let value:Expr=if values.len()==1u64{
+        let result:Option<Expr> =try values.pop()
+        let .Some(item)=result else{fail .Invariant}
+        move item
+    }else{.Group{items:move values}}
+    if value is .Not{operand:again}{return [preserve_optimize(again.view(),depth+1u64,mut budget)?]}
+    if value is .Compare{value:comparison}{return [.Compare{value:optimize_compare(comparison,true,mut budget)?}]}
+    if value is .Keyword{..}{
+        let .Keyword{value:text,negative,exact}=move value else{fail .Invariant}
+        if !operator_word(text)&&(exact||toggled_keyword(text,!negative,mut probe)?){
+            return [.Keyword{value:move text,negative:!negative,exact}]
+        }
+        return [.Not{operand:Box.new(.Keyword{value:move text,negative,exact})}]
+    }
+    [.Not{operand:Box.new(move value)}]
+}
+priv fn optimize_expr(e:Expr,depth:u64,mut budget:NormalizeBudget,mut probe:FormatBudget)->Vec<Expr> fails {OptimizeError}{
+    visit_optimize(mut budget,depth)?
+    match e{
+        .Comment{value}=>{
+            if value.units.is_empty(){return []}
+            charge_optimize(mut budget,value.units.len())?
+            [e.clone()]
+        },
+        .Keyword{value,..}=>{
+            charge_optimize(mut budget,value.units.len())?
+            [e.clone()]
+        },
+        .Compare{value}=>[.Compare{value:optimize_compare(value,false,mut budget)?}],
+        .Group{items}=>{
+            let result=optimize_list(items,depth+1u64,mut budget,mut probe)?
+            if result.len()==1u64&&keyword_operator(result[0]){return [.Group{items:move result}]}
+            if result.len()<2u64{move result}else{[.Group{items:move result}]}
+        },
+        .Logical{operator,items}=>optimize_logical(operator,optimize_list(items,depth+1u64,mut budget,mut probe)?)?,
+        .Not{operand}=>optimize_negation(operand.view(),depth,mut budget,mut probe)?,
+    }
+}
+priv fn optimizer_equal(a:Vec<Expr>,b:Vec<Expr>,mut probe:FormatBudget)->bool fails {OptimizeError}{
+    format_equal_exprs(a,b,mut probe) catch {error=>fail probe_error(error)}
+}
+
+/// Exact Wode fixed-point optimization on the typed Search syntax model.
+/// The input remains unchanged. No provider matching policy, field mapping,
+/// date evaluation, query lowering or general Boolean algebra is inferred.
+/// A bounded resource refusal is never treated as an optimizer fixed point.
+pub fn optimize(query:Query,limits:OptimizeLimits)->Query fails {OptimizeError}{
+    if limits.max_probe_work>16000000u64{fail .InvalidLimits}
+    let budget=normalize_budget(NormalizeLimits{max_steps:limits.max_steps,max_depth:limits.max_depth,max_value_units:limits.max_value_units}) catch {error=>fail optimize_error(error)}
+    let probe=FormatBudget{max_units:1048576,max_depth:limits.max_depth,remaining_nodes:4096,remaining_work:limits.max_probe_work}
+    let current=optimize_list(query.items,0u64,mut budget,mut probe)?
+    if optimizer_equal(query.items,current,mut probe)?{return Query{items:move current}}
+    loop{
+        let next=optimize_list(current,0u64,mut budget,mut probe)?
+        if optimizer_equal(current,next,mut probe)?{return Query{items:move next}}
+        current=move next
+    }
+}

@@ -7,7 +7,8 @@ import re
 from jsonschema import Draft202012Validator
 
 assert version("jsonschema") == "4.26.0"
-source = (Path(__file__).resolve().parents[1] / "pkg/jsonschema/dynamic_fallback_tests.blood").read_text()
+root = Path(__file__).resolve().parents[1] / "pkg/jsonschema"
+source = (root / "dynamic_fallback_tests.blood").read_text() + "\n" + (root / "dynamic_scope_tests.blood").read_text()
 cases = 0
 reference_divergences = 0
 for line in source.splitlines():
@@ -31,6 +32,6 @@ for line in source.splitlines():
         reference_divergences += 1
     assert actual == expected, (line, actual)
     cases += 1
-assert cases == 25
+assert cases == 48
 assert reference_divergences == 2
-print(f"jsonschema 4.26.0: {cases-reference_divergences} direct goldens agree; {reference_divergences} pinned static $ref divergences confirmed via equivalent static-anchor schema ({cases} total: 18 official, 7 Wood)")
+print(f"jsonschema 4.26.0: {cases-reference_divergences} direct goldens agree; {reference_divergences} pinned static $ref divergences confirmed via equivalent static-anchor schema ({cases} total: 35 official, 13 Wood)")
