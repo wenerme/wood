@@ -1,5 +1,12 @@
 # Exact Wode SQLite number_token lexical closure
 
+**Current generator:** the unsigned start now shares the canonical dual-start
+parser with [SignedNumber](../peg-wode-sqlite-signed-number/README.md). The
+existing `generate.sh` entry point delegates to the new canonical generator;
+the original unsigned oracle, fixture, API and default start are unchanged.
+The source size/hash and compiler measurements below describe the historical
+single-start verification receipt, not the new combined snapshot.
+
 `wood.lang.sqlite.lex.number.parse` / `parse_units` returns `Token { kind,
 raw }` with Decimal or Hexadecimal and the original spelling, including
 underscores, case and exponents. No number conversion or binary precision
@@ -45,5 +52,22 @@ Actual existing Woody scoped-private generation admitted the unchanged
 five-rule closure and exact action binding, two generations byte-identical
 38,175 bytes SHA-256 `ab15dd626d00f7504e53d90d49df8da3698472a47d17d3ccfb737a24053fcca5`.
 The generated parser child namespace isolates private symbols; no PEG or
-host dependency at runtime. Typed facade/hook and importer are source-only
-pending Blood compiler, Native and freestanding WASM verification.
+host dependency at runtime. Typed facade/hook and importer verified below.
+
+
+## Verified implementation receipt
+
+Exact Wood main `e35ff69f83ac45063493b6a26e13d1c126fedc92` plus this
+isolated overlay, pinned Blood 0.0.30: library and separate importer checked
+and linted with zero findings. Native SQLite lexical tests 11/11, including
+963 independent number outcomes and previous lexical regressions; importer
+1/1. The current Woody generator regenerated the exact snapshot unchanged
+(including the newer class-barrier changes). `blood pkg lock` verified five
+external dependencies and left the original lock byte-identical.
+
+Freestanding release `wasm32-unknown-unknown` build of export
+`wood.examples.sqlite_number.wood_sqlite_number_smoke` produced 34,207 bytes,
+SHA-256 `935b92a06540cb826622fd7f5901a90b9752322cd226c0748d70f7f8a61f5ada`.
+Actual Wasmtime and Node independently returned 1; module has zero imports.
+This is a portable typed lexical and error-semantics receipt, not full SQL
+or browser compatibility.

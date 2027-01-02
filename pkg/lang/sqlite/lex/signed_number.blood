@@ -1,0 +1,49 @@
+namespace wood.lang.sqlite.lex.number
+
+@derive(Copy,Eq,Show)
+pub enum Sign { Unsigned, Plus, Minus }
+/// Exact SignedNumber's normalized value: optional sign and original numeric
+/// token, with intervening Wode trivia discarded. No numeric conversion.
+pub struct SignedToken { pub sign:Sign, pub number:Token }
+pub fn SignedToken.raw(token:SignedToken)->str{
+    let prefix=match token.sign{.Unsigned=>"",.Plus=>"+",.Minus=>"-"}
+    "${prefix}${token.number.raw}"
+}
+
+/// Preserve the reviewed `(sign ?? '') + n` action as a typed sign plus
+/// raw magnitude. Nested number_token runs the existing semantic hook once.
+priv fn hook_signed_number(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=2u64||labels[0].name!=[115u16,105u16,103u16,110u16]||labels[1].name!=[110u16]{return .Some(.Null)}
+    let sign:i64=match labels[0].value{
+        .Null=>0i64,
+        .Text{units}=>{if units==[43u16]{1i64}else if units==[45u16]{2i64}else{return .Some(.Null)}},
+        _=>return .Some(.Null),
+    }
+    let popped:Option<NamedCapture> =try labels.pop()
+    let .Some(label)=popped else{return .Some(.Null)}
+    let .Text{units}=label.value else{return .Some(.Null)}
+    if units.is_empty(){return .Some(.Null)}
+    .Some(.List{items:[.Integer{value:sign},.Text{units:move units}]})
+}
+/// Full-input exact SignedNumber. Unlike number_token, the original rule
+/// accepts optional leading sign and `_` trivia even when sign is absent.
+/// Same semantic number error and explicit recognition resource boundaries.
+pub fn parse_signed_units(input:Vec<u16>)->Option<SignedToken> fails {Error}{
+    let result=parse_capture_with(input,.Some(std.utf16.utf8_to_utf16("SignedNumber")),peg_limits_defaults()) catch{
+        RecognitionError.SemanticHookFailed=>fail .InvalidLiteral,
+        RecognitionError.StepLimit=>fail .StepLimit,
+        RecognitionError.DepthLimit=>fail .DepthLimit,
+        RecognitionError.InputLimit=>fail .InputLimit,
+        _=>fail .Invariant,
+    }
+    let .Some(capture)=result else{return .None}
+    let .List{items}=capture else{fail .Invariant}
+    if items.len()!=2u64{fail .Invariant}
+    let .Integer{value}=items[0] else{fail .Invariant}
+    let .Text{units}=items[1] else{fail .Invariant}
+    let sign:Sign=match value{0i64=>.Unsigned,1i64=>.Plus,2i64=>.Minus,_=>fail .Invariant}
+    let kind:Kind=if hexadecimal(units){.Hexadecimal}else{.Decimal}
+    let raw=std.utf16.utf16_to_utf8_strict(units) catch {std.Malformed{..}=>fail .Invariant}
+    .Some(SignedToken{sign,number:Token{kind,raw}})
+}
+pub fn parse_signed(input:str)->Option<SignedToken> fails {Error}{parse_signed_units(std.utf16.utf8_to_utf16(input))?}
