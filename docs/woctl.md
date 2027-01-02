@@ -766,3 +766,19 @@ This is an explicit, pure composition helper; it does not choose a route,
 evaluate provider support, authenticate or verify any requested identity,
 or execute a call. Existing request builders take a single selected
 context and do not merge automatically.
+
+### Independent selected native tool contract
+
+`Discovery.find_operation(name)` projects one exact named tool from
+an already admitted native Wode discovery into a reusable common
+`Operation` without requiring a configured service ID. This follows
+Wode's native tool map and exact own-key selection in the pinned
+[HTTP runtime client](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/runtime/createHttpServiceRuntimeClient.ts).
+The common full-schema and selected-operation forms share the same
+projector. Selection checks the requested tool's common schema
+representation and does not assert that every unrelated native tool
+can be projected into the stricter common schema. For whole common
+service admission, use `to_service_schema`. The native decoder still
+checks all known fields and duplicate tool names before selection.
+No route selection, network action, invocation or inferred authority
+is performed, and the original raw discovery remains available.

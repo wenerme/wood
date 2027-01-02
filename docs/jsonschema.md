@@ -149,8 +149,9 @@ match or a structured `ValidationError`. The supported constraints are:
 - Logical applicators `allOf`, `anyOf`, `oneOf`, `not` and conditional
   `if`, `then`, `else`.
 - Bounded same-document `$ref` via root (`#`), recognized schema-location JSON
-  Pointers and static anchors; absolute root/nested `$id` names static
-  document-local resources with exact identity, no retrieval or normalization.
+  Pointers and static anchors; absolute and bounded relative `$id` names
+  static document-local resources with RFC3986 component resolution and no
+  retrieval or URI alias normalization.
 - Non-asserting `title`, `description`, `$comment`, `default`, `examples`,
   `deprecated`, `readOnly`, `writeOnly`, `format`,
   `contentMediaType`, `contentEncoding`, and `contentSchema`.
@@ -160,19 +161,19 @@ All schema positions are preflighted **before** instance evaluation; even an
 unsupported keyword inside an absent property fails with `Unsupported`. This
 is deliberately stricter than a general dialect implementation that can treat
 unknown vocabulary as annotations. External and non-schema-location references,
-relative resource IDs and URI resolution, dynamic anchors/references,
+relative resource IDs without an admitted hierarchical base, dynamic anchors/references,
 legacy dependencies, format assertions, regex/patterns, legacy array-form
 items, additionalItems, and unknown keywords are currently
 unsupported. Representation remains able to carry these keywords. Invalid
 keyword shapes return `InvalidSchema`. An invalid or duplicate member in
 a `type` array or `required` now points to its exact index (not the whole
-array); empty/invalid container shapes still point to the keyword. Wood
-retains the existing stricter empty-enum rejection although the general
-2020-12 meta-schema admits it. This is a subset of 2020-12 semantics,
+array); invalid container shapes still point to the keyword. Empty enum is
+admitted as a valid unsatisfiable assertion, not a malformed schema.
+This is a subset of 2020-12 semantics,
 not a claim of full compliance or meta-schema validation. The incremental
 coverage sections below describe earlier restrictions and their subsequent
-expansion; the latest static nested resource section defines the
-current resource boundary.
+expansion; the latest bounded relative static resource section defines
+the current resource boundary.
 
 `Mismatch` identifies the first failing constraint in deterministic document
 order with an instance JSON Pointer, a schema JSON Pointer and the keyword.
@@ -1323,3 +1324,113 @@ The oracle denies every external retrieval. Native refusal tests
 cover duplicate identities/anchors, hidden nested anchors, missing
 resource-local pointers, relative/dynamic/external references,
 canonical paths and resource-limit cycles.
+
+
+### Bounded RFC3986 relative static resource resolution
+
+Static document resources can now declare relative identifiers and
+reference another local resource using a relative URI reference when
+the nearest enclosing resource has an absolute hierarchical base
+(with authority or absolute path). A root relative identifier without
+a retrieval URI remains unsupported. Empty and fragment-only refs
+still use nearest resource scope for anonymous documents and opaque
+identifiers, with no assumption about opaque-scheme relative paths.
+No host retrieval URI or external registry is introduced.
+
+Resolution follows RFC3986 §5.2 generic component rules, including
+base path merge, authority-relative and path-absolute references,
+query replacement/inheritance, and literal dot-segment removal.
+An empty query or fragment is distinct from absence. Repeated slashes,
+raw percent escapes, scheme/authority spelling and query characters
+are preserved; percent-encoded dots are not treated as literal dots.
+All input path/query/fragment components are checked before dot
+removal so malformed discarded segments cannot bypass admission.
+Opaque/rootless bases do not support non-fragment relative resolution;
+authority-less output paths starting with two slashes are explicitly
+refused rather than ambiguously recomposed.
+
+The pinned standard library's `std.url.parse_view` checks syntax of
+the resulting absolute identity. Its WHATWG `resolve` method is
+not used because its normalization differs from generic RFC3986
+resolution. The small internal resolver performs component selection
+and dot-segment removal, and claims no generic URL/IRI API or
+scheme-specific retrieval semantics. Resource equality is the
+resulting absolute URI string, with no additional normalization for
+scheme/host case, percent-equivalent aliases or default ports.
+Duplicate resolved identities, including IDs expressed through
+different relative dot paths, are rejected.
+
+Named and anonymous resources, local anchors, canonical schema
+locations and reference annotation traversal use the same static
+resource lookup as before. Resource discovery establishes an ID
+against the inherited base before descending, independently of
+JSON member order. Resource lookup does not fetch URLs even when
+network-path references select a different authority: the resolved
+identity must already be declared in the supplied document. Dynamic
+scope, nested dialect changes and external references remain
+unsupported. Input/merged/output text limits are 4096 bytes;
+component parsing, copies, merge, dot removal and absolute syntax
+checking charge the existing shared work budget. Scope traversal and
+reference recursion keep explicit depth bounds. No indexing or
+performance improvement is claimed.
+
+Independent jsonschema 4.26.0 comparison covers 34 modern local-only
+pinned official vectors from
+[id.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/id.json)
+(30) and
+[anchor.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/anchor.json)
+(4), plus 20 Wood controls for relative IDs, nested bases, anchor
+and pointer selection, query-only and network-path references,
+percent-encoded names/dots and reference annotation coverage. The
+oracle denies all external retrieval. The external document test
+cases are outside the admitted scope. The Native URI test source
+also checks all 42 normal/abnormal resolution examples from
+[RFC3986 §5.4](https://www.rfc-editor.org/rfc/rfc3986#section-5.4)
+using the strict interpretation of http:g, plus seven targeted
+controls. Native schema tests cover malformed discarded segments,
+duplicate resolved IDs, opaque/anonymous relative refusal, external
+and alias refusal, canonical paths and shared resource limits.
+
+
+### Complete literal enumeration semantics
+
+Draft 2020-12 Validation
+[§6.1.2](https://json-schema.org/draft/2020-12/json-schema-validation#section-6.1.2)
+requires `enum` to be an array and recommends nonempty, unique
+elements. The earlier Wood-specific empty-array rejection is removed.
+An empty enumeration is a valid but unsatisfiable schema, analogous
+to a false assertion; validation reports ordinary `Mismatch` with
+keyword `enum` at the actual schema and instance paths. The public
+`Schema.with_enum` authoring API now admits an empty vector, retaining
+the explicit array rather than converting it to a Boolean schema.
+Non-array enum values are still InvalidSchema.
+
+Enumeration members are compared with the existing exact JSON
+equality semantics, including decimal precision, Boolean/number
+distinction, Unicode code points without normalization, unordered
+object field equality, and ordered arrays. Duplicate members are
+permitted and preserved in their authored representation, including
+numeric lexemes; they do not alter the match predicate. No implicit
+coercion, normalization or deduplication is introduced.
+
+An empty enum behaves as a normal nonmatch in not, anyOf, oneOf,
+allOf, conditionals, contains, referenced schemas and property
+schemas. Failed enum branches contribute no evaluated-member or
+evaluated-index annotations. Complete structural preflight still
+checks all schema positions before evaluation, even if an empty
+enum makes an earlier assertion unsatisfiable. Shared work limits
+and prepared admission receipts remain unchanged.
+
+Independent jsonschema 4.26.0 comparison covers all 59 raw modern
+vectors from pinned
+[enum.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/enum.json)
+(18 groups, excluding the draft-03-only required syntax), including
+six empty-enum cases, plus 30 Wood controls (89 total). Controls
+exercise exact huge numbers, numeric lexeme equality, duplicate
+entries, NUL and normalization-sensitive Unicode, nested JSON
+equality, combinators, references and annotation discard. The oracle
+denies external retrieval. Native tests additionally cover empty
+typed authorship, malformed enum shapes, full preflight despite
+unsatisfiability, canonical diagnostics and resource limits. The
+freestanding portable fixture demonstrates empty typed enumeration
+and exact numeric matching.

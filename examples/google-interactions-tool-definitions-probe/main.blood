@@ -1,0 +1,24 @@
+namespace wood.examples.google_interactions_tool_definitions_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let declaration=wood.api.google.interactions.ToolDefinition.GoogleSearch{
+        value:wood.api.google.interactions.GoogleSearchDefinition{search_types:.Set{value:[.WebSearch]}}
+    }
+    let step=wood.api.google.interactions.Step.SystemInput{
+        value:wood.api.google.interactions.SystemInput{added_tools:.Set{value:[declaration]}}
+    }
+    let expected=r#"{"added_tools":[{"search_types":["web_search"],"type":"google_search"}],"type":"system_input"}"#
+    if step.encode()?!=expected{return false}
+    let round=wood.api.google.interactions.Step.decode(expected)?
+    let .SystemInput{value:typed}=round else {return false}
+    let .Set{value:tools}=typed.added_tools else {return false}
+    let .GoogleSearch{value:search}=tools[0] else {return false}
+    let .Set{value:types}=search.search_types else {return false}
+    types[0].wire()=="web_search"
+}
+@export("wood_google_interactions_tool_definitions_probe")
+pub fn wood_google_interactions_tool_definitions_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external inert native tool declarations" {assert probe()?}

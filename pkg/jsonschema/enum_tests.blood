@@ -1,0 +1,165 @@
+namespace wood.jsonschema
+
+priv fn enum_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+test "complete pinned modern enum validation vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/enum.json.
+    // MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE.
+    enum_case(r#"{"enum":[1,2,3]}"#,r#"1"#,true)?
+    enum_case(r#"{"enum":[1,2,3]}"#,r#"4"#,false)?
+    enum_case(r#"{"enum":[6,"foo",[],true,{"foo":12}]}"#,r#"[]"#,true)?
+    enum_case(r#"{"enum":[6,"foo",[],true,{"foo":12}]}"#,r#"null"#,false)?
+    enum_case(r#"{"enum":[6,"foo",[],true,{"foo":12}]}"#,r#"{"foo":false}"#,false)?
+    enum_case(r#"{"enum":[6,"foo",[],true,{"foo":12}]}"#,r#"{"foo":12}"#,true)?
+    enum_case(r#"{"enum":[6,"foo",[],true,{"foo":12}]}"#,r#"{"foo":12,"boo":42}"#,false)?
+    enum_case(r#"{"enum":[6,null]}"#,r#"null"#,true)?
+    enum_case(r#"{"enum":[6,null]}"#,r#"6"#,true)?
+    enum_case(r#"{"enum":[6,null]}"#,r#""test""#,false)?
+    enum_case(r#"{"type":"object","properties":{"foo":{"enum":["foo"]},"bar":{"enum":["bar"]}},"required":["bar"]}"#,r#"{"foo":"foo","bar":"bar"}"#,true)?
+    enum_case(r#"{"type":"object","properties":{"foo":{"enum":["foo"]},"bar":{"enum":["bar"]}},"required":["bar"]}"#,r#"{"foo":"foot","bar":"bar"}"#,false)?
+    enum_case(r#"{"type":"object","properties":{"foo":{"enum":["foo"]},"bar":{"enum":["bar"]}},"required":["bar"]}"#,r#"{"foo":"foo","bar":"bart"}"#,false)?
+    enum_case(r#"{"type":"object","properties":{"foo":{"enum":["foo"]},"bar":{"enum":["bar"]}},"required":["bar"]}"#,r#"{"bar":"bar"}"#,true)?
+    enum_case(r#"{"type":"object","properties":{"foo":{"enum":["foo"]},"bar":{"enum":["bar"]}},"required":["bar"]}"#,r#"{"foo":"foo"}"#,false)?
+    enum_case(r#"{"type":"object","properties":{"foo":{"enum":["foo"]},"bar":{"enum":["bar"]}},"required":["bar"]}"#,r#"{}"#,false)?
+    enum_case(r#"{"enum":["foo\nbar","foo\rbar"]}"#,r#""foo\nbar""#,true)?
+    enum_case(r#"{"enum":["foo\nbar","foo\rbar"]}"#,r#""foo\rbar""#,true)?
+    enum_case(r#"{"enum":["foo\nbar","foo\rbar"]}"#,r#""abc""#,false)?
+    enum_case(r#"{"enum":[false]}"#,r#"false"#,true)?
+    enum_case(r#"{"enum":[false]}"#,r#"0"#,false)?
+    enum_case(r#"{"enum":[false]}"#,r#"0"#,false)?
+    enum_case(r#"{"enum":[[false]]}"#,r#"[false]"#,true)?
+    enum_case(r#"{"enum":[[false]]}"#,r#"[0]"#,false)?
+    enum_case(r#"{"enum":[[false]]}"#,r#"[0]"#,false)?
+    enum_case(r#"{"enum":[true]}"#,r#"true"#,true)?
+    enum_case(r#"{"enum":[true]}"#,r#"1"#,false)?
+    enum_case(r#"{"enum":[true]}"#,r#"1"#,false)?
+    enum_case(r#"{"enum":[[true]]}"#,r#"[true]"#,true)?
+    enum_case(r#"{"enum":[[true]]}"#,r#"[1]"#,false)?
+    enum_case(r#"{"enum":[[true]]}"#,r#"[1]"#,false)?
+    enum_case(r#"{"enum":[0]}"#,r#"false"#,false)?
+    enum_case(r#"{"enum":[0]}"#,r#"0"#,true)?
+    enum_case(r#"{"enum":[0]}"#,r#"0"#,true)?
+    enum_case(r#"{"enum":[0]}"#,r#"0"#,true)?
+    enum_case(r#"{"enum":[0]}"#,r#"0"#,true)?
+    enum_case(r#"{"enum":[[0]]}"#,r#"[false]"#,false)?
+    enum_case(r#"{"enum":[[0]]}"#,r#"[0]"#,true)?
+    enum_case(r#"{"enum":[[0]]}"#,r#"[0]"#,true)?
+    enum_case(r#"{"enum":[1]}"#,r#"true"#,false)?
+    enum_case(r#"{"enum":[1]}"#,r#"1"#,true)?
+    enum_case(r#"{"enum":[1]}"#,r#"1"#,true)?
+    enum_case(r#"{"enum":[[1]]}"#,r#"[true]"#,false)?
+    enum_case(r#"{"enum":[[1]]}"#,r#"[1]"#,true)?
+    enum_case(r#"{"enum":[[1]]}"#,r#"[1]"#,true)?
+    enum_case(r#"{"enum":["hello\u0000there"]}"#,r#""hello\u0000there""#,true)?
+    enum_case(r#"{"enum":["hello\u0000there"]}"#,r#""hellothere""#,false)?
+    enum_case(r#"{"enum":[]}"#,r#""foo""#,false)?
+    enum_case(r#"{"enum":[]}"#,r#"42"#,false)?
+    enum_case(r#"{"enum":[]}"#,r#"null"#,false)?
+    enum_case(r#"{"enum":[]}"#,r#"{}"#,false)?
+    enum_case(r#"{"enum":[]}"#,r#"[]"#,false)?
+    enum_case(r#"{"enum":[]}"#,r#"false"#,false)?
+    enum_case(r#"{"enum":["μ"]}"#,r#""μ""#,true)?
+    enum_case(r#"{"enum":["μ"]}"#,r#""µ""#,false)?
+    enum_case(r#"{"enum":["ä"]}"#,r#""ä""#,true)?
+    enum_case(r#"{"enum":["ä"]}"#,r#""ä""#,false)?
+    enum_case(r#"{"type":"integer","enum":[1,2]}"#,r#"1"#,true)?
+    enum_case(r#"{"type":"integer","enum":[1,2]}"#,r#"3"#,false)?
+}
+
+test "enum exact numeric Unicode object and array equality controls" {
+    enum_case(r#"{"enum":[1,1.0,1e0]}"#,r#"1.00"#,true)?
+    enum_case(r#"{"enum":[1,1.0,1e0]}"#,r#"0"#,false)?
+    enum_case(r#"{"enum":[0]}"#,r#"-0.0"#,true)?
+    enum_case(r#"{"enum":[0]}"#,r#"false"#,false)?
+    enum_case(r#"{"enum":[18446744073709551616000000000]}"#,r#"18446744073709551616000000000"#,true)?
+    enum_case(r#"{"enum":[18446744073709551616000000000]}"#,r#"18446744073709551616000000001"#,false)?
+    enum_case(r#"{"enum":[1e400]}"#,r#"10e399"#,true)?
+    enum_case(r#"{"enum":[1e400]}"#,r#"1e401"#,false)?
+    enum_case(r#"{"enum":[{"a":1,"b":[false,null]}]}"#,r#"{"b":[false,null],"a":1.0}"#,true)?
+    enum_case(r#"{"enum":[{"a":1,"b":[false,null]}]}"#,r#"{"b":[0,null],"a":1}"#,false)?
+    enum_case(r#"{"enum":[{"a":1,"b":[false,null]}]}"#,r#"{"b":[null,false],"a":1}"#,false)?
+    enum_case(r#"{"enum":["é"]}"#,r#""e\u0301""#,false)?
+    enum_case(r#"{"enum":["\u0000"]}"#,r#""\u0000""#,true)?
+    enum_case(r#"{"enum":["\u0000"]}"#,r#""""#,false)?
+}
+
+test "empty enum composes as ordinary nonmatch without leaking annotations" {
+    enum_case(r#"{"not":{"enum":[]}}"#,r#"null"#,true)?
+    enum_case(r#"{"anyOf":[{"enum":[]},{"const":1}]}"#,r#"1"#,true)?
+    enum_case(r#"{"anyOf":[{"enum":[]},{"const":1}]}"#,r#"2"#,false)?
+    enum_case(r#"{"oneOf":[{"enum":[]},{"const":1}]}"#,r#"1"#,true)?
+    enum_case(r#"{"allOf":[true,{"enum":[]}]}"#,r#"null"#,false)?
+    enum_case(r#"{"$defs":{"x":{"enum":[]}},"$ref":"\u0023/$defs/x"}"#,r#"true"#,false)?
+    enum_case(r#"{"properties":{"a":{"enum":[]}}}"#,r#"{}"#,true)?
+    enum_case(r#"{"properties":{"a":{"enum":[]}}}"#,r#"{"a":null}"#,false)?
+    enum_case(r#"{"additionalProperties":{"enum":[]}}"#,r#"{}"#,true)?
+    enum_case(r#"{"additionalProperties":{"enum":[]}}"#,r#"{"a":0}"#,false)?
+    enum_case(r#"{"anyOf":[{"properties":{"a":true},"enum":[]},{"properties":{"b":true}}],"unevaluatedProperties":false}"#,r#"{"a":1,"b":2}"#,false)?
+    enum_case(r#"{"anyOf":[{"properties":{"a":true},"enum":[]},{"properties":{"b":true}}],"unevaluatedProperties":false}"#,r#"{"b":2}"#,true)?
+    enum_case(r#"{"contains":{"enum":[]},"minContains":0,"unevaluatedItems":false}"#,r#"[]"#,true)?
+    enum_case(r#"{"contains":{"enum":[]},"minContains":0,"unevaluatedItems":false}"#,r#"[1]"#,false)?
+    enum_case(r#"{"if":{"enum":[]},"then":{"items":true},"else":{"prefixItems":[true]},"unevaluatedItems":false}"#,r#"[1]"#,true)?
+    enum_case(r#"{"if":{"enum":[]},"then":{"items":true},"else":{"prefixItems":[true]},"unevaluatedItems":false}"#,r#"[1,2]"#,false)?
+}
+
+
+test "typed enum authoring accepts empty and preserves duplicate literal entries" {
+    let empty=Schema.with_enum(Schema.any(),[])?
+    assert empty.encode()==r#"{"enum":[]}"#
+    check_schema(empty,100000u64)?
+    let prepared=prepare_schema(empty,100000u64)?
+    for value in [r#"null"#,r#"false"#,r#"0"#,r#""""#,r#"[]"#,r#"{}"#] {
+        let invalid=try {validate_prepared(prepared,wood.json.parse(value)?,100000u64)?;false} catch {
+            ValidationError.Mismatch{schema_path,instance_path,keyword}=>schema_path=="/enum"&&instance_path==""&&keyword=="enum",_=>?,
+        }
+        assert invalid
+    }
+    let literal=Schema.with_enum(Schema.any(),[
+        std.json.Value.parse("1")?,
+        std.json.Value.parse("1.00")?,
+        std.json.Value.parse("1")?,
+        .Bool{value:true},
+    ])?
+    assert literal.encode()==r#"{"enum":[1,1.00,1,true]}"#
+    validate(literal,std.json.Value.parse("1e0")?,100000u64)?
+    validate(literal,.Bool{value:true},100000u64)?
+}
+
+test "enum malformed shape and whole schema admission remain distinct from unsatisfiability" {
+    for source in [
+        r#"{"enum":null}"#,
+        r#"{"enum":false}"#,
+        r#"{"enum":"x"}"#,
+        r#"{"enum":1}"#,
+        r#"{"enum":{}}"#,
+    ] {
+        let invalid=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path=="/enum",_=>?,
+        }
+        assert invalid
+    }
+    let unsupported=Schema.parse(r#"{"enum":[],"properties":{"absent":{"pattern":"x"}}}"#)?
+    let denied=try {validate(unsupported,.Null,100000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/properties/absent/pattern",_=>?,
+    }
+    assert denied
+    let malformed=Schema.parse(r#"{"enum":[],"properties":{"absent":{"enum":null}}}"#)?
+    let invalid=try {validate(malformed,.Null,100000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/properties/absent/enum",_=>?,
+    }
+    assert invalid
+    let referenced=Schema.parse(r#"{"$defs":{"~/":{"enum":[]}},"properties":{"x":{"$ref":"\u0023/$defs/~0~1"}}}"#)?
+    let invalid=try {validate(referenced,wood.json.parse(r#"{"x":0}"#)?,100000u64)?;false} catch {
+        ValidationError.Mismatch{schema_path,instance_path,keyword}=>schema_path=="/$$defs/~0~1/enum"&&instance_path=="/x"&&keyword=="enum",_=>?,
+    }
+    assert invalid
+    let limited=try {validate(Schema.parse(r#"{"enum":[]}"#)?,.Null,0u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limited
+}

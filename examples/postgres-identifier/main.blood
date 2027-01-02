@@ -1,0 +1,18 @@
+namespace wood.examples.postgres_identifier
+
+priv fn smoke()->bool fails {wood.lang.postgres.lex.Error}{
+    let .Some(bare)=wood.lang.postgres.lex.parse_name("SELECT",.Label)? else{return false}
+    if bare.kind!=.Bare||bare.utf16()!=[115u16,101u16,108u16,101u16,99u16,116u16]{return false}
+    let .Some(quoted)=wood.lang.postgres.lex.parse_name("\"A\"\"B\"",.QuotedIdentifier)? else{return false}
+    if quoted.kind!=.Quoted||quoted.utf16()!=[65u16,34u16,66u16]{return false}
+    let .Some(raw)=wood.lang.postgres.lex.parse_name_units([34u16,55296u16,34u16],.Label)? else{return false}
+    if raw.utf16()!=[55296u16]||!(try raw.to_utf8()).is_err(){return false}
+    if wood.lang.postgres.lex.parse_name("\"\"",.Label)?.is_some(){return false}
+    let limits=wood.lang.postgres.lex.Limits{max_steps:0,max_depth:256,max_input_units:1048576}
+    let refused:Result<Option<wood.lang.postgres.lex.NameValue>,wood.lang.postgres.lex.Error> =try wood.lang.postgres.lex.parse_name_units_with([65u16],.BareIdentifier,limits)
+    refused is .Err(.StepLimit)
+}
+@export("wood_postgres_identifier_smoke")
+pub fn wood_postgres_identifier_smoke()->u32{let result:Option<bool> =try smoke();if result==.Some(true){1u32}else{0u32}}
+pub fn main()->u8{let result:Option<bool> =try smoke();if result==.Some(true){0u8}else{1u8}}
+test "independent PostgreSQL lexical name consumer"{assert smoke()?}

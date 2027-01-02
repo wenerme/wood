@@ -241,3 +241,22 @@ pub fn requested_context_fixture()->bool fails {wood.service.Error,wood.service.
 test "portable consumer composes caller-supplied context without implicit invocation or authority" {
     assert requested_context_fixture()?
 }
+
+/// The external consumer selects and validates one discovered operation
+/// without inventing a configured service name, runtime, or transport.
+pub fn selected_discovery_fixture()->bool fails {wood.service.Error,wood.jsonschema.ValidationError} {
+    let discovery=wood.service.remote.Discovery.from_response(response(wire_discovery())) catch {_=>fail .InvalidDefinition}
+    let selected=discovery.find_operation("window") catch {_=>fail .InvalidDefinition}
+    let .Some(operation)=selected else {return false}
+    if operation.name!="window" || operation.input_schema.encode()!=INPUT_GOLDEN{return false}
+    let input=wood.service.encode_input(Input{offset:2u64,limit:3u64,total:10u64})?
+    wood.jsonschema.validate(operation.input_schema,input,100000u64)?
+    let .Some(output)=operation.output_schema else {return false}
+    let typed=wood.service.encode_output(Output{start:2u64,end_exclusive:5u64,has_more:true})?
+    wood.jsonschema.validate(output,typed,100000u64)?
+    output.encode()==OUTPUT_GOLDEN
+}
+
+test "independent native discovery consumer selects one usable common contract without Runtime" {
+    assert selected_discovery_fixture()?
+}

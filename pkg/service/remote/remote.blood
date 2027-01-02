@@ -177,32 +177,54 @@ pub fn call(c: Config, body: wood.service.Call, ctx: Context) -> std.json.Value 
     decode_call_response(wood.req.execute(admitted_call_request(c,body,ctx,discovery)?)?)?
 }
 
+/// Project one native, previously admitted Wode tool to a common Operation.
+/// The configured service selector and discovery metadata are not involved.
+/// No unknown schema keyword is discarded; common schema admission is
+/// stricter than the native Wode representation for duplicate object keys.
+priv fn project_tool(name:str,v:std.json.Value)->wood.service.Operation fails {Error,wood.api.wire.WireError,wood.jsonschema.Error,wood.service.Error} {
+    if name.is_empty(){fail wood.service.Error.InvalidDefinition}
+    let input = wood.jsonschema.Schema.from_value(wood.api.wire.required_kind(v,"inputSchema",.Object)?)?
+    let output: Option<wood.jsonschema.Schema> = match optional_object(v,"outputSchema")? {
+        .Some(raw) => .Some(wood.jsonschema.Schema.from_value(raw.clone())?),
+        .None => .None,
+    }
+    let annotations: Option<wood.service.OperationAnnotations> = match optional_object(v,"annotations")? {
+        .Some(a) => .Some(wood.service.OperationAnnotations {
+            read_only_hint: optional_bool(a,"readOnlyHint")?,
+            destructive_hint: optional_bool(a,"destructiveHint")?,
+            supports_dry_run: optional_bool(a,"supportsDryRun")?,
+        }),
+        .None => .None,
+    }
+    let read_only = if annotations is .Some(a) { a.read_only_hint == .Some(true) } else { false }
+    wood.service.Operation{
+        name:name.clone(),description:optional_string(v,"description")?,
+        input_schema:move input,output_schema:move output,read_only,
+        title:optional_string(v,"title")?,annotations:move annotations,
+    }
+}
+
+/// Select an exact named contract from an already admitted native discovery,
+/// without requiring a configured service ID or projecting unrelated tools.
+/// The whole native discovery was checked by its decoder. This admits only
+/// the selected common schema, not a whole common service definition.
+/// No aliases, discovery or invocation; selection is not authorization.
+pub fn Discovery.find_operation(d:Discovery,name:str)->Option<wood.service.Operation> fails {Error,wood.api.wire.WireError,wood.jsonschema.Error,wood.service.Error} {
+    let tools=wood.api.wire.required_kind(d.raw,"tools",.Object)?
+    match wood.api.wire.wire_field(tools,name)? {
+        .Unchanged=>.None,
+        .Clear=>fail .InvalidSchema,
+        .Set{value}=>.Some(project_tool(name,value)?),
+    }
+}
+
 // Common projection, not a lossless replacement for the native wire model.
 pub fn Discovery.to_service_schema(d: Discovery, name: str) -> wood.service.Schema fails { Error, wood.api.wire.WireError, wood.jsonschema.Error, wood.service.Error } {
     let tools = wood.api.wire.required_kind(d.raw,"tools",.Object)?
     let .Object { keys, values } = tools else { fail .InvalidSchema }
     let operations = Vec.new<wood.service.Operation>()
     for i in 0u64..keys.len() {
-        let v = values.get(i)
-        let input = wood.jsonschema.Schema.from_value(wood.api.wire.required_kind(v,"inputSchema",.Object)?)?
-        let output: Option<wood.jsonschema.Schema> = match optional_object(v,"outputSchema")? {
-            .Some(raw) => .Some(wood.jsonschema.Schema.from_value(raw.clone())?),
-            .None => .None,
-        }
-        let annotations: Option<wood.service.OperationAnnotations> = match optional_object(v,"annotations")? {
-            .Some(a) => .Some(wood.service.OperationAnnotations {
-                read_only_hint: optional_bool(a,"readOnlyHint")?,
-                destructive_hint: optional_bool(a,"destructiveHint")?,
-                supports_dry_run: optional_bool(a,"supportsDryRun")?,
-            }),
-            .None => .None,
-        }
-        let read_only = if annotations is .Some(a) { a.read_only_hint == .Some(true) } else { false }
-        operations.push(wood.service.Operation {
-            name: keys.get(i).clone(), description: optional_string(v,"description")?,
-            input_schema: move input, output_schema: move output, read_only,
-            title: optional_string(v,"title")?, annotations: move annotations,
-        })
+        operations.push(project_tool(keys.get(i),values.get(i))?)
     }
     let schema = wood.service.Schema.new(name,move operations)?
     if d.metadata is .Some(m) {

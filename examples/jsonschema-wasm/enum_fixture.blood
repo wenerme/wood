@@ -1,0 +1,16 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn enum_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.with_enum(wood.jsonschema.Schema.any(),[])?
+    let prepared=wood.jsonschema.prepare_schema(move schema,100000u64)?
+    let invalid=try {wood.jsonschema.validate_prepared(prepared,.Null,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{schema_path,instance_path,keyword}=>schema_path=="/enum"&&instance_path==""&&keyword=="enum",_=>?,
+    }
+    let inverse=wood.jsonschema.Schema.parse(r#"{"not":{"enum":[]}}"#)?
+    wood.jsonschema.validate(inverse,.Null,100000u64)?
+    let exact=wood.jsonschema.Schema.parse(r#"{"enum":[18446744073709551616000000000]}"#)?
+    wood.jsonschema.validate(exact,std.json.Value.parse("18446744073709551616000000000")?,100000u64)?
+    invalid
+}
+
+test "portable enum supports empty valid schema and exact literal equality" {assert enum_fixture()?}

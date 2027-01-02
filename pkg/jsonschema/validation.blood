@@ -132,7 +132,11 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
                 let divisor=decimal(value.text)?
                 if divisor.is_negative() || divisor.is_zero(){fail .InvalidSchema{schema_path:p}}
             },
-            "enum" => {if x is .List{items} {if items.len()==0u64 {fail .InvalidSchema{schema_path:p}}} else {fail .InvalidSchema{schema_path:p}}},
+            "enum" => {
+                // Draft 2020-12 recommends, but does not require,
+                // a nonempty list. An empty enum matches no instance.
+                if !(x is .List{..}) {fail .InvalidSchema{schema_path:p}}
+            },
             "const" => {},
             "allOf" => preflight_choices(root,x,p,mut budget)?,
             "anyOf" => preflight_choices(root,x,p,mut budget)?,
@@ -145,8 +149,8 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
                 if dialect!="https://json-schema.org/draft/2020-12/schema" {fail .Unsupported{schema_path:p}}
             },
             "$$id" => {
-                let identity=resource_identifier(x,p,mut budget)?
-                let _=locate_static_resource(root,identity,p,0u64,mut budget)?
+                let scope=nearest_static_resource(root,p,0u64,mut budget)?
+                let _=locate_static_resource(root,scope.identity,p,0u64,mut budget)?
             },
             "$$defs" => {
                 // Definitions may appear at any admitted schema location.

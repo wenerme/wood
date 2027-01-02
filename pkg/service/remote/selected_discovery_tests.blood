@@ -1,0 +1,37 @@
+namespace wood.service.remote
+
+test "select exact native tool contract without a configured selector or common service projection" {
+    let wire=r#"{"tools":{"query":{"title":"","description":"fixture","inputSchema":{"type":"object","x-number":1.00e+2},"outputSchema":{"x-n":9007199254740993},"annotations":{"readOnlyHint":false,"supportsDryRun":false},"vendor":0,"vendor":1},"constructor":{"inputSchema":{}},"__proto__":{"inputSchema":{}},"legacy":{"inputSchema":{}}},"service":{"id":"provider-declaration"}}"#
+    let discovery=Discovery.from_value(std.json.Value.parse(wire)?)?
+    let .Some(operation)=discovery.find_operation("query")? else {assert false;return}
+    assert operation.name=="query" && operation.title==.Some("") && !operation.read_only
+    assert operation.description_value(.Full).encode()==r#"{"name":"query","description":"fixture","inputSchema":{"type":"object","x-number":1.00e+2},"outputSchema":{"x-n":9007199254740993},"readOnly":false,"title":"","annotations":{"readOnlyHint":false,"supportsDryRun":false}}"#
+    let .Some(legacy)=discovery.find_operation("legacy")? else {assert false;return}
+    assert legacy.annotations.is_none() && legacy.output_schema.is_none()
+    assert discovery.find_operation("QUERY")?.is_none()
+    assert discovery.find_operation("provider-declaration")?.is_none()
+    assert discovery.find_operation("toString")?.is_none()
+    assert discovery.find_operation("constructor")?.is_some() && discovery.find_operation("__proto__")?.is_some()
+    // Both views share the very same common operation projector. Native
+    // duplicate extension metadata stays available in the original document.
+    let full=discovery.to_service_schema("configured")?
+    let .Some(projected)=full.find("query") else {assert false;return}
+    assert projected.description_value(.Full).encode()==operation.description_value(.Full).encode()
+    assert discovery.wire().encode()==wire
+}
+
+test "selected discovery admits its own common schema without claiming all tools are projectable" {
+    let raw=r#"{"tools":{"good":{"inputSchema":{}},"unprojectable":{"inputSchema":{"x-future":0,"x-future":1}}}}"#
+    let discovery=Discovery.from_value(std.json.Value.parse(raw)?)?
+    assert discovery.find_operation("good")?.is_some()
+    assert (try {let _=discovery.find_operation("unprojectable")?;false} catch {wood.jsonschema.Error.DuplicateKey{..}=>true,_=>?})
+    assert (try {let _=discovery.to_service_schema("configured")?;false} catch {wood.jsonschema.Error.DuplicateKey{..}=>true,_=>?})
+    assert discovery.wire().encode()==raw
+    // A malformed native tool, even unrelated to the desired one, is still
+    // rejected at whole-document native admission.
+    let malformed=std.json.Value.parse(r#"{"tools":{"good":{"inputSchema":{}},"bad":{"inputSchema":null}}}"#)?
+    let refused:Option<Discovery>=try Discovery.from_value(malformed)
+    assert refused.is_none()
+    let empty=Discovery.from_value(std.json.Value.parse(r#"{"tools":{"":{"inputSchema":{}}}}"#)?)?
+    assert (try {let _=empty.find_operation("")?;false} catch {wood.service.Error.InvalidDefinition=>true,_=>?})
+}

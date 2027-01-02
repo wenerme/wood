@@ -1,0 +1,18 @@
+namespace wood.examples.anthropic_response_replay_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let raw=r#"{"type":"message","id":"fixture","model":"fixture","role":"assistant","content":[{"type":"thinking","thinking":"fixture","signature":"opaque"},{"type":"tool_search_tool_result","tool_use_id":"fixture","content":{"type":"tool_search_tool_result_error","error_code":"unavailable"}},{"type":"future_block","n":9007199254740993}],"usage":{"input_tokens":0,"output_tokens":1},"stop_reason":"pause_turn"}"#
+    let original=wood.api.anthropic.messages.Response.decode(raw)?
+    let replay=original.to_param()?
+    let golden=r#"{"role":"assistant","content":[{"type":"thinking","thinking":"fixture","signature":"opaque"},{"type":"tool_search_tool_result","tool_use_id":"fixture","content":{"type":"tool_search_tool_result_error","error_code":"unavailable"}},{"type":"future_block","n":9007199254740993}]}"#
+    if replay.encode()?!=golden||original.encode()?!=raw{return false}
+    let next=wood.api.anthropic.messages.Request.new("fixture",16,[replay])
+    let read=wood.api.anthropic.messages.Request.decode(next.encode()?)?
+    read.messages[0].encode()?==golden
+}
+@export("wood_anthropic_response_replay_probe")
+pub fn wood_anthropic_response_replay_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Anthropic response continuation projection" {assert probe()?}

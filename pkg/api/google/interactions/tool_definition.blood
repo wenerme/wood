@@ -1,25 +1,49 @@
 namespace wood.api.google.interactions
 
 /// Native tool declaration wire union for system-input metadata, not a
-/// runnable capability. Function is typed; other native and future tool
-/// shapes are explicitly opaque until their schemas are implemented.
+/// runnable capability. Seven of ten pinned declarations are typed; remaining
+/// native and future tool shapes stay explicitly opaque.
 pub enum ToolDefinition {
     Function{value:FunctionDefinition}
+    GoogleSearch{value:GoogleSearchDefinition}
+    GoogleMaps{value:GoogleMapsDefinition}
+    FileSearch{value:FileSearchDefinition}
+    UrlContext{value:UrlContextDefinition}
+    CodeExecution{value:CodeExecutionDefinition}
+    ToolSearch{value:ToolSearchDefinition}
     Opaque{wire:std.json.Value}
 }
+priv fn known_tool_definition(kind:str)->bool{kind=="function" || kind=="google_search" || kind=="google_maps" || kind=="file_search" || kind=="url_context" || kind=="code_execution" || kind=="tool_search"}
 pub fn ToolDefinition.from_value(v:std.json.Value)->ToolDefinition fails {wood.api.wire.WireError}{
-    if wood.api.wire.required_string(v,"type")?=="function"{return .Function{value:FunctionDefinition.from_value(v)?}}
-    .Opaque{wire:v.clone()}
+    let kind=wood.api.wire.required_string(v,"type")?
+    match kind{
+        "function"=>.Function{value:FunctionDefinition.from_value(v)?},
+        "google_search"=>.GoogleSearch{value:GoogleSearchDefinition.from_value(v)?},
+        "google_maps"=>.GoogleMaps{value:GoogleMapsDefinition.from_value(v)?},
+        "file_search"=>.FileSearch{value:FileSearchDefinition.from_value(v)?},
+        "url_context"=>.UrlContext{value:UrlContextDefinition.from_value(v)?},
+        "code_execution"=>.CodeExecution{value:CodeExecutionDefinition.from_value(v)?},
+        "tool_search"=>.ToolSearch{value:ToolSearchDefinition.from_value(v)?},
+        _=>.Opaque{wire:v.clone()}
+    }
 }
 pub fn ToolDefinition.to_value(v:ToolDefinition)->std.json.Value fails {wood.api.wire.WireError}{
     match v{
         .Function{value}=>value.to_value()?,
+        .GoogleSearch{value}=>value.to_value()?,
+        .GoogleMaps{value}=>value.to_value()?,
+        .FileSearch{value}=>value.to_value()?,
+        .UrlContext{value}=>value.to_value()?,
+        .CodeExecution{value}=>value.to_value()?,
+        .ToolSearch{value}=>value.to_value()?,
         .Opaque{wire}=>{
-            if wood.api.wire.required_string(wire,"type")?=="function"{fail .WrongProtocol{expected:"unimplemented tool declaration type"}}
+            if known_tool_definition(wood.api.wire.required_string(wire,"type")?){fail .WrongProtocol{expected:"unimplemented tool declaration type"}}
             wire.clone()
         }
     }
 }
+pub fn ToolDefinition.decode(text:str)->ToolDefinition fails {std.json.Bad,wood.api.wire.WireError}{ToolDefinition.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ToolDefinition.encode(v:ToolDefinition)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
 priv fn read_tool_definitions(v:std.json.Value,key:str)->std.FieldPatch<Vec<ToolDefinition>> fails {wood.api.wire.WireError}{
     match wood.api.wire.wire_field(v,key)?{
         .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
