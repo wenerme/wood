@@ -1,5 +1,11 @@
 # Exact Wode SQLite Identifier lexical scope
 
+**Current generator:** the original Identifier start now shares the canonical
+four-start parser with [object/qualified/column names](../peg-wode-sqlite-name-path/README.md).
+The existing generation entry point delegates to that canonical generator,
+while the original oracle/fixtures/default start remain unchanged. The
+source sizes and measurements below describe the historical one-start proof.
+
 The typed facade `wood.lang.sqlite.lex.identifier.parse` / `parse_units`
 returns `Token { quote, decoded name }`, with quote Bare, Double, Backtick
 or Bracket. Preserves the exact UTF-16 name, including empty quoted names

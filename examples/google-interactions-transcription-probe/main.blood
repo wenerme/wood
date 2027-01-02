@@ -1,0 +1,23 @@
+namespace wood.examples.google_interactions_transcription_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let request=wood.api.google.interactions.CreateModelRequest.new("fixture")
+    request.generation_config=.Set{value:wood.api.google.interactions.ModelGenerationConfig{
+        transcription_config:.Set{value:wood.api.google.interactions.TranscriptionConfig{
+            mode:.Set{value:.Name{value:.Verbatim}},language_codes:.Set{value:["zh"]}
+        }}
+    }}
+    let golden=r#"{"generation_config":{"transcription_config":{"language_codes":["zh"],"mode":"verbatim"}},"model":"fixture"}"#
+    if request.encode()?!=golden{return false}
+    let v=wood.api.google.interactions.CreateModelRequest.decode(golden)?
+    let .Set{value:generation}=v.generation_config else {return false}
+    let .Set{value:transcription}=generation.transcription_config else {return false}
+    let .Set{value:mode}=transcription.mode else {return false}
+    mode is .Name{..}
+}
+@export("wood_google_interactions_transcription_probe")
+pub fn wood_google_interactions_transcription_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external offline typed transcription configuration" {assert probe()?}

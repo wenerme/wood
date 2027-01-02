@@ -1,0 +1,40 @@
+namespace wood.api.google.interactions
+
+/// Native ASR configuration metadata only; no transcription or voice access.
+pub struct TranscriptionConfig {
+    pub adaptation_phrases:std.FieldPatch<Vec<str>> = .Unchanged
+    pub custom_vocabulary:std.FieldPatch<Vec<str>> = .Unchanged
+    pub diarization_mode:std.FieldPatch<str> = .Unchanged
+    pub language_codes:std.FieldPatch<Vec<str>> = .Unchanged
+    pub language_hints:std.FieldPatch<Vec<str>> = .Unchanged
+    pub mode:std.FieldPatch<TranscriptionMode> = .Unchanged
+    pub timestamp_granularities:std.FieldPatch<Vec<str>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn TranscriptionConfig.new()->TranscriptionConfig{TranscriptionConfig{}}
+priv fn transcription_config_fields()->Vec<str>{["adaptation_phrases","custom_vocabulary","diarization_mode","language_codes","language_hints","mode","timestamp_granularities"]}
+pub fn TranscriptionConfig.from_value(v:std.json.Value)->TranscriptionConfig fails {wood.api.wire.WireError}{
+    TranscriptionConfig{
+        adaptation_phrases:read_grounding_strings(v,"adaptation_phrases")?,
+        custom_vocabulary:read_grounding_strings(v,"custom_vocabulary")?,
+        diarization_mode:wood.api.wire.field_string(v,"diarization_mode")?,
+        language_codes:read_grounding_strings(v,"language_codes")?,
+        language_hints:read_grounding_strings(v,"language_hints")?,
+        mode:match wood.api.wire.wire_field(v,"mode")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:TranscriptionMode.from_value(value)?}},
+        timestamp_granularities:read_grounding_strings(v,"timestamp_granularities")?,
+        extensions:wood.api.wire.Extensions.from_object(v,transcription_config_fields())?
+    }
+}
+pub fn TranscriptionConfig.to_value(v:TranscriptionConfig)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_grounding_strings(mut b,"adaptation_phrases",v.adaptation_phrases)
+    emit_grounding_strings(mut b,"custom_vocabulary",v.custom_vocabulary)
+    emit_string(mut b,"diarization_mode",v.diarization_mode)
+    emit_grounding_strings(mut b,"language_codes",v.language_codes)
+    emit_grounding_strings(mut b,"language_hints",v.language_hints)
+    match v.mode{.Unchanged=>{},.Clear=>{b.push("mode",.Null)},.Set{value}=>{b.push("mode",value.to_value()?)}}
+    emit_grounding_strings(mut b,"timestamp_granularities",v.timestamp_granularities)
+    v.extensions.merge(b.finish(),transcription_config_fields())?
+}
+pub fn TranscriptionConfig.decode(text:str)->TranscriptionConfig fails {std.json.Bad,wood.api.wire.WireError}{TranscriptionConfig.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn TranscriptionConfig.encode(v:TranscriptionConfig)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

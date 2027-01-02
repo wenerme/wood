@@ -1,0 +1,43 @@
+namespace wood.service
+
+test "catalog metadata query follows Wode field set independently of visible types and instances" {
+    let catalog=Catalog{
+        instances:[
+            Instance{id:"route-A",type_id:"type-a",description:.None,read_only:true,key:.Some("Short"),title:.Some("First title")},
+            Instance{id:"route-B",type_id:"type-b",description:.Some("Second details"),read_only:false,summary:.Some("shared summary")},
+            Instance{id:"orphan",type_id:"unregistered",description:.Some("机器人"),read_only:false},
+        ],
+        types:[
+            ServiceType{id:"type-a",description:.None,public_config_schema:.None,title:.Some("First type"),aliases:.Some(["hidden-alias"])},
+            ServiceType{id:"type-b",description:.Some("Second type"),public_config_schema:.None},
+            ServiceType{id:"empty",description:.None,public_config_schema:.None,summary:.Some("shared summary")},
+        ],
+    }
+    let first=catalog.filter_query("  FIRST ")
+    assert first.instances.len()==1u64 && first.instances[0].id=="route-A"
+    assert first.types.len()==1u64 && first.types[0].id=="type-a"
+    let short=catalog.filter_query("SHORT")
+    assert short.instances.len()==1u64 && short.types.is_empty()
+    let second=catalog.filter_query("details")
+    assert second.instances.len()==1u64 && second.instances[0].id=="route-B" && second.types.is_empty()
+    let shared=catalog.filter_query("shared")
+    assert shared.instances.len()==1u64 && shared.types.len()==1u64 && shared.types[0].id=="empty"
+    let orphan=catalog.filter_query("机器人")
+    assert orphan.instances.len()==1u64 && orphan.instances[0].id=="orphan" && orphan.types.is_empty()
+    let hidden=catalog.filter_query("hidden-alias")
+    assert hidden.instances.is_empty() && hidden.types.is_empty()
+    let combined=catalog.filter_type("type-a").filter_query("second")
+    assert combined.instances.is_empty() && combined.types.is_empty()
+    let all=catalog.filter_query(" \t ")
+    assert all.instances.len()==3u64 && all.instances[0].id=="route-A" && all.instances[2].id=="orphan"
+    assert all.types.len()==3u64 && all.types[2].id=="empty"
+}
+
+test "catalog query explicitly folds ASCII but preserves non-ASCII code points" {
+    let catalog=Catalog{instances:[],types:[
+        ServiceType{id:"fixture",description:.Some("Über ASCII"),public_config_schema:.None},
+    ]}
+    assert catalog.filter_query("ASCII").types.len()==1u64
+    assert catalog.filter_query("ÜBER").types.len()==1u64
+    assert catalog.filter_query("über").types.is_empty()
+}

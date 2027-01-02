@@ -7,8 +7,8 @@ pub struct ModelGenerationConfig {
     /// Declared object; deprecated upstream.
     pub image_config:std.FieldPatch<std.json.Value> = .Unchanged
     pub max_output_tokens:std.FieldPatch<u64> = .Unchanged
-    /// Declared object, nested fields not typed here.
-    pub proactivity_config:std.FieldPatch<std.json.Value> = .Unchanged
+    /// Native typed metadata.
+    pub proactivity_config:std.FieldPatch<ProactivityConfig> = .Unchanged
     /// Signed deterministic seed metadata.
     pub seed:std.FieldPatch<i64> = .Unchanged
     /// Declared speaker object or speech options array, nested fields not typed here.
@@ -20,8 +20,8 @@ pub struct ModelGenerationConfig {
     pub thinking_summaries:std.FieldPatch<ThinkingSummaries> = .Unchanged
     pub tool_choice:std.FieldPatch<ModelToolChoice> = .Unchanged
     pub top_p:std.FieldPatch<std.json.Number> = .Unchanged
-    /// Declared object, nested fields not typed here.
-    pub transcription_config:std.FieldPatch<std.json.Value> = .Unchanged
+    /// Native typed metadata.
+    pub transcription_config:std.FieldPatch<TranscriptionConfig> = .Unchanged
     /// Declared object, nested fields not typed here.
     pub video_config:std.FieldPatch<std.json.Value> = .Unchanged
     pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
@@ -33,7 +33,7 @@ pub fn ModelGenerationConfig.from_value(v:std.json.Value)->ModelGenerationConfig
         audio_config:read_config_object(v,"audio_config")?,
         image_config:read_config_object(v,"image_config")?,
         max_output_tokens:wood.api.wire.field_u64(v,"max_output_tokens")?,
-        proactivity_config:read_config_object(v,"proactivity_config")?,
+        proactivity_config:match wood.api.wire.wire_field(v,"proactivity_config")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ProactivityConfig.from_value(value)?}},
         seed:wood.api.wire.field_i64(v,"seed")?,
         speech_config:read_object_or_array(v,"speech_config")?,
         stop_sequences:read_grounding_strings(v,"stop_sequences")?,
@@ -43,7 +43,7 @@ pub fn ModelGenerationConfig.from_value(v:std.json.Value)->ModelGenerationConfig
         thinking_summaries:match wood.api.wire.field_string(v,"thinking_summaries")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ThinkingSummaries.from_wire(value)}},
         tool_choice:match wood.api.wire.wire_field(v,"tool_choice")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ModelToolChoice.from_value(value)?}},
         top_p:wood.api.wire.field_number(v,"top_p")?,
-        transcription_config:read_config_object(v,"transcription_config")?,
+        transcription_config:match wood.api.wire.wire_field(v,"transcription_config")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:TranscriptionConfig.from_value(value)?}},
         video_config:read_config_object(v,"video_config")?,
         extensions:wood.api.wire.Extensions.from_object(v,model_generation_config_fields())?
     }
@@ -53,7 +53,7 @@ pub fn ModelGenerationConfig.to_value(v:ModelGenerationConfig)->std.json.Value f
     emit_config_object(mut b,"audio_config",v.audio_config)?
     emit_config_object(mut b,"image_config",v.image_config)?
     emit_count(mut b,"max_output_tokens",v.max_output_tokens)
-    emit_config_object(mut b,"proactivity_config",v.proactivity_config)?
+    match v.proactivity_config{.Unchanged=>{},.Clear=>{b.push("proactivity_config",.Null)},.Set{value}=>{b.push("proactivity_config",value.to_value()?)}}
     match v.seed{.Unchanged=>{},.Clear=>{b.push("seed",.Null)},.Set{value}=>{b.push("seed",.Number{value:std.json.Number{text:std.text.show(value)}})}}
     emit_object_or_array(mut b,"speech_config",v.speech_config)?
     emit_grounding_strings(mut b,"stop_sequences",v.stop_sequences)
@@ -63,7 +63,7 @@ pub fn ModelGenerationConfig.to_value(v:ModelGenerationConfig)->std.json.Value f
     match v.thinking_summaries{.Unchanged=>{},.Clear=>{b.push("thinking_summaries",.Null)},.Set{value}=>{b.push("thinking_summaries",.Str{value:value.wire()})}}
     match v.tool_choice{.Unchanged=>{},.Clear=>{b.push("tool_choice",.Null)},.Set{value}=>{b.push("tool_choice",value.to_value()?)}}
     emit_tool_number(mut b,"top_p",v.top_p)?
-    emit_config_object(mut b,"transcription_config",v.transcription_config)?
+    match v.transcription_config{.Unchanged=>{},.Clear=>{b.push("transcription_config",.Null)},.Set{value}=>{b.push("transcription_config",value.to_value()?)}}
     emit_config_object(mut b,"video_config",v.video_config)?
     v.extensions.merge(b.finish(),model_generation_config_fields())?
 }

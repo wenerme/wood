@@ -1,0 +1,63 @@
+namespace wood.peg
+
+priv fn checked_fixture(g:Grammar)->Vec<ScopedCheckedPredicateBinding> fails {GenerateError}{
+    let out=Vec.new<ScopedCheckedPredicateBinding>()
+    for site in semantic_sites(g)?{
+        if site.kind==.Action{continue}
+        let labels:Vec<Vec<u16>>=if site.kind==.NegativePredicate{[utf16_units("tag")]}else{[utf16_units("tag"),utf16_units("content")]}
+        out.push(ScopedCheckedPredicateBinding{binding:ScopedHookBinding{binding:HookBinding{kind:site.kind,code_span:site.code.span,expected_body:g.source[site.code.body.start..site.code.body.end].clone(),function_name:"hook_check"},labels},cost_label:utf16_units("tag")})
+    }
+    move out
+}
+priv fn checked_action_fixture(g:Grammar)->ScopedHookBinding fails {GenerateError}{
+    for site in semantic_sites(g)?{
+        if site.kind==.Action{return ScopedHookBinding{binding:HookBinding{kind:.Action,code_span:site.code.span,expected_body:g.source[site.code.body.start..site.code.body.end].clone(),function_name:"hook_action"},labels:[utf16_units("tag"),utf16_units("content")]}}
+    }
+    fail .Invalid{message:"expected fixture action",span:g.span}
+}
+
+test "checked text predicate with borrowed prefix is scoped and precharged" {
+    let g=parse("Start=tag:$('a'+) ':' content:$(!{ inner(); } [^\\0])* &{ outer(); } { return content; }")?
+    let action=checked_action_fixture(g)?
+    let checked=checked_fixture(g)?
+    let legacy:Vec<ScopedHookBinding>=[action.clone(),checked[0].binding.clone(),checked[1].binding.clone()]
+    assert (try generate_scoped_bound_parser(g,"example.checked",[],legacy)).is_err()
+    let generated=generate_scoped_checked_parser(g,"example.checked",[],[action.clone()],[],checked)?
+    assert generated.contains("let .Some(matched")&&generated.contains("hook_check(input,p,labels) else {fail .SemanticHookFailed}")
+    assert generated.contains("let .Text{units:cost")&&generated.contains("peg_charge(depth+1u64,mut budget,cost")
+    assert generated.contains("priv fn peg_t")&&generated.contains("peg_capture_text(input,pos,p")
+    assert generated.contains("if next<=p{fail .NonProgress}")
+    assert !generated.contains("inner();")&&!generated.contains("outer();")&&!generated.contains("return content;")
+}
+
+test "checked predicate capture refuses unsupported shapes and stale cost labels" {
+    let g=parse("Start=tag:$('a'+) ':' content:$(!{ inner(); } [^\\0])* &{ outer(); } { return content; }")?
+    let action=checked_action_fixture(g)?;let checked=checked_fixture(g)?
+    let wrong=checked[0].clone();wrong.cost_label=utf16_units("other")
+    assert (try generate_scoped_checked_parser(g,"example.checked",[],[action.clone()],[],[wrong,checked[1].clone()])).is_err()
+    assert (try generate_scoped_checked_parser(g,"example.checked",[],[action.clone()],[],[checked[0].clone(),checked[0].clone(),checked[1].clone()])).is_err()
+    let stale=checked[0].clone();stale.binding.binding.expected_body=" stale(); "
+    assert (try generate_scoped_checked_parser(g,"example.checked",[],[action.clone()],[],[stale,checked[1].clone()])).is_err()
+    for source in [
+        "Start=tag:$('a'+) ':' content:$(!{ inner(); } .)* &{ outer(); } { return content; }",
+        "Start=tag:$('a'+) ':' content:$(!{ inner(); } [^\\0]u)* &{ outer(); } { return content; }",
+        "Start=tag:$('a'+) ':' content:$(!{ inner(); } [^\\0])+ &{ outer(); } { return content; }",
+        "Start=tag:$('a'+) ':' content:$(!{ inner(); } [^\\0] [a])* &{ outer(); } { return content; }",
+        "Start=tag:$('a'+) ':' content:$(!{ inner(); } [^\\0] / [a])* &{ outer(); } { return content; }",
+    ]{
+        let candidate=parse(source)?
+        assert (try generate_scoped_checked_parser(candidate,"example.checked",[],[checked_action_fixture(candidate)?],[],checked_fixture(candidate)?)).is_err()
+    }
+}
+
+test "version 4 checked predicate manifest requires explicit cost label and polarity" {
+    let text="{\"version\":4,\"bindings\":[{\"kind\":\"checked_negative_predicate\",\"start\":1,\"end\":3,\"expected_body\":\"\",\"function_name\":\"hook_check\",\"labels\":[\"tag\"],\"cost_label\":\"tag\"}]}"
+    let .ScopedChecked{bindings,counts,checked}=decode_any_hook_manifest(text)? else{assert false;return}
+    assert bindings.is_empty()&&counts.is_empty()&&checked.len()==1u64
+    assert checked[0].binding.binding.kind==.NegativePredicate&&checked[0].cost_label==utf16_units("tag")
+    for bad in [
+        "{\"version\":3,\"bindings\":[{\"kind\":\"checked_negative_predicate\",\"start\":1,\"end\":3,\"expected_body\":\"\",\"function_name\":\"hook_check\",\"labels\":[\"tag\"],\"cost_label\":\"tag\"}]}",
+        "{\"version\":4,\"bindings\":[{\"kind\":\"checked_negative_predicate\",\"start\":1,\"end\":3,\"expected_body\":\"\",\"function_name\":\"hook_check\",\"labels\":[\"tag\"],\"cost_label\":\"other\"}]}",
+        "{\"version\":4,\"bindings\":[{\"kind\":\"checked_negative_predicate\",\"start\":1,\"end\":3,\"expected_body\":\"\",\"function_name\":\"hook_check\",\"labels\":[\"tag\"]}]}",
+    ]{assert (try decode_any_hook_manifest(bad)).is_err()}
+}

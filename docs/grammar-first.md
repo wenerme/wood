@@ -445,3 +445,22 @@ fixture also regenerates byte-identically through both existing entry scripts.
 This does not admit arbitrary
 JavaScript coercion or nested inherited predicates (D2), nor the full
 PostgreSQL string_literal closure.
+
+[SQLite object and name paths](../tools/peg-wode-sqlite-name-path/README.md)
+share the original Identifier generator with four starts and unchanged
+default semantics. 3,525 independent Peggy outcomes and the existing
+1,272 identifier cases preserve quoted names, path order and exact
+component limits. Both the old and new standalone Native/WASM
+consumers pass, and D1 Woody regenerates the same source. This component
+does not resolve or execute SQL.
+
+[Checked scoped text predicates (V4)](../tools/peg-checked-text/README.md)
+now admit the exact seven-rule PostgreSQL string_literal closure through
+explicit native checked bindings. The standalone generated parser matches
+230 pinned Peggy cases (135 accepted, 95 refused), including decoded
+UTF-16, and its separate failure fixture proves checked hook errors are
+not ordinary false predicates or backtracking. Shared work limits cover
+tag comparison and text capture; prior 34 generation checks remain
+byte-identical. Both standalone programs execute in Native/WASM.
+This is a bounded compatibility component, not a full PostgreSQL parser
+or arbitrary JavaScript action executor.

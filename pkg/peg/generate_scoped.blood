@@ -95,7 +95,7 @@ priv fn scoped_local_capture(g:Grammar,label_id:ExprId,parents:Vec<u64>,prefix:V
         for child in semantic_children(node.kind){pending.push(LocalCaptureFrame{id:child,isolated,action_isolated,shared})}
     }
 }
-priv fn scoped_validate(g:Grammar,bindings:Vec<ScopedHookBinding>,counts:Vec<ScopedExactCountBinding>)->ScopedPlan fails {GenerateError}{
+priv fn scoped_validate(g:Grammar,bindings:Vec<ScopedHookBinding>,counts:Vec<ScopedExactCountBinding>,checked:Vec<ScopedCheckedPredicateBinding>)->ScopedPlan fails {GenerateError}{
     if bindings.len()>1024u64||counts.len()>1024u64-bindings.len()||g.source.len()>1048576u64{generator_unsupported("prototype scoped semantic binding size limit",g.span)?}
     let sites=semantic_sites(g)?
     if sites.len()==0u64{generator_invalid("scoped parser requires a semantic site",g.span)?}
@@ -132,7 +132,8 @@ priv fn scoped_validate(g:Grammar,bindings:Vec<ScopedHookBinding>,counts:Vec<Sco
                 if scoped_label(g,child)? is .Some(name){
                     if child!=expression{scoped_owned(mut owned,parents,child,node.span)?}
                     if prefix.len()!=0u64{scoped_no_nested_actions(g,child)?}
-                    scoped_local_capture(g,child,parents,labels,nested_candidates,inline,mut owned,mut plan)?
+                    let special=if prefix.len()==0u64{scoped_checked_text_path(g,child,parents,bindings,checked,labels,mut owned,mut plan)?}else{false}
+                    if !special{scoped_local_capture(g,child,parents,labels,nested_candidates,inline,mut owned,mut plan)?}
                     if labels.len()>=128u64||name.units.len()>4096u64-total{generator_unsupported("scoped label count or unit limit",name.span)?}
                     for prior in labels{if prior==name.units{generator_invalid("duplicate scoped label",name.span)?}}
                     total=total+name.units.len();labels.push(name.units.clone())
@@ -147,6 +148,7 @@ priv fn scoped_validate(g:Grammar,bindings:Vec<ScopedHookBinding>,counts:Vec<Sco
                     if prefix.len()!=0u64{generator_unsupported("predicate inside inherited nested action",node.span)?}
                     if child!=expression{scoped_owned(mut owned,parents,child,node.span)?}
                     let _=scoped_lookup(bindings,site,labels)?
+                    if scoped_checked_plan(bindings,checked,site,labels)? is .Some(check){plan.checked_predicates[child.index()]=.Some(move check)}
                 }else if candidates[child.index()]{
                     scoped_no_nested_actions(g,child)?
                     if prefix.len()!=0u64{generator_unsupported("predicate inside inherited nested action",node.span)?}
@@ -160,8 +162,10 @@ priv fn scoped_validate(g:Grammar,bindings:Vec<ScopedHookBinding>,counts:Vec<Sco
     }
     scoped_pure_plucks(g,parents,inline,mut owned)?
     let used_counts=0u64
+    let used_checked=0u64
     for i in 0u64..g.arena.len(){
         let node=generator_expr(g,i)?
+        if plan.checked_predicates[i].is_some(){used_checked=used_checked+1u64}
         if scoped_exact_count_code(node).is_some(){
             if plan.count_hooks[i].is_none(){generator_unsupported("exact count outside direct unlabeled action child",node.span)?}
             used_counts=used_counts+1u64
@@ -171,11 +175,12 @@ priv fn scoped_validate(g:Grammar,bindings:Vec<ScopedHookBinding>,counts:Vec<Sco
         }
     }
     if used_counts!=counts.len(){generator_invalid("unused exact count binding",g.span)?}
+    if used_checked!=checked.len(){generator_invalid("unused or unsupported checked predicate binding",g.span)?}
     move plan
 }
 priv fn scoped_emit_recognize(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64,plan:ScopedPlan) fails {GenerateError}{
     let id=std.text.show(index)
-    if plan.count_hooks[index].is_some(){
+    if plan.count_hooks[index].is_some()||plan.checked_text_nodes[index]{
         b.push_str("priv fn peg_e${id}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget)->Option<u64> fails {RecognitionError}{fail .SemanticHookFailed}\n")
     }else if e.kind is .Action{..}&&plan.prefixes[index].len()!=0u64{
         b.push_str("priv fn peg_e${id}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget)->Option<u64> fails {RecognitionError}{fail .SemanticHookFailed}\n")
@@ -200,7 +205,8 @@ priv fn scoped_emit_action(mut b:std.text.Builder,g:Grammar,body:ExprId,code:Cod
         let n=generator_id(child)
         let node=generator_expr(g,child.index())?
         if scoped_label(g,child)? is .Some(name){
-            if plan.nested[child.index()]{b.push_str("    let .Some(found${n})=peg_n${n}(input,p,depth+1u64,mut budget,labels)? else {return .None};p=found${n}.end\n")}
+            if plan.checked_text[child.index()].is_some(){b.push_str("    let .Some(found${n})=peg_t${n}(input,p,depth+1u64,mut budget,labels)? else {return .None};p=found${n}.end\n")}
+            else if plan.nested[child.index()]{b.push_str("    let .Some(found${n})=peg_n${n}(input,p,depth+1u64,mut budget,labels)? else {return .None};p=found${n}.end\n")}
             else{b.push_str("    let .Some(found${n})=peg_c${n}(input,p,depth+1u64,mut budget)? else {return .None};p=found${n}.end\n")}
             let cost=std.text.show(name.units.len())
             b.push_str("    peg_charge(depth,mut budget,${cost}u64)?\n    labels.push(NamedCapture{name:")
@@ -209,6 +215,10 @@ priv fn scoped_emit_action(mut b:std.text.Builder,g:Grammar,body:ExprId,code:Cod
             labels.push(name.units.clone())
         }else if plan.count_hooks[child.index()] is .Some(hook){
             scoped_emit_exact_count(mut b,n,hook)
+        }else if plan.checked_predicates[child.index()] is .Some(check){
+            scoped_emit_checked_call(mut b,n,"p",check)
+            if check.negative{b.push_str("    if matched${n}{return .None}\n")}
+            else{b.push_str("    if !matched${n}{return .None}\n")}
         }else if bound_site(node) is .Some(site){
             let hook=scoped_lookup(bindings,site,labels)?
             b.push_str("    peg_charge(depth+1u64,mut budget,1u64)?\n")
@@ -225,7 +235,7 @@ priv fn scoped_emit_action(mut b:std.text.Builder,g:Grammar,body:ExprId,code:Cod
 }
 priv fn scoped_emit_capture(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64,bindings:Vec<ScopedHookBinding>,plan:ScopedPlan) fails {GenerateError}{
     let id=std.text.show(index)
-    if plan.count_hooks[index].is_some(){
+    if plan.count_hooks[index].is_some()||plan.checked_text_nodes[index]{
         b.push_str("priv fn peg_c${id}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget)->Option<CaptureMatch> fails {RecognitionError}{fail .SemanticHookFailed}\n")
     }else if e.kind is .Action{..}&&plan.prefixes[index].len()!=0u64{
         b.push_str("priv fn peg_c${id}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget)->Option<CaptureMatch> fails {RecognitionError}{fail .SemanticHookFailed}\n")
@@ -243,27 +253,39 @@ priv fn scoped_emit_capture(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64,bi
 /// labels and separately owned locals, with one combined manifest contract.
 /// No opaque host code is emitted or executed.
 pub fn generate_scoped_bound_parser(g:Grammar,namespace_name:str,allowed_start_rules:Vec<Vec<u16>>,bindings:Vec<ScopedHookBinding>)->str fails {GenerateError}{
-    generate_scoped_output(g,namespace_name,allowed_start_rules,bindings,[],"pub")?
+    generate_scoped_output(g,namespace_name,allowed_start_rules,bindings,[],[],"pub")?
 }
 /// Standalone parser implementation for a typed facade in the same namespace.
 /// All generated value and entrypoint declarations are private.
 pub fn generate_scoped_private_bound_parser(g:Grammar,namespace_name:str,allowed_start_rules:Vec<Vec<u16>>,bindings:Vec<ScopedHookBinding>)->str fails {GenerateError}{
-    generate_scoped_output(g,namespace_name,allowed_start_rules,bindings,[],"priv")?
+    generate_scoped_output(g,namespace_name,allowed_start_rules,bindings,[],[],"priv")?
 }
 /// Explicit bound-capable scoped backend. Other dynamic repetition shapes
 /// remain unsupported; callers bind only audited native functions.
 pub fn generate_scoped_exact_count_parser(g:Grammar,namespace_name:str,allowed_start_rules:Vec<Vec<u16>>,bindings:Vec<ScopedHookBinding>,counts:Vec<ScopedExactCountBinding>)->str fails {GenerateError}{
     if counts.is_empty(){generator_invalid("exact count parser requires count binding",g.span)?}
-    generate_scoped_output(g,namespace_name,allowed_start_rules,bindings,counts,"pub")?
+    generate_scoped_output(g,namespace_name,allowed_start_rules,bindings,counts,[],"pub")?
 }
 pub fn generate_scoped_private_exact_count_parser(g:Grammar,namespace_name:str,allowed_start_rules:Vec<Vec<u16>>,bindings:Vec<ScopedHookBinding>,counts:Vec<ScopedExactCountBinding>)->str fails {GenerateError}{
     if counts.is_empty(){generator_invalid("exact count parser requires count binding",g.span)?}
-    generate_scoped_output(g,namespace_name,allowed_start_rules,bindings,counts,"priv")?
+    generate_scoped_output(g,namespace_name,allowed_start_rules,bindings,counts,[],"priv")?
 }
-priv fn generate_scoped_output(g:Grammar,namespace_name:str,allowed_start_rules:Vec<Vec<u16>>,bindings:Vec<ScopedHookBinding>,counts:Vec<ScopedExactCountBinding>,visibility:str)->str fails {GenerateError}{
+/// V4 checked predicates optionally compose with V3 exact count bindings.
+pub fn generate_scoped_checked_parser(g:Grammar,namespace_name:str,allowed_start_rules:Vec<Vec<u16>>,bindings:Vec<ScopedHookBinding>,counts:Vec<ScopedExactCountBinding>,checked:Vec<ScopedCheckedPredicateBinding>)->str fails {GenerateError}{
+    if checked.is_empty(){generator_invalid("checked parser requires checked predicate binding",g.span)?}
+    generate_scoped_output(g,namespace_name,allowed_start_rules,bindings,counts,checked,"pub")?
+}
+pub fn generate_scoped_private_checked_parser(g:Grammar,namespace_name:str,allowed_start_rules:Vec<Vec<u16>>,bindings:Vec<ScopedHookBinding>,counts:Vec<ScopedExactCountBinding>,checked:Vec<ScopedCheckedPredicateBinding>)->str fails {GenerateError}{
+    if checked.is_empty(){generator_invalid("checked parser requires checked predicate binding",g.span)?}
+    generate_scoped_output(g,namespace_name,allowed_start_rules,bindings,counts,checked,"priv")?
+}
+priv fn generate_scoped_output(g:Grammar,namespace_name:str,allowed_start_rules:Vec<Vec<u16>>,ordinary:Vec<ScopedHookBinding>,counts:Vec<ScopedExactCountBinding>,checked:Vec<ScopedCheckedPredicateBinding>,visibility:str)->str fails {GenerateError}{
     if !generator_namespace(namespace_name){generator_invalid("invalid generated namespace",g.span)?}
     generator_check_subset_counts(g,true,!counts.is_empty())?
-    let plan=scoped_validate(g,bindings,counts)?
+    if ordinary.len()>1024u64||checked.len()>1024u64-ordinary.len(){generator_unsupported("prototype checked predicate binding size limit",g.span)?}
+    let bindings=ordinary.clone()
+    for item in checked{bindings.push(item.binding.clone())}
+    let plan=scoped_validate(g,bindings,counts,checked)?
     generator_safety(g)?
     let starts=generator_start_rules(g,allowed_start_rules)?
     let out=std.text.Builder.new()
@@ -278,6 +300,7 @@ priv fn generate_scoped_output(g:Grammar,namespace_name:str,allowed_start_rules:
     generator_emit_dispatch_visibility(mut out,g,starts,visibility)
     capture_emit_runtime_visibility(mut out,true,visibility)
     out.push_str("${visibility} struct NamedCapture { pub name:Vec<u16>, pub value:Capture }\n")
+    for i in 0u64..g.arena.len(){if plan.checked_text[i] is .Some(text){scoped_emit_checked_text(mut out,i,text,plan)?}}
     for i in 0u64..g.arena.len(){if plan.nested[i]{scoped_emit_nested(mut out,g,generator_expr(g,i)?,i,bindings,plan)?}}
     for i in 0u64..g.rules.len(){
         let n=std.text.show(i);let expr=generator_id(g.rules[i].expression)

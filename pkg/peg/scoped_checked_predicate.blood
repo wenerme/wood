@@ -1,0 +1,83 @@
+namespace wood.peg
+
+/// Fallible borrowed predicate contract with precharged text-label length.
+/// Native hook receives input, current UTF16 position and ordered immutable
+/// captures and returns Option<bool>; None is semantic failure, never false.
+pub struct ScopedCheckedPredicateBinding {
+    pub binding:ScopedHookBinding
+    pub cost_label:Vec<u16>
+}
+priv struct CheckedPredicatePlan { hook:str, cost_index:u64, negative:bool }
+@derive(Copy)
+priv struct CheckedTextPlan { predicate:ExprId, operand:ExprId }
+
+/// Return a checked plan only for an explicitly declared matching site. The
+/// same ordinary scoped binding is also validated by the shared validator.
+priv fn scoped_checked_plan(bindings:Vec<ScopedHookBinding>,checked:Vec<ScopedCheckedPredicateBinding>,site:HookSite,labels:Vec<Vec<u16>>)->Option<CheckedPredicatePlan> fails {GenerateError}{
+    let result:Option<CheckedPredicatePlan>=.None
+    for item in checked{
+        if item.binding.binding.kind==site.kind&&item.binding.binding.code_span==site.code.span{
+            if result.is_some(){generator_invalid("duplicate checked predicate binding",site.code.span)?}
+            if site.kind==.Action{generator_invalid("checked predicate requires predicate polarity",site.code.span)?}
+            let hook=scoped_lookup(bindings,site,labels)?
+            let cost_index:Option<u64>=.None
+            for i in 0u64..labels.len(){if labels[i]==item.cost_label{cost_index=.Some(i)}}
+            let .Some(index)=cost_index else{fail .Invalid{message:"checked predicate cost label not in lexical prefix",span:site.code.span}}
+            result=.Some(CheckedPredicatePlan{hook:move hook,cost_index:index,negative:site.kind==.NegativePredicate})
+        }
+    }
+    move result
+}
+
+/// Admit only Label -> Text -> ZeroOrMore -> optional Group -> Sequence of
+/// exactly a checked negative predicate followed by a non-Unicode Class.
+/// The class must consume one UTF16 unit on success; no other labels, actions,
+/// predicates or dynamic bounds may be hidden in this path. Unique ownership
+/// precludes accidental evaluation under any other lexical environment.
+priv fn scoped_checked_text_path(g:Grammar,label_id:ExprId,parents:Vec<u64>,bindings:Vec<ScopedHookBinding>,checked:Vec<ScopedCheckedPredicateBinding>,labels:Vec<Vec<u16>>,mut owned:Vec<bool>,mut plan:ScopedPlan)->bool fails {GenerateError}{
+    if checked.is_empty(){return false}
+    let label=generator_expr(g,label_id.index())?
+    let .Labeled{expression:text_id,..}=label.kind else{return false}
+    let .Text{expression:repeat_id}=generator_expr(g,text_id.index())?.kind else{return false}
+    let .ZeroOrMore{expression:body_id}=generator_expr(g,repeat_id.index())?.kind else{return false}
+    let body=generator_expr(g,body_id.index())?
+    let sequence_id=if body.kind is .Group{expression}{expression}else{body_id}
+    let .Sequence{elements}=generator_expr(g,sequence_id.index())?.kind else{return false}
+    if elements.len()!=2u64{return false}
+    let predicate=elements[0];let operand=elements[1]
+    let .SemanticNot{code}=generator_expr(g,predicate.index())?.kind else{return false}
+    let .Class{unicode:false,..}=generator_expr(g,operand.index())?.kind else{return false}
+    let .Some(predicate_plan)=scoped_checked_plan(bindings,checked,HookSite{kind:.NegativePredicate,code},labels)? else{return false}
+    if parents[label_id.index()]!=1u64||plan.checked_text[label_id.index()].is_some(){generator_unsupported("shared checked text scope",label.span)?}
+    let ids:Vec<ExprId>=[text_id,repeat_id,sequence_id,predicate,operand]
+    if body_id!=sequence_id{ids.push(body_id)}
+    for id in ids{
+        scoped_owned(mut owned,parents,id,label.span)?
+        if id!=operand{plan.checked_text_nodes[id.index()]=true}
+    }
+    plan.checked_text_nodes[label_id.index()]=true
+    plan.checked_predicates[predicate.index()]=.Some(move predicate_plan)
+    plan.checked_text[label_id.index()]=.Some(CheckedTextPlan{predicate,operand})
+    true
+}
+
+/// Charge the declared lexical text label before invoking the trusted native
+/// comparison. The hook contract is O(cost label UTF16 length); a failed hook
+/// must not accidentally pass a negative predicate.
+priv fn scoped_emit_checked_call(mut b:std.text.Builder,id:str,position:str,plan:CheckedPredicatePlan){
+    let cost=std.text.show(plan.cost_index)
+    let hook=plan.hook
+    b.push_str("    peg_charge(depth+1u64,mut budget,1u64)?\n")
+    b.push_str("    if labels.len()<=${cost}u64{fail .SemanticHookFailed}\n")
+    b.push_str("    let .Text{units:cost${id}}=labels[${cost}u64].value else {fail .SemanticHookFailed}\n")
+    b.push_str("    peg_charge(depth+1u64,mut budget,cost${id}.len())?\n")
+    b.push_str("    let .Some(matched${id})=${hook}(input,${position},labels) else {fail .SemanticHookFailed}\n")
+}
+priv fn scoped_emit_checked_text(mut b:std.text.Builder,label_id:u64,text:CheckedTextPlan,plan:ScopedPlan) fails {GenerateError}{
+    let n=std.text.show(label_id);let pred=generator_id(text.predicate);let operand=generator_id(text.operand)
+    let .Some(predicate)=plan.checked_predicates[text.predicate.index()] else{fail .Invalid{message:"missing checked text predicate plan",span:Span{start:0,end:0}}}
+    b.push_str("priv fn peg_t${n}(input:Vec<u16>,pos:u64,depth:u64,mut budget:PegBudget,labels:Vec<NamedCapture>)->Option<CaptureMatch> fails {RecognitionError}{\n    peg_charge(depth,mut budget,1u64)?\n    let p=pos\n    while true{\n")
+    scoped_emit_checked_call(mut b,pred,"p",predicate)
+    b.push_str("    if matched${pred}{break}\n    let .Some(next)=peg_e${operand}(input,p,depth+1u64,mut budget)? else {break}\n    if next<=p{fail .NonProgress};p=next\n    }\n")
+    b.push_str("    let value=peg_capture_text(input,pos,p,depth+1u64,mut budget)?\n    .Some(CaptureMatch{end:p,value:move value})\n}\n")
+}

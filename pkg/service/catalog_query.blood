@@ -1,0 +1,41 @@
+namespace wood.service
+
+priv fn catalog_text_matches(value:str,needle:str)->bool {
+    std.text.ascii_lower_str(value).contains(needle)
+}
+priv fn catalog_optional_matches(value:Option<str>,needle:str)->bool {
+    if value is .Some(text){return catalog_text_matches(text,needle)}
+    false
+}
+
+/// Filter independent caller-visible instance/type metadata without an
+/// endpoint, registry, namespace alias resolution or runtime. Following the
+/// Wode catalog query field set, match type, title, summary and description,
+/// plus ID and short key for instances. Empty/blank query selects all.
+/// Blood 0.0.30 exposes ASCII lowercasing; non-ASCII bytes remain exact.
+/// Keep original order and metadata, no fuzzy scoring or pagination.
+pub fn Catalog.filter_query(catalog:Catalog,query:str)->Catalog {
+    let needle=std.text.ascii_lower_str(query.trim())
+    if needle.is_empty(){return catalog.clone()}
+    let instances=Vec.new<Instance>()
+    let types=Vec.new<ServiceType>()
+    for item in catalog.instances {
+        if catalog_text_matches(item.id,needle) ||
+            catalog_text_matches(item.type_id,needle) ||
+            catalog_optional_matches(item.key,needle) ||
+            catalog_optional_matches(item.title,needle) ||
+            catalog_optional_matches(item.summary,needle) ||
+            catalog_optional_matches(item.description,needle) {
+            instances.push(item.clone())
+        }
+    }
+    for item in catalog.types {
+        if catalog_text_matches(item.id,needle) ||
+            catalog_optional_matches(item.title,needle) ||
+            catalog_optional_matches(item.summary,needle) ||
+            catalog_optional_matches(item.description,needle) {
+            types.push(item.clone())
+        }
+    }
+    Catalog{instances:move instances,types:move types}
+}

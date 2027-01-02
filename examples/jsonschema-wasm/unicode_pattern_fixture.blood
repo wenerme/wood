@@ -1,0 +1,20 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn unicode_pattern_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.with_pattern(wood.jsonschema.Schema.typed(.String),r#"^[\p{Letter}\d]+$"#)?
+    let prepared=wood.jsonschema.prepare_schema(move schema,100000u64)?
+    wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#""π雪9""#)?,100000u64)?
+    let invalid=try {wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#""π٩""#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{schema_path,keyword,..}=>schema_path=="/pattern"&&keyword=="pattern",_=>?,
+    }
+    let props=wood.jsonschema.Schema.parse(r#"{"patternProperties":{"^\\p{Letter}+$":true},"unevaluatedProperties":false}"#)?
+    wood.jsonschema.validate(props,std.json.Value.parse(r#"{"𖺠":1}"#)?,100000u64)?
+    let refused=try {wood.jsonschema.validate(props,std.json.Value.parse(r#"{"1":1}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{schema_path,keyword,..}=>schema_path=="/unevaluatedProperties"&&keyword=="false",_=>?,
+    }
+    let space=wood.jsonschema.Schema.parse(r#"{"pattern":"^\\s$"}"#)?
+    wood.jsonschema.validate(space,std.json.Value.parse(r#""\ufeff""#)?,100000u64)?
+    invalid&&refused
+}
+
+test "portable Unicode17 Letter category ASCII digit and ECMAScript whitespace" {assert unicode_pattern_fixture()?}

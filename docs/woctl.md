@@ -852,3 +852,17 @@ visible type, and allows a short key to equal another instance's ID.
 An ambiguous or unknown public envelope is refused. Static methods remain
 a separate optional declaration; actual configuration values, credentials,
 transport initialization and authority are never imported.
+
+### Query caller-visible catalog metadata
+
+`woctl service list --query RETRY` filters the existing metadata view;
+`--type` may additionally select one exact registered type ID.
+`wood.service.Catalog.filter_query` mirrors the fields searched by the pinned
+[Wode memory catalog](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/catalog/createMemoryServiceCatalog.ts):
+type, title, summary and description, with configured instance ID and
+short key searched for instances. Type and instance lists remain independent.
+This first portable implementation uses Blood's `std.text.ascii_lower_str`
+and trim: ASCII letters compare case-insensitively, non-ASCII text compares
+exactly (not ECMAScript full-Unicode lowercasing). It preserves ordering,
+does not search private endpoint/configuration data, and performs no runtime
+call, type alias resolution, fuzzy scoring or pagination.

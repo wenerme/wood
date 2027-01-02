@@ -1,0 +1,30 @@
+namespace wood.examples.peg_checked_failure_generated
+
+// Intentional typed refusal independently of fixed fixture's JS truth value.
+priv fn hook_refuse(_input:Vec<u16>,_pos:u64,_labels:Vec<NamedCapture>)->Option<bool>{.None}
+priv fn hook_ok(_input:Vec<u16>,_pos:u64,_labels:Vec<NamedCapture>)->Option<bool>{.Some(true)}
+priv fn hook_tag(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if start>end||end>input.len()||labels.len()!=1u64{return .None}
+    let popped:Option<NamedCapture> =try labels.pop()
+    let .Some(value)=popped else{return .None}
+    .Some(move value.value)
+}
+priv fn hook_content(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if start>end||end>input.len()||labels.len()!=2u64{return .None}
+    let popped:Option<NamedCapture> =try labels.pop()
+    let .Some(value)=popped else{return .None}
+    .Some(move value.value)
+}
+priv fn fixture()->bool {
+    let names:Vec<Vec<u16>>=[[78u16,101u16,115u16,116u16,101u16,100u16],[68u16,105u16,114u16,101u16,99u16,116u16],[78u16,111u16,110u16,84u16,101u16,120u16,116u16]]
+    let inputs:Vec<Vec<u16>>=[[97u16,58u16,120u16],[97u16,58u16],[97u16,98u16,58u16]]
+    for i in 0u64..names.len(){
+        let r:Result<bool,RecognitionError> =try recognize_with(inputs[i],.Some(names[i].clone()),RecognitionLimits.defaults())
+        let p:Result<Option<Capture>,RecognitionError> =try parse_capture_with(inputs[i],.Some(names[i].clone()),RecognitionLimits.defaults())
+        if !(r is .Err(.SemanticHookFailed))||!(p is .Err(.SemanticHookFailed)){return false}
+    }
+    true
+}
+@export("wood_peg_checked_failure_smoke")
+pub fn wood_peg_checked_failure_smoke()->u32{if fixture(){1u32}else{0u32}}
+test "checked predicate hook and non-text cost failures never fall back"{assert fixture()}

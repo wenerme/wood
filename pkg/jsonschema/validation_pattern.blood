@@ -4,14 +4,27 @@ namespace wood.jsonschema
 // This is a sequence of scalar predicates and bounded/unbounded
 // repetition, not a backtracking regex engine or a general grammar.
 @derive(Copy)
-priv struct PatternRange {
-    pub lo:u32
-    pub hi:u32
+priv enum PatternBuiltin {
+    Digit
+    Word
+    Space
+    Letter
+}
+@derive(Copy)
+priv enum PatternEscape {
+    Literal{scalar:u32}
+    Builtin{kind:PatternBuiltin,inverted:bool}
+}
+@derive(Copy)
+priv enum PatternClassPart {
+    Range{lo:u32,hi:u32}
+    Builtin{kind:PatternBuiltin,inverted:bool}
 }
 priv enum PatternPredicate {
     Literal{scalar:u32}
     Dot
-    Class{ranges:Vec<PatternRange>,inverted:bool}
+    Builtin{kind:PatternBuiltin,inverted:bool}
+    Class{parts:Vec<PatternClassPart>,inverted:bool}
 }
 priv struct PatternAtom {
     pub predicate:PatternPredicate
@@ -39,57 +52,96 @@ priv fn pattern_scalars(text:str,cap:u64,mut budget:u64)->Vec<u32> fails {Valida
     scalars
 }
 
-priv fn pattern_literal_escape(tokens:Vec<u32>,path:str,mut offset:u64,mut budget:u64)->u32 fails {ValidationError} {
+// Unicode17 General_Category Letter only. Preserve ECMAScript's
+// exact case-sensitive aliases, without loose Unicode-name matching.
+// Other properties are explicitly unsupported.
+priv fn pattern_property_escape(tokens:Vec<u32>,path:str,mut offset:u64,mut budget:u64)->PatternBuiltin fails {ValidationError} {
+    if offset>=tokens.len()||tokens[offset]!=123u32{fail .InvalidSchema{schema_path:path.clone()}}
+    offset=offset+1u64
+    let bytes=Vec.new<u8>()
+    while offset<tokens.len()&&tokens[offset]!=125u32{
+        let c=tokens[offset]
+        spend(mut budget,1u64)?
+        if !(c>=65u32&&c<=90u32)&&!(c>=97u32&&c<=122u32)&&!(c>=48u32&&c<=57u32)&&c!=95u32&&c!=61u32{
+            fail .InvalidSchema{schema_path:path.clone()}
+        }
+        if bytes.len()>=64u64{fail .Unsupported{schema_path:path.clone()}}
+        bytes.push(c.to_u8())
+        offset=offset+1u64
+    }
+    if offset>=tokens.len()||bytes.len()==0u64{fail .InvalidSchema{schema_path:path.clone()}}
+    offset=offset+1u64
+    let name=std.text.from_utf8_slice(bytes.view_of()) catch {_=>fail .InvalidSchema{schema_path:path.clone()}}
+    if name=="L"||name=="Letter"||name=="gc=L"||name=="gc=Letter"||name=="General_Category=L"||name=="General_Category=Letter" {
+        return .Letter
+    }
+    fail .Unsupported{schema_path:path.clone()}
+}
+
+priv fn pattern_escape(tokens:Vec<u32>,path:str,mut offset:u64,mut budget:u64)->PatternEscape fails {ValidationError} {
     if offset>=tokens.len(){fail .InvalidSchema{schema_path:path.clone()}}
     spend(mut budget,1u64)?
     let scalar=tokens[offset]
     offset=offset+1u64
     match scalar {
-        110u32=>10u32, // n
-        114u32=>13u32, // r
-        116u32=>9u32, // t
-        118u32=>11u32, // v
-        102u32=>12u32, // f
-        // Escaped ECMAScript SyntaxCharacter or slash. Numeric,
-        // class, Unicode, property and identity escapes are not
-        // admitted by this subset.
+        110u32=>.Literal{scalar:10u32}, // n
+        114u32=>.Literal{scalar:13u32}, // r
+        116u32=>.Literal{scalar:9u32}, // t
+        118u32=>.Literal{scalar:11u32}, // v
+        102u32=>.Literal{scalar:12u32}, // f
+        100u32 | 68u32=>.Builtin{kind:.Digit,inverted:scalar==68u32},
+        119u32 | 87u32=>.Builtin{kind:.Word,inverted:scalar==87u32},
+        115u32 | 83u32=>.Builtin{kind:.Space,inverted:scalar==83u32},
+        112u32 | 80u32=>{
+            let kind=pattern_property_escape(tokens,path,mut offset,mut budget)?
+            .Builtin{kind,inverted:scalar==80u32}
+        },
+        // Escaped ECMAScript SyntaxCharacter or slash. Numeric escapes
+        // and every other unimplemented escape remain unsupported.
         94u32 | 36u32 | 92u32 | 46u32 | 42u32 | 43u32 | 63u32 | 40u32 | 41u32 |
-        91u32 | 93u32 | 123u32 | 125u32 | 124u32 | 47u32 | 45u32=>scalar,
+        91u32 | 93u32 | 123u32 | 125u32 | 124u32 | 47u32 | 45u32=>.Literal{scalar},
         _=>fail .Unsupported{schema_path:path.clone()},
     }
 }
 
-priv fn pattern_class_scalar(tokens:Vec<u32>,path:str,mut offset:u64,mut budget:u64)->u32 fails {ValidationError} {
+priv fn pattern_class_operand(tokens:Vec<u32>,path:str,mut offset:u64,mut budget:u64)->PatternEscape fails {ValidationError} {
     if offset>=tokens.len(){fail .InvalidSchema{schema_path:path.clone()}}
     spend(mut budget,1u64)?
     let scalar=tokens[offset]
     if scalar==93u32{fail .InvalidSchema{schema_path:path.clone()}}
     offset=offset+1u64
-    if scalar==92u32{return pattern_literal_escape(tokens,path,mut offset,mut budget)?}
-    scalar
+    if scalar==92u32{return pattern_escape(tokens,path,mut offset,mut budget)?}
+    .Literal{scalar}
 }
 
 priv fn pattern_class(tokens:Vec<u32>,path:str,mut offset:u64,mut budget:u64)->PatternPredicate fails {ValidationError} {
     let inverted=offset<tokens.len()&&tokens[offset]==94u32
     if inverted{offset=offset+1u64}
-    let ranges=Vec.new<PatternRange>()
+    let parts=Vec.new<PatternClassPart>()
     while offset<tokens.len() {
         spend(mut budget,1u64)?
         if tokens[offset]==93u32{
             offset=offset+1u64
-            return .Class{ranges:move ranges,inverted}
+            return .Class{parts:move parts,inverted}
         }
-        let lo=pattern_class_scalar(tokens,path,mut offset,mut budget)?
-        let hi=lo
-        // A raw trailing hyphen is a literal. A raw hyphen between
-        // two literal scalars is an inclusive range.
+        let operand=pattern_class_operand(tokens,path,mut offset,mut budget)?
+        if parts.len()>=256u64{fail .Limit}
+        // ECMAScript /u requires both endpoints of a range to be
+        // literal scalars. Class escapes may stand alone in the union.
         if offset+1u64<tokens.len()&&tokens[offset]==45u32&&tokens[offset+1u64]!=93u32{
+            let .Literal{scalar:lo}=operand else {fail .InvalidSchema{schema_path:path.clone()}}
             offset=offset+1u64
-            hi=pattern_class_scalar(tokens,path,mut offset,mut budget)?
+            let .Literal{scalar:hi}=pattern_class_operand(tokens,path,mut offset,mut budget)? else {
+                fail .InvalidSchema{schema_path:path.clone()}
+            }
             if hi<lo{fail .InvalidSchema{schema_path:path.clone()}}
+            parts.push(.Range{lo,hi})
+        } else {
+            match operand {
+                .Literal{scalar}=>parts.push(.Range{lo:scalar,hi:scalar}),
+                .Builtin{kind,inverted:negated}=>parts.push(.Builtin{kind,inverted:negated}),
+            }
         }
-        if ranges.len()>=256u64{fail .Limit}
-        ranges.push(PatternRange{lo,hi})
     }
     fail .InvalidSchema{schema_path:path.clone()}
 }
@@ -131,11 +183,15 @@ priv fn compile_pattern(text:str,path:str,mut budget:u64)->PatternPlan fails {Va
             46u32=>.Dot,
             91u32=>pattern_class(tokens,path,mut offset,mut budget)?,
             92u32=>{
-                let literal=pattern_literal_escape(tokens,path,mut offset,mut budget)?
-                // Escaped hyphen outside a character class is not a
-                // SyntaxCharacter escape in Unicode mode.
-                if literal==45u32{fail .Unsupported{schema_path:path.clone()}}
-                .Literal{scalar:literal}
+                match pattern_escape(tokens,path,mut offset,mut budget)? {
+                    .Literal{scalar:literal}=>{
+                        // Escaped hyphen outside a class is not a
+                        // SyntaxCharacter escape in Unicode mode.
+                        if literal==45u32{fail .Unsupported{schema_path:path.clone()}}
+                        .Literal{scalar:literal}
+                    },
+                    .Builtin{kind,inverted}=>.Builtin{kind,inverted},
+                }
             },
             40u32 | 41u32 | 124u32 | 94u32=>fail .Unsupported{schema_path:path.clone()},
             42u32 | 43u32 | 63u32 | 123u32 | 125u32 | 93u32=>fail .InvalidSchema{schema_path:path.clone()},
@@ -179,16 +235,34 @@ priv fn compile_pattern(text:str,path:str,mut budget:u64)->PatternPlan fails {Va
     PatternPlan{atoms:move atoms,start,end}
 }
 
+// These shorthands are ECMAScript /u without ignoreCase, not
+// the standard Unicode Alphabetic/White_Space derived properties.
+priv fn pattern_builtin_matches(kind:PatternBuiltin,scalar:u32,mut budget:u64)->bool fails {ValidationError} {
+    spend(mut budget,1u64)?
+    match kind {
+        .Digit=>scalar>=48u32&&scalar<=57u32,
+        .Word=>(scalar>=48u32&&scalar<=57u32)||(scalar>=65u32&&scalar<=90u32)||(scalar>=97u32&&scalar<=122u32)||scalar==95u32,
+        .Space=>(scalar>=9u32&&scalar<=13u32)||scalar==32u32||scalar==160u32||scalar==5760u32||
+            (scalar>=8192u32&&scalar<=8202u32)||scalar==8232u32||scalar==8233u32||
+            scalar==8239u32||scalar==8287u32||scalar==12288u32||scalar==65279u32,
+        .Letter=>pattern_unicode_letter(scalar,mut budget)?,
+    }
+}
+
 priv fn pattern_predicate_matches(predicate:PatternPredicate,scalar:u32,mut budget:u64)->bool fails {ValidationError} {
     spend(mut budget,1u64)?
     match predicate {
         .Literal{scalar:literal}=>scalar==literal,
         .Dot=>scalar!=10u32&&scalar!=13u32&&scalar!=8232u32&&scalar!=8233u32,
-        .Class{ranges,inverted}=>{
-            for i in 0u64..ranges.len(){
+        .Builtin{kind,inverted}=>pattern_builtin_matches(kind,scalar,mut budget)?!=inverted,
+        .Class{parts,inverted}=>{
+            for i in 0u64..parts.len(){
                 spend(mut budget,1u64)?
-                let range=ranges[i]
-                if scalar>=range.lo&&scalar<=range.hi{return !inverted}
+                let matched=match parts[i] {
+                    .Range{lo,hi}=>scalar>=lo&&scalar<=hi,
+                    .Builtin{kind,inverted:negated}=>pattern_builtin_matches(kind,scalar,mut budget)?!=negated,
+                }
+                if matched{return !inverted}
             }
             inverted
         },
