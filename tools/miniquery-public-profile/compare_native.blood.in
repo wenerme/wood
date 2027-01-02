@@ -1,0 +1,40 @@
+namespace wood.examples.miniquery_compare_native
+priv fn sample(group:u32,mode:u32)->bool needs {std.sys.Clock,std.sys.Stdio} fails {std.sys.IoError}{
+    let expected=wood.examples.miniquery_compare_kernel.expected(group,mode)
+    let count=wood.examples.miniquery_compare_kernel.count(group)
+    if count==0u64{return false}
+    let rounds=1u32
+    while true{
+        let start=std.sys.Clock.now();let v=wood.examples.miniquery_compare_kernel.run(rounds,group,mode);let t=std.sys.Clock.now()-start
+        let start2=std.sys.Clock.now();let v2=wood.examples.miniquery_compare_kernel.run(rounds,group,mode);let t2=std.sys.Clock.now()-start2
+        if v!=expected*rounds.to_u64()||v2!=v{return false}
+        if (t>=100000000u64&&t2>=100000000u64)||rounds>=65536u32{break}
+        rounds=rounds*2u32
+    }
+    for i in 0u32..9u32{
+        let start=std.sys.Clock.now();let v=wood.examples.miniquery_compare_kernel.run(rounds,group,mode);let ns=std.sys.Clock.now()-start
+        if v!=expected*rounds.to_u64(){return false}
+        if i>=2u32{
+            let g=std.text.show(group);let m=std.text.show(mode);let r=std.text.show(rounds);let c=std.text.show(count)
+            let n=std.text.show(ns);let j=std.text.show(i-2u32);let e=std.text.show(expected)
+            std.sys.Stdio.write_out("{\"group\":$g,\"mode\":$m,\"cases\":$c,\"rounds\":$r,\"elapsed_ns\":$n,\"sample\":$j,\"checksum_per_round\":$e}\n")?
+        }
+    }
+    true
+}
+pub fn main()->u8 needs {std.sys.Clock,std.sys.Stdio,std.sys.Env} fails {std.sys.IoError}{
+    let args=std.os.args()
+    let reverse=args.len()==1u64&&args[0]=="--time-reverse"
+    let timed=reverse||(args.len()==1u64&&args[0]=="--time")
+    if args.len()!=0u64&&!timed{return 3u8}
+    if !wood.examples.miniquery_compare_kernel.verify(){return 2u8}
+    for g in 0u32..8u32{for m in 0u32..5u32{
+        if wood.examples.miniquery_compare_kernel.run(1u32,g,m)!=wood.examples.miniquery_compare_kernel.expected(g,m){return 2u8}
+    }}
+    std.sys.Stdio.write_out("{\"preflight\":true}\n")?
+    if !timed{return 0u8}
+    let groups:Vec<u32>=if reverse{[7u32,6u32,5u32,4u32,3u32,2u32,1u32,0u32]}else{[0u32,1u32,2u32,3u32,4u32,5u32,6u32,7u32]}
+    let modes:Vec<u32>=if reverse{[4u32,3u32,2u32,1u32,0u32]}else{[0u32,1u32,2u32,3u32,4u32]}
+    for g in groups{for m in modes{if !sample(g,m)?{return 1u8}}}
+    0u8
+}

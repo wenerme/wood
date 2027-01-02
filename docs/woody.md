@@ -1,165 +1,253 @@
 # Woody developer toolchain
 
-Woody is the independently versioned developer CLI of Wood.
+Woody is the developer CLI for Wood. It composes reusable Blood libraries
+for inspection, verification, language tools and trusted local development.
 
 | Component | Responsibility |
 |---|---|
-| blood | Official language compiler and toolchain |
-| Wood | Repository/ecosystem and reusable wood.* libraries |
-| woody | Developer workflow, verification, codegen, protocol and language tooling |
-| woctl | Product CLI, service invocation and user functionality |
-| just | Repository bootstrap and engineering orchestration |
+| blood | Official compiler and language toolchain |
+| Wood | Repository, ecosystem and reusable `wood.*` libraries |
+| woody | Developer inspection, verification, generation and language tools |
+| woctl | Product CLI and service invocation |
+| just | Repository bootstrap and engineering tasks |
 
-Bootstrap does not depend on Woody.
+## Getting started
 
-    just bootstrap
-    just fetch
-    just build-woody
-    just woody --help
-    just woody retry-delay 3
-    target/woody api-info openai-responses
+Bootstrap does not require Woody.
 
-The existing protocol roundtrip, metadata, retry-delay and offline smoke
-commands are retained. Native help/version use standard CLI command
-derivation. The old run recipe is a transitional task-runner synonym,
-not a second executable or command implementation. Woody is built from
-apps/woody with namespace wood.app.woody. wood.cli is for reusable
-infrastructure; woctl stays in wood.app.woctl.
+```sh
+just bootstrap
+just fetch
+just build-woody
+./target/woody --help
+./target/woody --version
+just woody retry-delay 3
+```
 
-Keep Woody a thin composition root over reusable libraries, with deterministic
-machine stdout, stderr diagnostics, narrow explicit capabilities, no mandatory
-client wrappers, and only implemented command groups. Progressively add
-workspace/package/dep analysis, meaningful engineering verification,
-schema inventories and generation, PEG grammar inspection/generation, dialect
-language tooling and query evaluation.
+Below, `woody` means `./target/woody` or a binary on PATH.
+`just woody ...` runs the application through the pinned compiler;
+`just run ...` is its task-runner synonym, not another executable.
+Woody is in `apps/woody` / `wood.app.woody`, with reusable CLI
+infrastructure under `wood.cli`. Use group-specific `--help` for flags.
 
-See [Grammar First](grammar-first.md) for the language workstream.
+## Command groups
 
-## Grammar inspection
+| Command | Use |
+|---|---|
+| `peg ast/check/fmt/generate` | Inspect, check, format and generate grammar source |
+| `peg bundle check/generate` | Check or generate an explicitly ordered set of grammar files |
+| `lang miniquery parse/fmt/eval` | Inspect, format and evaluate MiniQuery |
+| `lang search parse/fmt/normalize` | Inspect, format and normalize Search syntax |
+| `query doc eval/filter` | Evaluate Document Query or stream JSONL matches |
+| `workspace list/inspect/affected` | Inspect native package metadata and changed-package impact |
+| `verify plan` | Select relevant WASM targets without running checks |
+| `run` | Execute a trusted local Blood script with explicit pure local dependencies |
+| `retry-delay`, `api-info`, `protocol-roundtrip`, `protocol-smoke` | Offline utility and protocol checks |
 
-    woody peg ast grammar.peggy
-    woody peg ast - < grammar.peggy
-    woody peg check grammar.peggy
+JSON commands keep stdout machine-readable. Help, formatted source,
+generated code and utility output are text; no universal JSON envelope
+is imposed.
 
-The portable bootstrap parser supplies a versioned Wood-native arena AST
-(wood.peg.ast/1), UTF-8 byte spans, UTF-16 literal/code-unit data, raw embedded
-code text and source identity. Input is limited to 1 MiB, strict UTF-8. JSON
-stdout is clean, failures are typed structured JSON stderr. The AST itself is syntax-only; no embedded code is executed.
-File I/O is declared only in the Woody native app, not the portable peg package.
+## Grammar inspection and generation
 
-    woody peg check grammar.peggy
-    woody peg check --syntax-only grammar.peggy
-    woody peg fmt grammar.peggy
-    woody peg generate grammar.peggy --target blood
+```sh
+woody peg ast grammar.peggy
+woody peg ast - < grammar.peggy
+woody peg check grammar.peggy
+woody peg check --syntax-only grammar.peggy
+woody peg fmt grammar.peggy
+woody peg generate grammar.peggy --target blood > generated.blood
+woody peg generate grammar.peggy --capture --namespace-name wood.generated.parser --start-rule start
+woody peg bundle check rules.peggy grammar.peggy
+woody peg bundle generate rules.peggy grammar.peggy --capture --start-rule start
+```
 
-The default check now performs the documented local semantic subset; pass
---syntax-only for syntax admission alone. The scoped formatter writes the
-result to stdout without editing the file. The Blood generator emits
-standalone action-free recognition source on stdout (or typed captures with
---capture); unsupported targets
-or semantics are explicit errors. It does not compile or execute the
-generated source automatically. See the documented limitations.
+Grammar input is strict UTF-8, limited to 1 MiB (aggregate for a bundle).
+Single-file commands accept `-` for stdin. Bundles load 1–32 explicit
+regular files in order, not stdin or imported modules. `ast` emits the
+Wood-native `wood.peg.ast/1` syntax arena, preserving source identity,
+UTF-8 byte spans, UTF-16 literal data and opaque host-code text.
+`check` defaults to local semantic validation; `--syntax-only` parses
+without those checks. Structured `wood.peg.diagnostic/1` findings use
+stderr. Warnings may accompany success; errors return exit 2. Format
+writes to stdout without editing the input or evaluating embedded code.
 
-## Immediate query feedback
+Generate supports Blood output, action-free recognition or typed captures.
+Repeat `--start-rule` in default-start order. The generated source is
+not automatically compiled or run. Embedded semantic behavior needs
+explicitly reviewed trusted Blood hook bindings:
 
-    woody query doc eval --query query.json --input record.json
-    echo '{"age":20}' | woody query doc eval --query query.json --input -
+```sh
+woody peg generate grammar.peggy --target blood --capture --bindings bindings.json
+woody peg generate grammar.peggy --capture --bindings scoped.json --private
+```
 
-Document queries are lowered directly into a reusable typed predicate;
-the JSON result contains matches and truth (true, false or unknown). Normal
-nonmatch is a successful evaluation, not an error. At most one source may
-use stdin; errors are JSON diagnostics on stderr. No text parser, external
-runtime or arbitrary callbacks are used.
+Version 1 binds exact opaque code bodies and byte spans to trusted hook
+names; version 2 adds ordered lexical scopes; versions 3 and 4 add scoped
+exact counts and checked predicates respectively. `--private` requires
+capture and scoped bindings (versions 2–4); `--static-starts` requires
+the private version-2 form. The emitted source is compiled with separately
+written hooks. Parsing/generation never executes hooks or arbitrary
+JavaScript. Bundles currently generate action-free recognizers/captures;
+imports and JavaScript generation remain unsupported. See
+[Grammar First](grammar-first.md) and the [semantic](../tools/peg-semantic/README.md),
+[scoped](../tools/peg-scoped/README.md), [exact-count](../tools/peg-exact-count/README.md)
+and [checked-predicate](../tools/peg-checked-text/README.md) examples.
 
-## Workspace inspection and trusted local script execution
+## MiniQuery and Search
 
-    woody workspace list --workspace .
-    woody workspace inspect --workspace . wood.api.openai
-    woody run --dep wood.peg script.blood -- arg
-    woody run --dep wood.api.openai --dep wood.api.anthropic --dep wood.lang.miniquery --dep wood.query.doc script.blood -- arg
+```sh
+woody lang miniquery parse "CASE WHEN a > 0 THEN a*2 ELSE 0 END"
+woody lang miniquery fmt --frontend generated "1+2*3"
+echo '{"a":4}' | woody lang miniquery eval --frontend generated --mode scalar --query "CASE WHEN a > 0 THEN a*2 ELSE 0 END" --input -
+woody lang search parse 'hello n:-0'
+woody lang search fmt ' owner:=@me n:1e21 '
+woody lang search normalize 'NOT n:>1 /* hi */'
+printf 'a\nb' | woody lang search parse --stdin
+```
 
-Workspace inspection emits the pinned Blood compiler's native JSON package
-graph or package metadata, without interpreting `package.blood` itself.
-Inspection does not grant package access. `run` requires a trusted local
-`.blood` source declaring `namespace wood.script` and `pub fn main()`.
-Repeat `--dep` to request local public libraries under `pkg/` explicitly.
-Compiler metadata resolves their runtime and test dependency closures;
-Blood 0.0.30 requires test dependency members even when tests are not run.
-Woody preserves package manifests, excludes separately owned nested package
-roots unless selected, and refuses external, internal/app/example,
-host-capability, FFI, and executable dependencies. Transitive package
-placement does not grant the script direct access to them. Generated app
-manifest grants only Stdio and Env; no tests are executed.
+MiniQuery parse always uses the generated typed AST; fmt/eval default
+to the smaller legacy frontend for compatibility. Choose
+`--frontend generated` for broader native syntax and scalar evaluation.
+No silent fallback occurs. See [MiniQuery](miniquery.md) for flags,
+output formats, reusable APIs and compatibility boundaries.
 
-Compiler selection is `--blood`, `BLOOD_BIN`, bootstrapped local 0.0.30
-release, then PATH; actual version is checked. Cache selection is
-`--cache-dir`, `BLOOD_CACHE_DIR`, then `$XDG_CACHE_HOME/wood/woody-script` or
-`$HOME/.cache/wood/woody-script`. Caches
-must be outside the checkout. On supported Linux/macOS hosts the temporary
-workspace is created outside the checkout using the system `/tmp` base,
-with its isolated HOME, TMPDIR and store. The reusable compiler cache is
-kept outside both original and temporary checkout boundaries. The package graph and package
-capabilities are checked again after staging, then Blood resolves the
-staged lock offline and executes the script with stdin/stdout/stderr
-inherited and its exit status returned. The original checkout and lock
-are not edited; staged paths are temporary. Only a small allowlist of
-compiler environment variables is inherited. Bounded source copying and
-metadata inspection are practical isolation guards, not a security sandbox.
-Do not run untrusted local scripts or use this feature as an arbitrary
-remote execution service. Concurrent edits to the original trusted source
-are not a transactional snapshot; rerun after edits if staging detects a
-metadata change.
+Search is a separate language, not a MiniQuery evaluator. Its commands
+accept exactly one positional UTF-8 query or `--stdin`, limited to
+1 MiB; use `--` before dash-prefixed input. Parse and normalize emit
+`wood.search.ast/1` JSON, preserving UTF-16 when captured text is not
+strict UTF-8 and exact finite binary64 bits. Normalize applies
+comparison/direct-NOT normalization, not the full library optimizer.
+Format emits strict UTF-8 plus LF and refuses lossy output. There is
+no evaluator, provider matching or full optimizer CLI command.
+Failures use `wood.search.diagnostic/1` stderr JSON and exit 2.
 
-### Changed-package selection
+## Structured query evaluation and streaming
 
-`woody workspace affected --path pkg/api/openai/chat/request.blood --path pkg/api/anthropic/messages/request.blood` emits versioned JSON with `mode`, `direct`, `affected` and `global_paths`. It reads the pinned compiler's native workspace graph, uses the nearest nested package directory as each file's owner, and includes transitive consumers through both runtime and test dependency edges. Package names remain in native graph order.
+```sh
+printf '%s\n' '{"age":{"$gte":18}}' > query.json
+echo '{"age":20}' | woody query doc eval --query query.json --input -
+woody query doc filter --query query.json --input - < records.jsonl
+```
 
-Supply the **complete** list of changed paths, including both the deleted and added paths for renames and the old path for a deletion. Paths are repository-relative, not filesystem probes; no Git invocation or implicit diff base is used. An empty CLI path list, absolute path, dot component or ambiguous separator is invalid.
+Document Query lowers structured JSON directly to a compiled predicate.
+A normal nonmatch succeeds with, for example,
+`{"matches":false,"truth":"unknown"}`. Only true matches. Eval reads
+one query and one record, each bounded to 1 MiB; at most one uses stdin.
 
-Changes to any `package.blood`, or paths not owned by a current package (including the workspace manifest, lock file, CI, repository-wide scripts or fixtures), widen the result to `mode: "all"`, with every current workspace member in `affected`. A pure package-local change returns `mode: "packages"`. This is conservative package selection, not a guarantee that every non-package-specific verification is redundant: repository-level gates, reference fixtures and independent WASM/build checks remain necessary. No verification coverage is reduced by this command.
+Filter compiles the query before reading stdin, reads JSONL in bounded
+chunks and emits matching original record bytes before EOF (preserving
+an original CR before LF; a final record without LF receives one).
+The query must be a local file and `--input -` is the only stream
+input mode. Each record is bounded to 1 MiB. Malformed or blank
+records fail, and earlier output is not rolled back. Record failures
+use line-aware `wood.query.jsonl.diagnostic/1`; ordinary failures
+return 2 and cancelled/broken output pipes return 130. The portable
+`wood.query.jsonl` library separates framing from the sink effect.
+See [query contracts](query.md).
 
-### Advisory verification plans
+## Workspace inspection and verification
 
-`woody verify plan --path pkg/api/openai/chat/request.blood` produces versioned JSON describing the existing native-graph impact, the full native policy (`native_scope: "all"`), the unchanged default repository verification command (`default_ci: "just ci"`), and selected WASM targets. Supply all changed paths exactly as for `workspace affected`.
+```sh
+woody workspace list --workspace .
+woody workspace inspect --workspace . wood.api.openai
+woody workspace affected --path pkg/api/openai/chat/request.blood --path pkg/api/anthropic/messages/request.blood
+woody verify plan --path pkg/api/openai/chat/request.blood
+just wasm-plan
+just wasm-test --artifact jsonschema
+just ci
+```
 
-The command reads `scripts/wasm-targets.txt` as bounded declarative metadata, matches each entrypoint's package name exactly against a current example package in Blood's graph, and retains affected targets in registry order. `wasm_scope: "all"` widens to every registered target for global paths or an unmapped entrypoint. `unresolved_artifacts` reports mappings that need review; `host_only: true` marks browser-only targets requiring their own host checks. Malformed selection metadata produces an error instead of a partial plan.
+List/inspect emit the pinned Blood compiler's native JSON metadata,
+not a reimplementation of manifest parsing or package access control.
+Affected emits versioned JSON with `mode`, `direct`, `affected`
+and `global_paths`: the nearest nested package owns a path, and
+reverse runtime/test dependency closure includes all transitive
+consumers in native graph order.
 
-The plan never invokes Git, runs a target workspace script, builds an artifact, or executes a check. It is an advisory subset for development iteration, **not a replacement for full CI**. `scripts/wood wasm-plan` and `wasm-test` remain authoritative for registry assertion grammar, build arguments and Wasmtime results. Native tests, package-boundary checks, generation/reference checks, browser verification, and normal full CI remain unchanged.
+Supply the **complete** list of changed repository-relative paths,
+both sides of a rename and the original path of a deletion. No Git
+invocation, implicit diff base or filesystem-existence check infers
+missing inputs. Empty selections, absolute paths, dot components
+and ambiguous separators fail. Package manifest or unowned path
+changes (including lock/workspace, CI and repository-wide scripts
+or fixtures) widen selection to every member.
 
-## MiniQuery inspection, evaluation and formatting
+Verify plan adds an advisory WASM selection based on the live bounded
+`scripts/wasm-targets.txt` registry, exact example package names and
+registry order. Global changes or unmapped entrypoints select all
+targets. Inspect `wasm_scope`, `wasm_reason`, `registry_count`,
+`wasm_targets` and `unresolved_artifacts`; `host_only: true` means
+separate browser host verification. Malformed metadata fails rather
+than producing a partial plan. Both commands accept `--workspace`
+and `--blood`.
 
-    woody lang miniquery parse "CASE WHEN a > 0 THEN a*2 ELSE 0 END"
-    printf '%s' '2+3*4' | woody lang miniquery parse --stdin
-    woody lang miniquery fmt --frontend generated "1+2*3"
-    echo '{"a":4}' | woody lang miniquery eval --frontend generated --mode scalar --query "CASE WHEN a > 0 THEN a*2 ELSE 0 END" --input -
-    echo '{"age":20,"name":"x雪"}' | woody lang miniquery eval --frontend generated --mode predicate --query "age >= 18 AND name LIKE 'x_'" --input -
+The plan reports `native_scope: "all"` and `default_ci: "just ci"`.
+It never builds or runs targets. For local iteration use
+`just wasm-plan --group NAME` or `just wasm-test --artifact NAME`.
+The registry interpreter remains authoritative for actual flags,
+exports and assertions. **Full native, generation, reference,
+package-boundary, WASM and browser CI gates remain required.**
 
-The generated path uses the exact Wode Main grammar closure through the
-public typed AST, strict native formatter, shared expression lowering and
-compiled value evaluator. Parse always uses the generated frontend. The
-versioned AST JSON retains UTF-16 text and exact binary64 bits (including
-overflow); scalar results contain explicit kind, value, and number bits.
-Predicate mode keeps true, false and unknown distinct with the existing
-matches/truth result. Errors are structured stderr, exit 2 with empty stdout.
-There is no fallback from the generated frontend to the handwritten parser.
+## Trusted local scripts
 
-For compatibility, plain fmt/eval still default to the legacy handwritten
-predicate frontend; scalar mode requires generated. Generated resource and
-diagnostic policies differ, not just supported syntax. See [MiniQuery](miniquery.md)
-for command and library boundaries, differential corpus and examples.
+```sh
+woody run --dep wood.peg script.blood -- arg
+woody run --dep wood.api.openai --dep wood.api.anthropic --dep wood.lang.miniquery --dep wood.query.doc script.blood -- arg
+```
 
-For the explicit semantic binding prototype, generate typed source from
-a grammar and a separately reviewed, versioned local manifest:
+The script declares `namespace wood.script` and `pub fn main()`.
+Repeat `--dep` for explicit pure public local libraries under `pkg/`.
+Compiler metadata resolves runtime/test closures (Blood 0.0.30 needs
+test members even for normal builds). Woody preserves manifests,
+excludes separately owned nested roots unless selected and refuses
+external, internal/app/example, host-capability, FFI and executable
+dependencies. Placement of a transitive dependency does not grant
+direct access. The generated app grants only Stdio and Env.
 
-    woody peg generate grammar.peggy --target blood --capture --bindings bindings.json
+Compiler selection: `--blood`, `BLOOD_BIN`, bootstrapped local
+0.0.30, then PATH; the version is checked. Cache selection:
+`--cache-dir`, `BLOOD_CACHE_DIR`, then
+`$XDG_CACHE_HOME/wood/woody-script` or `$HOME/.cache/wood/woody-script`.
+The cache must be outside the checkout. A temporary workspace outside
+the checkout (system `/tmp` on Linux/macOS) has isolated HOME, TMPDIR
+and store. Metadata is checked again after staging, the staged lock
+resolves offline, and the script inherits stdin/stdout/stderr with
+its exit status returned. Only a small compiler environment allowlist
+is inherited; the original source and lock are not edited.
 
-The version-1 manifest binds exact opaque code bodies and byte spans to trusted
-Blood hook function names. Version 2 additionally declares the exact ordered
-lexical label names for the supported scoped subset. Generation validates bindings but does not execute
-the grammar code or the compiled hooks. The generated module and the
-developer's separately written hooks must be compiled together. See
-[semantic fixture and limitations](../tools/peg-semantic/README.md).
+Use only **trusted local scripts**. Bounded source copying and metadata
+checks are practical guards, not an OS security sandbox or transactional
+source snapshot. Do not use as arbitrary remote execution.
 
-## Streaming document filters
+## Offline protocol utilities
 
-`woody query doc filter --query query.json --input - < records.jsonl` compiles the predicate once and emits matching original JSONL records before EOF. Input is bounded per record; malformed records fail explicitly. The portable library `wood.query.jsonl` separates incremental byte framing from the output sink.
+```sh
+woody retry-delay 3
+woody api-info openai-responses
+woody protocol-roundtrip chat-request < request.json
+woody protocol-smoke
+```
+
+Roundtrip explicitly selects `chat-request`, `chat-response`,
+`chat-chunk`, `responses-request`, `responses-response`,
+`responses-event` or `openai-error`. It reads bounded UTF-8 JSON
+via existing native wire codecs, not a provider transport or general
+DTO completeness check. No live request is made.
+See [protocols](protocols.md) and [development](development.md).
+
+### Compile a generated parser outside Wood
+
+The [standalone assignment-language workflow](../tools/peg-standalone/README.md)
+generates a parser from a trusted action-free grammar into a fresh external
+Blood workspace, then compiles an independent application importing that
+generated package. The parser has no runtime dependency on `wood.peg` or
+Woody; the application depends only on the generated parser. Its actual
+stdin input produces typed, ordered assignment JSON or distinct syntax and
+resource diagnostics.
+
+Run `just peg-standalone-check /tmp/wood-assignment-demo` after creating that
+external directory, optionally with `--reference` for the pinned Peggy
+differential oracle. The retained workspace includes the generated source,
+native dependency graph, lock, binary and verification records. No Node.js
+or Peggy installation is required for the ordinary generation/build/run path.

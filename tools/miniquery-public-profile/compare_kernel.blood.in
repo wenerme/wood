@@ -1,0 +1,53 @@
+namespace wood.examples.miniquery_compare_kernel
+pub fn verify()->bool{wood.lang.miniquery.public_profile_verify_main()}
+pub fn count(group:u32)->u64{wood.lang.miniquery.public_profile_inputs(group).len()}
+pub fn expected(group:u32,mode:u32)->u64{
+    let sum=0u64
+    for c in wood.lang.miniquery.public_profile_inputs(group){
+        sum=sum+if mode<3u32{if c.accepted{1u64}else{0u64}}else{c.checksum}
+    }
+    sum
+}
+priv fn once(c:wood.lang.miniquery.PublicProfileInput,mode:u32)->Option<u64>{
+    if mode==0u32||mode==1u32{
+        let r:Result<bool,wood.lang.miniquery.AstParseError> =if mode==0u32{try wood.lang.miniquery.public_profile_recognize(c.units)}else{try wood.lang.miniquery.public_profile_capture_presence(c.units)}
+        let .Ok{value}=r else{return .None}
+        if value!=c.accepted{return .None}
+        return .Some(if value{1u64}else{0u64})
+    }
+    if mode==3u32{
+        let r:Result<u64,wood.lang.miniquery.AstParseError> =try wood.lang.miniquery.public_profile_capture_checksum(c.units)
+        let .Ok{value}=r else{return .None}
+        if value!=c.checksum{return .None}
+        return .Some(value)
+    }
+    let r:Result<wood.lang.miniquery.ast.Expr,wood.lang.miniquery.AstParseError> =try wood.lang.miniquery.parse_ast_units(c.units,wood.lang.miniquery.AstLimits.defaults())
+    if !c.accepted{
+        if !(r is .Err{error:.NoMatch}){return .None}
+        return .Some(if mode==2u32{0u64}else{31u64})
+    }
+    let .Ok{value}=r else{return .None}
+    if mode==2u32{return .Some(1u64)}
+    let sum=wood.lang.miniquery.public_profile_typed_checksum(value)
+    if sum!=c.checksum{return .None}
+    .Some(sum)
+}
+/// A batch constructs selected cohort once and validates every observation.
+pub fn run(rounds:u32,group:u32,mode:u32)->u64{
+    if group>7u32||mode>4u32||rounds==0u32{return 18446744073709551615u64}
+    let rows=wood.lang.miniquery.public_profile_inputs(group)
+    let sum=0u64
+    for _ in 0u32..rounds{for c in rows{
+        let .Some(n)=once(c,mode) else{return 18446744073709551615u64}
+        sum=sum+n
+    }}
+    sum
+}
+@export("wood_miniquery_compare_run")
+pub fn compare_run(rounds:u32,group:u32,mode:u32)->u64{run(rounds,group,mode)}
+@export("wood_miniquery_compare_verify")
+pub fn compare_verify()->u32{if verify(){1u32}else{0u32}}
+@export("wood_miniquery_compare_count")
+pub fn compare_count(group:u32)->u64{count(group)}
+@export("wood_miniquery_compare_expected")
+pub fn compare_expected(group:u32,mode:u32)->u64{expected(group,mode)}

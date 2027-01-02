@@ -231,3 +231,7 @@ json-divisibility-reference:
 # Independent actual generated-front-end CLI comparison; explicit pinned Wode checkout.
 miniquery-cli-reference wode receipt="target/miniquery-cli-reference.json":
     node tools/woody-lang-miniquery/oracle.mjs target/woody "{{wode}}" "{{receipt}}"
+
+# New external-workspace generated parser workflow; reference tooling optional.
+peg-standalone-check scratch *args: build-woody
+    ./tools/peg-standalone/verify.sh "$@"
