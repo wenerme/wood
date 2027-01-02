@@ -31,6 +31,7 @@ node tools/peg-wode-miniquery-value/oracle.cjs /path/to/pinned/wode /path/to/peg
 
 Oracle compares the exact full original grammar and exact closure against the
 same normalized fixture values, then emits independent Blood cases. The next
-grammar migration blockers include inherited nested actions in Values and
-named plucks in action-free QueryExpr/Expr. No unsupported code or grammar
+grammar migration now includes narrow action-free named plucks and the exact
+Values closure with inherited repeated action prefixes. See the separate
+wrapper and Values fixture READMEs. No unsupported code or grammar
 dependency is silently removed.

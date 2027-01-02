@@ -87,5 +87,17 @@ same unreduced closure across 481 cases (227 accepted, 254 rejected). The
 tested native/WASM capture values preserve UTF-16 strings and numeric bits.
 See tools/peg-wode-miniquery-value. This is an independent proof, not the
 public typed MiniQuery AST or a replacement for the existing handwritten
-predicate parser. Full grammar needs further inherited nested actions and
-named-pluck support.
+predicate parser. The generator now admits narrow named pure plucks and
+uniquely owned ZeroOrMore paths with inherited action prefixes.
+
+
+The exact upstream QueryExpr/Expr wrapper fixture uses an explicitly reduced
+`OrExpr = Value` dependency and agrees with full Peggy on 376 selected cases.
+The independent generic named-pluck fixture checks 460 cases. Neither is full
+expression coverage. The next actual Wode closure adds Values, List,
+AnyValue and FunctionCall, for 18 unmodified original rules with 17 trusted
+code-site bindings. Native and freestanding WASM agree with pinned Peggy
+5.1.1 on all 1,017 cases (718 accepted, 299 rejected), including nested
+scope, trailing delimiters, comments and rollback. Main's 45-rule closure
+and the full 53-rule grammar remain future work; do not substitute the
+bootstrap handwritten public parser. See tools/peg-wode-miniquery-values.

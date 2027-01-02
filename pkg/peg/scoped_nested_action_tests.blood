@@ -16,7 +16,7 @@ test "nested action borrows exact nonempty prefix and owns direct locals" {
 test "nested action rejects inherited name collision and unsupported paths" {
     let duplicate=parse("start=prefix:'x' item:(prefix:'a' { inner(); } / 'b') { outer(); }")?
     assert (try generate_scoped_bound_parser(duplicate,"example.inherited_action",[],inherited_action_bindings(duplicate,[utf16_units("prefix"),utf16_units("prefix")],[utf16_units("prefix"),utf16_units("item")])?)).is_err()
-    let repeated=parse("start=prefix:'x' item:('a' { inner(); })* { outer(); }")?
+    let repeated=parse("start=prefix:'x' item:('a' { inner(); })+ { outer(); }")?
     let result:Result<str,GenerateError> = try generate_scoped_bound_parser(repeated,"example.inherited_action",[],inherited_action_bindings(repeated,[utf16_units("prefix")],[utf16_units("prefix"),utf16_units("item")])?)
     match result{.Err{error:.Unsupported{feature,..}}=>assert feature.contains("nonempty lexical prefix"),_=>assert false}
 }
@@ -43,5 +43,38 @@ test "borrowed nested action path refuses shared choice ancestor" {
     let layout=g.rules[0].layout
     g.rules.push(Rule{name:LocatedName.new("other",g.span),expression:choice,span:g.span,layout:layout})
     let result:Result<str,GenerateError> = try generate_scoped_bound_parser(g,"example.inherited_action",[],inherited_action_bindings(g,[utf16_units("prefix"),utf16_units("value")],[utf16_units("prefix"),utf16_units("item")])?)
+    match result{.Err{error:.Unsupported{feature,..}}=>assert feature=="shared inherited nested action scope",_=>assert false}
+}
+
+test "inherited zero or more borrows stable prefix and collects owned locals" {
+    let g=parse("start=prefix:'x' item:(value:'a' { inner(); })* { outer(); }")?
+    let combined:Vec<Vec<u16>>=[utf16_units("prefix"),utf16_units("value")]
+    let outer:Vec<Vec<u16>>=[utf16_units("prefix"),utf16_units("item")]
+    let generated=generate_scoped_bound_parser(g,"example.inherited_repeat",[],inherited_action_bindings(g,combined,outer)?)?
+    assert generated.contains("hook_inner(input,pos,p,inherited,move local)")
+    assert generated.contains("while true{")&&generated.contains("if next.end<=p{fail .NonProgress}")
+    assert generated.contains("items.push(move next.value)")
+    assert generated.contains("hook_outer(input,pos,p,move labels)")
+    assert (try generate_scoped_bound_parser(g,"example.inherited_repeat",[],inherited_action_bindings(g,[utf16_units("value")],outer)?)).is_err()
+}
+test "inherited repetition does not admit optional bounded or text paths" {
+    for source in ["start=prefix:'x' item:('a' { inner(); })? { outer(); }","start=prefix:'x' item:('a' { inner(); })|1..2| { outer(); }","start=prefix:'x' item:$(('a' { inner(); })*) { outer(); }"]{
+        let g=parse(source)?
+        let b=inherited_action_bindings(g,[utf16_units("prefix")],[utf16_units("prefix"),utf16_units("item")])?
+        assert (try generate_scoped_bound_parser(g,"example.inherited_repeat",[],b)).is_err()
+    }
+}
+
+test "inherited zero or more refuses a shared repetition path" {
+    let g=parse("start=prefix:'x' item:(value:'a' { inner(); })* { outer(); }")?
+    let outer=generator_expr(g,g.rules[0].expression.index())?
+    let .Action{expression,..}=outer.kind else {assert false;return}
+    let body=generator_expr(g,expression.index())?
+    let .Sequence{elements}=body.kind else {assert false;return}
+    let label=generator_expr(g,elements[1].index())?
+    let .Labeled{expression:repetition,..}=label.kind else {assert false;return}
+    let layout=g.rules[0].layout
+    g.rules.push(Rule{name:LocatedName.new("other",g.span),expression:repetition,span:g.span,layout:layout})
+    let result:Result<str,GenerateError> = try generate_scoped_bound_parser(g,"example.inherited_repeat",[],inherited_action_bindings(g,[utf16_units("prefix"),utf16_units("value")],[utf16_units("prefix"),utf16_units("item")])?)
     match result{.Err{error:.Unsupported{feature,..}}=>assert feature=="shared inherited nested action scope",_=>assert false}
 }

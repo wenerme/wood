@@ -10,8 +10,9 @@ priv fn scoped_plan_new(n:u64)->ScopedPlan{
 }
 
 /// An inherited nested action path is deliberately narrower than a
-/// generic lexical closure: only direct named capture -> Choice/Group
-/// -> nested Action. Any hidden action in another combinator is refused.
+/// generic lexical closure: only direct named capture -> Choice/Group/
+/// ZeroOrMore -> nested Action. Each repetition borrows the same immutable
+/// lexical prefix and owns its result. Other combinators remain refused.
 priv fn scoped_nested_candidates(g:Grammar)->Vec<bool> fails {GenerateError}{
     let flags=Vec.filled<bool>(g.arena.len(),false)
     for i in 0u64..g.arena.len(){
@@ -19,7 +20,7 @@ priv fn scoped_nested_candidates(g:Grammar)->Vec<bool> fails {GenerateError}{
         flags[i]=match e.kind{
             .Action{..}=>true,
             .Choice{alternatives}=>for child in alternatives{if flags[child.index()]{break true}}else{false},
-            .Group{expression}=>flags[expression.index()],
+            .Group{expression}|.ZeroOrMore{expression}=>flags[expression.index()],
             _=>false,
         }
     }
@@ -27,7 +28,7 @@ priv fn scoped_nested_candidates(g:Grammar)->Vec<bool> fails {GenerateError}{
 }
 priv fn scoped_nested_path(g:Grammar,label:ExprId,root:ExprId,parents:Vec<u64>,candidates:Vec<bool>,prefix:Vec<Vec<u16>>,mut plan:ScopedPlan) fails {GenerateError}{
     let root_node=generator_expr(g,root.index())?
-    if !(root_node.kind is .Choice{..})&&!(root_node.kind is .Group{..}){generator_unsupported("nested action inherits a nonempty lexical prefix",root_node.span)?}
+    if !(root_node.kind is .Choice{..})&&!(root_node.kind is .Group{..})&&!(root_node.kind is .ZeroOrMore{..}){generator_unsupported("nested action inherits a nonempty lexical prefix",root_node.span)?}
     if parents[label.index()]!=1u64||plan.nested[label.index()]{generator_unsupported("shared inherited nested action scope",root_node.span)?}
     plan.nested[label.index()]=true
     let pending:Vec<ExprId>=[root]
@@ -81,6 +82,15 @@ priv fn scoped_emit_nested(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64,bin
             b.push_str("    .None\n")
         },
         .Group{expression}|.Labeled{expression,..}=>{b.push_str("    ");scoped_nested_call(mut b,expression,"pos",plan);b.push_str("\n")},
+        .ZeroOrMore{expression}=>{
+            // Mirror ordinary capture repetition: a failed iteration leaves p
+            // unchanged, semantic faults propagate, and empty success is [].
+            b.push_str("    let p=pos;let items=Vec.new<Capture>()\n")
+            b.push_str("    while true{\n        let .Some(next)=")
+            scoped_nested_call(mut b,expression,"p",plan)
+            b.push_str(" else {break}\n        if next.end<=p{fail .NonProgress}\n        p=next.end;items.push(move next.value)\n    }\n")
+            b.push_str("    .Some(CaptureMatch{end:p,value:.List{items:move items}})\n")
+        },
         _=>generator_unsupported("inherited nested capture combinator",e.span)?,
     }
     b.push_str("}\n")
