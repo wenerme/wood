@@ -87,26 +87,29 @@ priv fn generator_emit_class(mut b:std.text.Builder,parts:Vec<ClassPart>,inverte
     b.push_str("    if ${predicate}{.Some(pos+${width})}else{.None}\n")
 }
 
-// Peggy 5.1.1 asClass returns null for every inverted class. Its choice
-// pass cannot collapse a choice with at least two alternatives and one such
-// barrier: that alternative remains distinct throughout adjacent positive
-// class merges. Aliases and text wrappers preserve this specific negative
-// proof; unknown/cyclic/deep paths remain possible class candidates.
-priv fn generator_inverted_barrier(g:Grammar,id:ExprId,depth:u64,mut work:u64)->bool fails {GenerateError}{
+// Peggy 5.1.1 asClass returns null for every inverted class and sequence.
+// Its merge visitor descends into sequences but never replaces the sequence
+// node. A multi-alternative choice with a proven barrier cannot collapse to
+// a single class through adjacent positive class merges. Aliases, groups
+// and text wrappers preserve this specific negative proof; unknown/cyclic/deep paths
+// remain possible class candidates.
+priv fn generator_merge_barrier(g:Grammar,id:ExprId,depth:u64,mut work:u64)->bool fails {GenerateError}{
     if depth==0u64||work==0u64{return false}
     work=work-1u64
     let e=generator_expr(g,id.index())?
     match e.kind{
         .Class{inverted,..}=>inverted,
-        .Text{expression}=>generator_inverted_barrier(g,expression,depth-1u64,mut work)?,
+        .Sequence{elements}=>elements.len()>=2u64,
+        .Text{expression}=>generator_merge_barrier(g,expression,depth-1u64,mut work)?,
+        .Group{expression}=>generator_merge_barrier(g,expression,depth-1u64,mut work)?,
         .RuleRef{name}=>{
             let rule=generator_rule(g,name)?
-            generator_inverted_barrier(g,g.rules[rule].expression,depth-1u64,mut work)?
+            generator_merge_barrier(g,g.rules[rule].expression,depth-1u64,mut work)?
         },
         .Choice{alternatives}=>{
             if alternatives.len()<2u64{return false}
             for child in alternatives{
-                if generator_inverted_barrier(g,child,depth-1u64,mut work)?{return true}
+                if generator_merge_barrier(g,child,depth-1u64,mut work)?{return true}
             }
             false
         },
@@ -126,7 +129,7 @@ priv fn generator_class_choice(g:Grammar,alternatives:Vec<ExprId>,span:Span) fai
         let shape:u8=match e.kind{
             .Class{unicode,ignore_case,inverted,..}=>if inverted{0u8}else if unicode{if ignore_case{6u8}else{5u8}}else{if ignore_case{10u8}else{9u8}},
             .Literal{units,ignore_case}=>if units.len()==1u64{if ignore_case{2u8}else{1u8}}else if units.len()==2u64&&units[0]>=55296u16&&units[0]<=56319u16&&units[1]>=56320u16&&units[1]<=57343u16{if ignore_case{18u8}else{17u8}}else{0u8},
-            .RuleRef{..}|.Text{..}|.Choice{..}=>if generator_inverted_barrier(g,child,32u64,mut proof_work)?{0u8}else{19u8},
+            .RuleRef{..}|.Text{..}|.Choice{..}=>if generator_merge_barrier(g,child,32u64,mut proof_work)?{0u8}else{19u8},
             _=>0u8,
         }
         if (shape & previous & 3u8)!=0u8&&((shape | previous)&12u8)!=0u8&&((shape | previous)&20u8)!=0u8{
