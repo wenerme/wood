@@ -1,0 +1,94 @@
+namespace wood.api.wecom.client
+
+/// One provider-specific credential snapshot. Corporate credentials
+/// are resolved together, never through separate ID and secret reads.
+/// AccessToken is an externally managed corporate API token, so its
+/// caller need not possess a corporate secret. No implicit serialization
+/// or generic credential framework is associated with this type.
+pub enum Credential {
+    Corporate { request:wood.api.wecom.TokenRequest }
+    AccessToken { token:str }
+}
+
+// An ordinary diagnostic cannot expose either provider-specific variant.
+// This is a disclosure convention, not protected storage: the caller
+// still deliberately owns the raw wire credentials within the snapshot.
+impl std.Show for Credential {
+    fn show(_credential:Self,mut out:str) {
+        out.push("Credential(<redacted>)")
+    }
+}
+
+/// Fixed, nonsecret diagnostics: adapters should not forward backend
+/// exception text or credentials through this boundary.
+@derive(Copy,std.Eq,std.Show)
+pub enum CredentialError {
+    InvalidBinding
+    Unavailable
+    Expired
+    InvalidToken
+}
+
+/// The caller-selected layer owns token/credential resolution, expiry,
+/// refresh and any persistence. Resolve exactly one coherent snapshot
+/// for the supplied binding. No suggestion of process-global storage.
+pub service CredentialSource {
+    fn resolve(binding:str)->Credential fails {CredentialError};
+}
+
+/// A portable handle to one explicit external binding. Unlike the
+/// static Client it has no token cache, clock or corporate secret.
+/// A new request resolves its credential again; no fallback to
+/// another binding or stale local credential is possible.
+pub struct ManagedClient {
+    priv binding:str
+}
+
+pub fn ManagedClient.new(binding:str)->ManagedClient fails {CredentialError} {
+    if binding.len()==0u64 || binding.len()>256u64 || binding.trim().len()==0u64 {fail .InvalidBinding}
+    for i in 0u64..binding.len() {
+        let byte=binding.byte(i)
+        if byte<32u8 || byte==127u8 {fail .InvalidBinding}
+    }
+    ManagedClient{binding:binding.clone()}
+}
+
+priv fn admit_managed_token(token:str)->str fails {CredentialError}{
+    if token.len()==0u64 {fail .InvalidToken}
+    for i in 0u64..token.len() {
+        let byte=token.byte(i)
+        if byte<=32u8 || byte==127u8 {fail .InvalidToken}
+    }
+    token.clone()
+}
+
+// Called only after the request has passed the shared admission.
+// Returning a corporate pair means one gettoken transport before the
+// actual operation; we do not create a second cache here. For reuse,
+// the external source should supply a currently usable AccessToken.
+priv fn managed_token(c:ManagedClient)->str needs {CredentialSource,wood.req.Transport} fails {CredentialError,wood.api.wecom.operations.InputError,wood.req.RequestError,wood.req.TransportError,wood.req.ResponseError,wood.api.wire.WireError,wood.api.wecom.BusinessError}{
+    match CredentialSource.resolve(c.binding)? {
+        .AccessToken{token}=>admit_managed_token(token)?,
+        .Corporate{request}=>{
+            let response=wood.api.wecom.operations.fetch_token(request)?
+            admit_managed_token(response.access_token()?)?
+        },
+    }
+}
+
+/// A source failure or provider expiry is returned before any API
+/// invocation. A returned business error (including 40014/42001) is
+/// forwarded unchanged. Clients with external lifecycle ownership
+/// decide whether and when to invalidate; no hidden refresh or retry.
+pub fn ManagedClient.request(c:ManagedClient,declaration:wood.req.Declaration)->std.json.Value needs {CredentialSource,wood.req.Transport} fails {CredentialError,RequestError,wood.api.wecom.operations.InputError,wood.req.RequestError,wood.req.TransportError,wood.req.ResponseError,wood.api.wire.WireError,wood.api.wecom.BusinessError}{
+    let request=prepare_declaration(declaration)?
+    let token=managed_token(c)?
+    send_with_token(mut request,token)?
+}
+
+pub fn ManagedClient.get_user(c:ManagedClient,input:wood.api.wecom.UserRequest)->wood.api.wecom.UserResponse needs {CredentialSource,wood.req.Transport} fails {CredentialError,RequestError,wood.api.wecom.operations.InputError,wood.req.RequestError,wood.req.TransportError,wood.req.ResponseError,wood.api.wire.WireError,wood.api.wecom.BusinessError}{
+    let request=prepare_user(input)?
+    let token=managed_token(c)?
+    let value=send_with_token(mut request,token)?
+    wood.api.wecom.UserResponse.from_value(value)?
+}

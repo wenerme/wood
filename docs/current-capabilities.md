@@ -80,6 +80,18 @@ Neither is required to consume the native schemas. Anthropic Messages and
 Count Tokens and Google versioned operation bindings remain directly usable.
 No live provider, implicit retry or redirect behavior is claimed.
 
+## Well-known values and open credentials
+
+`wood.wkt.Expiring<T>` owns a value with an explicit wall or monotonic
+deadline, requiring a caller-supplied observation; no host clock or cache.
+`wood.auth.BearerToken` and `AccessKey` own private textual data and
+provide redacted Show plus explicit borrowed reveal; no automatic JSON
+serialization or secure-memory guarantee. Native provider credential
+representations remain open. WeCom's `ManagedClient` accepts a caller-owned
+credential source, including a managed access token without CorpSecret or
+Clock, while the static client retains its lightweight monotonic cache.
+See [expiry](wkt-expiring.md), [auth](auth.md), and [WeCom](wecom.md).
+
 ## JSON and JSON Schema
 
 Strict JSON preserves lexical numeric/presence distinctions, rejects

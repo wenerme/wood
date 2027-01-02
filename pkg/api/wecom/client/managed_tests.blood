@@ -1,0 +1,159 @@
+namespace wood.api.wecom.client
+
+priv service ManagedCounts {
+    fn source_calls()->u64;
+}
+priv service ManagedTransportCounts {
+    fn transport_calls()->u64;
+}
+
+priv layer CredentialSource.Fixture:CredentialSource,ManagedCounts {
+    let count:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0u64)
+    fn resolve(binding:str)->Credential fails {CredentialError}{
+        let n=std.sync.Shared.with_mutex<u64,u64>(count,|mut c:u64|->u64{c=c+1u64;c})
+        match binding {
+            "tenant-a"=>.AccessToken{token:"managed/a+"},
+            "tenant-b"=>.AccessToken{token:"managed-b"},
+            "corporate"=>.Corporate{request:wood.api.wecom.TokenRequest{corpid:"fixture-corp",corpsecret:"fixture-secret"}},
+            "down"=>fail .Unavailable,
+            "expired"=>fail .Expired,
+            "empty"=>.AccessToken{token:""},
+            "malformed"=>.AccessToken{token:"bad\nvalue"},
+            "invalid-corporate"=>.Corporate{request:wood.api.wecom.TokenRequest{corpid:"fixture-corp",corpsecret:""}},
+            "rotating"=>.AccessToken{token:if n==1u64{"stale"}else{"fresh"}},
+            _=>fail .Unavailable,
+        }
+    }
+    fn source_calls()->u64{std.sync.Shared.with_mutex<u64,u64>(count,|mut c:u64|->u64{c})}
+}
+
+priv layer wood.req.Transport.ManagedFixture:wood.req.Transport,ManagedTransportCounts {
+    let count:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0u64)
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        let n=std.sync.Shared.with_mutex<u64,u64>(count,|mut c:u64|->u64{c=c+1u64;c})
+        let body=match request.url {
+            "https://qyapi.weixin.qq.com/cgi-bin/user/get?access_token=managed%2Fa%2B&userid=alice"=>r#"{"errcode":0,"userid":"alice","name":"A"}"#,
+            "https://qyapi.weixin.qq.com/cgi-bin/user/get?access_token=managed-b&userid=bob"=>r#"{"errcode":0,"userid":"bob","name":"B"}"#,
+            "https://qyapi.weixin.qq.com/cgi-bin/department/get?access_token=managed%2Fa%2B&id=42"=>r#"{"errcode":0,"department":[]}"#,
+            "https://qyapi.weixin.qq.com/cgi-bin/gettoken?corpid=fixture-corp&corpsecret=fixture-secret"=>{
+                assert n==1u64
+                r#"{"errcode":0,"access_token":"issued","expires_in":100}"#
+            },
+            "https://qyapi.weixin.qq.com/cgi-bin/user/get?access_token=issued&userid=alice"=>{
+                assert n==2u64
+                r#"{"errcode":0,"userid":"alice","name":"issued"}"#
+            },
+            "https://qyapi.weixin.qq.com/cgi-bin/user/get?access_token=stale&userid=alice"=>{
+                assert n==1u64
+                r#"{"errcode":42001,"errmsg":"fixture expired"}"#
+            },
+            "https://qyapi.weixin.qq.com/cgi-bin/user/get?access_token=fresh&userid=alice"=>{
+                assert n==2u64
+                r#"{"errcode":0,"userid":"alice","name":"fresh"}"#
+            },
+            _=>{assert false;fail .Unavailable},
+        }
+        wood.req.Response{status:200u16,headers:[],body:std.bytes.of_str(body)}
+    }
+    fn transport_calls()->u64{std.sync.Shared.with_mutex<u64,u64>(count,|mut c:u64|->u64{c})}
+}
+
+test "managed access tokens isolate explicit bindings, typed and direct, without Clock or gettoken"{
+    let a=ManagedClient.new("tenant-a")?
+    let b=ManagedClient.new("tenant-b")?
+    provide {CredentialSource.Fixture,wood.req.Transport.ManagedFixture}{
+        assert a.get_user(wood.api.wecom.UserRequest{userid:"alice"})?.name()?==.Set{value:"A"}
+        assert b.get_user(wood.api.wecom.UserRequest{userid:"bob"})?.name()?==.Set{value:"B"}
+        let result=a.request(wood.req.Declaration.get("/cgi-bin/department/get?id=42"))?
+        assert result.encode()==r#"{"errcode":0,"department":[]}"#
+        assert ManagedCounts.source_calls()==3u64
+        assert ManagedTransportCounts.transport_calls()==3u64
+    }
+}
+
+test "corporate credentials are one coherent snapshot; token acquisition plus API only" {
+    let c=ManagedClient.new("corporate")?
+    provide {CredentialSource.Fixture,wood.req.Transport.ManagedFixture}{
+        assert c.get_user(wood.api.wecom.UserRequest{userid:"alice"})?.name()?==.Set{value:"issued"}
+        assert ManagedCounts.source_calls()==1u64
+        assert ManagedTransportCounts.transport_calls()==2u64
+    }
+}
+
+test "managed validation precedes credential resolution and rejects provider failure without transport" {
+    for binding in [""," ","bad\nkey"] {
+        assert (try ManagedClient.new(binding)).is_err()
+    }
+    let c=ManagedClient.new("tenant-a")?
+    provide {CredentialSource.Fixture,wood.req.Transport.ManagedFixture}{
+        let invalid:Option<wood.api.wecom.UserResponse>=try c.get_user(wood.api.wecom.UserRequest{userid:""})
+        assert invalid.is_none()
+        for url in ["https://else.invalid/user/get","/cgi-bin/user/get?access_token=injected","/cgi-bin/user/get?%61ccess_token=injected","/cgi-bin/user/get#frag","/cgi-bin/%2e%2e/user/get","/cgi-bin/a%2fb/get","/cgi-bin/%ff/get"] {
+            let invalid:Option<std.json.Value>=try c.request(wood.req.Declaration.get(url))
+            assert invalid.is_none()
+        }
+        let declaration=wood.req.Declaration.get("/cgi-bin/user/get")
+        declaration.options.headers=[.Set{name:"Host",value:"else.invalid"}]
+        let invalid:Option<std.json.Value>=try c.request(declaration)
+        assert invalid.is_none()
+        assert ManagedCounts.source_calls()==0u64 && ManagedTransportCounts.transport_calls()==0u64
+
+        let user=wood.api.wecom.UserRequest{userid:"alice"}
+        let down=ManagedClient.new("down")?
+        assert (try {let _=down.get_user(user)?;false} catch {CredentialError.Unavailable=>true,_=>?})
+        let expired=ManagedClient.new("expired")?
+        assert (try {let _=expired.get_user(user)?;false} catch {CredentialError.Expired=>true,_=>?})
+        for binding in ["empty","malformed"] {
+            let invalid=ManagedClient.new(binding)?
+            assert (try {let _=invalid.get_user(user)?;false} catch {CredentialError.InvalidToken=>true,_=>?})
+        }
+        let invalid=ManagedClient.new("invalid-corporate")?
+        assert (try {let _=invalid.get_user(user)?;false} catch {wood.api.wecom.operations.InputError.InvalidCredentials=>true,_=>?})
+        assert ManagedCounts.source_calls()==5u64
+        assert ManagedTransportCounts.transport_calls()==0u64
+    }
+}
+
+test "externally managed token rejection is unchanged, next explicit call re-resolves without replay" {
+    let c=ManagedClient.new("rotating")?
+    let user=wood.api.wecom.UserRequest{userid:"alice"}
+    provide {CredentialSource.Fixture,wood.req.Transport.ManagedFixture}{
+        assert (try {let _=c.get_user(user)?;false} catch {
+            wood.api.wecom.BusinessError.Rejected{code,..}=>code==42001,
+            _=>?,
+        })
+        assert ManagedCounts.source_calls()==1u64 && ManagedTransportCounts.transport_calls()==1u64
+        assert c.get_user(user)?.name()?==.Set{value:"fresh"}
+        assert ManagedCounts.source_calls()==2u64 && ManagedTransportCounts.transport_calls()==2u64
+    }
+}
+
+priv layer wood.req.Transport.ManagedCorporateFailure:wood.req.Transport,ManagedTransportCounts {
+    let count:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0u64)
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        assert request.operation_id=="wecom.gettoken"
+        std.sync.Shared.with_mutex<u64,()>(count,|mut c:u64|{c=c+1u64})
+        wood.req.Response{status:503u16,headers:[],body:[]}
+    }
+    fn transport_calls()->u64{std.sync.Shared.with_mutex<u64,u64>(count,|mut c:u64|->u64{c})}
+}
+
+test "managed corporate token acquisition failure never invokes the API or retries" {
+    let c=ManagedClient.new("corporate")?
+    provide {CredentialSource.Fixture,wood.req.Transport.ManagedCorporateFailure}{
+        assert (try {let _=c.get_user(wood.api.wecom.UserRequest{userid:"alice"})?;false}
+            catch {wood.req.ResponseError.HttpStatus{status}=>status==503u16,_=>?})
+        assert ManagedCounts.source_calls()==1u64
+        assert ManagedTransportCounts.transport_calls()==1u64
+    }
+}
+
+test "managed credential diagnostic redacts whole corporate snapshot and token" {
+    let corporate:Credential=.Corporate{request:wood.api.wecom.TokenRequest{corpid:"fixture-id",corpsecret:"fixture-secret"}}
+    let token:Credential=.AccessToken{token:"fixture-token"}
+    for credential in [corporate,token] {
+        let display=""
+        std.Show.show(credential,mut display)
+        assert display=="Credential(<redacted>)"
+    }
+}

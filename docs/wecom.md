@@ -9,7 +9,7 @@ intrinsic capabilities:
   `/cgi-bin/gettoken` and `/cgi-bin/user/get`, deterministic query encoding,
   typed response decoding through an injected `wood.req.Transport`.
 - `wood.api.wecom.client`: optional, application-owned state with one credential
-  scope, one cached access token, and an injected monotonic seconds `Clock`.
+  scope, one cached access token and an injected monotonic seconds `Clock`; alternatively a caller-owned managed source.
   Call operations directly when an application already manages credentials.
   There is no dependency from the native schema back into the optional client.
 
@@ -124,3 +124,18 @@ It does not perform HTTP or browser access. A separate
 client, uses only fixture transport/clock layers, and exercises initially
 uncached direct auth (including token escaping) followed by a cache-sharing
 typed lookup. Neither example depends on native HTTP.
+
+## Externally managed credentials or tokens
+
+The static `Client` remains the simple default. Its cached token now
+uses the independent `wood.wkt.Expiring<T>` value with monotonic seconds;
+refresh skew, rollback and invalidation are still WeCom client policy.
+For an existing application-managed token, use the provider-specific
+`ManagedClient.new(binding)` with an explicit `CredentialSource` layer.
+It returns one complete `Credential.Corporate` snapshot or
+`Credential.AccessToken` and does not require the original secret or a
+Clock for the latter. Typed and direct routes share the same pre-auth
+admission and sender. External expiry and persistence remain the source's
+responsibility; no hidden retries or fallback. Credential Show is redacted.
+See the [credential ownership guide](../pkg/api/wecom/client/README.md)
+and independent [managed example](../examples/wecom-managed/main.blood).

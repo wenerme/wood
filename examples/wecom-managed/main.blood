@@ -1,0 +1,30 @@
+namespace wood.examples.wecom_managed
+
+// A caller-owned fixture layer. No corporate secret, Clock, cache,
+// process environment, network capability or ambient provider.
+priv layer wood.api.wecom.client.CredentialSource.Fixture:wood.api.wecom.client.CredentialSource {
+    fn resolve(binding:str)->wood.api.wecom.client.Credential fails {wood.api.wecom.client.CredentialError}{
+        if binding!="example-tenant"{fail .Unavailable}
+        .AccessToken{token:"offline-fixture"}
+    }
+}
+priv layer wood.req.Transport.ManagedFixture:wood.req.Transport {
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        if request.url!="https://qyapi.weixin.qq.com/cgi-bin/user/get?access_token=offline-fixture&userid=alice"{fail .Unavailable}
+        wood.req.Response{status:200u16,headers:[],body:std.bytes.of_str(r#"{"errcode":0,"userid":"alice"}"#)}
+    }
+}
+@export("wood_wecom_managed_smoke")
+pub fn wood_wecom_managed_smoke()->u32 {
+    let valid:Option<bool>=try {
+        let client=wood.api.wecom.client.ManagedClient.new("example-tenant")?
+        provide {wood.api.wecom.client.CredentialSource.Fixture,wood.req.Transport.ManagedFixture}{
+            let user=client.get_user(wood.api.wecom.UserRequest{userid:"alice"})?
+            user.userid()?=="alice"
+        }
+    }
+    if valid==.Some(true){1u32}else{0u32}
+}
+test "independent managed token consumer needs no corporate secret or clock" {
+    assert wood_wecom_managed_smoke()==1u32
+}

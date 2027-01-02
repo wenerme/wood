@@ -6,6 +6,8 @@ Wood's extended standard-library and application infrastructure use a semantic `
 
 | Package | Directory | Responsibility and direct dependencies |
 |---|---|---|
+| wood.wkt | pkg/wkt | owned expiring values, explicit pure time domains; none |
+| wood.auth | pkg/auth | redacted open textual credential values; none |
 | wood.retry | pkg/retry | pure retry bounds, saturating delay, Policy service; none |
 | wood.api.schema | pkg/api/schema | protocol Type, Family, Capability, Definition, Endpoint, Registry, Provider, ProviderEndpoint; none |
 | wood.ai | pkg/ai | model/service metadata and typed GenerateText; schema |
@@ -19,10 +21,11 @@ Wood's extended standard-library and application infrastructure use a semantic `
 | wood.api.anthropic, wood.api.google | pkg/api/<family> | native Messages/GenerateContent views and metadata; schema, wire |
 | wood.api.jina | pkg/api/jina | Rerank native views and metadata; schema, wire |
 | wood.api.openrouter | pkg/api/openrouter | provider bindings; schema |
+| wood.api.openai.client | pkg/api/openai/client | optional endpoint-bound auth/direct request; req, auth |
 | wood.api.openai.operations | pkg/api/openai/operations | direct request/response operation bindings; req, wire, OpenAI |
 | wood.api.wecom | pkg/api/wecom | native token/user schema and signed business errors; wire |
 | wood.api.wecom.operations | pkg/api/wecom/operations | direct GetToken/GetUser operations; req, wire, WeCom |
-| wood.api.wecom.client | pkg/api/wecom/client | optional token cache and provider handling; req, wire, WeCom and operations |
+| wood.api.wecom.client | pkg/api/wecom/client | optional static cached or externally managed credentials and provider handling; req, wire, WeCom, operations, wkt |
 | wood.api.catalog | pkg/api/catalog | optional composition of metadata; schema and all five providers |
 | wood.api.genmsg | pkg/api/genmsg | normalized capability schema; schema |
 | wood.api.genmsg.collect | pkg/api/genmsg/collect | pure event collection; genmsg |

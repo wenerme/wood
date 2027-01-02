@@ -5,8 +5,7 @@ Native schemas and declarative operations remain independently usable.
 that want an explicit endpoint and bearer configuration without
 repeating authentication setup at each operation. It defines no new
 OpenAI DTO, protocol codec, HTTP implementation or mandatory client
-wrapper per operation. It is capability-free and depends only on
-`wood.req`.
+wrapper per operation. It is capability-free and depends on `wood.req` and the pure `wood.auth` values.
 
 References reviewed: Wode
 [OpenAiClient.ts](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-client/src/openai/OpenAiClient.ts)
@@ -92,3 +91,5 @@ typed and direct Responses streaming requests with incremental output. It proves
 explicit send, no redirect follow, wrong-mode refusal and cross-endpoint
 refusal, while the package tests cover URL/header binding and invalid
 bearer configuration. No live provider or paid request is used.
+
+A caller may also construct a `wood.auth.BearerToken` and transfer it to `Endpoint.with_bearer_token`; the original string convenience and provider-specific TLS/validation checks are retained. See [credential values](auth.md).

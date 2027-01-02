@@ -1,0 +1,37 @@
+namespace wood.examples.auth_data_probe
+
+// Provider-owned fields compose independently; no shared credential union.
+priv struct FixtureCredentials {
+    priv key:wood.auth.AccessKey
+    priv session_token:Option<str>
+}
+impl std.Show for FixtureCredentials {
+    fn show(_value:Self,mut out:str) {
+        out.push("FixtureCredentials(<redacted>)")
+    }
+}
+priv fn probe()->bool fails {wood.api.openai.client.Error,wood.req.RequestError} {
+    let key=wood.auth.AccessKey.new("fixture-id","fixture-secret")
+    let snapshot=FixtureCredentials{key:move key,session_token:.Some("fixture-session")}
+    let display=""
+    std.Show.show(snapshot,mut display)
+    if display!="FixtureCredentials(<redacted>)" {return false}
+    if snapshot.key.reveal_id()!="fixture-id" || snapshot.key.reveal_secret()!="fixture-secret" || snapshot.session_token!=.Some("fixture-session"){return false}
+    let token=wood.auth.BearerToken.new("fixture-token")
+    let shown=""
+    std.Show.show(token,mut shown)
+    if shown!="BearerToken(<redacted>)" {return false}
+    let endpoint=wood.api.openai.client.Endpoint.new("https://fixture.invalid/v1")?
+    let endpoint=wood.api.openai.client.Endpoint.with_bearer_token(move endpoint,move token)?
+    // The bound token is not copied into inspectable ordinary defaults.
+    let declaration=wood.req.resolve(endpoint.client(),wood.req.Operation{id:"fixture",method:.Some("GET"),path:[.Literal{value:"models"}],response_format:.Json,replay:.Unknown},wood.req.Options.new(),[])?
+    declaration.headers.len()==0u64
+}
+@export("wood_auth_data_probe")
+pub fn wood_auth_data_probe()->u32 {
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external auth data composes provider-specific snapshot and preserves endpoint declaration redaction" {
+    assert probe()?
+}

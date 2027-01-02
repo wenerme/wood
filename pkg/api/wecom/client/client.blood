@@ -3,11 +3,9 @@ namespace wood.api.wecom.client
 // A monotonic seconds clock, with a consistent origin per composed client.
 pub service Clock { fn now_seconds() -> u64; }
 
-priv struct CachedToken { token: str, valid_until: u64 }
-
 pub struct Client {
     priv credentials: wood.api.wecom.TokenRequest
-    priv cached: Option<CachedToken>
+    priv cached: Option<wood.wkt.Expiring<str>>
     priv last_now: Option<u64>
     priv refresh_skew_seconds: u64
 }
@@ -32,9 +30,10 @@ pub fn Client.invalidate(mut c: Client) { c.cached = .None }
 priv fn read_clock(mut c: Client) -> u64 needs {Clock} fails {CacheError} {
     let now = Clock.now_seconds()
     if c.last_now is .Some(last) {
-        if now < last {
-            c.cached = .None
-            fail .ClockMovedBackward
+        let previous:wood.wkt.TimePoint=.MonotonicSeconds{seconds:last}
+        let current:wood.wkt.TimePoint=.MonotonicSeconds{seconds:now}
+        previous.require_monotonic(current) catch {
+            _=>{c.cached=.None;fail .ClockMovedBackward},
         }
     }
     c.last_now = .Some(now)
@@ -43,7 +42,11 @@ priv fn read_clock(mut c: Client) -> u64 needs {Clock} fails {CacheError} {
 
 pub fn Client.token(mut c: Client) -> str needs {Clock, wood.req.Transport} fails {CacheError, wood.api.wecom.operations.InputError, wood.req.RequestError, wood.req.TransportError, wood.req.ResponseError, wood.api.wire.WireError, wood.api.wecom.BusinessError} {
     let start = read_clock(mut c)?
-    if c.cached is .Some(t) { if start < t.valid_until { return t.token.clone() } }
+    if c.cached is .Some(t) {
+        // The private cache is created only from this client's seconds clock.
+        let live=t.is_valid_at(.MonotonicSeconds{seconds:start}) catch {_=>fail .ClockMovedBackward}
+        if live {return t.value.clone()}
+    }
     c.cached = .None
     let reply = wood.api.wecom.operations.fetch_token(c.credentials)?
     let token = reply.access_token()?
@@ -52,9 +55,12 @@ pub fn Client.token(mut c: Client) -> str needs {Clock, wood.req.Transport} fail
     // conservatively at the maximum representable clock tick.
     if lifetime <= c.refresh_skew_seconds { fail .TokenTooShort }
     let window = lifetime - c.refresh_skew_seconds
-    let end = if window > std.u64.MAX - start {std.u64.MAX} else {start + window}
-    if read_clock(mut c)? >= end {fail .TokenTooShort}
-    c.cached = .Some(CachedToken{token:token.clone(),valid_until:end})
+    let deadline=wood.wkt.TimePoint.monotonic_seconds_after(start,window)
+    let observed:wood.wkt.TimePoint=.MonotonicSeconds{seconds:read_clock(mut c)?}
+    let live=observed.before(deadline) catch {_=>fail .TokenTooShort}
+    if !live {fail .TokenTooShort}
+    // Return an owned token while retaining one owned cache value.
+    c.cached=.Some(wood.wkt.Expiring.new(token.clone(),deadline))
     token
 }
 
@@ -110,45 +116,59 @@ priv fn inject_access_token(url:str,token:str)->str{
     }
 }
 
-/// The declaration is resolved exactly once, before token acquisition. The
-/// same authentication and business-status handling serves typed operations
-/// and the provider-specific direct escape path. No request is replayed.
-priv fn send_authenticated(mut c:Client,mut request:wood.req.Request)->std.json.Value needs {Clock,wood.req.Transport} fails {RequestError,CacheError,wood.api.wecom.operations.InputError,wood.req.RequestError,wood.req.TransportError,wood.req.ResponseError,wood.api.wire.WireError,wood.api.wecom.BusinessError}{
+// Both static and externally managed clients use these admission
+// helpers before reading credentials, refreshing a token or sending.
+priv fn prepare_declaration(declaration:wood.req.Declaration)->wood.req.Request fails {RequestError,wood.req.RequestError}{
+    check_client_options(declaration.options)?
+    if declaration.url.contains("#"){fail .Origin}
+    let request=declaration.resolve(wood.api.wecom.operations.endpoint())?
     check_client_request(request)?
-    let token=c.token()?
+    request
+}
+
+priv fn prepare_user(input:wood.api.wecom.UserRequest)->wood.req.Request fails {RequestError,wood.api.wecom.operations.InputError,wood.req.RequestError}{
+    let options=wood.api.wecom.operations.user_options(input)?
+    check_client_options(options)?
+    let request=wood.req.resolve(wood.api.wecom.operations.endpoint(),wood.api.wecom.operations.get_user(),options,[])?
+    check_client_request(request)?
+    request
+}
+
+// Private shared execution boundary: the public callers supplied an
+// admitted request and resolved the token exactly once. No retries or
+// credential decisions occur inside this transport/response path.
+priv fn send_with_token(mut request:wood.req.Request,token:str)->std.json.Value needs {wood.req.Transport} fails {wood.req.TransportError,wood.req.ResponseError,wood.api.wire.WireError,wood.api.wecom.BusinessError}{
     request.url=inject_access_token(request.url,token)
     request.response_format=.Json
     let response=wood.req.execute(request)?
     wood.req.require_success(response)?
     let value=wood.req.decode_json(response)?
-    wood.api.wecom.business_status(value) catch{
+    wood.api.wecom.business_status(value)?
+    value
+}
+
+/// Static convenience owns only its per-instance cache and clock.
+/// Server invalidation never transparently retries the request.
+priv fn send_authenticated(mut c:Client,mut request:wood.req.Request)->std.json.Value needs {Clock,wood.req.Transport} fails {CacheError,wood.api.wecom.operations.InputError,wood.req.RequestError,wood.req.TransportError,wood.req.ResponseError,wood.api.wire.WireError,wood.api.wecom.BusinessError}{
+    let token=c.token()?
+    send_with_token(mut request,token) catch {
         wood.api.wecom.BusinessError.Rejected{code,message}=>{
             if code==40014 || code==42001{c.cached=.None}
             fail wood.api.wecom.BusinessError.Rejected{code:code,message:message}
         },
         _=>?,
     }
-    value
 }
 
-/// Execute another declared, JSON-envelope corporate API operation without a
-/// dedicated wrapper. Ordinary URL query fields and explicit query edits
-/// use req's canonical composition. Caller-provided credentials or base-url
-/// overrides are rejected; a static
-/// relative path or exact same-origin absolute path uses this client's token.
+/// Execute another declared JSON-envelope corporate API operation.
+/// Resolve and validate exactly once before static token acquisition.
 pub fn Client.request(mut c:Client,declaration:wood.req.Declaration)->std.json.Value needs {Clock,wood.req.Transport} fails {RequestError,CacheError,wood.api.wecom.operations.InputError,wood.req.RequestError,wood.req.TransportError,wood.req.ResponseError,wood.api.wire.WireError,wood.api.wecom.BusinessError}{
-    check_client_options(declaration.options)?
-    if declaration.url.contains("#"){fail .Origin}
-    let request=declaration.resolve(wood.api.wecom.operations.endpoint())?
+    let request=prepare_declaration(declaration)?
     send_authenticated(mut c,mut request)?
 }
 
 pub fn Client.get_user(mut c:Client,input:wood.api.wecom.UserRequest)->wood.api.wecom.UserResponse needs {Clock,wood.req.Transport} fails {RequestError,CacheError,wood.api.wecom.operations.InputError,wood.req.RequestError,wood.req.TransportError,wood.req.ResponseError,wood.api.wire.WireError,wood.api.wecom.BusinessError}{
-    // Reuse the independent operation and user validation. Both routes
-    // resolve once and use the same client authentication/error lifecycle.
-    let options=wood.api.wecom.operations.user_options(input)?
-    check_client_options(options)?
-    let request=wood.req.resolve(wood.api.wecom.operations.endpoint(),wood.api.wecom.operations.get_user(),options,[])?
+    let request=prepare_user(input)?
     let value=send_authenticated(mut c,mut request)?
     wood.api.wecom.UserResponse.from_value(value)?
 }
