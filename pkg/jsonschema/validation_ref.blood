@@ -1,9 +1,10 @@
 namespace wood.jsonschema
 
-// A deliberately limited local reference vocabulary. It cannot resolve
-// external documents, anchor scopes, IDs, or arbitrary JSON data pointers.
+// Self-contained JSON Pointer references through admitted schema locations.
+// Never follow pointers into arbitrary annotation/instance data, resource
+// IDs, anchor scopes, or external documents.
 priv struct LocalReference {
-    pub definition: Option<str>
+    pub tokens: Vec<str>
     pub target_path: str
 }
 priv fn hex_digit(c:u8)->Option<u8> {
@@ -45,38 +46,108 @@ priv fn parse_reference(value:std.json.Value,path:str,mut budget:u64)->LocalRefe
         }
     }
     let fragment=std.text.from_utf8_slice(bytes.view_of()) catch {_=>fail .InvalidSchema{schema_path:path.clone()}}
-    if fragment.is_empty() {return LocalReference{definition:.None,target_path:""}}
-    let prefix="/$$defs/"
-    if !fragment.starts_with(prefix) {fail .Unsupported{schema_path:path.clone()}}
+    let tokens=Vec.new<str>()
+    let canonical=""
+    if fragment.is_empty() {return LocalReference{tokens:move tokens,target_path:move canonical}}
+    if !fragment.starts_with("/") {fail .Unsupported{schema_path:path.clone()}}
+
+    // A slash in the percent-decoded fragment is a separator; ~1 is a
+    // literal slash. Decode tokens exactly once and preserve empty names.
+    i=1u64
     let token=Vec.new<u8>()
-    i=prefix.len()
-    while i<fragment.len() {
-        let c=fragment.byte(i)
-        // Only one root definition token is admitted. Further segments
-        // would require a general schema-location resolver.
-        if c==47u8 {fail .Unsupported{schema_path:path.clone()}}
-        if c==126u8 {
-            if i+1u64>=fragment.len() {fail .InvalidSchema{schema_path:path.clone()}}
-            let escape=fragment.byte(i+1u64)
-            if escape==48u8 {token.push(126u8)}
-            else if escape==49u8 {token.push(47u8)}
-            else {fail .InvalidSchema{schema_path:path.clone()}}
-            i=i+2u64
-        } else {
-            token.push(c)
+    while true {
+        if i==fragment.len() || fragment.byte(i)==47u8 {
+            let name=std.text.from_utf8_slice(token.view_of()) catch {_=>fail .InvalidSchema{schema_path:path.clone()}}
+            spend(mut budget,canonical.len()+name.len()+1u64)?
+            canonical=pointer(canonical,name)
+            tokens.push(move name)
+            if tokens.len()>64u64 {fail .Limit}
+            if i==fragment.len(){break}
+            token=Vec.new<u8>()
             i=i+1u64
+        } else {
+            let c=fragment.byte(i)
+            if c==126u8 {
+                if i+1u64>=fragment.len() {fail .InvalidSchema{schema_path:path.clone()}}
+                let escape=fragment.byte(i+1u64)
+                if escape==48u8 {token.push(126u8)}
+                else if escape==49u8 {token.push(47u8)}
+                else {fail .InvalidSchema{schema_path:path.clone()}}
+                i=i+2u64
+            } else {
+                token.push(c)
+                i=i+1u64
+            }
         }
     }
-    let name=std.text.from_utf8_slice(token.view_of()) catch {_=>fail .InvalidSchema{schema_path:path.clone()}}
-    LocalReference{definition:.Some(name.clone()),target_path:pointer("/$$defs",name)}
+    LocalReference{tokens:move tokens,target_path:move canonical}
+}
+
+// RFC6901 array indices are canonical nonnegative decimal tokens. Check
+// against actual length before each multiplication, avoiding integer overflow.
+priv fn reference_index(name:str,count:u64,path:str,mut budget:u64)->u64 fails {ValidationError} {
+    spend(mut budget,name.len()+1u64)?
+    if name.is_empty() || (name.len()>1u64&&name.byte(0)==48u8) {fail .InvalidSchema{schema_path:path.clone()}}
+    let index=0u64
+    for i in 0u64..name.len() {
+        let c=name.byte(i)
+        if c<48u8||c>57u8 {fail .InvalidSchema{schema_path:path.clone()}}
+        let digit=(c-48u8).to_u64()
+        if index>count/10u64||(index==count/10u64&&digit>=count%10u64) {fail .InvalidSchema{schema_path:path.clone()}}
+        index=index*10u64+digit
+    }
+    index
+}
+
+// At each recursive step current is a schema, not an arbitrary JSON node.
+// There is one resolver for both strict preflight and evaluation. Check-only
+// mode does not evaluate target graphs (which may legitimately be cyclic).
+// No ownership transfer or full subtree clone is needed.
+priv fn resolve_reference(
+    root:std.json.Value,current:std.json.Value,reference:LocalReference,index:u64,ref_path:str,
+    instance:std.json.Value,instance_path:str,depth:u64,check_only:bool,mut budget:u64,
+)->Option<Nonmatch> fails {ValidationError} {
+    // Each resolver frame contributes to the same bound as evaluation.
+    // Otherwise repeated deep pointers could stack tens of recursive
+    // resolver frames per evaluation edge, despite depth being bounded.
+    if depth>128u64 {fail .Limit}
+    spend(mut budget,1u64)?
+    if index==reference.tokens.len() {
+        if !(current.is_object()||current.is_bool()) {fail .InvalidSchema{schema_path:reference.target_path.clone()}}
+        if check_only {return .None}
+        return evaluate_at(root,current,instance,reference.target_path,instance_path,depth+1u64,mut budget)?
+    }
+    if !current.is_object() {fail .InvalidSchema{schema_path:ref_path.clone()}}
+    let keyword=reference.tokens[index]
+    match keyword {
+        "properties" | "dependentSchemas" | "$$defs" => {
+            // Preserve the existing root-only definitions rule.
+            if keyword=="$$defs" && index!=0u64 {fail .Unsupported{schema_path:ref_path.clone()}}
+            if index+1u64>=reference.tokens.len() {fail .Unsupported{schema_path:ref_path.clone()}}
+            lookup_cost(current,keyword,mut budget)?
+            let .Some(container)=current.get_view(keyword) else {fail .InvalidSchema{schema_path:ref_path.clone()}}
+            if !container.is_object(){fail .InvalidSchema{schema_path:ref_path.clone()}}
+            let member=reference.tokens[index+1u64]
+            lookup_cost(container,member,mut budget)?
+            let .Some(target)=container.get_view(member) else {fail .InvalidSchema{schema_path:ref_path.clone()}}
+            resolve_reference(root,target,reference,index+2u64,ref_path,instance,instance_path,depth+1u64,check_only,mut budget)?
+        },
+        "allOf" | "anyOf" | "oneOf" | "prefixItems" => {
+            if index+1u64>=reference.tokens.len() {fail .Unsupported{schema_path:ref_path.clone()}}
+            lookup_cost(current,keyword,mut budget)?
+            let .Some(container)=current.get_view(keyword) else {fail .InvalidSchema{schema_path:ref_path.clone()}}
+            let .List{items}=container else {fail .InvalidSchema{schema_path:ref_path.clone()}}
+            let offset=reference_index(reference.tokens[index+1u64],items.len(),ref_path,mut budget)?
+            resolve_reference(root,items.get(offset),reference,index+2u64,ref_path,instance,instance_path,depth+1u64,check_only,mut budget)?
+        },
+        "items" | "contains" | "additionalProperties" | "propertyNames" | "not" | "if" | "then" | "else" | "contentSchema" => {
+            lookup_cost(current,keyword,mut budget)?
+            let .Some(target)=current.get_view(keyword) else {fail .InvalidSchema{schema_path:ref_path.clone()}}
+            resolve_reference(root,target,reference,index+1u64,ref_path,instance,instance_path,depth+1u64,check_only,mut budget)?
+        },
+        _ => fail .Unsupported{schema_path:ref_path.clone()},
+    }
 }
 priv fn check_target(root:std.json.Value,reference:LocalReference,path:str,mut budget:u64) fails {ValidationError} {
-    if reference.definition is .Some(name) {
-        lookup_cost(root,"$$defs",mut budget)?
-        let .Some(defs)=root.get_view("$$defs") else {fail .InvalidSchema{schema_path:path.clone()}}
-        if !defs.is_object() {fail .InvalidSchema{schema_path:"/$$defs"}}
-        lookup_cost(defs,name,mut budget)?
-        let .Some(target)=defs.get_view(name) else {fail .InvalidSchema{schema_path:path.clone()}}
-        if !(target.is_object() || target.is_bool()) {fail .InvalidSchema{schema_path:reference.target_path.clone()}}
-    }
+    let _=resolve_reference(root,root,reference,0u64,path,.Null,"",0u64,true,mut budget)?
 }

@@ -1,0 +1,185 @@
+namespace wood.jsonschema
+
+// Pinned JSON Schema Test Suite 8f7e745 validation/tests/ref.json, ten
+// formerly unsupported local schema-location vectors, no external schemas.
+// MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE.
+priv fn pointer_case(schema:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let s=Schema.parse(schema)?
+    let raw=wood.json.parse(input)?
+    let actual=try {validate(s,raw,1000000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    assert actual==expected
+}
+test "pinned official schema location refs without external scopes" {
+    pointer_case(r#"{"properties":{"foo":{"type":"integer"},"bar":{"$ref":"\u0023/properties/foo"}}}"#,r#"{"bar":3}"#,true)?
+    pointer_case(r#"{"properties":{"foo":{"type":"integer"},"bar":{"$ref":"\u0023/properties/foo"}}}"#,r#"{"bar":true}"#,false)?
+    pointer_case(r#"{"prefixItems":[{"type":"integer"},{"$ref":"\u0023/prefixItems/0"}]}"#,r#"[1,2]"#,true)?
+    pointer_case(r#"{"prefixItems":[{"type":"integer"},{"$ref":"\u0023/prefixItems/0"}]}"#,r#"[1,"foo"]"#,false)?
+    pointer_case(r#"{"allOf":[{"$ref":"\u0023/if"}],"if":{"type":"integer"}}"#,r#""foo""#,false)?
+    pointer_case(r#"{"allOf":[{"$ref":"\u0023/if"}],"if":{"type":"integer"}}"#,r#"12"#,true)?
+    pointer_case(r#"{"allOf":[{"$ref":"\u0023/then"}],"then":{"type":"integer"}}"#,r#""foo""#,false)?
+    pointer_case(r#"{"allOf":[{"$ref":"\u0023/then"}],"then":{"type":"integer"}}"#,r#"12"#,true)?
+    pointer_case(r#"{"allOf":[{"$ref":"\u0023/else"}],"else":{"type":"integer"}}"#,r#""foo""#,false)?
+    pointer_case(r#"{"allOf":[{"$ref":"\u0023/else"}],"else":{"type":"integer"}}"#,r#"12"#,true)?
+}
+
+test "local pointers resolve only admitted schema target semantics" {
+    pointer_case(r#"{"properties":{"spec":{"properties":{"value":{"type":"string"}}},"input":{"$ref":"\u0023/properties/spec/properties/value"}}}"#,r#"{"input":"x"}"#,true)?
+    pointer_case(r#"{"properties":{"spec":{"properties":{"value":{"type":"string"}}},"input":{"$ref":"\u0023/properties/spec/properties/value"}}}"#,r#"{"input":false}"#,false)?
+    pointer_case(r#"{"$defs":{"holder":{"items":{"minimum":0}}},"$ref":"\u0023/$defs/holder/items"}"#,r#"0"#,true)?
+    pointer_case(r#"{"$defs":{"holder":{"items":{"minimum":0}}},"$ref":"\u0023/$defs/holder/items"}"#,r#"-0.01"#,false)?
+    pointer_case(r#"{"$defs":{"holder":{"contains":{"const":0}}},"$ref":"\u0023/$defs/holder/contains"}"#,r#"0"#,true)?
+    pointer_case(r#"{"$defs":{"holder":{"contains":{"const":0}}},"$ref":"\u0023/$defs/holder/contains"}"#,r#"false"#,false)?
+    pointer_case(r#"{"$defs":{"holder":{"additionalProperties":false}},"$ref":"\u0023/$defs/holder/additionalProperties"}"#,r#"null"#,false)?
+    pointer_case(r#"{"$defs":{"holder":{"propertyNames":{"maxLength":1}}},"$ref":"\u0023/$defs/holder/propertyNames"}"#,r#""😀""#,true)?
+    pointer_case(r#"{"$defs":{"holder":{"propertyNames":{"maxLength":1}}},"$ref":"\u0023/$defs/holder/propertyNames"}"#,r#""ab""#,false)?
+    pointer_case(r#"{"$defs":{"holder":{"not":{"type":"string"}}},"$ref":"\u0023/$defs/holder/not"}"#,r#""x""#,true)?
+    pointer_case(r#"{"$defs":{"holder":{"not":{"type":"string"}}},"$ref":"\u0023/$defs/holder/not"}"#,r#"false"#,false)?
+    pointer_case(r#"{"$defs":{"holder":{"contentSchema":{"type":"integer"}}},"$ref":"\u0023/$defs/holder/contentSchema"}"#,r#"1"#,true)?
+    pointer_case(r#"{"$defs":{"holder":{"contentSchema":{"type":"integer"}}},"$ref":"\u0023/$defs/holder/contentSchema"}"#,r#""1""#,false)?
+    pointer_case(r#"{"$defs":{"holder":{"dependentSchemas":{"a":{"required":["other"]}}}},"$ref":"\u0023/$defs/holder/dependentSchemas/a"}"#,r#"{"other":false}"#,true)?
+    pointer_case(r#"{"$defs":{"holder":{"dependentSchemas":{"a":{"required":["other"]}}}},"$ref":"\u0023/$defs/holder/dependentSchemas/a"}"#,r#"{}"#,false)?
+    pointer_case(r#"{"$defs":{"holder":{"allOf":[false,{"const":"b"}]}},"$ref":"\u0023/$defs/holder/allOf/1"}"#,r#""b""#,true)?
+    pointer_case(r#"{"$defs":{"holder":{"allOf":[false,{"const":"b"}]}},"$ref":"\u0023/$defs/holder/allOf/1"}"#,r#""a""#,false)?
+    pointer_case(r#"{"$defs":{"holder":{"anyOf":[true,{"const":"b"}]}},"$ref":"\u0023/$defs/holder/anyOf/1"}"#,r#""b""#,true)?
+    pointer_case(r#"{"$defs":{"holder":{"anyOf":[true,{"const":"b"}]}},"$ref":"\u0023/$defs/holder/anyOf/1"}"#,r#""a""#,false)?
+    pointer_case(r#"{"$defs":{"holder":{"oneOf":[true,{"const":"b"}]}},"$ref":"\u0023/$defs/holder/oneOf/1"}"#,r#""b""#,true)?
+    pointer_case(r#"{"$defs":{"holder":{"oneOf":[true,{"const":"b"}]}},"$ref":"\u0023/$defs/holder/oneOf/1"}"#,r#""a""#,false)?
+    pointer_case(r#"{"$defs":{"holder":{"prefixItems":[false,true]}},"$ref":"\u0023/$defs/holder/prefixItems/0"}"#,r#"null"#,false)?
+    pointer_case(r#"{"properties":{"":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/"}]}"#,r#""marker""#,true)?
+    pointer_case(r#"{"properties":{"":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/"}]}"#,r#""not marker""#,false)?
+    pointer_case(r#"{"properties":{"~/":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/~0~1"}]}"#,r#""marker""#,true)?
+    pointer_case(r#"{"properties":{"~/":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/~0~1"}]}"#,r#""not marker""#,false)?
+    pointer_case(r#"{"properties":{"~1":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/~01"}]}"#,r#""marker""#,true)?
+    pointer_case(r#"{"properties":{"~1":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/~01"}]}"#,r#""not marker""#,false)?
+    pointer_case(r#"{"properties":{"01":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/01"}]}"#,r#""marker""#,true)?
+    pointer_case(r#"{"properties":{"01":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/01"}]}"#,r#""not marker""#,false)?
+    pointer_case(r#"{"properties":{"$ref":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/$ref"}]}"#,r#""marker""#,true)?
+    pointer_case(r#"{"properties":{"$ref":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/$ref"}]}"#,r#""not marker""#,false)?
+    pointer_case(r#"{"properties":{"\u96ea":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/%E9%9B%AA"}]}"#,r#""marker""#,true)?
+    pointer_case(r#"{"properties":{"\u96ea":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/%E9%9B%AA"}]}"#,r#""not marker""#,false)?
+    pointer_case(r#"{"properties":{"\"":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/%22"}]}"#,r#""marker""#,true)?
+    pointer_case(r#"{"properties":{"\"":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/%22"}]}"#,r#""not marker""#,false)?
+    pointer_case(r#"{"properties":{"%2F":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/%252F"}]}"#,r#""marker""#,true)?
+    pointer_case(r#"{"properties":{"%2F":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/%252F"}]}"#,r#""not marker""#,false)?
+    pointer_case(r#"{"properties":{"a/b":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/a~1b"}]}"#,r#""marker""#,true)?
+    pointer_case(r#"{"properties":{"a/b":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/a~1b"}]}"#,r#""not marker""#,false)?
+    pointer_case(r#"{"properties":{"\u0000":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/%00"}]}"#,r#""marker""#,true)?
+    pointer_case(r#"{"properties":{"\u0000":{"enum":["marker"]}},"allOf":[{"$ref":"\u0023/properties/%00"}]}"#,r#""not marker""#,false)?
+    pointer_case(r#"{"$defs":{"holder":{"properties":{"x":{"maximum":5},"y":{"$ref":"\u0023/$defs/holder/properties/x","minimum":2}}}},"$ref":"\u0023/$defs/holder/properties/y"}"#,r#"2"#,true)?
+    pointer_case(r#"{"$defs":{"holder":{"properties":{"x":{"maximum":5},"y":{"$ref":"\u0023/$defs/holder/properties/x","minimum":2}}}},"$ref":"\u0023/$defs/holder/properties/y"}"#,r#"5"#,true)?
+    pointer_case(r#"{"$defs":{"holder":{"properties":{"x":{"maximum":5},"y":{"$ref":"\u0023/$defs/holder/properties/x","minimum":2}}}},"$ref":"\u0023/$defs/holder/properties/y"}"#,r#"1"#,false)?
+    pointer_case(r#"{"$defs":{"holder":{"properties":{"x":{"maximum":5},"y":{"$ref":"\u0023/$defs/holder/properties/x","minimum":2}}}},"$ref":"\u0023/$defs/holder/properties/y"}"#,r#"6"#,false)?
+    pointer_case(r#"{"$defs":{"holder":{"additionalProperties":{"const":18446744073709551615}}},"$ref":"\u0023/$defs/holder/additionalProperties"}"#,r#"18446744073709551615"#,true)?
+    pointer_case(r#"{"$defs":{"holder":{"additionalProperties":{"const":18446744073709551615}}},"$ref":"\u0023/$defs/holder/additionalProperties"}"#,r#"18446744073709551616"#,false)?
+    pointer_case(r#"{"$defs":{"holder":{"properties":{"next":{"$ref":"\u0023/$defs/holder"}},"additionalProperties":false}},"$ref":"\u0023/$defs/holder"}"#,r#"{"next":{"next":{}}}"#,true)?
+    pointer_case(r#"{"$defs":{"holder":{"properties":{"next":{"$ref":"\u0023/$defs/holder"}},"additionalProperties":false}},"$ref":"\u0023/$defs/holder"}"#,r#"{"next":{"other":1}}"#,false)?
+    pointer_case(r#"{"$defs":{"holder":{"properties":{"a/b":{"const":1}}}},"$ref":"\u0023/$defs%2Fholder%2Fproperties%2Fa~1b"}"#,r#"1"#,true)?
+    pointer_case(r#"{"$defs":{"holder":{"properties":{"a/b":{"const":1}}}},"$ref":"\u0023/$defs%2Fholder%2Fproperties%2Fa~1b"}"#,r#"0"#,false)?
+}
+
+test "local pointer preflight rejects literal data and intermediate containers even in unselected branch" {
+    for source in [
+        r#"{"default":{"type":"string"},"if":true,"else":{"$ref":"\u0023/default"}}"#,
+        r#"{"const":{"type":"string"},"if":true,"else":{"$ref":"\u0023/const"}}"#,
+        r#"{"enum":[{"type":"string"}],"if":true,"else":{"$ref":"\u0023/enum/0"}}"#,
+        r#"{"examples":[{"type":"string"}],"if":true,"else":{"$ref":"\u0023/examples/0"}}"#,
+        r#"{"properties":{"x":true},"if":true,"else":{"$ref":"\u0023/properties"}}"#,
+        r#"{"$defs":{"A":true},"if":true,"else":{"$ref":"\u0023/$defs"}}"#,
+        r#"{"prefixItems":[true],"if":true,"else":{"$ref":"\u0023/prefixItems"}}"#,
+        r#"{"$defs":{"A":{"$defs":{"B":true}}},"$ref":"\u0023/$defs/A/$defs/B"}"#,
+        r#"{"anyOf":[true,{"$ref":"\u0023foo"}]}"#,
+        r#"{"anyOf":[true,{"$ref":"https://example.invalid/remote"}]}"#,
+    ] {
+        let unsupported=try {validate(Schema.parse(source)?,.Null,100000u64)?;false} catch {
+            ValidationError.Unsupported{..}=>true,_=>?,
+        }
+        assert unsupported
+    }
+    for source in [
+        r#"{"if":true,"else":{"$ref":"\u0023/properties/x"}}"#,
+        r#"{"properties":{"x":true},"if":true,"else":{"$ref":"\u0023/properties/missing"}}"#,
+        r#"{"prefixItems":[false],"if":true,"else":{"$ref":"\u0023/prefixItems/00"}}"#,
+        r#"{"prefixItems":[false],"if":true,"else":{"$ref":"\u0023/prefixItems/-"}}"#,
+        r#"{"prefixItems":[false],"if":true,"else":{"$ref":"\u0023/prefixItems/1"}}"#,
+        r#"{"prefixItems":[false],"if":true,"else":{"$ref":"\u0023/prefixItems/18446744073709551616"}}"#,
+        r#"{"prefixItems":[false],"if":true,"else":{"$ref":"\u0023/prefixItems/"}}"#,
+        r#"{"properties":{"x":true},"if":true,"else":{"$ref":"\u0023/properties/x/type"}}"#,
+        r#"{"properties":{"a/b":true},"if":true,"else":{"$ref":"\u0023/properties/a%2Fb"}}"#,
+        r#"{"properties":{"x":true},"if":true,"else":{"$ref":"\u0023/properties/x~2"}}"#,
+    ] {
+        let invalid=try {validate(Schema.parse(source)?,.Null,100000u64)?;false} catch {
+            ValidationError.InvalidSchema{..}=>true,_=>?,
+        }
+        assert invalid
+    }
+}
+
+test "reference pointer diagnostics locate escaped actual target and enforce bounded recursion" {
+    let schema=Schema.parse(r#"{"properties":{"雪~/":{"type":"number"},"v":{"$ref":"\u0023/properties/%E9%9B%AA~0~1"}}}"#)?
+    let failed=try {validate(schema,wood.json.parse(r#"{"v":false}"#)?,10000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/v"&&schema_path=="/properties/雪~0~1/type"&&keyword=="type",_=>?,
+    }
+    assert failed
+    let missing=try {validate(Schema.parse(r#"{"if":true,"else":{"$ref":"\u0023/properties/x"}}"#)?,.Null,10000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/else/$$ref",_=>?,
+    }
+    assert missing
+    let cycle=Schema.parse(r#"{"$defs":{"holder":{"properties":{"x":{"$ref":"\u0023/$defs/holder/properties/x"}}}},"not":{"$ref":"\u0023/$defs/holder/properties/x"}}"#)?
+    let capped=try {validate(cycle,.Null,1000000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert capped
+    let budget_limited=try {validate(schema,wood.json.parse(r#"{"v":1}"#)?,10u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert budget_limited
+}
+
+test "reference pointer parsing limit and percent decoding order" {
+    let uri="#"
+    for _ in 0u64..65u64 {uri.push("/")}
+    let budget=100000u64
+    let capped=try {let _=parse_reference(.Str{value:uri.clone()},"/$$ref",mut budget)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert capped
+    // RFC6901 URI fragment decode precedes pointer syntax. jsonschema's
+    // underlying referencing implementation currently distinguishes anchor
+    // vs pointer before unquoting an encoded leading slash; this Wood-only
+    // control is not counted as an independent fixture match.
+    let schema=Schema.parse(r#"{"$defs":{"holder":{"properties":{"a/b":{"const":1}}}},"$ref":"\u0023%2F$defs%2Fholder%2Fproperties%2Fa~1b"}"#)?
+    validate(schema,wood.json.parse("1")?,100000u64)?
+    let failed=try {validate(schema,wood.json.parse("0")?,100000u64)?;false} catch {
+        ValidationError.Mismatch{schema_path,keyword,..}=>schema_path=="/$$defs/holder/properties/a~1b/const"&&keyword=="const",_=>?,
+    }
+    assert failed
+}
+
+test "deep reference traversal shares the evaluation depth bound" {
+    // A legal pointer through thirty schema positions repeated in a
+    // self-cycle must exhaust the combined depth cap, not stack up
+    // thousands of resolver frames while staying below the old eval cap.
+    let route="#/$$defs/holder"
+    let prefix=r#"{"$defs":{"holder":"#
+    let suffix=""
+    for _ in 0u64..30u64 {
+        route.push("/items")
+        prefix.push(r#"{"items":"#)
+        suffix.push("}")
+    }
+    let source=prefix.clone()
+    source.push(r#"{"$ref":""#)
+    source.push(route)
+    source.push(r#""}"#)
+    source.push(suffix)
+    source.push(r#"},"not":{"$ref":""#)
+    source.push(route)
+    source.push(r#""}}"#)
+    let schema=Schema.parse(source)?
+    let capped=try {validate(schema,.Null,100000000u64)?;false} catch {
+        ValidationError.Limit=>true,_=>?
+    }
+    assert capped
+    // The same pointer shape is usable when its target terminates.
+    let finite=prefix.clone()
+    finite.push("true")
+    finite.push(suffix)
+    finite.push(r#"},"$ref":""#)
+    finite.push(route)
+    finite.push(r#""}"#)
+    validate(Schema.parse(finite)?,.Null,100000000u64)?
+}

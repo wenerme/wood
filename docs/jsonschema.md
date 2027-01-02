@@ -109,7 +109,7 @@ match or a structured `ValidationError`. The supported constraints are:
 - Match-count applicator `contains`, with `minContains` and `maxContains`.
 - Logical applicators `allOf`, `anyOf`, `oneOf`, `not` and conditional
   `if`, `then`, `else`.
-- Bounded local `$ref` to the root (`#`) or named root `$defs` entries.
+- Bounded local `$ref` via root (`#`) and recognized schema-location JSON Pointers.
 - Non-asserting `title`, `description`, `$comment`, `default`, `examples`,
   `contentMediaType`, `contentEncoding`, and `contentSchema`.
   The default is never applied and annotations never grant capabilities.
@@ -117,7 +117,7 @@ match or a structured `ValidationError`. The supported constraints are:
 All schema positions are preflighted **before** instance evaluation; even an
 unsupported keyword inside an absent property fails with `Unsupported`. This
 is deliberately stricter than a general dialect implementation that can treat
-unknown vocabulary as annotations. External and arbitrary-pointer references,
+unknown vocabulary as annotations. External and non-schema-location references,
 resource IDs/anchors, nested `$defs`, legacy dependencies, `format`,
 regex/patterns, legacy array-form items, additionalItems, unevaluatedItems
 and any other keyword are currently
@@ -149,28 +149,61 @@ No unevaluatedProperties/unevaluatedItems annotation processing is provided.
 ### Local references (bounded, self-contained)
 
 The authoring layer already provides `with_definition` and `with_ref`.
-The validator now resolves only `#` and one root definition token
-`#/$defs/NAME`, using JSON Pointer ~0/~1 and percent-decoded UTF-8 URI
-fragments. Encoded slash tokens require ~1 (a literal slash separates pointer
-segments). An optional **root-only** dialect marker must be exactly
-`https://json-schema.org/draft/2020-12/schema`. No network, resource loading,
-ID/anchor scopes, dynamic references, nested definitions or other pointer
-locations are supported. URI references over 4096 bytes are a resource limit;
-malformed and missing local targets are invalid schema, while unsupported
-reference forms fail closed.
+The validator resolves the root `#` and local JSON Pointers through
+recognized schema-valued locations. URI percent decoding of valid UTF-8
+precedes pointer path splitting and token unescaping (~0/~1); an encoded
+slash used as a name requires ~1. Empty member names, Unicode and escaped
+names retain their identity. At each step from a schema object:
+
+- `properties`, `dependentSchemas` and root `$defs` consume a member name.
+- `allOf`, `anyOf`, `oneOf` and `prefixItems` consume a canonical
+  zero-based array index. Empty, hyphen, leading-zero, overflowing and
+  out-of-bounds index tokens are invalid.
+- `items`, `contains`, `additionalProperties`, `propertyNames`, `not`,
+  `if`, `then`, `else` and `contentSchema` select a schema directly.
+
+The target must be a schema, not a map/array of schemas or arbitrary
+JSON data under annotations, enum or const. No network, resource loading,
+ID/anchor scopes, dynamic references or nested definitions are supported.
+An optional **root-only** dialect marker must be exactly
+`https://json-schema.org/draft/2020-12/schema`. URIs over 4096 bytes or
+pointers exceeding 64 tokens are resource limits. Malformed or missing
+local targets are invalid schema; references going outside known
+schema-location steps fail closed as Unsupported.
 
 Every root definition and reference is checked during preflight, even if
-not evaluated. Reference targets are root or admitted definition schemas,
-never opaque values under `const`/annotations. A reference applies its
-target alongside sibling constraints, as in [Draft 2020-12 Core §8.2.3](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.3).
+not evaluated. The same bounded resolver follows known schema steps
+when validating the instance; preflight does not expand recursive ref
+graphs. Each path step, canonical path copy, member lookup and array-index
+parse is charged to the existing shared work budget. A reference applies
+its target alongside sibling constraints as in [Draft 2020-12 Core
+§8.2.3](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.3).
+An explicit ref to contentSchema applies that schema to the current
+instance because the caller now explicitly referenced a schema; this does
+not decode any embedded content or apply the content annotation itself.
+
 The instance path remains at the actual checked value; mismatch schemaPath
 is the target's canonical document JSON Pointer (not a URI or a synthetic
 path through reference edges). This does not attempt the standard's full
 hierarchical reference-error output. Bounded recursive data is supported;
 nonterminating or excessively deep reference evaluation returns `Limit`.
-There is a separate total evaluation depth limit of 128, with a shared work
-budget across resolution and each evaluation. A limit error is never a
-Boolean mismatch and cannot be negated into acceptance.
+There is a combined evaluation and reference traversal depth limit of 128.
+Each recursive resolver step and its transition to evaluation counts toward
+this depth limit, including recursive reference cycles. A resource failure
+never becomes a Boolean mismatch or negated acceptance.
+
+The optional `python3 scripts/check-jsonschema-pointers.py` compares 62
+literal cases using exact values and pinned jsonschema 4.26.0 with
+external retrieval forbidden: 10 formerly unsupported official vectors
+from [ref.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/ref.json)
+and 52 additional controls for schema slots, URI/member escapes, large
+numbers, sibling constraints and recursive data. Leading percent-encoded
+slash is separately a Wood-only RFC6901 decoding control because the
+reference implementation distinguishes pointer versus anchor before
+unquoting the leading slash. Deliberately stricter pointer-to-data and
+resource rejection tests are separate from the reference success count.
+The portable bundled tool example reuses two nested object constraints
+without an external resolver.
 
 Wode's pinned
 [`toJsonSchema.ts`](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/schema/toJsonSchema.ts)

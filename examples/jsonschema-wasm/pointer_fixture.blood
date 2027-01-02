@@ -1,0 +1,19 @@
+namespace wood.examples.jsonschema_wasm
+
+// A bundled tool schema reuses a nested definition's actual schema locations
+// through decoded local pointers, no external resolver or data lookup.
+priv fn pointer_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"type":"object","$defs":{"Window":{"properties":{"limit":{"type":"integer","exclusiveMinimum":0,"exclusiveMaximum":18446744073709551615},"offset":{"type":"integer","minimum":0}}}},"properties":{"take":{"$ref":"\u0023/$defs/Window/properties/limit","maximum":100},"skip":{"$ref":"\u0023/$defs/Window/properties/offset"}}}"#)?
+    wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"take":100,"skip":9007199254740993}"#)?,100000u64)?
+    let mapped=try {wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"take":0,"skip":0}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/take"&&schema_path=="/$$defs/Window/properties/limit/exclusiveMinimum"&&keyword=="exclusiveMinimum",
+        _=>?,
+    }
+    if !mapped{return false}
+    let unsupported=wood.jsonschema.Schema.parse(r#"{"default":{"type":"object"},"if":true,"else":{"$ref":"\u0023/default"}}"#)?
+    try {wood.jsonschema.validate(unsupported,.Null,10000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Unsupported{schema_path}=>schema_path=="/else/$$ref",
+        _=>?,
+    }
+}
+test "portable bundled schema-location pointer and literal-data boundary" {assert pointer_fixture()?}

@@ -150,6 +150,7 @@ jsonschema-reference:
     python3 scripts/check-jsonschema-exclusive.py
     python3 scripts/check-jsonschema-property-names.py
     python3 scripts/check-jsonschema-content.py
+    python3 scripts/check-jsonschema-pointers.py
     node scripts/check-jsonschema-regex-reference.mjs
 
 # Optional pinned Wode format/optimizer references. Pass the verified
