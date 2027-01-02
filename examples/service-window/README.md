@@ -35,9 +35,12 @@ woctl service.
   identity or principal binding; the same publication is checked by the
   native and freestanding WASM smoke.
 - A separate incoming-call fixture uses `CallEnvelope.from_value` to admit
-  an ordinary Wode payload, verifies the absence of requested context,
+  an ordinary Wode payload, calls the pure `context_free_call()` projection,
   explicitly selects the local service layer, and checks the same typed
-  operation's exact result. This is not a server authentication adapter.
+  operation's exact result. Identity-bearing ordinary and principal-bearing
+  bound calls are rejected before a replacement service can execute.
+  This is not a server authentication adapter; the host still owns
+  authorization and requested-context interpretation.
 
 Run with the pinned compiler installed:
 

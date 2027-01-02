@@ -74,3 +74,25 @@ test "incoming body rejects duplicate unknown missing malformed fields before an
     malformed.push("input",.Number{value:std.json.Number{text:"1e"}})
     assert (try {let _=CallEnvelope.from_value("demo",.Ordinary,malformed.finish())?;false} catch {CallEnvelopeError.InvalidBody=>true,_=>?})
 }
+
+test "context-free projection never silently drops a supplied requested context" {
+    let plain=std.json.Value.parse(r#"{"toolName":"echo","input":{"n":9007199254740993}}"#)?
+    let envelope=CallEnvelope.from_value("configured",.Ordinary,plain)?
+    let body=envelope.context_free_call()?
+    assert body.service=="configured" && body.operation=="echo" && body.input.encode()==r#"{"n":9007199254740993}"#
+
+    let fixtures:Vec<(CallRoute,str)> = [
+        (.Ordinary,r#"{"toolName":"echo","input":null,"identity":"requested"}"#),
+        (.Ordinary,r#"{"toolName":"echo","input":null,"identity":""}"#),
+        (.Bound,r#"{"toolName":"echo","input":null,"principal":"requested"}"#),
+        (.Bound,r#"{"toolName":"echo","input":null,"identity":"requested","principal":"requested"}"#),
+    ]
+    for fixture in fixtures {
+        let (route,wire)=fixture
+        let decoded=CallEnvelope.from_value("configured",route,std.json.Value.parse(wire)?)?
+        assert (try {let _=decoded.context_free_call()?;false} catch {CallEnvelopeError.ContextRequired=>true,_=>?})
+        // Rejection leaves the admitted envelope available to the host that
+        // has an actual requested-context verification policy.
+        assert decoded.to_value().encode()==wire
+    }
+}

@@ -79,6 +79,29 @@ pub fn rejected_output_fixture() -> bool fails { std.json.Bad, wood.service.Erro
     true
 }
 
+/// The same typed dispatcher must never interpret a requested context
+/// as optional or silently erase it. No host verification is available
+/// in this fixture, so neither identity nor principal-bearing calls run.
+pub fn context_free_refusal_fixture()->bool fails {std.json.Bad,wood.service.remote.CallEnvelopeError,wood.service.Error} {
+    let fixtures:Vec<(wood.service.remote.CallRoute,str)> = [
+        (.Ordinary,r#"{"toolName":"window","input":{"offset":2,"limit":3,"total":10},"identity":"requested"}"#),
+        (.Bound,r#"{"toolName":"window","input":{"offset":2,"limit":3,"total":10},"principal":"requested"}"#),
+    ]
+    provide {Window.NeverCalled,wood.service.Runtime.PageWindow} {
+        for fixture in fixtures {
+            let (route,wire)=fixture
+            let incoming=wood.service.remote.CallEnvelope.from_value("page",route,std.json.Value.parse(wire)?)?
+            let rejected=try {
+                let body=incoming.context_free_call()?
+                let _=wood.service.invoke(body)?
+                false
+            } catch {wood.service.remote.CallEnvelopeError.ContextRequired=>true,_=>?}
+            if !rejected{return false}
+        }
+    }
+    true
+}
+
 priv fn contract_smoke() -> bool {
     let valid:Option<bool> = try valid_fixture()
     let bad_input:Option<bool> = try rejected_input_fixture()
@@ -91,7 +114,8 @@ priv fn contract_smoke() -> bool {
     let metadata:Option<bool> = try metadata_consumer_fixture()
     let publication:Option<bool> = try publication_fixture()
     let incoming:Option<bool> = try incoming_call_fixture()
-    incoming==.Some(true) && publication==.Some(true) && metadata==.Some(true) && references==.Some(true) && applicators==.Some(true) && validation==.Some(true) && valid==.Some(true) && bad_input==.Some(true) && bad_output==.Some(true) && remote==.Some(true) && invalid_remote==.Some(true)
+    let context_refusal:Option<bool> = try context_free_refusal_fixture()
+    context_refusal==.Some(true) && incoming==.Some(true) && publication==.Some(true) && metadata==.Some(true) && references==.Some(true) && applicators==.Some(true) && validation==.Some(true) && valid==.Some(true) && bad_input==.Some(true) && bad_output==.Some(true) && remote==.Some(true) && invalid_remote==.Some(true)
 }
 // Native exit status and freestanding WASM result exercise the SAME fixture.
 pub fn main() -> u8 { if contract_smoke() {0u8}else{1u8} }

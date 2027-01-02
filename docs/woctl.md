@@ -528,7 +528,16 @@ retained unchanged.
 verify authentication, provider identity, principal bindings, service
 permissions, selected method schemas, read-only hints or dry-run safety.
 Hosts must enforce those separately before explicitly invoking an
-implementation. The existing client request builder shares the known-field
+implementation. A host adapter that cannot interpret requested context may
+use `incoming.context_free_call()` instead of the unrestricted `call()`
+projection. It fails with `ContextRequired` if either identity or principal
+was supplied, even an empty identity. The typed service-window fixture makes
+this check before the explicit `wood.service.invoke` and rejects both
+context-bearing routes before any selected implementation can run.
+This checks absence of requested context, not permission to execute; the
+host still owns authentication and operation policy.
+
+The existing client request builder shares the known-field
 serializer but its explicit discovery/preflight and route-selection behavior
 is unchanged. No server transport, new network action or automatic dispatch
 is introduced. See Wode's pinned [remote host contract](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/docs/woctl/patterns.md#流与宿主).
