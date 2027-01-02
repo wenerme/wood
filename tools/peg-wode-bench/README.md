@@ -411,3 +411,49 @@ Node/Bun Peggy and WASM kernels; its timing window was interrupted before a
 complete receipt could be persisted. No performance result is claimed for
 this suite until a new complete receipt is validated. The default historical
 `--suite all` remains unchanged.
+
+### Measured MiniQuery Value closure baseline
+
+[Raw MiniQuery Value receipt](wode-miniquery-value-linux-x86_64.json): 560
+measured samples (eight groups, five engines, seven samples per group,
+two reversed engine orders). The strict receipt comparator passed.
+Every one of the 481 exact captures and all eight checksums passed
+pre-timing in the actual Native executable, Node/Bun Peggy and Node/Bun
+freestanding WASM kernels; both WASM hosts verified zero imports.
+Native and WASM artifacts reproduced the prior preflight artifact
+hashes byte-for-byte. Generated parser source: 79,953 bytes; Native
+benchmark executable: 392,064 bytes; freestanding WASM: 309,130 bytes
+(102,122 deterministic gzip bytes). The artifacts contain benchmark
+corpus/preflight code, not just the parser.
+
+Blood 0.0.30, clang/LLD 19.1.7, Peggy 5.1.1, Node 24.24.0 and Bun 1.4.5;
+Linux x86_64 AMD EPYC 9V74 (nine reported CPUs). The coordinated timing
+window was UTC 2027-01-02 04:19:26–04:22:27, with load averages
+1.08/0.66/0.34 → 1.37/1.01/0.54 and no competing team compiler jobs.
+This was shared hardware, not an exclusive physical host. The Native
+and WASM release builds took 5.145s and 32.226s before this window;
+generator timing is explicitly excluded.
+
+p50 microseconds per input, forward → reverse order (batch throughput,
+not request-tail latency):
+
+| Workload | Blood Native | Node Peggy | Node WASM kernel | Bun Peggy | Bun WASM kernel |
+|---|---:|---:|---:|---:|---:|
+| All 481 | 0.550→0.695 | 13.428→10.616 | 1.670→1.762 | 12.591→10.384 | 1.563→7.424 |
+| Accepted 227 | 0.557→0.597 | 3.684→4.549 | 1.405→1.242 | 8.789→6.237 | 1.213→1.301 |
+| Rejected 254 | 0.589→0.593 | 18.306→19.681 | 2.762→2.167 | 13.520→15.336 | 2.984→1.474 |
+| Short 424 | 0.555→0.663 | 11.312→12.537 | 1.964→1.626 | 12.302→10.565 | 1.971→1.807 |
+| Long 57 | 0.558→0.484 | 6.578→7.413 | 1.248→1.413 | 11.138→10.393 | 1.103→1.114 |
+| Value 253 | 0.503→0.524 | 9.975→10.167 | 1.247→1.547 | 14.487→10.962 | 1.574→1.560 |
+| ref 114 | 0.692→0.533 | 13.825→9.814 | 2.290→2.396 | 12.832→12.274 | 2.555→2.252 |
+| name 114 | 0.498→0.571 | 12.872→15.631 | 1.902→1.710 | 12.593→12.875 | 1.624→1.397 |
+
+Native had the lowest measured p50 in every group in both orders. Its
+accepted-only advantage over Node Peggy was 6.6x–7.6x; the mixed advantage
+was 15.3x–24.4x but is influenced by the different rejection mechanisms.
+Bun WASM's mixed group varied substantially by pass (1.563–7.424 µs).
+These are not interchangeable workloads, and the measurements exclude
+host transfer, startup and end-to-end UI operations. No full MiniQuery
+or universal PEG speedup is asserted. The actual measured source was
+base `f6bd165` with the exact reviewed benchmark harness overlay;
+receipt provenance records the dirty base and individual source hashes.
