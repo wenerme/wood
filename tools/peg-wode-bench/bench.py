@@ -83,6 +83,31 @@ VALUE_PINS={
 }
 
 
+# Exact default Main closure. Only the benchmark extension inputs are new.
+MAIN_SUITE="wode-miniquery-main"
+MAIN_SCOPE="exact normalized Wode MiniQuery Main 45-rule closure capture; same structural checksum incl IEEE f64 words and missing CASE else; rejected JS exceptions vs Blood None; no full 53-rule grammar or production typed AST timing"
+SUITES[MAIN_SUITE]=(283,242,"903fbbe4817b8cb482f4977caea57b46249db1895127b57e9914eacfca86c037")
+MAIN_PINS={
+    "tools/peg-wode-miniquery-main/capture.peggy":"278babe271262218ab43b8af98f89db77285fe09179163b75de6e6774e4e37ff",
+    "tools/peg-wode-miniquery-main/reference_init.peggy":"4d5aa863c6f5251d9b1b9ab14fb2867b665efe8169083ce8dc286b1b609c822d",
+    "tools/peg-wode-miniquery-main/bindings.json":"cf0c110af482ea7faaba45c0d145f706ccc088a61d66eb3a2f1005956f14dae4",
+    "tools/peg-wode-miniquery-main/origin.json":"da80c0e018601d191c35a25169d00a93062e03c66e2eec6448a33acf12c976be",
+    "tools/peg-wode-miniquery-main/corpus.json":"13b5f034ca0fedbff644a89d28427c4d6fb4d7d9cc44d52f1a70362999667c8f",
+    "tools/peg-wode-miniquery-full/oracle.cjs":"61239ecf81e52e1231e8726d99f0bbe09378c6ced89555312cbcd34784285495",
+    "tools/peg-wode-miniquery-expr/corpus.json":"9e57cd95694efb89ea5d3a7196af5e7f2a76e373e88a4682c9b280a8464bd0f0",
+    "examples/peg-wode-miniquery-main-generated/generated.blood":"903fbbe4817b8cb482f4977caea57b46249db1895127b57e9914eacfca86c037",
+    "examples/peg-wode-miniquery-main-generated/expected.blood":"b1cf693e671e4d28fba08a150b754534f7a55d0ca8e1b241b5500ebdd0ce328e",
+    "examples/peg-wode-miniquery-main-generated/hooks.blood":"76c5957046c4574054164e7c5aca10bad26633cf554771d135d8535d2e08f735",
+    "examples/peg-wode-miniquery-main-generated/oracle.blood":"901a1e9c896dda8f80bfbae89b9321b958ac3854071cf2ecb2191a51de83ba7d",
+    "examples/peg-wode-miniquery-main-generated/package.blood":"0826e24026a335cf3279a57d4261d2518eee658eed2b506bd3153ca08184c6d4",
+    "examples/peg-wode-miniquery-main-generated/oracle_tests.blood":"2288bf5f11ea3d691e99a588dfe661fd2398826ac4d009f23a1bb5a12004cfd7",
+    "tools/peg-wode-bench/miniquery-main-corpus.json":"6fa80e4a863950882d18c3ec2b8d2ff0d34cdef559a5e71e54d2d4b103aaed36",
+    "tools/peg-wode-bench/miniquery-main-oracle.cjs":"be6a42cd38a63b2b1f60d41d001acf51285e49955302fa8be0fe41527f23f2fe",
+    "tools/peg-wode-bench/miniquery-main-normalize.cjs":"8e654fe04ed688409cc228975209f45a6e904133bbe49d676c2c92bda02f7a83",
+}
+
+PRECOMPILED_SUITES=(VALUE_SUITE,MAIN_SUITE)
+PRETIMING_SUITES=(GRAMMAR_SUITE,*PRECOMPILED_SUITES)
 
 def grammar_oracle_variant(path):
     # The owner reviewed exactly 20 trailing ASCII spaces (one per line)
@@ -109,7 +134,7 @@ def selected_groups(ref,suite):
     threshold=3 if suite=="wode-string" else 8
     groups=[base,[c for c in base if c["accepted"]],[c for c in base if not c["accepted"]],
             [c for c in base if len(c["units"])<=threshold],[c for c in base if len(c["units"])>threshold]]
-    if long and suite!=GRAMMAR_SUITE: groups.extend([[c for c in long if c["accepted"]],[c for c in long if not c["accepted"]]])
+    if long and suite not in (GRAMMAR_SUITE,MAIN_SUITE): groups.extend([[c for c in long if c["accepted"]],[c for c in long if not c["accepted"]]])
     if suite in SEARCH_SUITE_PINS:
         if suite==SEARCH_SUITE: assert not long
         else: assert len(long)==18
@@ -137,6 +162,19 @@ def selected_groups(ref,suite):
                 assert all(c["accepted"]==(category!="late_rejected") for c in group)
                 assert all(c["start"]==0 if category=="realistic_main" else c["start"] in (17,29) for c in group)
                 groups.append(group)
+    if suite==MAIN_SUITE:
+        assert len(long)==18 and ref["allowedStarts"]==["Main"]
+        assert all(c["start"]==0 for c in base+long)
+        goldens=ref["upstreamGoldens"];indices=goldens["indices"]
+        assert goldens["count"]==len(indices)==len(set(indices))==48
+        assert all(0<=i<len(base) and base[i]["accepted"] for i in indices)
+        assert goldens["sourceCommit"]=="52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d"
+        assert ref["admittedCorpusSha256"]==MAIN_PINS["tools/peg-wode-miniquery-main/corpus.json"]
+        groups.append([base[i] for i in sorted(indices)])
+        for category in ("realistic_main","long_accepted","late_rejected"):
+            group=[c for c in long if c["benchmarkGroup"]==category]
+            assert len(group)==6 and all(c["accepted"]==(category!="late_rejected") for c in group)
+            groups.append(group)
     if suite==VALUE_SUITE:
         assert not long and ref["allowedStarts"]==["Value","ref","name"]
         groups.extend([[c for c in base if c["start"]==start] for start in range(3)])
@@ -147,6 +185,7 @@ def group_names(suite,count):
     names=NAMES[:5]+("main_only","upstream_goldens") if suite in SEARCH_SUITE_PINS else NAMES
     if suite==GRAMMAR_SUITE: names+=("realistic_main","long_accepted","late_rejected")
     if suite==VALUE_SUITE: names=NAMES[:5]+("value_start","ref_start","name_start")
+    if suite==MAIN_SUITE: names=NAMES[:5]+("upstream_goldens","realistic_main","long_accepted","late_rejected")
     return list(names[:count])
 
 
@@ -175,7 +214,7 @@ def summary(samples,counts,names=NAMES):
 def validate_inputs(suite,args,env):
     total,accepted,gen_hash=SUITES[suite]
     grammar=ROOT/f"tools/peg-{suite}/capture.peggy"
-    oracle=ROOT/f"tools/peg-{suite}/oracle.cjs"
+    oracle=HERE/"miniquery-main-oracle.cjs" if suite==MAIN_SUITE else ROOT/f"tools/peg-{suite}/oracle.cjs"
     corpus=HERE/f"{suite.removeprefix('wode-')}-corpus.json"
     source=ROOT/f"examples/peg-{suite}-generated/generated.blood"
     if suite in SEARCH_SUITE_PINS:
@@ -191,9 +230,19 @@ def validate_inputs(suite,args,env):
                 raise RuntimeError(f"MiniQuery Value benchmark source pin drift: {path}")
         if not args.wode or not env.get("PEGGY_MODULE"):
             raise RuntimeError("MiniQuery Value requires --wode pinned clone and PEGGY_MODULE installed Peggy5.1.1")
+    if suite==MAIN_SUITE:
+        for path,expected in MAIN_PINS.items():
+            if sha(ROOT/path)!=expected:
+                raise RuntimeError(f"MiniQuery Main benchmark source pin drift: {path}")
+        if not args.wode or not env.get("PEGGY_MODULE"):
+            raise RuntimeError("MiniQuery Main requires --wode pinned clone and PEGGY_MODULE installed Peggy5.1.1")
+        # Revalidate the complete 566-wrapper reference fixture, not merely
+        # a projected benchmark corpus. The independent benchmark oracle
+        # then verifies actual original and selected closure ASTs.
+        run([args.node,ROOT/"tools/peg-wode-miniquery-full/oracle.cjs",args.wode,env["PEGGY_MODULE"],"--check","main"],ROOT,env)
     assert sha(source)==gen_hash,f"{suite} generated source drift; review baseline"
     ref=json.loads(corpus.read_text())
-    oracle_args=[args.node,oracle,args.wode,env["PEGGY_MODULE"],"--corpus"] if suite==VALUE_SUITE else [args.node,oracle,"--corpus"]
+    oracle_args=[args.node,oracle,args.wode,env["PEGGY_MODULE"],"--corpus"] if suite in PRECOMPILED_SUITES else [args.node,oracle,"--corpus"]
     official=json.loads(run(oracle_args,ROOT,env)[0])
     assert ref==official,f"{suite} official corpus drift"
     cases=ref["cases"];base_cases=cases[:ref.get("baseCount",len(cases))]
@@ -208,7 +257,7 @@ def prepare(suite,args,env,common):
     grammar,oracle,corpus,source,ref,cases,base_cases,selected,totals,counts=validate_inputs(suite,args,env)
     group_masks=[sum(1<<i for i,g in enumerate(selected) if c in g) for c in cases]
     work=Path(tempfile.mkdtemp(prefix=f"wood-{suite}-bench.",dir=args.scratch)).resolve()
-    if suite==VALUE_SUITE:
+    if suite in PRECOMPILED_SUITES:
         # This admitted generated closure has no generator probe dependency.
         # Keep the benchmark workspace only parser/kernel/native packages.
         (work/"workspace.blood").write_text('Workspace { members:["examples/*"], toolchain:"0.0.30" }\n')
@@ -237,7 +286,7 @@ def prepare(suite,args,env,common):
     rows=[row(c,i) for i,c in enumerate(cases)]
     extended="\n".join("        ExtendedCase{input:"+row(c,i).strip().rstrip(",")+",value:"+
       (f".Some({val(c['value'])})" if c['accepted'] else ".None")+"}," for i,c in enumerate(cases) if i>=len(base_cases))
-    starts="\n".join(f"{i}u8=>.None," if suite==VALUE_SUITE and i==0 else
+    starts="\n".join(f"{i}u8=>.None," if suite in PRECOMPILED_SUITES and i==0 else
                     f"{i}u8=>.Some(["+",".join(f"{ord(u)}u16" for u in name)+"]),"
                     for i,name in enumerate(ref["allowedStarts"]))
     groups=[rows[i:i+32] for i in range(0,len(rows),32)]
@@ -253,7 +302,7 @@ def prepare(suite,args,env,common):
     native=work/"examples/peg-broader-bench-native"
     native_source=(HERE/"native.blood.in").read_text()
     native_caps=".Clock,.Stdio"
-    if suite in (GRAMMAR_SUITE,VALUE_SUITE):
+    if suite in PRETIMING_SUITES:
         # Verify the actual would-be timed native binary without timing it.
         native_caps+=",.Env"
         signature="needs {std.sys.Clock,std.sys.Stdio}"
@@ -280,7 +329,7 @@ def prepare(suite,args,env,common):
     target=work/"target";target.mkdir()
     build=[args.blood,"--frozen","build"];generator=target/"gen"
     generation=[];gen_build=None
-    if suite!=VALUE_SUITE:
+    if suite not in PRECOMPILED_SUITES:
         print(f"[{suite}] Building exact generator…",flush=True)
         _,gen_build=run(build+[f"wood.examples.peg_{suite.replace('-','_')}_probe.main","--release","-o",generator],work,env)
         for i in range(9):
@@ -319,6 +368,20 @@ def prepare(suite,args,env,common):
             start_rule_counts=[{"start":name,"accepted":sum(c["accepted"] for c in cases if c["start"]==i),
                                 "rejected":sum(not c["accepted"] for c in cases if c["start"]==i)}
                                for i,name in enumerate(ref["allowedStarts"])])
+    if suite==MAIN_SUITE:
+        result.update(scope=MAIN_SCOPE,
+            baseline_main_commit=run(["git","rev-parse","HEAD"],ROOT,env)[0].decode().strip(),
+            source_dirty=bool(run(["git","status","--porcelain"],ROOT,env)[0].strip()),
+            reference_init_sha256=MAIN_PINS[f"tools/peg-{suite}/reference_init.peggy"],
+            hooks_sha256=MAIN_PINS[f"examples/peg-{suite}-generated/hooks.blood"],
+            admitted_corpus_sha256=ref["admittedCorpusSha256"],
+            admitted_oracle_source_sha256=MAIN_PINS["tools/peg-wode-miniquery-full/oracle.cjs"],
+            main_normalizer_sha256=MAIN_PINS["tools/peg-wode-bench/miniquery-main-normalize.cjs"],
+            upstream_goldens=ref["upstreamGoldens"],benchmark_only_extension_count=len(cases)-len(base_cases),
+            generated_kernel_sha256=sha(kernel/"kernel.blood"),generated_native_sha256=sha(native/"main.blood"),
+            generator_benchmark="not executed; exact previously admitted generated source hash",
+            start_rule_counts=[{"start":"Main","accepted":sum(c["accepted"] for c in base_cases),
+                                "rejected":sum(not c["accepted"] for c in base_cases)}])
     if suite in SEARCH_SUITE_PINS:
         # New suite is not the historical c70c35a baseline. Record the
         # actual integrated source revision plus exact reviewed fixture pins.
@@ -337,7 +400,7 @@ def prepare(suite,args,env,common):
                 benchmark_only_extension_count=len(cases)-len(base_cases),
                 generated_native_sha256=sha(native/"main.blood"),
                 oracle_whitespace_variant=grammar_oracle_variant(source.parent/"oracle.blood"))
-    if suite in (GRAMMAR_SUITE,VALUE_SUITE):
+    if suite in PRETIMING_SUITES:
         # Before the requested timing window, execute exact canonical
         # and extension preflights in the *same built artifacts*.
         run([native_bin,"--preflight-only"],work,env)
@@ -385,11 +448,11 @@ def main():
     p.add_argument("--scratch",type=Path);p.add_argument("--output",type=Path)
     p.add_argument("--blood",default=os.environ.get("BLOOD_BIN","blood"));p.add_argument("--node",default="node")
     p.add_argument("--bun",help="official installed executable; optional independently measured Bun")
-    p.add_argument("--wode",type=Path,help="pinned Wode checkout required by exact MiniQuery Value oracle")
+    p.add_argument("--wode",type=Path,help="pinned Wode checkout required by exact MiniQuery oracles")
     p.add_argument("--suite",choices=[*SUITES,"all"],default="all")
     p.add_argument("--pause-file",type=Path,help="wait after builds for an external quiet timing window")
     p.add_argument("--verify-inputs",action="store_true",help="verify pinned corpus and JS normalization only; no Blood builds/timing")
-    p.add_argument("--prepare-sources-only",action="store_true",help="render isolated MiniQuery Value benchmark source, no compiler or timing")
+    p.add_argument("--prepare-sources-only",action="store_true",help="render isolated MiniQuery benchmark source, no compiler or timing")
     args=p.parse_args()
     env=os.environ.copy()
     if args.verify_inputs:
@@ -408,18 +471,18 @@ def main():
                           "blood_builds":False,"timed_samples":0,"verified_runtimes":runtimes}))
         return
     if args.prepare_sources_only:
-        if args.suite!=VALUE_SUITE or args.scratch is None:
-            p.error("--prepare-sources-only requires explicit MiniQuery Value suite and --scratch")
+        if args.suite not in PRECOMPILED_SUITES or args.scratch is None:
+            p.error("--prepare-sources-only requires explicit MiniQuery suite and --scratch")
         args.scratch.mkdir(parents=True,exist_ok=True)
-        print(json.dumps(prepare(VALUE_SUITE,args,env,{})))
+        print(json.dumps(prepare(args.suite,args,env,{})))
         return
-    if args.suite==VALUE_SUITE:
+    if args.suite in PRECOMPILED_SUITES:
         if args.pause_file is None:
-            p.error("MiniQuery Value requires --pause-file for preflight-before-timing coordination")
+            p.error("MiniQuery requires --pause-file for preflight-before-timing coordination")
         if args.pause_file.exists():
-            p.error("MiniQuery Value pause file must not already exist")
-        if args.output and (args.output/f"{VALUE_SUITE}-linux-x86_64.json").exists():
-            p.error("MiniQuery Value receipt already exists; preserve prior measurements")
+            p.error("MiniQuery pause file must not already exist")
+        if args.output and (args.output/f"{args.suite}-linux-x86_64.json").exists():
+            p.error("MiniQuery receipt already exists; preserve prior measurements")
     if args.scratch is None or args.output is None:
         p.error("--scratch and --output are required for timed benchmarks")
     args.scratch.mkdir(parents=True,exist_ok=True)
@@ -437,7 +500,7 @@ def main():
             "build_flags":{"native":["--frozen","--release"],"wasm":["--frozen","--release","--emit","cdylib","--target","wasm32-unknown-unknown"]},
             "samples_per_group":7,"warmup_batches":2,"calibration_consecutive_probes":2,"calibration_target_ns":100000000,
             "bun_requested":bool(args.bun)}
-    states=[prepare(s,args,env,common) for s in SUITES if args.suite==s or (args.suite=="all" and s not in SEARCH_SUITE_PINS and s!=VALUE_SUITE)]
+    states=[prepare(s,args,env,common) for s in SUITES if args.suite==s or (args.suite=="all" and s not in SEARCH_SUITE_PINS and s not in PRECOMPILED_SUITES)]
     print("ALL_BUILDS_READY",flush=True)
     if args.pause_file:
         import time

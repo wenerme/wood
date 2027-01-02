@@ -457,3 +457,139 @@ host transfer, startup and end-to-end UI operations. No full MiniQuery
 or universal PEG speedup is asserted. The actual measured source was
 base `f6bd165` with the exact reviewed benchmark harness overlay;
 receipt provenance records the dirty base and individual source hashes.
+
+## MiniQuery default Main closure benchmark (opt-in)
+
+The `wode-miniquery-main` suite measures the exact 45-rule default Main
+closure of the pinned Wode MiniQuery grammar. The base is all 283 Main
+rows from the independently verified Main/QueryExpr fixture: 242 accepted
+and 41 rejected, including 48 original Wode test inputs. QueryExpr is not
+separately timed because both wrappers have identical expected captures;
+the actual Blood preflight continues to verify both. The benchmark
+adds 18 independent original-vs-exact-closure extension inputs only:
+six realistic composite expressions, six long accepted expressions,
+and six corresponding late-rejected expressions. These extensions are
+not included in the base/mixed group or the 48 upstream goldens.
+
+For each base and extension input, the original upstream Peggy parser
+and extracted closure produce exactly equal raw ASTs (or both reject),
+then the normalized representation is compared against the independent
+previously admitted fixture for every base input. Every timed artifact
+must pass exact capture/resource preflight and per-group checksums before
+an external quiet timing window opens. Source admission pins all inputs,
+including the original/reference provenance, expected Blood fixture,
+trusted hooks, generated parser, benchmark oracle and normalizer.
+
+The exact benchmark corpus SHA256 is
+`6fa80e4a863950882d18c3ec2b8d2ff0d34cdef559a5e71e54d2d4b103aaed36`.
+
+| Group | Cases | Structural checksum per round |
+|---|---:|---:|
+| mixed | 283 | 5563966 |
+| accepted_only | 242 | 5562695 |
+| rejected_only | 41 | 1271 |
+| short_base (≤8 UTF-16 units) | 94 | 1623249 |
+| long_base (>8 UTF-16 units) | 189 | 3940717 |
+| upstream_goldens | 48 | 1093082 |
+| realistic_main | 6 | 318186 |
+| long_accepted | 6 | 3690214 |
+| late_rejected | 6 | 186 |
+
+This measures parser execution and equivalent semantic captures plus
+structural checksums. JS materializes the normalized tagged result before
+checksum traversal; the Blood hooks directly return that representation.
+It is not an isolated bare-recognition or unmodified JS AST latency test.
+WASM measures internal guest-kernel throughput, not per-query host bridge
+or JSON transfer, startup, browser end-to-end latency, or the future public
+typed AST. Rejected JS exceptions and Blood None are different mechanisms;
+report accepted-only separately. Do not extrapolate to all 53 rules,
+evaluation or parsing other languages. The prior Value/Search receipts
+and the default historical `--suite all` remain unchanged.
+
+Using a checkout containing the pinned Wode revision and the optional
+Peggy 5.1.1 reference dependency:
+
+```sh
+python tools/peg-wode-bench/bench.py --suite wode-miniquery-main \
+  --wode "$WODE" --verify-inputs --bun bun
+python tools/peg-wode-bench/bench.py --suite wode-miniquery-main \
+  --wode "$WODE" --prepare-sources-only --scratch /tmp/main-sources
+```
+
+Provide `PEGGY_MODULE` as the absolute path to the pinned Peggy module.
+These commands have been verified with Node 24.24.0 and Bun 1.4.5,
+and produce no timed samples or Blood builds. To measure, prepare fresh
+scratch/output directories and an initially absent pause marker:
+
+```sh
+python tools/peg-wode-bench/bench.py --suite wode-miniquery-main \
+  --wode "$WODE" --scratch /tmp/main-bench --output /tmp/main-receipts \
+  --pause-file /tmp/main-release --blood blood --bun bun
+```
+
+Release the marker only after exact preflights complete and competing
+compiler jobs have stopped. Two counterbalanced passes retain seven
+raw samples per engine/group; the strict comparator rejects missing
+or incorrectly ordered passes. There is no Main performance claim until
+both passes complete and the receipt has been independently checked.
+
+### Measured exact default Main baseline
+
+[Raw Main receipt](wode-miniquery-main-linux-x86_64.json): 630 measured
+samples (nine groups, five engines, seven samples per group, two
+reversed engine orders). The strict comparator passed. All 301 base
+and extension inputs, all nine structural checksums, the prior two-wrapper
+oracle, and resource checks passed the pre-timing gate in the actual
+compiled Native and both host WASM artifacts; Node/Bun Peggy independently
+passed exact capture verification. Both WASM hosts asserted zero imports.
+
+Blood 0.0.30, clang/LLD 19.1.7, Peggy 5.1.1, Node 24.24.0 and Bun 1.4.5;
+Linux x86_64 AMD EPYC 9V74 (nine reported CPUs). The quiet timing window
+was UTC 2027-01-02 05:02:57–05:06:27, load averages
+1.06/2.85/3.63 → 1.21/2.02/3.13, no concurrent team compiler jobs.
+Shared hardware, not exclusive physical CPUs. Native and WASM release
+builds took 125.27s and 211.78s before that window while other team
+compiler jobs were active; these are not controlled compilation timings.
+Generated parser source is 315,406 bytes. Benchmark Native executable:
+859,712 bytes (SHA256
+`00a9c27f77bbc2d0f1f6450ed893eb1002f59374be78fe38c063597dd613434e`);
+WASM: 884,023 bytes (245,073 deterministic gzip bytes; SHA256
+`840819098344e5143d00a925127a02a710ac6aaf02ddfe247435d6f5486871ba`).
+These include the golden corpus, extensions and preflight code.
+The actual measured revision was base `085e6a8` with the exact reviewed
+benchmark harness overlay, as recorded in the receipt.
+
+p50 microseconds per input, forward → reverse order (batch throughput,
+not per-request tail latency):
+
+| Workload | Blood Native | Node Peggy | Node WASM kernel | Bun Peggy | Bun WASM kernel |
+|---|---:|---:|---:|---:|---:|
+| Mixed 283 | 12.680→13.387 | 27.122→46.683 | 39.547→43.915 | 50.105→37.140 | 35.591→45.024 |
+| Accepted 242 | 13.769→16.706 | 23.436→16.522 | 37.628→44.473 | 28.721→33.446 | 57.126→43.664 |
+| Rejected 41 | 7.059→6.942 | 62.747→48.463 | 35.917→20.069 | 54.390→59.076 | 19.313→24.179 |
+| Short 94 | 9.848→9.277 | 20.904→23.914 | 24.203→26.510 | 30.260→29.667 | 19.103→28.400 |
+| Long base 189 | 17.197→14.813 | 26.533→29.077 | 46.492→42.864 | 24.283→40.320 | 39.582→36.724 |
+| Real Wode goldens 48 | 12.861→17.657 | 15.263→17.631 | 40.772→37.497 | 26.677→37.314 | 39.479→32.042 |
+| Realistic Main 6 | 59.157→49.555 | 48.387→50.928 | 153.094→110.149 | 73.090→84.661 | 133.413→127.360 |
+| Long accepted 6 | 320.374→404.840 | 216.738→237.929 | 1133.625→842.949 | 247.162→391.985 | 724.129→640.669 |
+| Late rejected 6 | 375.220→432.248 | 243.370→335.015 | 928.329→879.793 | 451.638→370.774 | 630.388→784.215 |
+
+The mixed group Native p50 is 2.1–3.5x faster than Node Peggy, but its
+41 rejected cases disproportionately affect JS timing through exception
+construction; result representation also matters. On accepted-only, the
+same-order Node/Blood ratio is 1.70x forward and 0.99x reverse (a near tie,
+with Native slightly slower in reverse). The 48 actual Wode test inputs likewise
+reach parity with Node in reverse; realistic composites change winner
+between the two orders. **Node Peggy is 1.5–1.7x faster than Native on the
+long accepted expressions**, and also wins both late-rejection passes.
+Bun Peggy also beats Native on long accepted workloads. WASM is generally
+slower than Native and JS for accepted expressions; this is guest kernel
+throughput, not host ABI latency. The results are workload- and
+order-dependent, not evidence for one universal speedup.
+
+The next optimization target is the long-expression construction path:
+inspect capture cloning/allocation and repeated logical-chain rebuilding
+before attempting changes, and rerun exact capture parity plus both
+measurement orders after each optimization. This is a hypothesis for
+profiling, not a measured root-cause attribution. No production typed AST,
+all-53-rule runtime, evaluation or end-to-end browser speed is claimed.
