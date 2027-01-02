@@ -53,3 +53,14 @@ test "direct containment validates collection literals before execution even wit
     let program:Result<Predicate,Error> =try compile(expr)
     assert program is .Err(.InvalidNumber)
 }
+
+test "compiled value truth returns unknown without collapsing it into false"{
+    let null_program=compile_value(.Literal{value:.Null})?
+    let row=std.json.Value.parse("{}")?
+    assert null_program.truth(row)?==wood.query.expr.Truth.Unknown
+    assert !null_program.matches(row)?
+    let program=compile_value(.Field{path:wood.query.expr.Path.new(["x"])})?
+    assert program.truth(std.json.Value.parse("{\"x\":false}")?)?==wood.query.expr.Truth.False
+    let raw:Result<wood.query.expr.Truth,Error> =try program.truth(std.json.Value.parse("{\"x\":[]}")?)
+    assert raw is .Err(.NonBoolean)
+}

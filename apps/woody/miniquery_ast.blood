@@ -1,0 +1,172 @@
+namespace wood.app.woody
+
+// Versioned CLI wire projection, not a replacement for the public typed AST.
+// Native parser retains overflow and lone surrogate values even when
+// evaluation or formatting must refuse them.
+@derive(Copy,Show)
+priv enum MiniqueryEncodeError{Limit,NumericInvariant}
+@derive(Copy)
+priv struct MiniqueryEncodeBudget{remaining_nodes:u64,remaining_units:u64}
+priv fn mq_charge(mut budget:MiniqueryEncodeBudget,units:u64) fails {MiniqueryEncodeError}{
+    if units>budget.remaining_units{fail .Limit}
+    budget.remaining_units=budget.remaining_units-units
+}
+priv fn mq_node(mut budget:MiniqueryEncodeBudget,depth:u64) fails {MiniqueryEncodeError}{
+    if depth>256u64||budget.remaining_nodes==0u64{fail .Limit}
+    budget.remaining_nodes=budget.remaining_nodes-1u64
+}
+priv fn mq_str(value:str)->std.json.Value{.Str{value:value.clone()}}
+priv fn mq_bool(value:bool)->std.json.Value{.Bool{value}}
+priv fn mq_finite_number(value:f64)->std.json.Value fails {MiniqueryEncodeError}{
+    if !value.is_finite(){fail .NumericInvariant}
+    let raw=""
+    if value==0.0{raw=if value.to_bits()==9223372036854775808u64{"-0"}else{"0"}}
+    else{std.text.push_f64_shortest_compact(mut raw,value)}
+    let back=std.num.parse_f64(raw) catch {_=>fail .NumericInvariant}
+    if back.to_bits()!=value.to_bits(){fail .NumericInvariant}
+    .Number{value:std.json.Number{text:move raw}}
+}
+priv fn mq_text_json(value:wood.lang.miniquery.ast.Text,mut budget:MiniqueryEncodeBudget)->std.json.Value fails {MiniqueryEncodeError}{
+    let units=value.utf16()
+    mq_charge(mut budget,units.len())?
+    let b=std.json.object()
+    let text:Result<str,std.Malformed> =try value.to_utf8()
+    match text{
+        .Ok{value:raw}=>b.push("utf8",mq_str(raw)),
+        .Err{..}=>{
+            let a=std.buf.new<std.json.Value>()
+            for unit in units{a.push(std.json.Value.from_u64(unit.to_u64()))}
+            b.push("utf16",.List{items:move a})
+        },
+    }
+    b.finish()
+}
+priv fn mq_name_json(name:wood.lang.miniquery.ast.Name,mut budget:MiniqueryEncodeBudget)->std.json.Value fails {MiniqueryEncodeError}{
+    let value=name.as_str()
+    mq_charge(mut budget,value.len())?
+    mq_str(value)
+}
+priv fn mq_literal_json(value:wood.lang.miniquery.ast.Literal,mut budget:MiniqueryEncodeBudget)->std.json.Value fails {MiniqueryEncodeError}{
+    let b=std.json.object()
+    match value{
+        .Null=>{b.push("kind",mq_str("null"));b.push("value",.Null)},
+        .Bool{value:v}=>{b.push("kind",mq_str("bool"));b.push("value",mq_bool(v))},
+        .Number{value:n}=>{
+            let v=n.as_f64()
+            b.push("kind",mq_str("number"))
+            b.push("bits",mq_str(std.text.show(n.bits())))
+            b.push("value",if v.is_finite(){mq_finite_number(v)?}else{.Null})
+        },
+        .Text{value:v}=>{b.push("kind",mq_str("text"));b.push("value",mq_text_json(v,mut budget)?)},
+    }
+    b.finish()
+}
+priv fn mq_value_json(value:wood.lang.miniquery.ast.Value,depth:u64,mut budget:MiniqueryEncodeBudget)->std.json.Value fails {MiniqueryEncodeError}{
+    mq_node(mut budget,depth)?
+    let b=std.json.object()
+    match value{
+        .Literal{value:literal}=>{
+            b.push("kind",mq_str("literal"))
+            b.push("literal",mq_literal_json(literal,mut budget)?)
+        },
+        .Ref{segments}=>{
+            b.push("kind",mq_str("ref"))
+            let names=std.buf.new<std.json.Value>()
+            for name in segments{names.push(mq_name_json(name,mut budget)?)}
+            b.push("segments",.List{items:move names})
+        },
+    }
+    b.finish()
+}
+priv fn mq_values_json(values:Vec<wood.lang.miniquery.ast.Value>,depth:u64,mut budget:MiniqueryEncodeBudget)->std.json.Value fails {MiniqueryEncodeError}{
+    let out=std.buf.new<std.json.Value>()
+    for item in values{out.push(mq_value_json(item,depth,mut budget)?)}
+    .List{items:move out}
+}
+priv fn mq_binary_op(op:wood.lang.miniquery.ast.BinaryOp)->str{
+    match op{.Add=>"+",.Subtract=>"-",.Multiply=>"*",.Divide=>"/",.Remainder=>"%"}
+}
+priv fn mq_compare_op(op:wood.lang.miniquery.ast.CompareOp)->str{
+    match op{
+        .Eq=>"=",.Ne=>"!=", .NeAngle=>"<>",.Gt=>">",.Ge=>">=",.Lt=>"<",.Le=>"<=",
+        .In=>"IN",.NotIn=>"NOT IN",.Between=>"BETWEEN",.NotBetween=>"NOT BETWEEN",
+        .Like=>"LIKE",.NotLike=>"NOT LIKE",.Is=>"IS",.IsNot=>"IS NOT",
+        .Contains=>"@>",.ContainedBy=>"<@",.Regex=>"~",
+    }
+}
+priv fn mq_optional_expr_json(value:Option<Box<wood.lang.miniquery.ast.Expr>>,depth:u64,mut budget:MiniqueryEncodeBudget)->std.json.Value fails {MiniqueryEncodeError}{
+    if value is .Some(expr){mq_expr_json(expr.view(),depth,mut budget)?}else{.Null}
+}
+priv fn mq_expr_json(expr:wood.lang.miniquery.ast.Expr,depth:u64,mut budget:MiniqueryEncodeBudget)->std.json.Value fails {MiniqueryEncodeError}{
+    if expr is .Value{value}{return mq_value_json(value,depth,mut budget)?}
+    mq_node(mut budget,depth)?
+    let b=std.json.object()
+    match expr{
+        .Value{..}=>fail .NumericInvariant,
+        .List{items}=>{
+            b.push("kind",mq_str("list"));b.push("items",mq_values_json(items,depth+1u64,mut budget)?)
+        },
+        .Function{name,args}=>{
+            b.push("kind",mq_str("function"));b.push("name",mq_name_json(name,mut budget)?)
+            b.push("args",mq_values_json(args,depth+1u64,mut budget)?)
+        },
+        .Binary{operator,left,right}=>{
+            b.push("kind",mq_str("binary"));b.push("op",mq_str(mq_binary_op(operator)))
+            b.push("left",mq_expr_json(left.view(),depth+1u64,mut budget)?)
+            b.push("right",mq_expr_json(right.view(),depth+1u64,mut budget)?)
+        },
+        .Compare{operator,left,right}=>{
+            b.push("kind",mq_str("compare"));b.push("op",mq_str(mq_compare_op(operator)))
+            b.push("left",mq_expr_json(left.view(),depth+1u64,mut budget)?)
+            b.push("right",mq_expr_json(right.view(),depth+1u64,mut budget)?)
+        },
+        .Logic{operator,items}=>{
+            b.push("kind",mq_str("logic"));b.push("op",mq_str(if operator==.And{"AND"}else{"OR"}))
+            let out=std.buf.new<std.json.Value>()
+            for item in items{out.push(mq_expr_json(item,depth+1u64,mut budget)?)}
+            b.push("items",.List{items:move out})
+        },
+        .Unary{operator:.Not,operand}=>{
+            b.push("kind",mq_str("unary"));b.push("op",mq_str("NOT"))
+            b.push("operand",mq_expr_json(operand.view(),depth+1u64,mut budget)?)
+        },
+        .Case{condition,clauses,otherwise}=>{
+            b.push("kind",mq_str("case"))
+            b.push("condition",mq_optional_expr_json(condition,depth+1u64,mut budget)?)
+            let out=std.buf.new<std.json.Value>()
+            for clause in clauses{
+                let item=std.json.object()
+                item.push("when",mq_expr_json(clause.when_expr.view(),depth+1u64,mut budget)?)
+                item.push("then",mq_expr_json(clause.then_expr.view(),depth+1u64,mut budget)?)
+                out.push(item.finish())
+            }
+            b.push("clauses",.List{items:move out})
+            b.push("otherwise",mq_optional_expr_json(otherwise,depth+1u64,mut budget)?)
+        },
+    }
+    b.finish()
+}
+priv fn miniquery_ast_json(expr:wood.lang.miniquery.ast.Expr)->str fails {MiniqueryEncodeError}{
+    let budget=MiniqueryEncodeBudget{remaining_nodes:8192,remaining_units:1048576}
+    let b=std.json.object()
+    b.push("format",mq_str("wood.miniquery.ast/1"))
+    b.push("expr",mq_expr_json(expr,0u64,mut budget)?)
+    let encoded=b.finish().encode()
+    if encoded.len()>4194304u64{fail .Limit}
+    move encoded
+}
+priv fn miniquery_scalar_json(value:wood.query.expr.Scalar)->str fails {MiniqueryEncodeError}{
+    let b=std.json.object()
+    match value{
+        .Null=>{b.push("kind",mq_str("null"));b.push("value",.Null)},
+        .Bool{value:v}=>{b.push("kind",mq_str("bool"));b.push("value",mq_bool(v))},
+        .Number{value:v}=>{
+            b.push("kind",mq_str("number"));b.push("bits",mq_str(std.text.show(v.to_bits())))
+            b.push("value",mq_finite_number(v)?)
+        },
+        .Text{value:v}=>{b.push("kind",mq_str("text"));b.push("value",mq_str(v))},
+    }
+    let encoded=b.finish().encode()
+    if encoded.len()>4194304u64{fail .Limit}
+    move encoded
+}

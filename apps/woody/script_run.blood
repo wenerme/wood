@@ -1,7 +1,7 @@
 namespace wood.app.woody
 
 @derive(Copy)
-priv enum ScriptRunError { UnsupportedDependency, DuplicateDependency, InvalidPath, Limit, Compiler }
+priv enum ScriptRunError { UnsupportedDependency, DuplicateDependency, InvalidPath, Limit, Compiler, Metadata }
 
 @derive(Copy)
 priv struct ScriptCopyBudget { entries:u64 = 0, bytes:u64 = 0 }
@@ -10,15 +10,21 @@ priv fn script_copy_tree(src:str,dst:str,depth:u64,mut budget:ScriptCopyBudget) 
     std.sys.Fs.make_dir_all(dst)?
     for item in std.sys.Fs.list(src)? {
         if item.name=="."||item.name==".."||item.name.len()==0u64||item.name.contains("/")||item.name.contains("\\"){fail .InvalidPath}
-        if budget.entries>=1024u64{fail .Limit}
+        if budget.entries>=4096u64{fail .Limit}
         budget.entries=budget.entries+1u64
         let source_path=std.path.join(src,item.name)
         let dest_path=std.path.join(dst,item.name)
         match item.kind {
-            .Dir=>script_copy_tree(source_path,dest_path,depth+1u64,mut budget)?,
+            .Dir=>{
+                // A nested package is its own native source boundary, staged
+                // independently if selected. Never absorb sibling package code.
+                if item.name!=".git"&&item.name!=".wood"&&item.name!=".blood"&&item.name!="target"&&item.name!="node_modules"&&!std.sys.Fs.exists(std.path.join(source_path,"package.blood"))?{
+                    script_copy_tree(source_path,dest_path,depth+1u64,mut budget)?
+                }
+            },
             .File=>{
                 let bytes=std.sys.Fs.read_regular_bounded_nofollow(source_path,1048576u64)?
-                if bytes.len()>8388608u64-budget.bytes{fail .Limit}
+                if bytes.len()>33554432u64-budget.bytes{fail .Limit}
                 budget.bytes=budget.bytes+bytes.len()
                 std.sys.Fs.write_atomic(dest_path,bytes.view_of())?
             },
@@ -26,31 +32,20 @@ priv fn script_copy_tree(src:str,dst:str,depth:u64,mut budget:ScriptCopyBudget) 
         }
     }
 }
-priv struct ScriptPlan { requested:Vec<str>, paths:Vec<str> }
-priv fn script_plan(deps:Vec<str>)->ScriptPlan fails {ScriptRunError} {
-    let requested=Vec.new<str>()
-    let peg=false
-    let expr=false
-    let evalq=false
-    let doc=false
-    let json=false
-    for dep in deps {
-        for existing in requested {if existing==dep {fail .DuplicateDependency}}
-        if dep=="wood.peg"{peg=true}
-        else if dep=="wood.query.expr"{expr=true}
-        else if dep=="wood.query.eval"{evalq=true;expr=true;json=true}
-        else if dep=="wood.query.doc"{doc=true;evalq=true;expr=true;json=true}
-        else if dep=="wood.json"{json=true}
-        else{fail .UnsupportedDependency}
-        requested.push(dep.clone())
+// Refuse symlink components in a declared package directory. Directory
+// checks and bounded file reads protect a trusted local checkout against
+// accidental traversal, not concurrent adversarial filesystem mutation.
+priv fn script_validate_dir(root:str,relative:str) needs {std.sys.Fs} fails {std.sys.IoError,ScriptRunError}{
+    if !script_relative_path(relative){fail .InvalidPath}
+    let path=root.clone()
+    for segment in relative.split("/"){
+        let found=false
+        for item in std.sys.Fs.list(path)?{
+            if item.name==segment{if !(item.kind is .Dir){fail .InvalidPath};found=true}
+        }
+        if !found{fail .InvalidPath}
+        path=std.path.join(path,segment)
     }
-    let paths=Vec.new<str>()
-    if peg{paths.push("pkg/peg")}
-    if expr{paths.push("pkg/query/expr")}
-    if evalq{paths.push("pkg/query/eval")}
-    if doc{paths.push("pkg/query/doc")}
-    if json{paths.push("pkg/json")}
-    ScriptPlan{requested:move requested,paths:move paths}
 }
 priv fn script_prepare(root:str,script:str,work:str,plan:ScriptPlan) needs {std.sys.Fs} fails {std.sys.IoError,ScriptRunError} {
     if !script.ends_with(".blood"){fail .InvalidPath}
@@ -62,6 +57,7 @@ priv fn script_prepare(root:str,script:str,work:str,plan:ScriptPlan) needs {std.
     members.push_str("Workspace {\n members: [\"app\"")
     let budget=ScriptCopyBudget{}
     for rel in plan.paths {
+        script_validate_dir(root,rel)?
         script_copy_tree(std.path.join(root,rel),std.path.join(work,rel),0u64,mut budget)?
         members.push_str(", \"$rel\"")
     }
@@ -76,7 +72,7 @@ priv fn script_prepare(root:str,script:str,work:str,plan:ScriptPlan) needs {std.
 }
 priv fn script_environment(temp:str,cache:str)->Vec<str> needs {std.sys.Env,std.sys.Fs} fails {std.sys.IoError} {
     let env=Vec.new<str>()
-    for key in ["PATH","LD_LIBRARY_PATH","BLOOD_CC","BLOOD_WASM_LD"] {
+    for key in ["PATH","LD_LIBRARY_PATH","BLOOD_CC","BLOOD_WASM_LD","BLOOD_JOBS"] {
         if std.sys.Env.var(key) is .Some(value){env.push("$key=$value")}
     }
     let home=std.path.join(temp,"home")
@@ -110,25 +106,66 @@ priv fn script_spawn(cmd:std.sys.Command,input:std.sys.StdinMode,output:std.sys.
     }
 }
 priv struct ScriptOptions { workspace:str, blood_path:str, cache_path:str, script:str, deps:Vec<str>, args:Vec<str> }
+priv fn path_within(parent:str,child:str)->bool{child==parent||child.starts_with("$parent/")}
+priv fn script_cache(root:str,temp:str,explicit:str)->str needs {std.sys.Env,std.sys.Fs} fails {std.sys.IoError,ScriptRunError}{
+    let configured=if explicit.is_empty(){std.sys.Env.var("BLOOD_CACHE_DIR").unwrap_or("")}else{explicit.clone()}
+    let cache_root=if configured.is_empty(){
+        let xdg=std.sys.Env.var("XDG_CACHE_HOME").unwrap_or("")
+        let home=std.sys.Env.var("HOME").unwrap_or("")
+        if !xdg.is_empty(){std.path.join(xdg,"wood/woody-script")}
+        else if !home.is_empty(){std.path.join(home,".cache/wood/woody-script")}
+        else{fail .InvalidPath}
+    }else{configured.clone()}
+    let path=std.path.resolve(cache_root)?
+    // Do not create a user-provided cache inside the source checkout.
+    if path_within(root,path)||path_within(std.path.join(temp,"workspace"),path){fail .InvalidPath}
+    std.sys.Fs.make_dir_all(path)?
+    let resolved=std.path.resolve(path)?
+    if path_within(root,resolved)||path_within(std.path.join(temp,"workspace"),resolved){fail .InvalidPath}
+    resolved
+}
+priv fn script_compiler_matches(path:str,work:str,env:Vec<str>)->bool needs {std.sys.Process}{
+    let probe=script_command(path,work,["--version"],env)
+    probe.stdout=.Capture;probe.stderr=.Capture;probe.timeout_ns=10000000000u64
+    let version=std.sys.Process.run_status(probe) catch {std.sys.IoError{..}=>return false}
+    let .Code{code}=version.status else{return false}
+    code==0u8&&version.stdout.starts_with("blood 0.0.30 ")
+}
+priv fn script_compiler(root:str,work:str,explicit:str,env:Vec<str>)->str needs {std.sys.Env,std.sys.Fs,std.sys.Process} fails {std.sys.IoError,ScriptRunError}{
+    let configured=if explicit.is_empty(){std.sys.Env.var("BLOOD_BIN").unwrap_or("")}else{explicit.clone()}
+    if !configured.is_empty(){
+        let path=std.path.resolve(configured)?
+        if !script_compiler_matches(path,work,env){fail .Compiler}
+        return path
+    }
+    // Same local release layout as bootstrap; probe the actual binary so a
+    // stale/wrong-platform installation cannot silently satisfy the pin.
+    for host in ["linux-x86_64","linux-arm64","macos-arm64"]{
+        let path=std.path.join(root,".wood/toolchains/blood-0.0.30-$host/blood")
+        if std.sys.Fs.exists(path)?&&script_compiler_matches(path,work,env){return path}
+    }
+    if script_compiler_matches("blood",work,env){return "blood"}
+    fail .Compiler
+}
 priv fn script_run_inner(temp:str,options:ScriptOptions)->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Process} fails {std.sys.IoError,ScriptRunError} {
     let root=std.path.resolve(options.workspace)?
-    let blood_path=if options.blood_path.len()==0u64 { std.sys.Env.var("BLOOD_BIN").unwrap_or("") } else {options.blood_path.clone()}
-    let cache_path=if options.cache_path.len()==0u64 { std.sys.Env.var("BLOOD_CACHE_DIR").unwrap_or("") } else {options.cache_path.clone()}
-    if blood_path.len()==0u64 || cache_path.len()==0u64 {fail .InvalidPath}
-    let blood=std.path.resolve(blood_path)?
-    std.sys.Fs.make_dir_all(cache_path)?
-    let cache=std.path.resolve(cache_path)?
     let _=std.sys.Fs.read_regular_bounded_nofollow(std.path.join(root,"workspace.blood"),1048576u64)?
     let work=std.path.join(temp,"workspace")
     std.sys.Fs.make_dir_all(work)?
-    let plan=script_plan(options.deps)?
-    script_prepare(root,options.script,work,plan)?
+    let cache=script_cache(root,temp,options.cache_path)?
     let env=script_environment(temp,cache)?
-    let probe=script_command(blood,work,["--version"],env)
-    probe.stdout=.Capture;probe.stderr=.Capture;probe.timeout_ns=10000000000u64
-    let version=std.sys.Process.run_status(probe)?
-    let .Code{code}=version.status else {fail .Compiler}
-    if code!=0u8||!version.stdout.starts_with("blood 0.0.30 "){fail .Compiler}
+    let blood=script_compiler(root,work,options.blood_path,env)?
+    // The compiler supplies authoritative package identities, sources and
+    // dependencies; `pkg graph` is offline/read-only and opens no store.
+    let graph=decode_workspace_graph(read_workspace_graph(blood,root,env)?,root)?
+    let plan=script_plan(graph,options.deps)?
+    verify_script_members(blood,root,plan,env)?
+    script_prepare(root,options.script,work,plan)?
+    // Revalidate staged manifests, package graph and capabilities against the
+    // original plan before lock/run; no edits to the original manifests.
+    let staged=decode_workspace_graph(read_workspace_graph(blood,work,env)?,work)?
+    verify_staged_graph(staged,plan)?
+    verify_script_members(blood,work,plan,env)?
     let lock=script_spawn(script_command(blood,work,["pkg","lock","--offline"],env),.Null,.Null)?
     if lock!=0u8{return lock}
     let argv:Vec<str>=["--db",std.path.join(temp,"store"),"--frozen","run","--offline","wood.script.main","--"]
@@ -137,13 +174,14 @@ priv fn script_run_inner(temp:str,options:ScriptOptions)->u8 needs {std.sys.Env,
 }
 /// Run a trusted local script. Offline pkg mode is not an OS sandbox.
 priv fn run_local_script(options:ScriptOptions)->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Process,std.sys.Stdio} {
-    let temp=std.test.TempDir.with_prefix("woody-script") catch {_=>{std.sys.Stdio.eprintln("woody run: temporary workspace unavailable");return 1u8}}
+    let temp=std.test.TempDir.new_in("/tmp","woody-script") catch {_=>{std.sys.Stdio.eprintln("woody run: temporary workspace unavailable");return 1u8}}
     let result=script_run_inner(temp.path(),options) catch {
-        ScriptRunError.UnsupportedDependency=>{std.sys.Stdio.eprintln("woody run: unsupported local dependency");2u8},
+        ScriptRunError.UnsupportedDependency=>{std.sys.Stdio.eprintln("woody run: unsupported local dependency (requires public pure workspace libraries; no external, internal, host-capability or FFI members)");2u8},
         ScriptRunError.DuplicateDependency=>{std.sys.Stdio.eprintln("woody run: duplicate dependency");2u8},
-        ScriptRunError.InvalidPath=>{std.sys.Stdio.eprintln("woody run: invalid local source path or missing --blood/BLOOD_BIN or --cache-dir/BLOOD_CACHE_DIR");2u8},
+        ScriptRunError.InvalidPath=>{std.sys.Stdio.eprintln("woody run: invalid local source path or cache inside checkout");2u8},
         ScriptRunError.Limit=>{std.sys.Stdio.eprintln("woody run: package copy limit exceeded");2u8},
-        ScriptRunError.Compiler=>{std.sys.Stdio.eprintln("woody run: expected pinned Blood 0.0.30");2u8},
+        ScriptRunError.Compiler=>{std.sys.Stdio.eprintln("woody run: expected pinned Blood 0.0.30 (use --blood or BLOOD_BIN, bootstrap or PATH)");2u8},
+        ScriptRunError.Metadata=>{std.sys.Stdio.eprintln("woody run: invalid or changed Blood workspace metadata");2u8},
         std.sys.IoError{..}=>{std.sys.Stdio.eprintln("woody run: unable to stage or execute script");1u8},
     }
     std.test.TempDir.close_quiet(move temp)

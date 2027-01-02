@@ -220,3 +220,7 @@ miniquery-resource-boundary-reference wode:
 
 json-divisibility-reference:
     python3 scripts/check-json-divisibility.py
+
+# Independent actual generated-front-end CLI comparison; explicit pinned Wode checkout.
+miniquery-cli-reference wode receipt="target/miniquery-cli-reference.json":
+    node tools/woody-lang-miniquery/oracle.mjs target/woody "{{wode}}" "{{receipt}}"

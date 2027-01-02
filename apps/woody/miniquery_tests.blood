@@ -1,0 +1,84 @@
+namespace wood.app.woody
+
+test "Woody MiniQuery generated parse retains native CASE and exact numeric bits" {
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("CASE a WHEN -0 THEN NULL ELSE 2+3 END")
+        assert run(["lang","miniquery","parse","--stdin"])?==0u8
+        let text=std.sys.Stdio.Capture.stdout_text()?
+        assert text.contains("\"format\":\"wood.miniquery.ast/1\"")
+        assert text.contains("\"kind\":\"case\"")&&text.contains("\"bits\":\"9223372036854775808\"")
+        assert text.contains("\"kind\":\"binary\"")
+        assert std.sys.Stdio.Capture.stderr_text()?==""
+    }
+}
+test "Woody generated and legacy formatting have explicit modes and no silent fallback"{
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        assert run(["lang","miniquery","fmt","--frontend","generated","1+2*3"])?==0u8
+        assert std.sys.Stdio.Capture.stdout_text()?=="(1 + (2 * 3))\n"
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        assert run(["lang","miniquery","fmt","1+2*3"])?==2u8
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("arithmetic")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        assert run(["lang","miniquery","fmt","--frontend","nope","1"])?==2u8
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("\"stage\":\"option\"")
+    }
+}
+test "Woody generated scalar and strict predicate distinguish null, number and boolean" {
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("{\"a\":4}")
+        assert run(["lang","miniquery","eval","--frontend","generated","--mode","scalar","--query","CASE WHEN a > 0 THEN a*2 ELSE 0 END","--input","-"])?==0u8
+        assert std.sys.Stdio.Capture.stdout_text()?=="{\"kind\":\"number\",\"bits\":\"4620693217682128896\",\"value\":8}\n"
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("{}")
+        assert run(["lang","miniquery","eval","--frontend","generated","--query","a+1>0","--input","-"])?==0u8
+        assert std.sys.Stdio.Capture.stdout_text()?=="{\"matches\":false,\"truth\":\"unknown\"}\n"
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("{}")
+        assert run(["lang","miniquery","eval","--frontend","generated","--query","1+2","--input","-"])?==2u8
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("NonBoolean")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("{\"a\":[1,2]}")
+        assert run(["lang","miniquery","eval","--frontend","generated","--query","a","--input","-"])?==2u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("NonBoolean")
+    }
+}
+test "Woody generated MiniQuery errors retain stages and do not consume record prematurely"{
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("{}")
+        assert run(["lang","miniquery","eval","--frontend","generated","--mode","scalar","--query","not_length(1)","--input","-"])?==2u8
+        assert std.sys.Stdio.Capture.stdin_left()==2u64
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("\"stage\":\"lower\"")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("{}")
+        assert run(["lang","miniquery","eval","--mode","scalar","--query","1","--input","-"])?==2u8
+        assert std.sys.Stdio.Capture.stdin_left()==2u64
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("\"stage\":\"option\"")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        assert run(["lang","miniquery","parse","((((((((a=1))))))))"])?==2u8
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("DepthLimit")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        assert run(["lang","miniquery","parse","a ILIKE 'x'"])?==2u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("NoMatch")
+    }
+}
+test "Woody AST wire preserves isolated UTF16 and nonfinite numbers as data before lowering"{
+    let raw=wood.lang.miniquery.parse_ast_units([34u16,55296u16,34u16],wood.lang.miniquery.AstLimits.defaults())?
+    let text=miniquery_ast_json(raw)?
+    assert text.contains("\"utf16\":[55296]")
+    let overflow:wood.lang.miniquery.ast.Expr=.Value{value:.Literal{value:.Number{value:wood.lang.miniquery.ast.Number.from_bits(9218868437227405312u64)}}}
+    let encoded=miniquery_ast_json(overflow)?
+    assert encoded.contains("\"bits\":\"9218868437227405312\",\"value\":null")
+}

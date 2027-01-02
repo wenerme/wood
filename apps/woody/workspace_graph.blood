@@ -1,0 +1,205 @@
+namespace wood.app.woody
+
+// The pinned Blood CLI owns manifest interpretation and package resolution.
+// These are its versioned structured outputs, not a second manifest parser.
+@derive(std.Json)
+priv struct WorkspaceEdge { pub name:str, pub kind:str, pub target:Option<str> }
+@derive(std.Json)
+priv struct WorkspaceMember { pub name:str, pub dir:str, pub version:str, pub deps:Vec<WorkspaceEdge>, pub test_deps:Vec<WorkspaceEdge> }
+@derive(std.Json)
+priv struct WorkspaceGraph {
+    pub schema_version:u64
+    pub ok:bool
+    pub command:str
+    pub workspace:bool
+    pub root:str
+    pub toolchain:str
+    pub members:Vec<WorkspaceMember>
+}
+@derive(std.Json)
+priv struct WorkspaceSource { pub kind:str, pub path:str }
+@derive(std.Json)
+priv struct WorkspaceInfo {
+    pub ok:bool
+    pub command:str
+    pub name:str
+    pub version:str
+    pub source:WorkspaceSource
+    pub test_only:bool
+    pub deps:Vec<str>
+    pub test_deps:Vec<str> = []
+    pub caps:Vec<str>
+    pub allow_ffi:bool
+    pub src:str
+    pub entry:Option<str>
+}
+
+// Restrict names inserted into a staging manifest to unambiguous local Wood
+// namespace names; compiler metadata remains the authority for membership.
+priv fn script_package_name(name:str)->bool{
+    if !name.starts_with("wood.")||name.len()>256u64||name.len()<=5u64{return false}
+    let segment=false
+    for unit in std.utf16.utf8_to_utf16(name){
+        if unit==46u16{
+            if !segment{return false};segment=false
+        }else if (unit>=65u16&&unit<=90u16)||(unit>=97u16&&unit<=122u16)||(unit>=48u16&&unit<=57u16)||unit==95u16||unit==45u16{segment=true}
+        else{return false}
+    }
+    segment
+}
+priv fn script_path_segment(segment:str)->bool{
+    if segment=="."||segment==".."||segment.is_empty(){return false}
+    for unit in std.utf16.utf8_to_utf16(segment){
+        if !((unit>=65u16&&unit<=90u16)||(unit>=97u16&&unit<=122u16)||(unit>=48u16&&unit<=57u16)||unit==95u16||unit==45u16||unit==46u16){return false}
+    }
+    true
+}
+priv fn script_relative_path(path:str)->bool{
+    if path.is_empty()||path.len()>4096u64||path.starts_with("/")||path.ends_with("/"){return false}
+    for segment in path.split("/"){if !script_path_segment(segment){return false}}
+    true
+}
+priv fn graph_member(graph:WorkspaceGraph,name:str)->Option<WorkspaceMember>{
+    for member in graph.members{if member.name==name{return .Some(member.clone())}}
+    .None
+}
+priv fn decode_workspace_graph(text:str,root:str)->WorkspaceGraph fails {ScriptRunError}{
+    if text.len()>2097152u64{fail .Limit}
+    let graph=std.json.decode<WorkspaceGraph>(text) catch {_=>fail .Metadata}
+    if graph.schema_version!=1u64||!graph.ok||graph.command!="graph"||!graph.workspace||graph.root!=root||graph.toolchain!="0.0.30"{fail .Metadata}
+    if graph.members.len()>512u64{fail .Limit}
+    let names=std.Set.new<str>();let dirs=std.Set.new<str>()
+    for member in graph.members{
+        if names.contains(member.name)||dirs.contains(member.dir){fail .Metadata}
+        names.insert(member.name.clone());dirs.insert(member.dir.clone())
+        if member.deps.len()+member.test_deps.len()>512u64{fail .Limit}
+    }
+    graph
+}
+priv fn decode_workspace_info(text:str,name:str)->WorkspaceInfo fails {ScriptRunError}{
+    if text.len()>131072u64{fail .Limit}
+    let info=std.json.decode<WorkspaceInfo>(text) catch {_=>fail .Metadata}
+    if !info.ok||info.command!="info"||info.name!=name{fail .Metadata}
+    info
+}
+priv fn script_edge_target(edge:WorkspaceEdge)->str fails {ScriptRunError}{
+    if edge.kind!="workspace"{fail .UnsupportedDependency}
+    let .Some(target)=edge.target else{fail .Metadata}
+    if target!=edge.name{fail .UnsupportedDependency}
+    target.clone()
+}
+priv struct ScriptPlan { requested:Vec<str>, members:Vec<WorkspaceMember>, paths:Vec<str> }
+priv fn script_plan(graph:WorkspaceGraph,deps:Vec<str>)->ScriptPlan fails {ScriptRunError}{
+    if deps.len()>64u64{fail .Limit}
+    let requested=Vec.new<str>();let pending=Vec.new<str>();let selected=std.Set.new<str>()
+    for dep in deps{
+        if !script_package_name(dep){fail .UnsupportedDependency}
+        for existing in requested{if existing==dep{fail .DuplicateDependency}}
+        requested.push(dep.clone());pending.push(dep.clone())
+    }
+    while !pending.is_empty(){
+        let name=pending.pop() catch {_=>fail .Metadata}
+        if selected.contains(name){continue}
+        let .Some(member)=graph_member(graph,name) else{fail .UnsupportedDependency}
+        if !script_package_name(member.name)||!member.dir.starts_with("pkg/")||!script_relative_path(member.dir){fail .UnsupportedDependency}
+        if selected.len()>=128u64{fail .Limit}
+        selected.insert(name.clone())
+        // The actual pinned compiler resolves test_deps even when only a
+        // script is run. Preserve manifests and stage both closures; tests
+        // are not executed and no test capabilities are granted to script.
+        for edge in member.deps{let target=script_edge_target(edge)?;if !selected.contains(target){pending.push(target)}}
+        for edge in member.test_deps{let target=script_edge_target(edge)?;if !selected.contains(target){pending.push(target)}}
+        if pending.len()>8192u64{fail .Limit}
+    }
+    let members=Vec.new<WorkspaceMember>();let paths=Vec.new<str>()
+    // Native graph order is stable for the pinned compiler; no DFS order or
+    // arbitrary filesystem enumeration leaks into workspace manifests.
+    for member in graph.members{if selected.contains(member.name){members.push(member.clone());paths.push(member.dir.clone())}}
+    ScriptPlan{requested:move requested,members:move members,paths:move paths}
+}
+priv fn same_edge_names(edges:Vec<WorkspaceEdge>,names:Vec<str>)->bool{
+    if edges.len()!=names.len(){return false}
+    for edge in edges{let present=false;for name in names{if name==edge.name{present=true}};if !present{return false}}
+    true
+}
+priv fn verify_script_info(member:WorkspaceMember,info:WorkspaceInfo) fails {ScriptRunError}{
+    if info.source.kind!="workspace"||info.source.path!=member.dir||info.version!=member.version||info.name!=member.name||info.test_only{fail .Metadata}
+    // Only public, host-independent local libraries, never binaries or FFI.
+    if info.allow_ffi||!info.caps.is_empty()||info.entry.is_some(){fail .UnsupportedDependency}
+    if info.src!="."&&!script_relative_path(info.src){fail .InvalidPath}
+    if !same_edge_names(member.deps,info.deps)||!same_edge_names(member.test_deps,info.test_deps){fail .Metadata}
+}
+priv fn same_workspace_edges(a:Vec<WorkspaceEdge>,b:Vec<WorkspaceEdge>)->bool{
+    if a.len()!=b.len(){return false}
+    for edge in a{let found=false;for other in b{if edge.name==other.name&&edge.kind==other.kind&&edge.target==other.target{found=true}};if !found{return false}}
+    true
+}
+priv fn verify_staged_graph(graph:WorkspaceGraph,plan:ScriptPlan) fails {ScriptRunError}{
+    if graph.members.len()!=plan.members.len()+1u64{fail .Metadata}
+    for member in plan.members{
+        let .Some(current)=graph_member(graph,member.name) else{fail .Metadata}
+        if current.dir!=member.dir||current.version!=member.version||!same_workspace_edges(member.deps,current.deps)||!same_workspace_edges(member.test_deps,current.test_deps){fail .Metadata}
+    }
+    let .Some(app)=graph_member(graph,"wood.script") else{fail .Metadata}
+    if app.dir!="app"||!app.test_deps.is_empty()||!same_edge_names(app.deps,plan.requested){fail .Metadata}
+    for edge in app.deps{let _=script_edge_target(edge)?}
+}
+
+priv fn script_metadata(blood:str,root:str,args:Vec<str>,env:Vec<str>)->str needs {std.sys.Process} fails {std.sys.IoError,ScriptRunError}{
+    let cmd=script_command(blood,root,args,env)
+    cmd.stdout=.Capture;cmd.stderr=.Capture;cmd.timeout_ns=10000000000u64
+    let result=std.sys.Process.run_status(cmd)?
+    let .Code{code}=result.status else{fail .Metadata}
+    if code!=0u8||!result.stderr.is_empty(){fail .Metadata}
+    if result.stdout.len()>2097152u64{fail .Limit}
+    result.stdout.clone()
+}
+priv fn read_workspace_graph(blood:str,root:str,env:Vec<str>)->str needs {std.sys.Process} fails {std.sys.IoError,ScriptRunError}{
+    script_metadata(blood,root,["--json","pkg","graph"],env)?
+}
+priv fn read_workspace_info(blood:str,root:str,name:str,env:Vec<str>)->str needs {std.sys.Process} fails {std.sys.IoError,ScriptRunError}{
+    script_metadata(blood,root,["--json","pkg","info",name.clone()],env)?
+}
+priv fn verify_script_members(blood:str,root:str,plan:ScriptPlan,env:Vec<str>) needs {std.sys.Process} fails {std.sys.IoError,ScriptRunError}{
+    for member in plan.members{
+        let text=read_workspace_info(blood,root,member.name,env)?
+        verify_script_info(member,decode_workspace_info(text,member.name)?)?
+    }
+}
+
+/// Workspace inspection shares the same actual pinned metadata path, without
+/// staging or running a script. Inspect may describe any local member; this
+/// is discovery only, not a grant to use capability-bearing packages.
+priv fn workspace_command_inner(temp:str,command:WorkspaceCommand)->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Process,std.sys.Stdio} fails {std.sys.IoError,ScriptRunError}{
+    let workspace=match command{.List{workspace,..}|.Inspect{workspace,..}=>workspace.clone()}
+    let explicit=match command{.List{blood,..}|.Inspect{blood,..}=>blood.clone()}
+    let root=std.path.resolve(workspace)?
+    let _=std.sys.Fs.read_regular_bounded_nofollow(std.path.join(root,"workspace.blood"),1048576u64)?
+    let env=script_environment(temp,std.path.join(temp,"cache"))?
+    let blood=script_compiler(root,temp,explicit,env)?
+    let raw=read_workspace_graph(blood,root,env)?
+    let graph=decode_workspace_graph(raw,root)?
+    match command{
+        .List{..}=>{std.sys.Stdio.write_out(raw)?},
+        .Inspect{name,..}=>{
+            let .Some(member)=graph_member(graph,name) else{fail .UnsupportedDependency}
+            let info=read_workspace_info(blood,root,member.name,env)?
+            let _=decode_workspace_info(info,member.name)?
+            std.sys.Stdio.write_out(info)?
+        },
+    }
+    0u8
+}
+priv fn run_workspace_command(command:WorkspaceCommand)->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Process,std.sys.Stdio}{
+    let temp=std.test.TempDir.new_in("/tmp","woody-workspace") catch {_=>{std.sys.Stdio.eprintln("woody workspace: temporary environment unavailable");return 1u8}}
+    let result=workspace_command_inner(temp.path(),command) catch{
+        ScriptRunError.Compiler=>{std.sys.Stdio.eprintln("woody workspace: expected pinned Blood 0.0.30");2u8},
+        ScriptRunError.UnsupportedDependency=>{std.sys.Stdio.eprintln("woody workspace: unknown local package");2u8},
+        ScriptRunError.Metadata=>{std.sys.Stdio.eprintln("woody workspace: invalid Blood workspace metadata");2u8},
+        ScriptRunError.Limit=>{std.sys.Stdio.eprintln("woody workspace: metadata limit exceeded");2u8},
+        ScriptRunError.InvalidPath|ScriptRunError.DuplicateDependency=>{std.sys.Stdio.eprintln("woody workspace: invalid local input");2u8},
+        std.sys.IoError{..}=>{std.sys.Stdio.eprintln("woody workspace: could not inspect local workspace");1u8},
+    }
+    std.test.TempDir.close_quiet(move temp)
+    result
+}

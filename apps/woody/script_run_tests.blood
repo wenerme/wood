@@ -1,16 +1,43 @@
 namespace wood.app.woody
 
-test "script dependencies are explicit and source closure is deterministic" {
-    let plan=script_plan(["wood.query.doc","wood.peg"])?
-    assert plan.requested==["wood.query.doc","wood.peg"]
-    assert plan.paths==["pkg/peg","pkg/query/expr","pkg/query/eval","pkg/query/doc","pkg/json"]
-    let duplicate:Option<ScriptPlan> = try script_plan(["wood.peg","wood.peg"])
-    let unknown:Option<ScriptPlan> = try script_plan(["wood.req"])
-    assert duplicate.is_none() && unknown.is_none()
+priv fn fixture_workspace()->WorkspaceGraph fails {ScriptRunError}{
+    decode_workspace_graph(r#"{"schema_version":1,"ok":true,"command":"graph","workspace":true,"root":"/fixture","toolchain":"0.0.30","members":[{"name":"wood.json","dir":"pkg/json","version":"0.1.0","deps":[],"test_deps":[]},{"name":"wood.lang.miniquery","dir":"pkg/lang/miniquery","version":"0.1.0","deps":[{"name":"wood.query.expr","kind":"workspace","target":"wood.query.expr"}],"test_deps":[{"name":"wood.query.doc","kind":"workspace","target":"wood.query.doc"}]},{"name":"wood.peg","dir":"pkg/peg","version":"0.1.0","deps":[],"test_deps":[]},{"name":"wood.query.doc","dir":"pkg/query/doc","version":"0.1.0","deps":[{"name":"wood.json","kind":"workspace","target":"wood.json"},{"name":"wood.query.expr","kind":"workspace","target":"wood.query.expr"}],"test_deps":[]},{"name":"wood.query.expr","dir":"pkg/query/expr","version":"0.1.0","deps":[],"test_deps":[]},{"name":"wood.req.http","dir":"pkg/req/http","version":"0.1.0","deps":[{"name":"http","kind":"blood"}],"test_deps":[]},{"name":"common","dir":"internal/common","version":"0.1.0","deps":[],"test_deps":[]}]}"#,"/fixture")?
+}
+test "script dependencies are explicit and both native manifest closures are deterministic" {
+    let graph=fixture_workspace()?
+    let plan=script_plan(graph,["wood.lang.miniquery","wood.peg"])?
+    assert plan.requested==["wood.lang.miniquery","wood.peg"]
+    assert plan.paths==["pkg/json","pkg/lang/miniquery","pkg/peg","pkg/query/doc","pkg/query/expr"]
+    let duplicate:Result<ScriptPlan,ScriptRunError> =try script_plan(graph,["wood.peg","wood.peg"])
+    let unknown:Result<ScriptPlan,ScriptRunError> =try script_plan(graph,["wood.missing"])
+    let external:Result<ScriptPlan,ScriptRunError> =try script_plan(graph,["wood.req.http"])
+    let internal:Result<ScriptPlan,ScriptRunError> =try script_plan(graph,["common"])
+    assert duplicate is .Err(.DuplicateDependency)
+    assert unknown is .Err(.UnsupportedDependency)
+    assert external is .Err(.UnsupportedDependency)
+    assert internal is .Err(.UnsupportedDependency)
+    assert !script_relative_path("pkg/../outside")&&!script_relative_path("pkg/a\\b")&&!script_package_name("wood.\"inject")
+}
+test "workspace metadata checks capabilities and FFI without parsing manifests"{
+    let graph=fixture_workspace()?
+    let .Some(member)=graph_member(graph,"wood.peg") else{assert false;return}
+    let pure=decode_workspace_info(r#"{"ok":true,"command":"info","name":"wood.peg","version":"0.1.0","source":{"kind":"workspace","path":"pkg/peg"},"test_only":false,"deps":[],"caps":[],"allow_ffi":false,"cached":false,"src":"."}"#,"wood.peg")?
+    verify_script_info(member,pure)?
+    let host=pure.clone();host.caps.push("Fs")
+    let rejected:Result<(),ScriptRunError> =try verify_script_info(member,host)
+    assert rejected is .Err(.UnsupportedDependency)
+    let ffi=pure.clone();ffi.allow_ffi=true
+    let ffi_rejected:Result<(),ScriptRunError> =try verify_script_info(member,ffi)
+    assert ffi_rejected is .Err(.UnsupportedDependency)
+    let changed=pure.clone();changed.source.path="pkg/other"
+    let changed_rejected:Result<(),ScriptRunError> =try verify_script_info(member,changed)
+    assert changed_rejected is .Err(.Metadata)
 }
 test "script command accepts explicit argument forwarding and environment defaults" {
-    let options=parse_options(["run","--dep","wood.peg","example.blood","--","--flag","hello world"])?
+    let options=parse_options(["run","--dep","wood.peg","--dep","wood.api.openai","example.blood","--","--flag","hello world"])?
     let .Run {blood,cache_dir,dep,script,args,..}=options.command else {assert false;return}
     assert blood=="" && cache_dir==""
-    assert dep==["wood.peg"] && script=="example.blood" && args==["--flag","hello world"]
+    assert dep==["wood.peg","wood.api.openai"] && script=="example.blood" && args==["--flag","hello world"]
+    let inspect=parse_options(["workspace","inspect","wood.peg"])?
+    assert inspect.command is .Workspace{command:.Inspect{name:"wood.peg",..}}
 }

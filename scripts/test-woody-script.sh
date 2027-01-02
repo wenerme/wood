@@ -21,6 +21,8 @@ pub fn main()->u8 needs {std.sys.Stdio,std.sys.Env} fails {std.sys.IoError,std.M
 }
 BLOOD
 cp package.lock "$work/lock-before"
+cp workspace.blood "$work/workspace-before"
+cp pkg/lang/miniquery/package.blood "$work/miniquery-manifest-before"
 printf "Start = 'x'\n" | "$WOOD_WOODY_BINARY" run --dep wood.peg "$work/script.blood" -- "hello world" >"$work/out" 2>"$work/err"
 test "$(cat "$work/out")" = "hello world:1"
 test ! -s "$work/err"
@@ -44,5 +46,94 @@ if "$WOOD_WOODY_BINARY" run "$work/fs.blood" >"$work/out" 2>"$work/err"; then
   echo 'Script unexpectedly acquired filesystem capability' >&2; exit 1
 fi
 test ! -s "$work/out"
+# Real workspace graph resolves multiple unrelated explicit public packages
+# and both manifest dependency closures without modifying checkout manifests.
+cat >"$work/multi.blood" <<'BLOOD'
+namespace wood.script
+pub fn main()->u8 needs {std.sys.Stdio} fails {std.sys.IoError} {
+    let openai=wood.api.openai.chat.Request.new("offline-openai",[])
+    let anthropic=wood.api.anthropic.messages.Request.new("offline-anthropic",16u64,[])
+    let passed=try {
+        let _=wood.lang.miniquery.parse_ast("age>=18")?
+        let value=std.json.Value.parse(r#"{"age":{"$gte":18}}"#)?
+        let _=wood.query.doc.lower(value)?
+        true
+    } catch {_=>false}
+    if !passed{return 3u8}
+    std.sys.Stdio.write_out("${openai.model}:${anthropic.model}\n")?
+    0u8
+}
+BLOOD
+"$WOOD_WOODY_BINARY" run --dep wood.api.openai --dep wood.api.anthropic --dep wood.lang.miniquery --dep wood.query.doc "$work/multi.blood" >"$work/out" 2>"$work/err"
+test "$(cat "$work/out")" = "offline-openai:offline-anthropic"
+test ! -s "$work/err"
+# A nested package is not included merely because its parent was selected.
+# Its own explicit dependency stages both nested and parent roots separately.
+cat >"$work/nested.blood" <<'BLOOD'
+namespace wood.script
+pub fn main()->u8 { let _=wood.api.openai.operations.chat_operation(false); 0u8 }
+BLOOD
+if "$WOOD_WOODY_BINARY" run --dep wood.api.openai "$work/nested.blood" >"$work/out" 2>"$work/err"; then
+  echo 'Nested package unexpectedly included by parent only' >&2; exit 1
+fi
+"$WOOD_WOODY_BINARY" run --dep wood.api.openai.operations "$work/nested.blood" >"$work/out" 2>"$work/err"
+test ! -s "$work/out"
+test ! -s "$work/err"
+# Explicit transitive placement must not become an implicit direct grant.
+cat >"$work/transitive.blood" <<'BLOOD'
+namespace wood.script
+pub fn main()->u8 { let _=wood.json.parse("{}") catch {_=>return 3u8}; 0u8 }
+BLOOD
+if "$WOOD_WOODY_BINARY" run --dep wood.api.openai "$work/transitive.blood" >"$work/out" 2>"$work/err"; then
+  echo 'Script unexpectedly accessed a transitive undeclared package' >&2; exit 1
+fi
+test ! -s "$work/out"
+for dep in common wood.req.http wood.examples.sqlite_scalar wood.missing; do
+  code=0
+  "$WOOD_WOODY_BINARY" run --dep "$dep" "$work/fs.blood" >"$work/out" 2>"$work/err" || code=$?
+  test "$code" = 2
+  test ! -s "$work/out"
+  grep -q 'unsupported local dependency' "$work/err"
+done
+code=0
+"$WOOD_WOODY_BINARY" run --dep wood.peg --dep wood.peg "$work/fs.blood" >"$work/out" 2>"$work/err" || code=$?
+test "$code" = 2
+! test -s "$work/out"
+grep -q 'duplicate dependency' "$work/err"
+"$WOOD_WOODY_BINARY" workspace list >"$work/out" 2>"$work/err"
+grep -q '"command":"graph"' "$work/out"
+grep -q '"name":"wood.api.openai"' "$work/out"
+test ! -s "$work/err"
+"$WOOD_WOODY_BINARY" workspace inspect wood.lang.miniquery >"$work/out" 2>"$work/err"
+grep -q '"command":"info"' "$work/out"
+grep -q '"test_deps":' "$work/out"
+test ! -s "$work/err"
+# No cache directory is created inside the original checkout.
+cache_inside="$root/.woody-script-cache-must-not-exist"
+test ! -e "$cache_inside"
+code=0
+"$WOOD_WOODY_BINARY" run --cache-dir "$cache_inside" "$work/nested.blood" >"$work/out" 2>"$work/err" || code=$?
+test "$code" = 2
+test ! -e "$cache_inside"
+# Canonicalize cache paths before creation, including symlinked ancestors.
+ln -s "$root" "$work/cache-alias"
+code=0
+"$WOOD_WOODY_BINARY" run --cache-dir "$work/cache-alias/.woody-script-cache-must-not-exist" "$work/nested.blood" >"$work/out" 2>"$work/err" || code=$?
+test "$code" = 2
+test ! -e "$cache_inside"
+code=0
+env -u BLOOD_CACHE_DIR -u XDG_CACHE_HOME -u HOME "$WOOD_WOODY_BINARY" run "$work/nested.blood" >"$work/out" 2>"$work/err" || code=$?
+test "$code" = 2
+# Explicitly exercise PATH compiler discovery and default external XDG cache.
+cat >"$work/minimal.blood" <<'BLOOD'
+namespace wood.script
+pub fn main()->u8 { 0u8 }
+BLOOD
+env -u BLOOD_BIN -u BLOOD_CACHE_DIR XDG_CACHE_HOME="$BLOOD_CACHE_DIR/woody-script-discovery-test" PATH="$(dirname -- "$BLOOD_BIN"):$PATH" "$WOOD_WOODY_BINARY" run "$work/minimal.blood" >"$work/out" 2>"$work/err"
+test ! -s "$work/out"
+test ! -s "$work/err"
+test -d "$BLOOD_CACHE_DIR/woody-script-discovery-test/wood/woody-script/packages"
 cmp package.lock "$work/lock-before"
+cmp workspace.blood "$work/workspace-before"
+cmp pkg/lang/miniquery/package.blood "$work/miniquery-manifest-before"
 echo 'Woody offline script host passed'

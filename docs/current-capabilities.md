@@ -14,9 +14,13 @@ does not establish application-level completeness.
   including opt-in static start specialization and checked dynamic counts/
   predicates. Opaque code is not executed during grammar inspection. Full
   Peggy JavaScript semantics, broad optimization and self-hosting remain work.
-- `wood.lang.miniquery` contains the generated typed syntax AST and
-  format/lowering/evaluation components. Woody currently defaults to the
-  handwritten subset; generated CLI selection and a migration matrix are C1.
+- `wood.lang.miniquery` exposes the generated typed syntax AST,
+  format/lowering and shared value evaluation. Woody provides
+  `lang miniquery parse`, `fmt --frontend generated`, and
+  `eval --frontend generated --mode scalar|predicate`. The legacy
+  handwritten frontend remains the default for fmt/eval; generated
+  admission and diagnostic limits are explicit, with no silent fallback.
+  The pinned Wode CLI oracle is `just miniquery-cli-reference WODE_PATH`.
 - `wood.lang.search` has independent comparison normalization and an opt-in
   bounded AST optimizer. `wood.query.doc` lowers structured query data
   directly to `wood.query.expr`; `wood.query.eval` compiles reusable
@@ -25,9 +29,12 @@ does not establish application-level completeness.
 - Public SQL lexical packages expose verified SQLite and PostgreSQL
   components (names, numbers, strings, paths, operator/type/scalar subsets).
   These do not constitute full SQL statement parsers or execution.
-- `woody run` currently stages explicitly listed pure-library dependencies
-  into a temporary offline workspace for trusted development scripts.
-  Generalized package discovery is C1, not an OS sandbox.
+- `woody workspace list` and `woody workspace inspect` present native
+  Blood package metadata. `woody run` resolves explicitly selected public
+  pure-library dependencies and their runtime/test closure using this metadata,
+  stages a temporary offline workspace and preserves the original checkout.
+  It denies unsupported host/FFI/external dependencies; it is not an OS
+  sandbox and must not execute untrusted scripts.
 
 See [Woody](woody.md), [MiniQuery](miniquery.md), and [Grammar First](grammar-first.md).
 
