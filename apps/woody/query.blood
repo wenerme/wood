@@ -92,8 +92,10 @@ priv enum MiniQueryCommand {
     }
     @cli.Command(help: "Format MiniQuery with the selected frontend")
     Fmt {
-        @cli.Command(positional: true)
-        query: str
+        @cli.Command(positional: true, help: "MiniQuery expression; use -- for dash-prefixed text")
+        query: Option<str>
+        @cli.Command(help: "Read bounded UTF-8 query from stdin instead", default: "false")
+        stdin: bool
         @cli.Command(help: "Frontend: legacy or generated", default: "legacy")
         frontend: str
     }
@@ -116,14 +118,17 @@ priv enum LangCommand {
     @cli.Command(help: "Inspect and format typed Search syntax")
     Search { command:SearchCommand }
 }
-priv fn format_miniquery(query:str,frontend:str)->u8 needs {std.sys.Stdio} fails {std.sys.IoError}{
+priv fn format_miniquery(query:Option<str>,stdin:bool,frontend:str)->u8 needs {std.sys.Stdio} fails {std.sys.IoError}{
+    // Reject an invalid mode before reading the caller's stdin.
+    if frontend!="legacy"&&frontend!="generated"{return query_error("option","frontend must be legacy or generated")}
+    let text=search_input(query,stdin) catch {e=>return query_error("input",search_input_message(e))}
     let formatted=match frontend{
         "legacy"=>{
-            let expr=wood.lang.miniquery.parse(query) catch {e=>return query_error("parse",std.text.show(e))}
+            let expr=wood.lang.miniquery.parse(text) catch {e=>return query_error("parse",std.text.show(e))}
             wood.lang.miniquery.format(expr) catch {e=>return query_error("format",std.text.show(e))}
         },
         "generated"=>{
-            let expr=wood.lang.miniquery.parse_ast(query) catch {e=>return query_error("parse",std.text.show(e))}
+            let expr=wood.lang.miniquery.parse_ast(text) catch {e=>return query_error("parse",std.text.show(e))}
             wood.lang.miniquery.format_ast(expr) catch {e=>return query_error("format",std.text.show(e))}
         },
         _=>return query_error("option","frontend must be legacy or generated"),
@@ -165,7 +170,7 @@ priv fn run_lang(command:LangCommand)->u8 needs {std.sys.Stdio,std.sys.Fs} fails
     match command {
         .Search{command:search}=>run_search(search)?,
         .Miniquery{command:.Parse{query,stdin}}=>inspect_miniquery(query,stdin)?,
-        .Miniquery{command:.Fmt{query,frontend}}=>format_miniquery(query,frontend)?,
+        .Miniquery{command:.Fmt{query,stdin,frontend}}=>format_miniquery(query,stdin,frontend)?,
         .Miniquery{command:.Eval{query,input,frontend,mode}}=>evaluate_miniquery(MiniqueryEvalOptions{query:query.clone(),input:input.clone(),frontend:frontend.clone(),mode:mode.clone()})?,
     }
 }

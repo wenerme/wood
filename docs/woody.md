@@ -99,6 +99,7 @@ and [checked-predicate](../tools/peg-checked-text/README.md) examples.
 ```sh
 woody lang miniquery parse "CASE WHEN a > 0 THEN a*2 ELSE 0 END"
 woody lang miniquery fmt --frontend generated "1+2*3"
+printf '%s' '2+3*4' | woody lang miniquery fmt --frontend generated --stdin
 echo '{"a":4}' | woody lang miniquery eval --frontend generated --mode scalar --query "CASE WHEN a > 0 THEN a*2 ELSE 0 END" --input -
 woody lang search parse 'hello n:-0'
 woody lang search fmt ' owner:=@me n:1e21 '
@@ -109,7 +110,10 @@ printf 'a\nb' | woody lang search parse --stdin
 MiniQuery parse always uses the generated typed AST; fmt/eval default
 to the smaller legacy frontend for compatibility. Choose
 `--frontend generated` for broader native syntax and scalar evaluation.
-No silent fallback occurs. See [MiniQuery](miniquery.md) for flags,
+Parse and fmt each accept one positional query or `--stdin`, strict
+UTF-8 bounded to 1 MiB; the legacy parser retains its own smaller
+limit. Generated fmt preserves literal NUL/line-break bytes when read
+from stdin. No silent fallback occurs. See [MiniQuery](miniquery.md) for flags,
 output formats, reusable APIs and compatibility boundaries.
 
 Search is a separate language, not a MiniQuery evaluator. Its commands
