@@ -74,18 +74,20 @@ a hit, so newly compiled objects do not become part of that archive.
 
 ### CI concurrency and platform continuity
 
-Keep distinct concurrency groups by workflow, ref and matrix OS. New
-Linux jobs cancel older matching Linux jobs to provide current feedback.
-Pull request jobs retain superseding cancellation on both platforms.
-A started main-branch macOS job is not canceled simply because another
-main commit arrives; at most the latest pending job is kept by the
-[default GitHub concurrency policy](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
-This avoids interrupting an active slower macOS gate while allowing
-Linux to run independently. It does not reserve macOS runner capacity,
-ensure uninterrupted provider availability, or promise a macOS result
-for every intermediate revision. Keep the same job names and every
-validation command; report actual per-commit platform results rather
-than treating the newest Linux success as macOS success.
+Keep distinct concurrency groups by workflow, ref and matrix OS. Linux
+jobs and pull-request jobs retain latest-revision cancellation. For non-PR
+macOS validation, additionally scope the group to the exact commit SHA:
+a newer commit must not replace an older commit merely because it is
+still pending. The previous per-ref group canceled a pending main macOS
+job (run 53267750137) even though its Ubuntu job succeeded. This follows
+the [GitHub concurrency policy](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+for pending jobs. A repeat of the same SHA can still coalesce.
+
+Distinct groups do not reserve hosted runner capacity or guarantee every
+run will finish; they avoid this specific repository-induced cancellation.
+Keep the same job names and every validation command; report actual
+per-commit platform results, including provider queueing, canceled runs
+and failures. Linux success is not macOS success.
 
 ## Creating packages
 
