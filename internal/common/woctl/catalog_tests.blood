@@ -366,3 +366,29 @@ test "configured instance get refuses ambiguous IDs or keys before output" {
         assert std.bytes.to_str(output.stderr.view_of())?=="unknown or ambiguous service catalog entry\nunknown or ambiguous service catalog entry\nunknown or ambiguous service catalog entry\n"
     }
 }
+
+test "registered public config sample validates with same static admission, no Runtime or config save" {
+    let catalog=wood.service.Catalog{instances:[],types:[
+        wood.service.ServiceType{id:"example",description:.None,public_config_schema:.Some(wood.jsonschema.Schema.parse(r#"{"type":"object","properties":{"region":{"type":"string"}},"required":["region"]}"#)?)},
+        wood.service.ServiceType{id:"any",description:.None,public_config_schema:.Some(wood.jsonschema.Schema.boolean(true))},
+        wood.service.ServiceType{id:"none",description:.None,public_config_schema:.Some(wood.jsonschema.Schema.boolean(false))},
+        wood.service.ServiceType{id:"absent",description:.None,public_config_schema:.None},
+    ]}
+    let environment=std.sys.EnvMap.from_in(.Exact,[])?
+    provide {wood.cli.io.Stdio.Buffered(catalog_buffer()),wood.config.Store.CatalogFixture,wood.service.Runtime.NoCatalogRuntime} {
+        assert run(["service","type","validate-config","example","--input",r#"{"region":"synthetic"}"#],environment,catalog,"local")?==0u8
+        assert run(["service","type","validate-config","example","--input",r#"{"region":12345}"#],environment,catalog,"local")?==2u8
+        assert run(["service","type","validate-config","any"],environment,catalog,"local")?==0u8
+        assert run(["service","type","validate-config","none"],environment,catalog,"local")?==2u8
+        assert run(["service","type","validate-config","absent","--input","-"],environment,catalog,"local")?==2u8
+        assert run(["--context","invalid-name","service","type","validate-config","remote","--input","-"],environment,catalog,"local")?==2u8
+        assert run(["service","type","validate-config","example","--input","{"],environment,catalog,"local")?==2u8
+        let captured=wood.cli.io.Capture.snapshot()
+        assert std.bytes.to_str(captured.stdout.view_of())?=="{\"valid\":true}\n{\"valid\":true}\n"
+        let stderr=std.bytes.to_str(captured.stderr.view_of())?
+        assert stderr.contains("schema_mismatch") && stderr.contains("service type has no public configuration schema")
+        assert stderr.contains("invalid JSON input") && !stderr.contains("12345")
+        assert captured.stdin_remaining==1u64
+    }
+    assert !service_executes_runtime(["service","type","validate-config","example","--input","-"],environment)
+}

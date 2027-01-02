@@ -917,3 +917,18 @@ metadata is a provider-declared description, not proof of no side effects
 or information disclosure, and does not authorize or execute any method.
 The shared pure `Schema.read_only_operation_descriptions(mode)` projection
 does not perform discovery itself.
+
+### Public configuration sample checking
+
+`woctl service type validate-config TYPE --input '{}'` checks an explicit
+JSON sample against a registered type's declared public configuration
+schema, using the same bounded, local structural validation as static
+operation samples. Use `-` for at most one MiB of stdin; sample values are
+not echoed. Missing public schemas are refused before reading stdin.
+This follows the separation of public configuration schema and provider
+validation in pinned [Wode ServiceOptionsSchema](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/runtime/types.ts).
+It validates only the supported JSON Schema subset, not provider-specific
+safeParse coercion/defaults, credentials, connectivity or permissions.
+It does not load, edit or save actual profile options. The built-in retry
+and synthetic remote type currently declare no public configuration schema;
+only a host-supplied type with an explicit schema can validate a sample.

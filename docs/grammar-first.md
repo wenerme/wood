@@ -510,3 +510,11 @@ acceptance, refusal, quoting, comments and ordered decoded UTF-16 parts;
 all previous lexical references and default no-flag generated source
 remain exact. Independent Native/WASM consumers execute without a PEG
 runtime dependency. This does not implement SQL statement parsing.
+
+[SQLite scalar subset](../tools/peg-wode-sqlite-scalar/README.md) unifies
+already canonical literal/parameter lexemes in a typed value envelope
+and adds only the original action-free NULL recognizer. The explicitly
+scoped independent Peggy oracle checks 2,676 outcomes, with 1,784
+Native envelope/location-mode cases and all prior lexical regressions.
+No signed expression, boolean, clock, SQL execution or full PrimaryExpr
+support is implied.

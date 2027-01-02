@@ -1,0 +1,127 @@
+namespace wood.api.openai.responses
+
+/// Reported transformation action, not an instruction to modify input.
+@derive(std.Eq)
+pub enum InputTransformationAction { Removed, Unknown{wire:str} }
+pub fn InputTransformationAction.from_wire(s:str)->InputTransformationAction{
+    if s=="removed"{return .Removed}
+    .Unknown{wire:s.clone()}
+}
+pub fn InputTransformationAction.wire(v:InputTransformationAction)->str{
+    match v{.Removed=>"removed",.Unknown{wire}=>wire.clone()}
+}
+/// Provider-reported classification, not an inferred reason or a policy
+/// decision. Nothing here changes, retrieves, or reconstructs content.
+@derive(std.Eq)
+pub enum InputTransformationReason {
+    OrganizationMismatch
+    EndUserMismatch
+    ModelMismatch
+    PrefixMismatch
+    TurnBoundary
+    Unknown{wire:str}
+}
+pub fn InputTransformationReason.from_wire(s:str)->InputTransformationReason{
+    match s{
+        "organization_mismatch"=>.OrganizationMismatch,
+        "end_user_mismatch"=>.EndUserMismatch,
+        "model_mismatch"=>.ModelMismatch,
+        "prefix_mismatch"=>.PrefixMismatch,
+        "turn_boundary"=>.TurnBoundary,
+        _=>.Unknown{wire:s.clone()},
+    }
+}
+pub fn InputTransformationReason.wire(v:InputTransformationReason)->str{
+    match v{
+        .OrganizationMismatch=>"organization_mismatch",
+        .EndUserMismatch=>"end_user_mismatch",
+        .ModelMismatch=>"model_mismatch",
+        .PrefixMismatch=>"prefix_mismatch",
+        .TurnBoundary=>"turn_boundary",
+        .Unknown{wire}=>wire.clone(),
+    }
+}
+/// Current documented reasoning input transformation metadata. The ID is
+/// an opaque item identifier only; no reasoning content is reconstructed.
+pub struct ReasoningInputTransformation {
+    pub id:str
+    pub action:InputTransformationAction
+    pub reason:InputTransformationReason
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ReasoningInputTransformation.new(id:str,action:InputTransformationAction,reason:InputTransformationReason)->ReasoningInputTransformation{
+    ReasoningInputTransformation{id:id.clone(),action:action.clone(),reason:reason.clone()}
+}
+pub fn ReasoningInputTransformation.from_value(v:std.json.Value)->ReasoningInputTransformation fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="reasoning"{fail .WrongProtocol{expected:"reasoning input transformation"}}
+    ReasoningInputTransformation{
+        id:wood.api.wire.required_string(v,"id")?,
+        action:InputTransformationAction.from_wire(wood.api.wire.required_string(v,"action")?),
+        reason:InputTransformationReason.from_wire(wood.api.wire.required_string(v,"reason")?),
+        extensions:wood.api.wire.Extensions.from_object(v,["id","action","reason","type"])?,
+    }
+}
+pub fn ReasoningInputTransformation.to_value(v:ReasoningInputTransformation)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("id",.Str{value:v.id.clone()})
+    b.push("action",.Str{value:v.action.wire()})
+    b.push("reason",.Str{value:v.reason.wire()})
+    b.push("type",.Str{value:"reasoning"})
+    v.extensions.merge(b.finish(),["id","action","reason","type"])?
+}
+pub fn ReasoningInputTransformation.decode(v:str)->ReasoningInputTransformation fails {std.json.Bad,wood.api.wire.WireError}{
+    ReasoningInputTransformation.from_value(wood.api.wire.parse_object(v)?)?
+}
+pub fn ReasoningInputTransformation.encode(v:ReasoningInputTransformation)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Open tagged native record. Future unknown types are forwarded without
+/// assuming they use the known reasoning fields.
+pub enum InputTransformation {
+    Reasoning{value:ReasoningInputTransformation}
+    Opaque{kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn InputTransformation.from_value(v:std.json.Value)->InputTransformation fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="reasoning"{return .Reasoning{value:ReasoningInputTransformation.from_value(v)?}}
+    .Opaque{kind:kind.clone(),extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn InputTransformation.to_value(v:InputTransformation)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Reasoning{value}=>value.to_value()?,
+        .Opaque{kind,extensions}=>{
+            if kind=="reasoning"{fail .WrongProtocol{expected:"typed reasoning input transformation"}}
+            let b=std.json.object()
+            b.push("type",.Str{value:kind.clone()})
+            extensions.merge(b.finish(),["type"])?
+        },
+    }
+}
+pub fn InputTransformation.decode(v:str)->InputTransformation fails {std.json.Bad,wood.api.wire.WireError}{
+    InputTransformation.from_value(wood.api.wire.parse_object(v)?)?
+}
+pub fn InputTransformation.encode(v:InputTransformation)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+priv fn read_input_transformations(v:std.json.Value)->std.FieldPatch<Vec<InputTransformation>> fails {wood.api.wire.WireError}{
+    match read_shape(v,"input_transformations",.Array)?{
+        .Unchanged=>.Unchanged,
+        .Clear=>.Clear,
+        .Set{value}=>{
+            let items=Vec.new<InputTransformation>()
+            for i in 0u64..value.len(){
+                let .Some(item)=value.at_view(i) else{fail .OutOfRange{field:"input_transformations"}}
+                items.push(InputTransformation.from_value(item.to_owned())?)
+            }
+            .Set{value:move items}
+        },
+    }
+}
+priv fn emit_input_transformations(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<InputTransformation>>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},
+        .Clear=>{b.push("input_transformations",.Null)},
+        .Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for item in value{items.push(item.to_value()?)}
+            b.push("input_transformations",.List{items:move items})
+        },
+    }
+}

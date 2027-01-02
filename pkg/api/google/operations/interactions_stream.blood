@@ -1,0 +1,128 @@
+namespace wood.api.google.operations
+
+/// Transport framing remains separate from native JSON event schema.
+/// The SDK decoder uses the JSON event_type; SSE event name and event ID
+/// stay raw metadata and never rewrite that discriminator.
+pub enum InteractionFrame {
+    Event{raw:wood.sse.Frame,value:wood.api.google.interactions.Event}
+    Done{raw:wood.sse.Frame}
+}
+pub fn decode_interaction_frame(frame:wood.sse.Frame)->InteractionFrame fails {std.json.Bad,wood.api.wire.WireError}{
+    if frame.data=="[DONE]"{return .Done{raw:frame.clone()}}
+    .Event{raw:frame.clone(),value:wood.api.google.interactions.Event.decode(frame.data)?}
+}
+
+@derive(Copy,std.Eq)
+pub enum InteractionStreamError {
+    HttpStatus{status:u16}
+    InvalidContentType
+    InvalidLimits
+    StreamByteLimit
+    FrameLimit
+    MissingDone
+    TruncatedFrame
+    InStreamFailure
+    Cancelled
+    Closed
+}
+@derive(Copy)
+pub struct InteractionStreamLimits {
+    pub max_line_bytes:u64
+    pub max_event_bytes:u64
+    pub max_stream_bytes:u64
+    pub max_frames:u64
+}
+@derive(Copy)
+pub struct InteractionStreamSummary {
+    pub bytes:u64
+    pub frames:u64
+    pub events:u64
+    pub completion_events:u64
+}
+pub struct InteractionStreamReader {
+    priv decoder:wood.sse.Decoder
+    priv limits:InteractionStreamLimits
+    priv bytes:u64
+    priv frames:u64
+    priv events:u64
+    priv completion_events:u64
+    priv done:bool
+    priv errored:bool
+    priv cancelled:bool
+    priv closed:bool
+}
+pub struct InteractionStreamStep {
+    pub consumed:u64
+    pub frame:Option<InteractionFrame>
+}
+/// Pure byte decoder admitted from caller-supplied response metadata.
+/// Pinned Interactions create/get accept SSE status 200.
+pub fn InteractionStreamReader.new(head:wood.req.ResponseHead,limits:InteractionStreamLimits)->InteractionStreamReader fails {InteractionStreamError}{
+    if head.status!=200u16{fail .HttpStatus{status:head.status}}
+    if limits.max_line_bytes==0u64 || limits.max_event_bytes==0u64 || limits.max_stream_bytes==0u64 || limits.max_frames==0u64{
+        fail .InvalidLimits
+    }
+    let seen=false
+    for field in head.headers{
+        if std.text.ascii_lower_str(field.name)=="content-type"{
+            if seen || !wood.sse.is_event_stream_media_type(field.value){fail .InvalidContentType}
+            seen=true
+        }
+    }
+    if !seen{fail .InvalidContentType}
+    InteractionStreamReader{
+        decoder:wood.sse.Decoder.new(limits.max_line_bytes,limits.max_event_bytes),limits:limits,
+        bytes:0u64,frames:0u64,events:0u64,completion_events:0u64,
+        done:false,errored:false,cancelled:false,closed:false
+    }
+}
+/// Consume at most one frame; caller owns the unconsumed suffix. Stop at the
+/// exact sentinel boundary rather than parsing unrelated trailing bytes.
+pub fn InteractionStreamReader.push_one(mut r:InteractionStreamReader,bytes:[u8])->InteractionStreamStep fails {InteractionStreamError,wood.sse.DecodeError,std.json.Bad,wood.api.wire.WireError}{
+    if r.errored{fail .InStreamFailure}
+    if r.cancelled{fail .Cancelled}
+    if r.closed || r.done{fail InteractionStreamError.Closed}
+    let remaining=r.limits.max_stream_bytes-r.bytes
+    if bytes.len()>0u64 && remaining==0u64{
+        r.decoder.finish();r.closed=true;fail .StreamByteLimit
+    }
+    let allowed=if bytes.len()>remaining{remaining}else{bytes.len()}
+    let step=r.decoder.push_one(bytes[0u64..allowed]) catch {e=>{r.decoder.finish();r.closed=true;fail e}}
+    r.bytes=r.bytes+step.consumed
+    let .Some(frame)=step.frame else {return InteractionStreamStep{consumed:step.consumed,frame:.None}}
+    if r.frames>=r.limits.max_frames{
+        r.decoder.finish();r.closed=true;fail .FrameLimit
+    }
+    let decoded=decode_interaction_frame(frame) catch {e=>{r.decoder.finish();r.closed=true;fail e}}
+    r.frames=r.frames+1u64
+    match decoded{
+        .Done{..}=>{r.done=true;r.decoder.finish()},
+        .Event{value,..}=>{
+            r.events=r.events+1u64
+            if value is .Completed{..}{r.completion_events=r.completion_events+1u64}
+            if value is .Error{..}{r.errored=true;r.decoder.finish();r.closed=true}
+        }
+    }
+    InteractionStreamStep{consumed:step.consumed,frame:.Some(move decoded)}
+}
+/// Local parser cancellation only, no underlying connection or remote operation.
+pub fn InteractionStreamReader.cancel(mut r:InteractionStreamReader){
+    if r.closed || r.done{return}
+    r.decoder.finish();r.closed=true;r.cancelled=true
+}
+/// Strict local termination policy: completed event or EOF alone is not a
+/// sentinel. A sentinel proves transport termination only, never semantic
+/// success. A resumed suffix may legitimately include only the marker.
+pub fn InteractionStreamReader.finish(mut r:InteractionStreamReader)->InteractionStreamSummary fails {InteractionStreamError}{
+    if r.errored{fail .InStreamFailure}
+    if r.cancelled{fail .Cancelled}
+    if r.closed{fail InteractionStreamError.Closed}
+    if !r.done{
+        let pending=r.decoder.has_pending_input()
+        r.decoder.finish();r.closed=true
+        if pending{fail .TruncatedFrame}
+        fail .MissingDone
+    }
+    r.closed=true
+    InteractionStreamSummary{bytes:r.bytes,frames:r.frames,events:r.events,completion_events:r.completion_events}
+}

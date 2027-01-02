@@ -1,0 +1,80 @@
+namespace wood.api.google.operations
+
+priv fn interaction_stream_head(status:u16)->wood.req.ResponseHead{
+    wood.req.ResponseHead{status:status,headers:[wood.req.Field{name:"Content-Type",value:" Text/Event-Stream ; charset=utf-8"}]}
+}
+priv fn interaction_stream_limits()->InteractionStreamLimits{
+    InteractionStreamLimits{max_line_bytes:4096,max_event_bytes:4096,max_stream_bytes:16384,max_frames:16}
+}
+test "Interactions SSE one byte at a time preserves JSON event type and raw header metadata" {
+    let reader=InteractionStreamReader.new(interaction_stream_head(200u16),interaction_stream_limits())?
+    let wire=std.text.into_bytes("id: frame1\r\nevent: future_header\r\ndata: {\r\ndata: \"event_type\":\"future\",\"text\":\"雪\",\"extra\":1.00e99}\r\n\r\ndata: {\"event_type\":\"interaction.completed\",\"interaction\":{\"id\":\"fixture\",\"status\":\"failed\"}}\n\ndata: [DONE]\n\n")
+    let seen=0u64
+    for byte in wire.view_of(){
+        let step=reader.push_one([byte])?
+        assert step.consumed==1u64
+        if step.frame is .Some(frame){
+            seen=seen+1u64
+            match frame{
+                .Event{raw,value}=>{
+                    if seen==1u64{
+                        assert raw.event=="future_header" && raw.last_event_id=="frame1" && raw.data.contains("雪")
+                        assert value is .Opaque{..}
+                    }else{
+                        let .Completed{value:completed}=value else {assert false;return}
+                        assert completed.interaction.status is .Failed
+                    }
+                },
+                .Done{raw}=>{assert seen==3u64 && raw.data=="[DONE]"}
+            }
+        }
+    }
+    assert seen==3u64
+    let summary=reader.finish()?
+    assert summary.events==2u64 && summary.frames==3u64 && summary.completion_events==1u64 && summary.bytes==wire.len()
+}
+test "exact sentinel stops decoding before remaining bytes, completed event alone is insufficient" {
+    let reader=InteractionStreamReader.new(interaction_stream_head(200u16),interaction_stream_limits())?
+    let wire=std.text.into_bytes("data: [DONE]\n\n")
+    let boundary=wire.len()
+    wire.push_byte(255u8)
+    let done=reader.push_one(wire.view_of())?
+    assert done.frame is .Some(.Done{..}) && done.consumed==boundary
+    let summary=reader.finish()?
+    assert summary.frames==1u64 && summary.events==0u64
+    let missing=InteractionStreamReader.new(interaction_stream_head(200u16),interaction_stream_limits())?
+    let completion=std.text.into_bytes("event: done\ndata: {\"event_type\":\"interaction.completed\",\"interaction\":{\"id\":\"fixture\",\"status\":\"completed\"}}\n\n")
+    assert missing.push_one(completion.view_of())?.frame is .Some(.Event{..})
+    assert (try missing.finish()) is .Err(.MissingDone)
+    let malformed:Option<InteractionFrame> = try decode_interaction_frame(wood.sse.Frame{event:"done",explicit_event:true,data:" [DONE]",last_event_id:""})
+    assert malformed is .None
+}
+test "Interactions error delivered once, truncation and cancellation remain distinct" {
+    let reader=InteractionStreamReader.new(interaction_stream_head(200u16),interaction_stream_limits())?
+    let raw=std.text.into_bytes("data: {\"event_type\":\"error\",\"error\":{\"code\":\"fixture\"}}\n\ndata: [DONE]\n\n")
+    let first=reader.push_one(raw.view_of())?
+    let .Some(.Event{value,..})=first.frame else {assert false;return}
+    assert value is .Error{..} && first.consumed<raw.len()
+    assert (try reader.finish()) is .Err(.InStreamFailure)
+    let truncated=InteractionStreamReader.new(interaction_stream_head(200u16),interaction_stream_limits())?
+    let partial=std.text.into_bytes("data: [DONE]\n")
+    assert truncated.push_one(partial.view_of())?.frame is .None
+    assert (try truncated.finish()) is .Err(.TruncatedFrame)
+    let cancelled=InteractionStreamReader.new(interaction_stream_head(200u16),interaction_stream_limits())?
+    cancelled.cancel()
+    assert (try cancelled.finish()) is .Err(.Cancelled)
+}
+test "Interactions SSE explicit admission and resource budgets" {
+    assert (try InteractionStreamReader.new(interaction_stream_head(201u16),interaction_stream_limits())) is .Err(.HttpStatus{status:201u16})
+    assert (try InteractionStreamReader.new(wood.req.ResponseHead{status:200u16,headers:[]},interaction_stream_limits())) is .Err(.InvalidContentType)
+    let tiny=InteractionStreamReader.new(interaction_stream_head(200u16),InteractionStreamLimits{max_line_bytes:64,max_event_bytes:64,max_stream_bytes:2,max_frames:1})?
+    let raw=std.text.into_bytes("data: [DONE]\n\n")
+    assert tiny.push_one(raw.view_of())?.consumed==2u64
+    let limited:Option<InteractionStreamStep> = try tiny.push_one(raw.view_of()[2..raw.len()])
+    assert limited is .None
+    let frames=InteractionStreamReader.new(interaction_stream_head(200u16),InteractionStreamLimits{max_line_bytes:64,max_event_bytes:64,max_stream_bytes:128,max_frames:1})?
+    let evt=std.text.into_bytes("data: {\"event_type\":\"future\"}\n\n")
+    assert frames.push_one(evt.view_of())?.frame is .Some(.Event{..})
+    let limited_frame:Option<InteractionStreamStep> = try frames.push_one(raw.view_of())
+    assert limited_frame is .None
+}

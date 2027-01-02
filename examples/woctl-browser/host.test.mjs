@@ -25,6 +25,8 @@ test('native and freestanding WebAssembly execute the same Blood command definit
     ['service','type','list'], ['service','type','list','--query','RETRY'], ['service','type','list','--query','missing'],
     ['service','type','info','builtin.retry'],
     ['service','type','info','builtin.retry','--schema'],
+    ['service','type','validate-config','builtin.retry'],
+    ['service','type','validate-config','missing'],
     ['service','type','info','builtin.retry','--methods'],
     ['service','type','validate','builtin.retry','delay','--input','{"attempt":3}'],
     ['service','type','validate','builtin.retry','delay','--input','{"attempt":-1}'],
@@ -103,6 +105,9 @@ test('native and freestanding WebAssembly execute the same Blood command definit
   assert.equal(text(staticChecked.stdout),'{"valid":true}\n');
   assert.deepEqual(staticChecked.stdout,new Uint8Array(staticNative.stdout));
   assert.deepEqual(staticChecked.stderr,new Uint8Array(staticNative.stderr));
+  const missingConfigValidation=cli.run(['service','type','validate-config','builtin.retry','--input','-'],{env,stdin:new Uint8Array([255])});
+  assert.equal(missingConfigValidation.exitCode,2);assert.equal(text(missingConfigValidation.stdout),'');
+  assert.equal(text(missingConfigValidation.stderr),'service type has no public configuration schema\n');
   const absentConfig=cli.run(['service','type','info','builtin.retry','--schema'],{env});
   assert.equal(absentConfig.exitCode,2);assert.equal(text(absentConfig.stdout),'');
   assert.equal(text(absentConfig.stderr),'service type has no public configuration schema\n');

@@ -1,0 +1,99 @@
+namespace wood.lang.sqlite.lex.scalar
+
+/// Typed envelope for the selected scalar PrimaryExpr alternatives. Keyword
+/// and parameter are distinct from actual Wode Literal payload kinds.
+pub enum Value {
+    Number{token:wood.lang.sqlite.lex.number.Token},
+    Blob{hex:str},
+    String{value:wood.lang.sqlite.lex.StringValue},
+    Parameter{token:wood.lang.sqlite.lex.ParameterToken},
+    Null,
+    Keyword{kind:wood.lang.sqlite.lex.literal.KeywordKind},
+}
+pub struct Scalar { pub value:Value, pub loc:Option<wood.lang.sqlite.lex.literal.Span> }
+@derive(Copy,Eq,Show)
+pub enum Error { InvalidLiteral, StepLimit, DepthLimit, InputLimit, Invariant }
+
+/// Wode's Keyword AST uses the canonical uppercase name, not evaluation.
+pub fn keyword_name(kind:wood.lang.sqlite.lex.literal.KeywordKind)->str{
+    match kind{.Date=>"CURRENT_DATE",.Time=>"CURRENT_TIME",.Timestamp=>"CURRENT_TIMESTAMP"}
+}
+
+// Scalar alternatives have distinct first UTF-16 units. Select the already
+// verified canonical parser once; do not retry on its resource/semantic error.
+// The exact independent reduced PEG rule verifies full-input projection;
+// no broader PrimaryExpr precedence or partial-expression parsing is claimed.
+priv fn parse_value(input:Vec<u16>)->Option<Value> fails {Error}{
+    if input.len()>1048576u64{fail .InputLimit}
+    if input.is_empty(){return .None}
+    let first=input[0]
+    if first==120u16||first==88u16{
+        let result=wood.lang.sqlite.lex.literal.parse_blob_units(input,false) catch{
+            wood.lang.sqlite.lex.literal.Error.StepLimit=>fail .StepLimit,
+            wood.lang.sqlite.lex.literal.Error.DepthLimit=>fail .DepthLimit,
+            wood.lang.sqlite.lex.literal.Error.InputLimit=>fail .InputLimit,
+            _=>fail .Invariant,
+        }
+        let .Some(blob)=result else{return .None}
+        return .Some(.Blob{hex:blob.hex.clone()})
+    }
+    if (first>=48u16&&first<=57u16)||first==46u16{
+        let result=wood.lang.sqlite.lex.number.parse_units(input) catch{
+            wood.lang.sqlite.lex.number.Error.InvalidLiteral=>fail .InvalidLiteral,
+            wood.lang.sqlite.lex.number.Error.StepLimit=>fail .StepLimit,
+            wood.lang.sqlite.lex.number.Error.DepthLimit=>fail .DepthLimit,
+            wood.lang.sqlite.lex.number.Error.InputLimit=>fail .InputLimit,
+            _=>fail .Invariant,
+        }
+        let .Some(token)=result else{return .None}
+        return .Some(.Number{token:move token})
+    }
+    if first==63u16||first==58u16||first==64u16||first==36u16{
+        let result=wood.lang.sqlite.lex.parse_parameter_units(input) catch{
+            wood.lang.sqlite.lex.ParameterError.StepLimit=>fail .StepLimit,
+            wood.lang.sqlite.lex.ParameterError.DepthLimit=>fail .DepthLimit,
+            wood.lang.sqlite.lex.ParameterError.InputLimit=>fail .InputLimit,
+            _=>fail .Invariant,
+        }
+        let .Some(token)=result else{return .None}
+        return .Some(.Parameter{token:move token})
+    }
+    if first==78u16||first==110u16{
+        let matched=wood.lang.sqlite.lex.scalar.null_generated.recognize_with(input,.None,wood.lang.sqlite.lex.scalar.null_generated.RecognitionLimits.defaults()) catch{
+            wood.lang.sqlite.lex.scalar.null_generated.RecognitionError.StepLimit=>fail .StepLimit,
+            wood.lang.sqlite.lex.scalar.null_generated.RecognitionError.DepthLimit=>fail .DepthLimit,
+            wood.lang.sqlite.lex.scalar.null_generated.RecognitionError.InputLimit=>fail .InputLimit,
+            _=>fail .Invariant,
+        }
+        if matched{return .Some(.Null)}else{return .None}
+    }
+    if first==67u16||first==99u16{
+        let result=wood.lang.sqlite.lex.literal.parse_keyword_units(input) catch{
+            wood.lang.sqlite.lex.literal.Error.StepLimit=>fail .StepLimit,
+            wood.lang.sqlite.lex.literal.Error.DepthLimit=>fail .DepthLimit,
+            wood.lang.sqlite.lex.literal.Error.InputLimit=>fail .InputLimit,
+            _=>fail .Invariant,
+        }
+        let .Some(token)=result else{return .None}
+        return .Some(.Keyword{kind:token.kind})
+    }
+    if first==39u16{
+        let result=wood.lang.sqlite.lex.parse_string_value_units(input) catch{
+            wood.lang.sqlite.lex.StringError.StepLimit=>fail .StepLimit,
+            wood.lang.sqlite.lex.StringError.DepthLimit=>fail .DepthLimit,
+            wood.lang.sqlite.lex.StringError.InputLimit=>fail .InputLimit,
+            _=>fail .Invariant,
+        }
+        let .Some(value)=result else{return .None}
+        return .Some(.String{value:move value})
+    }
+    .None
+}
+/// Full-input reduced scalar subset only. Optional source range matches the
+/// original Wode at() wrapper on each selected alternative.
+pub fn parse_units(input:Vec<u16>,locations:bool)->Option<Scalar> fails {Error}{
+    let .Some(value)=parse_value(input)? else{return .None}
+    let loc:Option<wood.lang.sqlite.lex.literal.Span> =if locations{.Some(wood.lang.sqlite.lex.literal.Span{start:0u64,end:input.len()})}else{.None}
+    .Some(Scalar{value:move value,loc})
+}
+pub fn parse(input:str,locations:bool)->Option<Scalar> fails {Error}{parse_units(std.utf16.utf8_to_utf16(input),locations)?}

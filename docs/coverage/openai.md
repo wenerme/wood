@@ -383,3 +383,9 @@ Image token totals, cached input detail and optional output detail, plus web
 search request counts, preserve typed integer zero values, optionality and
 vendor extensions. Base model Usage remains independent. No tool invocation
 or billing computation is performed by these schemas.
+
+Reported input transformations are native response metadata: known reasoning
+records carry their identifier, action and five known reasons via open enums;
+future records remain opaque. The ordered list preserves missing, null and
+empty observations and unknown extensions. This is an inspection contract,
+not an implementation of content modification or recovery.
