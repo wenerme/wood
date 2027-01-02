@@ -1,0 +1,76 @@
+namespace wood.jsonschema
+
+priv fn assert_access_case(schema:Schema,input:str,expected:bool) fails {std.json.Bad,ValidationError} {
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,100000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    assert actual==expected
+}
+
+test "typed access and recomposition preserve the pinned Boolean properties and items outcomes" {
+    // Official JSON Schema Test Suite 8f7e745 properties.json "properties
+    // with Boolean schema" and items.json "items with boolean schema".
+    let original=Schema.parse(r#"{"properties":{"foo":true,"bar":false}}"#)?
+    let .Some(foo)=original.property("foo")? else {assert false;return}
+    let .Some(bar)=original.property("bar")? else {assert false;return}
+    assert foo.encode()=="true" && bar.encode()=="false"
+    assert original.property("missing")?.is_none()
+    let rebuilt=Schema.with_property(Schema.any(),"foo",move foo)?
+    let rebuilt=Schema.with_property(move rebuilt,"bar",move bar)?
+    assert rebuilt.encode()==original.encode()
+    for schema in [original,rebuilt] {
+        assert_access_case(schema,"{}",true)?
+        assert_access_case(schema,r#"{"foo":1}"#,true)?
+        assert_access_case(schema,r#"{"bar":2}"#,false)?
+        assert_access_case(schema,r#"{"foo":1,"bar":2}"#,false)?
+    }
+    for raw in [r#"{"items":true}"#,r#"{"items":false}"#] {
+        let schema=Schema.parse(raw)?
+        let .Some(items)=schema.items()? else {assert false;return}
+        let allowed=items.encode()=="true"
+        let rebuilt=Schema.with_items(Schema.any(),move items)?
+        assert rebuilt.encode()==raw
+        assert_access_case(rebuilt,r#"[1,"foo",true]"#,allowed)?
+        assert_access_case(rebuilt,"[]",true)?
+    }
+}
+
+test "read nested schema without losing siblings numeric lexemes or non-resolved refs" {
+    let source=Schema.parse(r#"{"properties":{"limit":{"type":"integer","minimum":0,"vendor":184467440737095516160.00},"state":{"$ref":"\u0023/$defs/State"}},"$defs":{"State":{"enum":["ready",null]},"Denied":false},"required":["state"]}"#)?
+    let .Some(limit)=source.property("limit")? else {assert false;return}
+    let .Some(state)=source.property("state")? else {assert false;return}
+    assert state.keyword("$$ref").is_some()
+    let .Some(defined)=source.definition("State")? else {assert false;return}
+    assert defined.encode()==r#"{"enum":["ready",null]}"#
+    let .Some(denied)=source.definition("Denied")? else {assert false;return}
+    assert denied.encode()=="false"
+    assert source.definition("Absent")?.is_none()
+    let limit=Schema.with_maximum(move limit,std.json.Number{text:"100"})?
+    let changed=Schema.with_property(source.clone(),"limit",move limit)?
+    let expected="{\"properties\":{\"limit\":{\"type\":\"integer\",\"minimum\":0,\"vendor\":184467440737095516160.00,\"maximum\":100},\"state\":{\"$$ref\":\"#/$$defs/State\"}},\"$$defs\":{\"State\":{\"enum\":[\"ready\",null]},\"Denied\":false},\"required\":[\"state\"]}"
+    assert changed.encode()==expected
+    assert source.property("limit")?.is_some()
+    assert !source.encode().contains(r#""maximum":100"#)
+    assert changed.property("state")?.is_some()
+}
+
+test "missing versus malformed maps and child kinds remain distinct" {
+    let empty=Schema.any()
+    assert empty.property("x")?.is_none()
+    assert empty.definition("x")?.is_none()
+    assert empty.items()?.is_none()
+    assert Schema.boolean(false).items()?.is_none()
+    for raw in [r#"{"properties":null}"#,r#"{"properties":false}"#,r#"{"properties":[]}"#] {
+        let schema=Schema.parse(raw)?
+        assert (try {let _=schema.property("x")?;false} catch {Error.InvalidKeyword{key,expected}=>key=="properties"&&expected=="object",_=>?})
+    }
+    for raw in [r#"{"properties":{"x":null}}"#,r#"{"properties":{"x":"str"}}"#,r#"{"properties":{"x":[]}}"#] {
+        let schema=Schema.parse(raw)?
+        assert (try {let _=schema.property("x")?;false} catch {Error.ExpectedSchema=>true,_=>?})
+    }
+    for raw in [r#"{"items":null}"#,r#"{"items":[]}"#] {
+        let schema=Schema.parse(raw)?
+        assert (try {let _=schema.items()?;false} catch {Error.ExpectedSchema=>true,_=>?})
+    }
+    let malformed=Schema.parse(r#"{"$defs":null}"#)?
+    assert (try {let _=malformed.definition("x")?;false} catch {Error.InvalidKeyword{key,..}=>key=="$$defs",_=>?})
+}

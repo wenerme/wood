@@ -118,6 +118,39 @@ pub fn Schema.keyword(schema: Schema, key: str) -> Option<std.json.Value> {
     }
 }
 
+// Child DOM already passed admission at the enclosing Schema boundary.
+// Only validate its local schema kind, and clone the selected child rather
+// than the entire property/definition map or re-admitting its subtree.
+priv fn selected_schema(value:std.json.Value)->Schema fails {Error} {
+    if !value.is_object() && !value.is_bool(){fail .ExpectedSchema}
+    Schema{value:value.clone()}
+}
+
+priv fn mapped_schema(schema:Schema,key:str,name:str)->Option<Schema> fails {Error} {
+    let .Some(mapping)=schema.value.get_view(key) else {return .None}
+    if !mapping.is_object(){fail .InvalidKeyword{key:key.clone(),expected:"object"}}
+    let .Some(value)=mapping.get_view(name) else {return .None}
+    .Some(selected_schema(value)?)
+}
+
+/// Literal named property schema. None means the mapping/member is absent;
+/// explicit Boolean schemas are returned as Some. Malformed mapping or
+/// invalid child schema kind fails, not absence. Does not resolve references.
+pub fn Schema.property(schema:Schema,name:str)->Option<Schema> fails {Error} {
+    mapped_schema(schema,"properties",name)?
+}
+
+/// Literal named definition schema; this is not a $ref resolution operation.
+pub fn Schema.definition(schema:Schema,name:str)->Option<Schema> fails {Error} {
+    mapped_schema(schema,"$$defs",name)?
+}
+
+/// Modern items schema (object or Boolean), not the legacy tuple-array form.
+pub fn Schema.items(schema:Schema)->Option<Schema> fails {Error} {
+    let .Some(value)=schema.value.get_view("items") else {return .None}
+    .Some(selected_schema(value)?)
+}
+
 pub fn Schema.any() -> Schema { Schema { value: empty_object() } }
 pub fn Schema.boolean(allowed: bool) -> Schema { Schema { value: .Bool { value: allowed } } }
 

@@ -132,9 +132,8 @@ pub service Engine {
 // closed-object policy. Refine only constraints not expressible by the
 // pinned derive; the same numeric bounds govern Request.validate.
 priv fn derived_property(schema:wood.jsonschema.Schema,name:str)->wood.jsonschema.Schema fails {wood.jsonschema.Error} {
-    let .Some(properties)=schema.keyword("properties") else {fail .ExpectedObject}
-    let value=properties.get(name) catch {_=>fail .ExpectedObject}
-    wood.jsonschema.Schema.from_value(value)?
+    let .Some(property)=schema.property(name)? else {fail .ExpectedObject}
+    move property
 }
 
 priv fn refine_request(move schema:wood.jsonschema.Schema)->wood.jsonschema.Schema fails {wood.jsonschema.Error} {
@@ -166,8 +165,8 @@ priv fn refine_optional_fields(move schema:wood.jsonschema.Schema,fields:Vec<Opt
 
 priv fn refine_response(move schema:wood.jsonschema.Schema)->wood.jsonschema.Schema fails {wood.jsonschema.Error} {
     let array=derived_property(schema,"items")?
-    let .Some(item)=array.keyword("items") else {fail .ExpectedObject}
-    let item=refine_optional_fields(wood.jsonschema.Schema.from_value(item)?,item_fields())?
+    let .Some(item)=array.items()? else {fail .ExpectedObject}
+    let item=refine_optional_fields(move item,item_fields())?
     let array=wood.jsonschema.Schema.with_items(move array,move item)?
     let with_items=wood.jsonschema.Schema.with_property(move schema,"items",move array)?
     refine_optional_fields(move with_items,response_fields())?

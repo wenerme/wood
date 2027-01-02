@@ -1,0 +1,63 @@
+namespace wood.examples.anthropic_result_metadata_probe
+
+/// A synthetic result metadata fixture, not an action declaration.
+/// No browser toolset is registered, no system access, no real URL/path.
+priv fn request()->wood.req.Request fails {wood.req.RequestError,wood.api.wire.WireError}{
+    let tab=wood.api.anthropic.messages.BrowserStateTabEntry.new("fixture-tab","","")
+    tab.active=.Set{value:true}
+    let state=wood.api.anthropic.messages.BrowserStateBlockParam.new([tab])
+    state.state_changes=.Set{value:[
+        wood.api.anthropic.messages.BrowserStateChange.tab_opened("fixture-tab"),
+        .DownloadCompleted{download_id:"fixture-record",url:"",path:.Clear,size_bytes:.Set{value:0},extensions:wood.api.wire.Extensions.empty()},
+    ]}
+    let call=wood.api.anthropic.messages.ToolUseBlock.new("fixture-id","fixture-member",std.json.object().finish())
+    call.toolset_name=.Set{value:"fixture-group"}
+    let result=wood.api.anthropic.messages.ToolResultBlockParam.new("fixture-id")
+    result.content=.Set{value:.Blocks{items:[.BrowserState{value:state},.Text{value:wood.api.anthropic.messages.TextBlock.new("Fixture metadata.")}]}}
+    result.status=.Set{value:.Completed}
+    result.toolset_name=.Set{value:"fixture-group"}
+    result.validate_browser_state_shape()?
+    let value=wood.api.anthropic.messages.Request.new("fixture",16,[
+        wood.api.anthropic.messages.MessageParam.user(.Text{value:"Fixture only."}),
+        wood.api.anthropic.messages.MessageParam.assistant(.Blocks{items:[.ToolUse{value:call}]}),
+        wood.api.anthropic.messages.MessageParam.user(.Blocks{items:[.ToolResult{value:result}]}),
+    ])
+    value.stream=.Set{value:false}
+    wood.api.anthropic.operations.prepare_messages(wood.req.Client.new("https://fixture.invalid/v1"),wood.req.Options.new(),value)?
+}
+priv fn expected()->str{
+    r#"{"model":"fixture","max_tokens":16,"messages":[{"role":"user","content":"Fixture only."},{"role":"assistant","content":[{"type":"tool_use","id":"fixture-id","name":"fixture-member","input":{},"toolset_name":"fixture-group"}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"fixture-id","content":[{"type":"browser_state","tabs":[{"tab_id":"fixture-tab","title":"","url":"","active":true}],"state_changes":[{"type":"tab_opened","tab_id":"fixture-tab"},{"type":"download_completed","download_id":"fixture-record","url":"","path":null,"size_bytes":0}]},{"type":"text","text":"Fixture metadata."}],"status":"completed","toolset_name":"fixture-group"}]}],"stream":false}"#
+}
+priv fn matches_request(v:wood.req.Request)->bool{
+    let .Some(body)=v.body else{return false}
+    let text:Option<str> = try body.clone().into_str()
+    v.url=="https://fixture.invalid/v1/messages" && v.method=="POST" && v.response_format==.Json && text==.Some(expected())
+}
+priv fn reply()->wood.req.Response{
+    wood.req.Response{status:200u16,headers:[],body:std.text.into_bytes(r#"{"type":"message","id":"fixture-result","model":"fixture","role":"assistant","content":[{"type":"text","text":"Fixture received."}],"usage":{"input_tokens":5,"output_tokens":2},"stop_reason":"end_turn","stop_sequence":null}"#).into_vec()}
+}
+priv fn matches_response(raw:wood.req.Response)->bool{
+    let .Success{value,..}=wood.api.anthropic.operations.decode_messages(raw) else{return false}
+    if value.content.len()!=1u64{return false}
+    let .Text{value:text}=value.content[0] else{return false}
+    value.id=="fixture-result" && text.text=="Fixture received." && value.usage.output_tokens==2u64
+}
+@export("wood_anthropic_result_metadata_probe")
+pub fn wood_anthropic_result_metadata_probe()->u32{
+    let result:Option<wood.req.Request> = try request()
+    let .Some(bound)=result else{return 0u32}
+    if matches_request(bound) && matches_response(reply()){1u32}else{0u32}
+}
+priv layer wood.req.Transport.ResultMetadataFixture:wood.req.Transport{
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        if !matches_request(request){fail .Unavailable}
+        reply()
+    }
+}
+test "external inert browser state result metadata binds an exact fixed typed Anthropic operation" {
+    let bound=request()?
+    assert matches_request(bound)
+    provide {wood.req.Transport.ResultMetadataFixture}{
+        assert matches_response(wood.req.execute(bound)?)
+    }
+}

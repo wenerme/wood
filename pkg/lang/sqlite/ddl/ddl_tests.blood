@@ -1,0 +1,90 @@
+namespace wood.lang.sqlite.ddl
+
+priv fn append_token(mut output:Vec<u16>,token:wood.lang.sqlite.lex.identifier.Token){
+    output.push(match token.quote{.Bare=>0u16,.Double=>1u16,.Backtick=>2u16,.Bracket=>3u16,.Single=>4u16})
+    let units=token.utf16()
+    output.push(units.len().to_u16())
+    for unit in units{output.push(unit)}
+}
+priv fn append_path_signature(mut output:Vec<u16>,path:wood.lang.sqlite.lex.identifier.NamePath){
+    output.push(path.parts.len().to_u16())
+    for token in path.parts{append_token(mut output,token)}
+}
+priv fn signature(statement:Statement)->Vec<u16>{
+    let output=Vec.new<u16>()
+    match statement.kind{
+        .Drop{object,if_exists,name}=>{
+            output.push(0u16)
+            output.push(match object{.Table=>0u16,.Index=>1u16,.View=>2u16,.Trigger=>3u16})
+            output.push(if if_exists{1u16}else{0u16})
+            append_path_signature(mut output,name)
+        },
+        .AlterTable{table,action}=>{
+            output.push(1u16)
+            append_path_signature(mut output,table)
+            match action.kind{
+                .RenameTable{name}=>{output.push(0u16);append_token(mut output,name)},
+                .RenameColumn{column,name}=>{
+                    output.push(1u16);append_token(mut output,column);append_token(mut output,name)
+                },
+                .DropConstraint{name}=>{output.push(2u16);append_token(mut output,name)},
+                .DropColumn{column}=>{output.push(3u16);append_token(mut output,column)},
+                .SetNotNull{column,conflict}=>{
+                    output.push(4u16)
+                    append_token(mut output,column)
+                    output.push(match conflict{
+                        .None=>0u16,.Some(.Rollback)=>1u16,.Some(.Abort)=>2u16,
+                        .Some(.Fail)=>3u16,.Some(.Ignore)=>4u16,.Some(.Replace)=>5u16,
+                    })
+                },
+                .DropNotNull{column}=>{output.push(5u16);append_token(mut output,column)},
+            }
+        },
+    }
+    output
+}
+priv fn action_location(statement:Statement)->Option<wood.lang.sqlite.lex.literal.Span>{
+    match statement.kind{.Drop{..}=>.None,.AlterTable{action,..}=>action.loc}
+}
+test "exact pinned Wode supported DDL AST, action locations, formatting and readback"{
+    let accepted=0u64
+    let rejected=0u64
+    for group in 0u64..case_groups(){
+        for c in cases(group){
+            let actual:Result<Option<Statement>,Error> =try parse_units(c.input,true)
+            match c.expected{
+                .Mismatch=>{assert actual is .Ok(.None);rejected=rejected+1u64},
+                .Accepted{signature:expected,formatted,action_loc}=>{
+                    let .Ok(.Some(stmt))=actual else{assert false;return}
+                    assert signature(stmt)==expected
+                    assert stmt.loc==.Some(wood.lang.sqlite.lex.literal.Span{start:0u64,end:c.input.len()})
+                    assert action_location(stmt)==action_loc
+                    let rendered=format_units(stmt)?
+                    assert rendered==formatted
+                    let .Some(reparsed)=parse_units(rendered,false)? else{assert false;return}
+                    assert reparsed.loc is .None
+                    assert action_location(reparsed) is .None
+                    assert signature(reparsed)==expected
+                    accepted=accepted+1u64
+                },
+            }
+        }
+    }
+    assert accepted==806u64
+    assert rejected==803u64
+}
+test "unsupported ADD forms, resource limits, and exact Unicode behavior"{
+    for input in ["ALTER TABLE t ADD COLUMN c INT","ALTER TABLE t ADD CHECK(c > 0)","ALTER TABLE t ADD c INT","DROP TABLE t;"]{
+        assert parse(input,false)?.is_none()
+    }
+    let too_large=Vec.filled<u16>(1048577u64,32u16)
+    let result:Result<Option<Statement>,Error> =try parse_units(too_large,false)
+    assert result is .Err(.InputLimit)
+    let input=std.utf16.utf8_to_utf16("DROP TABLE \"")
+    input.push(55296u16)
+    input.push(34u16)
+    let .Some(lone)=parse_units(input,false)? else{assert false;return}
+    assert format_units(lone)? ==input
+    let encoded:Option<str> =try format_utf8(lone)
+    assert encoded is .None
+}

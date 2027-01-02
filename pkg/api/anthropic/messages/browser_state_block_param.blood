@@ -1,0 +1,102 @@
+namespace wood.api.anthropic.messages
+
+/// Inert caller-supplied state inventory in a tool result. No browser
+/// sessions, download handling, path resolution, or tool execution.
+pub struct BrowserStateBlockParam {
+    pub tabs:Vec<BrowserStateTabEntry>
+    pub cache_control:std.FieldPatch<CacheControl> = .Unchanged
+    pub state_changes:std.FieldPatch<Vec<BrowserStateChange>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn BrowserStateBlockParam.new(tabs:Vec<BrowserStateTabEntry>)->BrowserStateBlockParam{
+    BrowserStateBlockParam{tabs:tabs.clone()}
+}
+priv fn browser_changes(v:std.json.Value)->std.FieldPatch<Vec<BrowserStateChange>> fails {wood.api.wire.WireError}{
+    match value_patch(v,"state_changes",.Array)?{
+        .Unchanged=>.Unchanged,
+        .Clear=>.Clear,
+        .Set{value}=>{
+            let out=Vec.new<BrowserStateChange>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else{fail .OutOfRange{field:"state_changes"}}
+                out.push(BrowserStateChange.from_value(entry.to_owned())?)
+            }
+            .Set{value:move out}
+        },
+    }
+}
+pub fn BrowserStateBlockParam.from_value(v:std.json.Value)->BrowserStateBlockParam fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="browser_state"{fail .WrongProtocol{expected:"browser_state"}}
+    let source=wood.api.wire.required_kind(v,"tabs",.Array)?
+    let tabs=Vec.new<BrowserStateTabEntry>()
+    for i in 0u64..source.len(){
+        let .Some(entry)=source.at_view(i) else{fail .OutOfRange{field:"tabs"}}
+        tabs.push(BrowserStateTabEntry.from_value(entry.to_owned())?)
+    }
+    BrowserStateBlockParam{
+        tabs:move tabs,
+        cache_control:read_cache_control_patch(v)?,
+        state_changes:browser_changes(v)?,
+        extensions:wood.api.wire.Extensions.from_object(v,["type","tabs","cache_control","state_changes"])?,
+    }
+}
+pub fn BrowserStateBlockParam.to_value(v:BrowserStateBlockParam)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:"browser_state"})
+    let tabs=std.buf.new<std.json.Value>()
+    for tab in v.tabs{tabs.push(tab.to_value()?)}
+    b.push("tabs",.List{items:move tabs})
+    put_cache_control_patch(mut b,v.cache_control)?
+    match v.state_changes{
+        .Unchanged=>{},
+        .Clear=>{b.push("state_changes",.Null)},
+        .Set{value}=>{
+            let data=std.buf.new<std.json.Value>()
+            for change in value{data.push(change.to_value()?)}
+            b.push("state_changes",.List{items:move data})
+        },
+    }
+    v.extensions.merge(b.finish(),["type","tabs","cache_control","state_changes"])?
+}
+pub fn BrowserStateBlockParam.decode(s:str)->BrowserStateBlockParam fails {std.json.Bad,wood.api.wire.WireError}{
+    BrowserStateBlockParam.from_value(wood.api.wire.parse_object(s)?)?
+}
+pub fn BrowserStateBlockParam.encode(v:BrowserStateBlockParam)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Opt-in checks solely on the supplied record: unique tab IDs, exactly one
+/// active tab if inventory nonempty, nonempty change list if present, opened
+/// tab ID listed and at most one reported change per download ID. No attempt
+/// to determine whether a path/URL exists, validate live state, resolve an
+/// identifier, or verify which tool produced these records.
+pub fn BrowserStateBlockParam.validate_param_shape(v:BrowserStateBlockParam) fails {wood.api.wire.WireError}{
+    let ids=std.Set.new<str>()
+    let active=0u64
+    for tab in v.tabs{
+        if ids.contains(tab.tab_id){fail .WrongProtocol{expected:"unique tab IDs in inventory"}}
+        ids.insert(tab.tab_id.clone())
+        if tab.active is .Clear{fail .WrongType{field:"active",expected:"boolean"}}
+        if tab.active is .Set{value:true}{active=active+1u64}
+    }
+    if v.tabs.len()>0u64 && active!=1u64{fail .WrongProtocol{expected:"one active tab in nonempty inventory"}}
+    if v.cache_control is .Set{value}{value.validate_param_shape()?}
+    if v.state_changes is .Set{value:changes}{
+        if changes.len()==0u64{fail .WrongProtocol{expected:"omit state_changes when empty"}}
+        let downloads=std.Set.new<str>()
+        for change in changes{
+            let id:Option<str> = match change{
+                .TabOpened{tab_id,..}=>{
+                    if !ids.contains(tab_id){fail .WrongProtocol{expected:"opened tab in inventory"}}
+                    .None
+                },
+                .DownloadStarted{download_id,..}=>.Some(download_id.clone()),
+                .DownloadCompleted{download_id,..}=>.Some(download_id.clone()),
+                .DownloadFailed{download_id,..}=>.Some(download_id.clone()),
+                .Unknown{..}=>.None,
+            }
+            if id is .Some(key){
+                if downloads.contains(key){fail .WrongProtocol{expected:"one reported change per download ID"}}
+                downloads.insert(key.clone())
+            }
+        }
+    }
+}

@@ -1,0 +1,126 @@
+namespace wood.api.anthropic.messages
+
+test "typed inert browser result metadata constructs all state changes and preserves supplied extensions" {
+    let blank=BrowserStateTabEntry.new("blank","","")
+    blank.active=.Set{value:false}
+    let current=BrowserStateTabEntry.new("current","Fixture","https://fixture.invalid")
+    current.active=.Set{value:true}
+    current.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"future":1.00e50,"future":null}"#)?,[])?
+    let state=BrowserStateBlockParam.new([blank,current])
+    let ext=wood.api.wire.Extensions.empty()
+    state.cache_control=.Clear
+    state.state_changes=.Set{value:[
+        BrowserStateChange.tab_opened("current"),
+        BrowserStateChange.download_started("start","https://fixture.invalid"),
+        .DownloadCompleted{download_id:"done",url:"https://fixture.invalid",path:.Set{value:"opaque-path-fixture"},size_bytes:.Set{value:9007199254740993u64},extensions:ext.clone()},
+        .DownloadFailed{download_id:"failed",url:"https://fixture.invalid",error:.Clear,extensions:ext.clone()},
+        .Unknown{kind:"future_change",extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"n":1.00e99,"n":false}"#)?,[])?},
+    ]}
+    let raw=r#"{"type":"browser_state","tabs":[{"tab_id":"blank","title":"","url":"","active":false},{"tab_id":"current","title":"Fixture","url":"https://fixture.invalid","active":true,"future":1.00e50,"future":null}],"cache_control":null,"state_changes":[{"type":"tab_opened","tab_id":"current"},{"type":"download_started","download_id":"start","url":"https://fixture.invalid"},{"type":"download_completed","download_id":"done","url":"https://fixture.invalid","path":"opaque-path-fixture","size_bytes":9007199254740993},{"type":"download_failed","download_id":"failed","url":"https://fixture.invalid","error":null},{"type":"future_change","n":1.00e99,"n":false}]}"#
+    state.validate_param_shape()?
+    assert state.encode()?==raw
+    let parsed=BrowserStateBlockParam.decode(raw)?
+    assert parsed.tabs[0].title=="" && parsed.tabs[0].url=="" && parsed.tabs[0].active==.Set{value:false}
+    assert parsed.tabs[1].tab_id=="current" && parsed.tabs[1].title=="Fixture" && parsed.tabs[1].url=="https://fixture.invalid" && parsed.tabs[1].active==.Set{value:true}
+    assert parsed.tabs[1].extensions.wire().encode()==r#"{"future":1.00e50,"future":null}"#
+    assert parsed.cache_control is .Clear
+    let .Set{value:items}=parsed.state_changes else{assert false;return}
+    let .TabOpened{tab_id,..}=items[0] else{assert false;return}
+    let .DownloadStarted{download_id:start,url:start_url,..}=items[1] else{assert false;return}
+    let .DownloadCompleted{download_id:done,url:done_url,path,size_bytes,..}=items[2] else{assert false;return}
+    let .DownloadFailed{download_id:bad,url:bad_url,error,..}=items[3] else{assert false;return}
+    let .Unknown{kind,extensions}=items[4] else{assert false;return}
+    assert tab_id=="current" && start=="start" && start_url=="https://fixture.invalid"
+    assert done=="done" && done_url=="https://fixture.invalid" && path==.Set{value:"opaque-path-fixture"} && size_bytes==.Set{value:9007199254740993u64}
+    assert bad=="failed" && bad_url=="https://fixture.invalid" && error is .Clear
+    assert kind=="future_change" && extensions.wire().encode()==r#"{"n":1.00e99,"n":false}"#
+    parsed.validate_param_shape()?
+    assert parsed.encode()?==raw
+    let block=ToolResultContentBlock.from_value(wood.api.wire.parse_object(raw)?)?
+    let .BrowserState{value}=block else{assert false;return}
+    assert value.encode()?==raw
+}
+test "browser result metadata absent null zero and empty states remain distinct" {
+    let empty=BrowserStateBlockParam.new([])
+    assert empty.encode()?==r#"{"type":"browser_state","tabs":[]}"#
+    assert empty.state_changes is .Unchanged && empty.cache_control is .Unchanged
+    empty.validate_param_shape()?
+    empty.cache_control=.Set{value:CacheControl.ephemeral()}
+    let cached=BrowserStateBlockParam.decode(empty.encode()?)?
+    assert cached.cache_control is .Set{value:.Ephemeral{..}}
+    assert cached.encode()?==r#"{"type":"browser_state","tabs":[],"cache_control":{"type":"ephemeral"}}"#
+    let clear=BrowserStateBlockParam.decode(r#"{"type":"browser_state","tabs":[],"state_changes":null}"#)?
+    assert clear.state_changes is .Clear
+    clear.validate_param_shape()?
+    let list=BrowserStateBlockParam.decode(r#"{"type":"browser_state","tabs":[],"state_changes":[]}"#)?
+    assert list.encode()?==r#"{"type":"browser_state","tabs":[],"state_changes":[]}"#
+    assert (try list.validate_param_shape()).is_err()
+    let completed=BrowserStateChange.download_completed("d","")
+    let .DownloadCompleted{path,size_bytes,..}=completed else{assert false;return}
+    assert path is .Unchanged && size_bytes is .Unchanged
+    assert completed.encode()?==r#"{"type":"download_completed","download_id":"d","url":""}"#
+    let explicit=BrowserStateChange.decode(r#"{"type":"download_completed","download_id":"d","url":"","path":null,"size_bytes":0}"#)?
+    let .DownloadCompleted{path:p,size_bytes:n,..}=explicit else{assert false;return}
+    assert p is .Clear && n==.Set{value:0}
+    assert explicit.encode()?==r#"{"type":"download_completed","download_id":"d","url":"","path":null,"size_bytes":0}"#
+    let nullable=BrowserStateChange.decode(r#"{"type":"download_completed","download_id":"d","url":"","size_bytes":null}"#)?
+    let .DownloadCompleted{size_bytes:nullable_n,..}=nullable else{assert false;return}
+    assert nullable_n is .Clear
+    let failed=BrowserStateChange.download_failed("f","")
+    let .DownloadFailed{error,..}=failed else{assert false;return}
+    assert error is .Unchanged
+    let constructed:BrowserStateChange=.DownloadFailed{download_id:"f",url:"",error:.Set{value:"fixture failure"},extensions:wood.api.wire.Extensions.empty()}
+    let known=BrowserStateChange.decode(r#"{"type":"download_failed","download_id":"f","url":"","error":"fixture failure"}"#)?
+    let .DownloadFailed{error:msg,..}=known else{assert false;return}
+    assert msg==.Set{value:"fixture failure"} && constructed.encode()?==known.encode()?
+    let unknown=BrowserStateTabEntry.new("tab","","")
+    assert unknown.active is .Unchanged
+    let null_active=BrowserStateTabEntry.decode(r#"{"tab_id":"tab","title":"","url":"","active":null}"#)?
+    assert null_active.active is .Clear
+}
+test "browser state structural decoder rejects malformed known fields and retains tolerant inventory shapes" {
+    for raw in [
+        r#"{"type":"browser_state"}"#,
+        r#"{"type":"browser_state","tabs":{}}"#,
+        r#"{"type":"browser_state","tabs":[{"tab_id":"t","title":""}]}"#,
+        r#"{"type":"browser_state","tabs":[{"tab_id":"t","title":"","url":"","active":0}]}"#,
+        r#"{"type":"browser_state","tabs":[],"state_changes":[{"type":"tab_opened"}]}"#,
+        r#"{"type":"browser_state","tabs":[],"state_changes":[{"type":"download_started","download_id":"d"}]}"#,
+        r#"{"type":"browser_state","tabs":[],"state_changes":[{"type":"download_completed","download_id":"d","url":"","size_bytes":-1}]}"#,
+        r#"{"type":"browser_state","tabs":[],"state_changes":[{"type":"download_failed","download_id":"d","url":"","error":0}]}"#,
+    ]{
+        let invalid:Option<BrowserStateBlockParam> = try BrowserStateBlockParam.decode(raw)
+        assert invalid.is_none()
+    }
+    for raw in [
+        r#"{"type":"browser_state","tabs":[{"tab_id":"t","title":"","url":""}]}"#,
+        r#"{"type":"browser_state","tabs":[{"tab_id":"t","title":"","url":"","active":null}]}"#,
+        r#"{"type":"browser_state","tabs":[{"tab_id":"t","title":"","url":"","active":true},{"tab_id":"t","title":"","url":"","active":false}]}"#,
+        r#"{"type":"browser_state","tabs":[{"tab_id":"a","title":"","url":"","active":true},{"tab_id":"b","title":"","url":"","active":true}]}"#,
+        r#"{"type":"browser_state","tabs":[],"state_changes":[{"type":"tab_opened","tab_id":"missing"}]}"#,
+        r#"{"type":"browser_state","tabs":[],"state_changes":[{"type":"download_started","download_id":"d","url":""},{"type":"download_failed","download_id":"d","url":""}]}"#,
+    ]{
+        let value=BrowserStateBlockParam.decode(raw)?
+        assert value.encode()?==raw && (try value.validate_param_shape()).is_err()
+    }
+    let forged:BrowserStateChange=.Unknown{kind:"tab_opened",extensions:wood.api.wire.Extensions.empty()}
+    assert (try forged.encode()).is_err()
+}
+test "tool result static browser state validation excludes multiple and error result shapes" {
+    let state=BrowserStateBlockParam.new([])
+    let result=ToolResultBlockParam.new("fixture")
+    result.content=.Set{value:.Blocks{items:[.BrowserState{value:state.clone()}]}}
+    result.validate_browser_state_shape()?
+    result.is_error=.Set{value:true}
+    assert (try result.validate_browser_state_shape()).is_err()
+    result.is_error=.Unchanged
+    result.status=.Set{value:.Failed}
+    assert (try result.validate_browser_state_shape()).is_err()
+    result.status=.Set{value:.Completed}
+    result.validate_browser_state_shape()?
+    result.is_error=.Set{value:false}
+    assert (try result.validate_browser_state_shape()).is_err()
+    result.is_error=.Unchanged
+    result.content=.Set{value:.Blocks{items:[.BrowserState{value:state.clone()},.BrowserState{value:state}]}}
+    assert (try result.validate_browser_state_shape()).is_err()
+}

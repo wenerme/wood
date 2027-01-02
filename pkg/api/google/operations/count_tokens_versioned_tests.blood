@@ -1,0 +1,14 @@
+namespace wood.api.google.operations
+
+test "versioned CountTokens route escapes one model segment and preserves legacy body" {
+    let req=wood.api.google.count_tokens.Request.for_contents([wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part.new_text("fixture")])])
+    let opts=wood.req.Options.new()
+    let native=prepare_count_tokens_versioned(wood.req.Client.new("https://fixture.invalid"),opts,"v1beta","models/a:b%20",req)?
+    let legacy=prepare_count_tokens(wood.req.Client.new("https://fixture.invalid/v1beta"),opts,"models/a:b%20",req)?
+    assert native.url=="https://fixture.invalid/v1beta/models/a%3Ab%2520:countTokens" && native.url==legacy.url && native.body==legacy.body
+    let invalid:Option<wood.req.Request> = try prepare_count_tokens_versioned(wood.req.Client.new("https://fixture.invalid"),opts,"v1beta","models/a/b",req)
+    assert invalid is .None
+    req.generate_content_request=.Set{value:wood.api.google.count_tokens.GenerateRequest.new("models/fixture",wood.api.google.generate_content.Request{contents:[],extensions:wood.api.wire.Extensions.empty()})}
+    let mixed:Option<wood.req.Request> = try prepare_count_tokens_versioned(wood.req.Client.new("https://fixture.invalid"),opts,"v1beta","fixture",req)
+    assert mixed is .None
+}
