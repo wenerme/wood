@@ -1,0 +1,48 @@
+namespace wood.api.google.interactions
+
+/// Native tool-search declaration metadata; no discovery/loading/invocation.
+pub struct ToolSearchDefinition {
+    pub description:std.FieldPatch<str> = .Unchanged
+    /// Reported client/server mode, not acted on.
+    pub execution:std.FieldPatch<ToolSearchExecution> = .Unchanged
+    pub name:std.FieldPatch<str> = .Unchanged
+    /// Canonical provider JSON schema wire value.
+    pub parameters:std.FieldPatch<std.json.Value> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ToolSearchDefinition.new()->ToolSearchDefinition{ToolSearchDefinition{}}
+priv fn tool_search_definition_fields()->Vec<str>{["description","execution","name","parameters","type"]}
+pub fn ToolSearchDefinition.from_value(v:std.json.Value)->ToolSearchDefinition fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="tool_search"{fail .WrongProtocol{expected:"tool_search"}}
+    ToolSearchDefinition{
+        description:wood.api.wire.field_string(v,"description")?,
+        execution:match wood.api.wire.field_string(v,"execution")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ToolSearchExecution.from_wire(value)}},
+        name:wood.api.wire.field_string(v,"name")?,
+        parameters:wood.api.wire.wire_field(v,"parameters")?,
+        extensions:wood.api.wire.Extensions.from_object(v,tool_search_definition_fields())?
+    }
+}
+pub fn ToolSearchDefinition.to_value(v:ToolSearchDefinition)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_string(mut b,"description",v.description)
+    match v.execution{.Unchanged=>{},.Clear=>{b.push("execution",.Null)},.Set{value}=>{b.push("execution",.Str{value:value.wire()})}}
+    emit_string(mut b,"name",v.name)
+    match v.parameters{.Unchanged=>{},.Clear=>{b.push("parameters",.Null)},.Set{value}=>{b.push("parameters",value)}}
+    b.push("type",.Str{value:"tool_search"})
+    v.extensions.merge(b.finish(),tool_search_definition_fields())?
+}
+pub fn ToolSearchDefinition.decode(text:str)->ToolSearchDefinition fails {std.json.Bad,wood.api.wire.WireError}{ToolSearchDefinition.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ToolSearchDefinition.encode(v:ToolSearchDefinition)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Author a known JSON Schema without constructing the DOM manually.
+pub fn ToolSearchDefinition.with_parameters(move v:ToolSearchDefinition,move schema:wood.jsonschema.Schema)->ToolSearchDefinition{
+    v.parameters=.Set{value:wood.jsonschema.Schema.into_value(move schema)}
+    v
+}
+/// Opt-in strict representation only; native parameters remains authoritative.
+pub fn ToolSearchDefinition.typed_parameters(v:ToolSearchDefinition)->std.FieldPatch<wood.jsonschema.Schema> fails {wood.jsonschema.Error}{
+    match v.parameters{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>.Set{value:wood.jsonschema.Schema.from_value(value.clone())?}
+    }
+}

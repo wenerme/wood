@@ -1,0 +1,44 @@
+namespace wood.api.google.interactions
+
+/// Google Search declaration data, not an executable capability.
+pub struct GoogleSearchDefinition {
+    /// Native open grounding type list.
+    pub search_types:std.FieldPatch<Vec<SearchType>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn GoogleSearchDefinition.new()->GoogleSearchDefinition{GoogleSearchDefinition{}}
+priv fn google_search_definition_fields()->Vec<str>{["search_types","type"]}
+pub fn GoogleSearchDefinition.from_value(v:std.json.Value)->GoogleSearchDefinition fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="google_search"{fail .WrongProtocol{expected:"google_search"}}
+    GoogleSearchDefinition{
+        search_types:read_search_types(v)?,
+        extensions:wood.api.wire.Extensions.from_object(v,google_search_definition_fields())?
+    }
+}
+pub fn GoogleSearchDefinition.to_value(v:GoogleSearchDefinition)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_search_types(mut b,v.search_types)
+    b.push("type",.Str{value:"google_search"})
+    v.extensions.merge(b.finish(),google_search_definition_fields())?
+}
+pub fn GoogleSearchDefinition.decode(text:str)->GoogleSearchDefinition fails {std.json.Bad,wood.api.wire.WireError}{GoogleSearchDefinition.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn GoogleSearchDefinition.encode(v:GoogleSearchDefinition)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+priv fn read_search_types(v:std.json.Value)->std.FieldPatch<Vec<SearchType>> fails {wood.api.wire.WireError}{
+    match read_grounding_strings(v,"search_types")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            let entries=Vec.new<SearchType>()
+            for entry in value{entries.push(SearchType.from_wire(entry))}
+            .Set{value:move entries}
+        }
+    }
+}
+priv fn emit_search_types(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<SearchType>>){
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("search_types",.Null)},.Set{value}=>{
+            let entries=std.buf.new<std.json.Value>()
+            for entry in value{entries.push(.Str{value:entry.wire()})}
+            b.push("search_types",.List{items:move entries})
+        }
+    }
+}

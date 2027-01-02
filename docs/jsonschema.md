@@ -167,9 +167,9 @@ items, additionalItems, and unknown keywords are currently
 unsupported. Representation remains able to carry these keywords. Invalid
 keyword shapes return `InvalidSchema`. An invalid or duplicate member in
 a `type` array or `required` now points to its exact index (not the whole
-array); empty/invalid container shapes still point to the keyword. Wood
-retains the existing stricter empty-enum rejection although the general
-2020-12 meta-schema admits it. This is a subset of 2020-12 semantics,
+array); invalid container shapes still point to the keyword. Empty enum is
+admitted as a valid unsatisfiable assertion, not a malformed schema.
+This is a subset of 2020-12 semantics,
 not a claim of full compliance or meta-schema validation. The incremental
 coverage sections below describe earlier restrictions and their subsequent
 expansion; the latest bounded relative static resource section defines
@@ -1390,3 +1390,47 @@ using the strict interpretation of http:g, plus seven targeted
 controls. Native schema tests cover malformed discarded segments,
 duplicate resolved IDs, opaque/anonymous relative refusal, external
 and alias refusal, canonical paths and shared resource limits.
+
+
+### Complete literal enumeration semantics
+
+Draft 2020-12 Validation
+[§6.1.2](https://json-schema.org/draft/2020-12/json-schema-validation#section-6.1.2)
+requires `enum` to be an array and recommends nonempty, unique
+elements. The earlier Wood-specific empty-array rejection is removed.
+An empty enumeration is a valid but unsatisfiable schema, analogous
+to a false assertion; validation reports ordinary `Mismatch` with
+keyword `enum` at the actual schema and instance paths. The public
+`Schema.with_enum` authoring API now admits an empty vector, retaining
+the explicit array rather than converting it to a Boolean schema.
+Non-array enum values are still InvalidSchema.
+
+Enumeration members are compared with the existing exact JSON
+equality semantics, including decimal precision, Boolean/number
+distinction, Unicode code points without normalization, unordered
+object field equality, and ordered arrays. Duplicate members are
+permitted and preserved in their authored representation, including
+numeric lexemes; they do not alter the match predicate. No implicit
+coercion, normalization or deduplication is introduced.
+
+An empty enum behaves as a normal nonmatch in not, anyOf, oneOf,
+allOf, conditionals, contains, referenced schemas and property
+schemas. Failed enum branches contribute no evaluated-member or
+evaluated-index annotations. Complete structural preflight still
+checks all schema positions before evaluation, even if an empty
+enum makes an earlier assertion unsatisfiable. Shared work limits
+and prepared admission receipts remain unchanged.
+
+Independent jsonschema 4.26.0 comparison covers all 59 raw modern
+vectors from pinned
+[enum.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/enum.json)
+(18 groups, excluding the draft-03-only required syntax), including
+six empty-enum cases, plus 30 Wood controls (89 total). Controls
+exercise exact huge numbers, numeric lexeme equality, duplicate
+entries, NUL and normalization-sensitive Unicode, nested JSON
+equality, combinators, references and annotation discard. The oracle
+denies external retrieval. Native tests additionally cover empty
+typed authorship, malformed enum shapes, full preflight despite
+unsatisfiability, canonical diagnostics and resource limits. The
+freestanding portable fixture demonstrates empty typed enumeration
+and exact numeric matching.

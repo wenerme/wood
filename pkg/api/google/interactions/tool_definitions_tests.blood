@@ -1,0 +1,56 @@
+namespace wood.api.google.interactions
+
+test "ordinary grounding declarations type exact provider fields without acting on them" {
+    let raw=r#"{"search_types":["web_search","future_search","image_search"],"type":"google_search","vendor":1.00e99}"#
+    let tool=ToolDefinition.decode(raw)?
+    let .GoogleSearch{value:search}=tool else {assert false;return}
+    let .Set{value:types}=search.search_types else {assert false;return}
+    assert types[0].wire()=="web_search" && types[1].wire()=="future_search" && tool.encode()?==raw
+    let map_raw=r#"{"enable_widget":false,"latitude":0.00e0,"longitude":null,"type":"google_maps","future":false}"#
+    let maps=ToolDefinition.decode(map_raw)?
+    let .GoogleMaps{value:map}=maps else {assert false;return}
+    let .Set{value:latitude}=map.latitude else {assert false;return}
+    assert latitude.text=="0.00e0" && map.enable_widget==.Set{value:false} && map.longitude is .Clear
+    assert maps.encode()?==map_raw
+    let file=ToolDefinition.FileSearch{value:FileSearchDefinition{file_search_store_names:.Set{value:["fixture"]},metadata_filter:.Set{value:""},top_k:.Set{value:0}}}
+    assert file.encode()?==r#"{"file_search_store_names":["fixture"],"metadata_filter":"","top_k":0,"type":"file_search"}"#
+}
+test "empty tool declaration contracts preserve extensions and cannot imply runtime access" {
+    let marker=ToolDefinition.UrlContext{value:UrlContextDefinition.new()}
+    assert marker.encode()?==r#"{"type":"url_context"}"#
+    let raw=r#"{"type":"code_execution","future":false,"future":1.00e99}"#
+    let tool=ToolDefinition.decode(raw)?
+    assert tool is .CodeExecution{..} && tool.encode()?==raw
+    let url=ToolDefinition.decode(r#"{"type":"url_context","future":null}"#)?
+    assert url is .UrlContext{..} && url.encode()?==r#"{"type":"url_context","future":null}"#
+}
+test "tool search schema stays optional native metadata with reusable JSON Schema projection" {
+    let definition=ToolSearchDefinition.with_parameters(ToolSearchDefinition{execution:.Set{value:.Client},name:.Set{value:"fixture"}},wood.jsonschema.Schema.typed(.Object))
+    let tool=ToolDefinition.ToolSearch{value:definition}
+    let expected=r#"{"execution":"client","name":"fixture","parameters":{"type":"object"},"type":"tool_search"}"#
+    assert tool.encode()?==expected
+    let round=ToolDefinition.decode(expected)?
+    let .ToolSearch{value:typed}=round else {assert false;return}
+    let .Set{value:params}=typed.typed_parameters()? else {assert false;return}
+    assert params.encode()==r#"{"type":"object"}"#
+    let raw=r#"{"description":null,"execution":"future","name":"","parameters":0,"type":"tool_search"}"#
+    let read=ToolDefinition.decode(raw)?
+    let .ToolSearch{value:opaque_schema}=read else {assert false;return}
+    assert (try opaque_schema.typed_parameters()).is_err()
+    assert read.encode()?==raw
+}
+test "system input tool metadata shares declaration discriminators and rejects malformed known variants" {
+    let raw=r#"{"added_tools":[{"search_types":[],"type":"google_search"},{"type":"future_tool","value":false},{"type":"retrieval","unknown":1.00e99}],"removed_tools":[{"type":"url_context"}],"type":"system_input"}"#
+    let step=Step.decode(raw)?
+    let .SystemInput{value:input}=step else {assert false;return}
+    let .Set{value:added}=input.added_tools else {assert false;return}
+    let .Set{value:removed}=input.removed_tools else {assert false;return}
+    assert added[0] is .GoogleSearch{..} && added[1] is .Opaque{..} && added[2] is .Opaque{..} && removed[0] is .UrlContext{..}
+    assert step.encode()?==raw
+    for bad in [r#"{"type":"google_search","search_types":[false]}"#,r#"{"type":"google_maps","latitude":"0"}"#,r#"{"type":"file_search","top_k":-1}"#,r#"{"type":"tool_search","execution":false}"#,r#"{"type":"tool_search","type":"future"}"#]{
+        let invalid:Option<ToolDefinition> = try ToolDefinition.decode(bad)
+        assert invalid is .None
+    }
+    let forged=ToolDefinition.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"google_search"}"#)?}
+    assert (try forged.to_value()).is_err()
+}

@@ -1,0 +1,33 @@
+namespace wood.api.google.interactions
+
+/// Native File Search declaration, not access to files or retrieval.
+pub struct FileSearchDefinition {
+    /// Literal store names, not accessed.
+    pub file_search_store_names:std.FieldPatch<Vec<str>> = .Unchanged
+    /// Opaque caller filter string, not executed.
+    pub metadata_filter:std.FieldPatch<str> = .Unchanged
+    /// Nonnegative count.
+    pub top_k:std.FieldPatch<u64> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn FileSearchDefinition.new()->FileSearchDefinition{FileSearchDefinition{}}
+priv fn file_search_definition_fields()->Vec<str>{["file_search_store_names","metadata_filter","top_k","type"]}
+pub fn FileSearchDefinition.from_value(v:std.json.Value)->FileSearchDefinition fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="file_search"{fail .WrongProtocol{expected:"file_search"}}
+    FileSearchDefinition{
+        file_search_store_names:read_grounding_strings(v,"file_search_store_names")?,
+        metadata_filter:wood.api.wire.field_string(v,"metadata_filter")?,
+        top_k:wood.api.wire.field_u64(v,"top_k")?,
+        extensions:wood.api.wire.Extensions.from_object(v,file_search_definition_fields())?
+    }
+}
+pub fn FileSearchDefinition.to_value(v:FileSearchDefinition)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_grounding_strings(mut b,"file_search_store_names",v.file_search_store_names)
+    emit_string(mut b,"metadata_filter",v.metadata_filter)
+    emit_count(mut b,"top_k",v.top_k)
+    b.push("type",.Str{value:"file_search"})
+    v.extensions.merge(b.finish(),file_search_definition_fields())?
+}
+pub fn FileSearchDefinition.decode(text:str)->FileSearchDefinition fails {std.json.Bad,wood.api.wire.WireError}{FileSearchDefinition.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn FileSearchDefinition.encode(v:FileSearchDefinition)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

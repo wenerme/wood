@@ -52,13 +52,10 @@ test "schema-only check reports exact malformed member paths" {
 }
 
 test "schema-only check rejects unsupported ref and malformed target without evaluation" {
-    // Wood deliberately rejects empty enum even though the external
-    // meta-schema permits it; retain the existing bounded subset policy.
-    let empty_enum=Schema.parse(r#"{"enum":[]}"#)?
-    let strict=try {check_schema(empty_enum,100000u64)?;false} catch {
-        ValidationError.InvalidSchema{schema_path}=>schema_path=="/enum",_=>?,
-    }
-    assert strict
+    // Empty enum is an admitted, unsatisfiable schema; malformed
+    // non-array enum remains an admission error, not a nonmatch.
+    check_schema(Schema.parse(r#"{"enum":[]}"#)?,100000u64)?
+    schema_case(r#"{"enum":null}"#,false,"/enum")?
     for source in [
         r#"{"properties":{"absent":{"pattern":"[a-z]"}}}"#,
         r#"{"not":{"$ref":"https://example.invalid/schema"}}"#,
