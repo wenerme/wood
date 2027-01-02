@@ -1,0 +1,20 @@
+namespace wood.api.openai.chat
+
+/// Observed deletion receipt only; never performs a deletion.
+pub struct CompletionDeleted {
+    pub id:str
+    pub deleted:bool
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CompletionDeleted.new(id:str,deleted:bool)->CompletionDeleted{CompletionDeleted{id:id.clone(),deleted}}
+pub fn CompletionDeleted.from_value(v:std.json.Value)->CompletionDeleted fails {wood.api.wire.WireError}{
+    wood.api.wire.check_protocol(v,"chat.completion.deleted")?
+    let .Set{value:deleted}=wood.api.wire.field_bool(v,"deleted")? else{fail .WrongType{field:"deleted",expected:"boolean"}}
+    CompletionDeleted{id:wood.api.wire.required_string(v,"id")?,deleted,extensions:wood.api.wire.Extensions.from_object(v,["id","deleted","object"])?}
+}
+pub fn CompletionDeleted.to_value(v:CompletionDeleted)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("id",.Str{value:v.id.clone()});b.push("deleted",.Bool{value:v.deleted});b.push("object",.Str{value:"chat.completion.deleted"})
+    v.extensions.merge(b.finish(),["id","deleted","object"])?
+}
+pub fn CompletionDeleted.decode(v:str)->CompletionDeleted fails {std.json.Bad,wood.api.wire.WireError}{CompletionDeleted.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn CompletionDeleted.encode(v:CompletionDeleted)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

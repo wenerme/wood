@@ -61,6 +61,27 @@ verify the omitted-parenthesis case. No arbitrary grammar code runs.
 Record changed corpus files, exact choice-gap counts and skipped spans
 only after the actual reference check passes.
 
-Source-only at preparation time: the differential script has passed
-Node syntax checking. No Blood compiler, native/WASM run, actual corpus
-formatting result or benchmark has been claimed yet.
+## Verified native and reference result
+
+At Wood baseline `8af9bbd` with pinned Blood 0.0.30, the scoped check
+and lint passed with zero findings. Native tests passed in all three
+packages: PEG 82/82, Woody 25/25 and external probe 1/1. The actual
+Woody native release binary passed the independent Peggy5.1.1 reference:
+13 exact synthetic controls, all 20 pinned Wode files already canonical,
+1,269 choice gaps (1,264 independently matched, five transparent-group
+span ambiguities explicitly skipped, eight complex gaps preserved).
+The oracle additionally perturbed 51 safe direct choice gaps across 17
+real Wode files; every formatted result restored its original bytes.
+Exact syntax AST equivalence, idempotence and nonhorizontal-byte
+preservation were verified in each case. The existing separate syntax
+AST oracle also passed 20/20, 1,269 rules, 16,312 nodes and 22,207 span
+comparisons. These are syntax/formatting results, not code execution or
+complete Peggy generator semantics.
+
+
+The freestanding `wasm32-unknown-unknown` parse/format smoke built
+successfully, had zero imports and returned 1 in Wasmtime 52.0.1.
+[Actual verification receipt](receipts/verified.json),
+[Peggy format corpus output](receipts/peggy-format.json) and
+[ordinary AST compatibility log](receipts/peggy-native-ast.log) retain
+the measured evidence.

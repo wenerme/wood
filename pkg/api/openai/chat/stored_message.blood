@@ -1,0 +1,41 @@
+namespace wood.api.openai.chat
+
+/// Distinct stored history schema. HTTP reference includes all message roles
+/// and name, unlike the pinned SDK's assistant-message inheritance. Optional
+/// inherited assistant response fields share their existing codecs.
+pub struct StoredMessage {
+    pub id:str
+    pub role:Role
+    pub content:std.FieldPatch<str> = .Unchanged
+    pub content_parts:std.FieldPatch<Vec<StoredContentPart>> = .Unchanged
+    pub name:std.FieldPatch<str> = .Unchanged
+    pub refusal:std.FieldPatch<str> = .Unchanged
+    pub annotations:std.FieldPatch<Vec<Annotation>> = .Unchanged
+    pub audio:std.FieldPatch<ResponseAudio> = .Unchanged
+    pub function_call:std.FieldPatch<FunctionCall> = .Unchanged
+    pub tool_calls:std.FieldPatch<Vec<ToolCall>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn StoredMessage.new(id:str,role:Role)->StoredMessage{StoredMessage{id:id.clone(),role:role.clone()}}
+priv fn stored_message_keys()->Vec<str>{["id","role","content","content_parts","name","refusal","annotations","audio","function_call","tool_calls"]}
+pub fn StoredMessage.from_value(v:std.json.Value)->StoredMessage fails {wood.api.wire.WireError}{
+    let content_parts:std.FieldPatch<Vec<StoredContentPart>> = match read_shape(v,"content_parts",.Array)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            let out=Vec.new<StoredContentPart>()
+            for i in 0u64..value.len(){let .Some(item)=value.at_view(i) else{fail .OutOfRange{field:"content_parts"}};out.push(StoredContentPart.from_value(item.to_owned())?)}
+            .Set{value:move out}
+        },
+    }
+    StoredMessage{id:wood.api.wire.required_string(v,"id")?,role:role_from_wire(wood.api.wire.required_string(v,"role")?),content:wood.api.wire.field_string(v,"content")?,content_parts:move content_parts,name:wood.api.wire.field_string(v,"name")?,refusal:wood.api.wire.field_string(v,"refusal")?,annotations:read_annotations(v)?,audio:read_response_audio(v)?,function_call:read_function_call(v)?,tool_calls:read_tool_calls(v)?,extensions:wood.api.wire.Extensions.from_object(v,stored_message_keys())?}
+}
+pub fn StoredMessage.to_value(v:StoredMessage)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("id",.Str{value:v.id.clone()});b.push("role",.Str{value:role_wire(v.role)})
+    push_string(mut b,"content",v.content)
+    match v.content_parts{.Unchanged=>{},.Clear=>b.push("content_parts",.Null),.Set{value}=>{
+        let list=std.buf.new<std.json.Value>();for item in value{list.push(item.to_value()?)};b.push("content_parts",.List{items:move list})
+    }}
+    push_string(mut b,"name",v.name);push_string(mut b,"refusal",v.refusal);emit_annotations(mut b,v.annotations)?;emit_response_audio(mut b,v.audio)?;emit_function_call(mut b,v.function_call)?;emit_tool_calls(mut b,v.tool_calls)?
+    v.extensions.merge(b.finish(),stored_message_keys())?
+}
+pub fn StoredMessage.decode(v:str)->StoredMessage fails {std.json.Bad,wood.api.wire.WireError}{StoredMessage.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn StoredMessage.encode(v:StoredMessage)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

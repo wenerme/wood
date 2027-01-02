@@ -1,6 +1,6 @@
 # Shared typed query projection to native MiniQuery syntax
 
-Source-only candidate based on main `2ce7799f`. Public `expression_ast` and
+Implemented and verified on main base `8af9bbd` (initial source base `2ce7799f`). Public `expression_ast` and
 `predicate_ast` project representable shared `wood.query.expr.Operand` / `Expr`
 values to the existing native typed MiniQuery AST. `format_expression` and
 `format_predicate_expression` reuse `format_ast` and its exact native readback
@@ -68,5 +68,19 @@ reproduced native recognition resource limit (not a hidden shape mismatch).
 Direct construction tests assert refusal of unrepresentable value/coercion
 shapes and legacy formatter behavior. The importing typed MiniQuery example
 now builds a shared computed value, formats it, reads it back, and evaluates
-it via existing shared ValueProgram. No compiler, Native/WASM or browser
-verification has been performed for this source-only candidate.
+it via existing shared ValueProgram. Actual check accepted and lint zero findings on pinned Blood 0.0.30
+(#b47e811c), Native MiniQuery 33/33. All 175 reference spellings were accepted
+with exact native typed readback; the fixture asserts zero resource refusals.
+A separate ten-step left-associated arithmetic case confirms that the native
+readback still reaches an actual resource limit and the shared formatter
+explicitly returns Native.VerificationLimit, with no fallback. The public
+unsupported shape controls also passed. Independent importing typed MiniQuery
+example Native 1/1. No browser or timing claim.
+
+Final freestanding release `wasm32-unknown-unknown` typed MiniQuery importer:
+416,924 bytes, SHA-256 `422388aa0c5d05851383915cd29d5cf7e9fb7ce273d2a0f7129ccc1acef20dd0`,
+zero imports; Wasmtime 52.0.1 and Node WebAssembly both returned 1. The
+consumer executes the direct shared arithmetic/LENGTH formatting,
+parsing, lowering and scalar evaluation roundtrip, alongside the previous
+typed probe. All 175 independent source formatting cases ran in Native,
+not full corpus WASM or hosted browser.

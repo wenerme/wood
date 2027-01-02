@@ -80,8 +80,10 @@ function choices(ast, source) {
             for (let i = 1; i < node.alternatives.length; i++) {
                 const left = node.alternatives[i - 1];
                 const right = node.alternatives[i];
-                const gap = source.slice(left.location.end.offset, right.location.start.offset);
-                result.push({ gap, ...expectedGap(gap, root ? indent : null, uncertainRoot) });
+                const start = left.location.end.offset;
+                const end = right.location.start.offset;
+                const gap = source.slice(start, end);
+                result.push({ start, end, gap, ...expectedGap(gap, root ? indent : null, uncertainRoot) });
             }
             for (const child of node.alternatives) visit(child, false, indent, rule);
         } else {
@@ -117,6 +119,34 @@ function verify(source, label, expected = null) {
         preservedComplexGaps: before.filter(x => x.verified && !x.eligible).length,
     };
 }
+// Exercise actual formatting on the real corpus, even when upstream files
+// are already canonical. Perturb up to three independently verified direct
+// choice gaps per file, only ASCII horizontal trivia. No host text changes.
+function perturbCanonicalChoices(source) {
+    const ast = parse(source);
+    const edits = [];
+    for (const choice of choices(ast, source)) {
+        if (!choice.verified || !choice.eligible || choice.gap !== choice.text) continue;
+        const match = /^([ \t\r\n]*)\/([ \t\r\n]*)$/.exec(choice.gap);
+        assert.ok(match);
+        let [, left, right] = match;
+        if (!/[\r\n]/.test(left)) left = '\t\t';
+        if (!/[\r\n]/.test(right)) right = '\t';
+        const replacement = left + '/' + right;
+        if (replacement === choice.gap) continue;
+        edits.push({ start: choice.start, end: choice.end, replacement });
+        if (edits.length === 3) break;
+    }
+    let output = source;
+    let last = source.length;
+    for (const edit of edits.sort((a,b) => b.start - a.start)) {
+        assert.ok(edit.end <= last, 'Overlapping independent choice edits');
+        output = output.slice(0, edit.start) + edit.replacement + output.slice(edit.end);
+        last = edit.start;
+    }
+    if (edits.length > 0) assert.deepEqual(semantic(parse(output)), semantic(ast), 'Perturbation changed Peggy AST');
+    return { source: output, edits: edits.length };
+}
 const controls = [
     ["start=('a'/'b')/('c'/'d')", "start = ('a' / 'b') / ('c' / 'd')"],
     ["  start='a' /\r\n\t'b'\r\n\t/'c'\r\n", "  start = 'a' /\r\n\t'b'\r\n    / 'c'\r\n"],
@@ -142,7 +172,13 @@ for (const row of manifest.files) {
     assert.ok(Buffer.from(source, 'utf8').equals(bytes));
     assert.equal(source.length, row.utf16_units, row.path);
     const result = verify(source, row.path);
-    corpusResults.push({ path: row.path, ...result });
+    const perturbed = perturbCanonicalChoices(source);
+    if (perturbed.edits > 0) {
+        // The current corpus is canonical; for future source revisions,
+        // restore the independently verified formatted baseline instead.
+        verify(perturbed.source, row.path + ': perturbed choices', format(source));
+    }
+    corpusResults.push({ path: row.path, ...result, perturbedChoiceGaps: perturbed.edits });
 }
 console.log(JSON.stringify({
     scope: 'pinned Peggy syntax AST and choice-gap formatting; no host code execution',
@@ -157,5 +193,7 @@ console.log(JSON.stringify({
         verifiedChoiceGaps: corpusResults.reduce((sum, x) => sum + x.verifiedChoiceGaps, 0),
         skippedTransparentGroupSpans: corpusResults.reduce((sum, x) => sum + x.skippedTransparentGroupSpans, 0),
         preservedComplexGaps: corpusResults.reduce((sum, x) => sum + x.preservedComplexGaps, 0),
+        perturbedFiles: corpusResults.filter(x => x.perturbedChoiceGaps > 0).length,
+        perturbedChoiceGaps: corpusResults.reduce((sum, x) => sum + x.perturbedChoiceGaps, 0),
     },
 }, null, 2));

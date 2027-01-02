@@ -260,3 +260,56 @@ zero imports, Wasmtime 52.0.1 and Node WebAssembly both returned 1. Representati
 condition extraction plus prior doc queries execute without the parser;
 the complete oracle matrix was Native-only, not full corpus WASM or hosted
 browser. No timing claimed.
+
+## Optional Document Query → MiniQuery text bridge (source candidate)
+
+`wood.query.doc.miniquery` is an optional integration package, not a dependency
+of the portable document/IR/evaluator packages. It depends on `wood.query.doc`,
+`wood.query.expr` and `wood.lang.miniquery`; the existing document and language
+packages do not acquire a dependency on one another. The nested physical
+package keeps parser and native formatter dependencies out of callers that
+only evaluate documents.
+
+```blood
+let query = wood.json.parse(r#"[{"z":1},{"tags":{"$all":["a",null],"$size":2}}]"#)?
+let text = wood.query.doc.miniquery.format_conditions(query)?
+// ["z = 1", "tags @> [\"a\", NULL]", "LENGTH(tags) = 2"]
+```
+
+This corresponds to Wode `formatDocumentQuery`, which returns an ordered
+list of condition strings rather than a combined AND expression. The bridge
+uses direct `wood.query.doc.conditions` lowering, then a local text-facing
+normalization of implicit/explicit same-op AND/OR children. Recursively flatten
+same-op groups without reordering leaves, preserving Wode's canonical logical
+layout while leaving evaluator-facing ASTs unchanged. The existing native
+MiniQuery shared projector/formatter guarantees the admitted syntax shape via
+strict readback. No text rendering/reparsing is used to implement document
+lowering itself. The API returns zero strings for empty/disabled conditions;
+legacy root-list order is preserved. Errors distinguish document lowering,
+native projection/formatting, and local normalization limits. Failure of any
+condition refuses the whole operation: no partial string list or weaker
+formatting fallback. Active `$text`, host callbacks, regex, unrepresentable
+values and the existing parser/formatter resource boundaries remain explicit
+refusals. The local normalization has depth64/work65,536 per condition;
+these are logical limits, not a physical resource-safety proof.
+
+Independent actual Wode `formatDocumentQuery`, `documentQueryConditions`,
+formatter and parser (pinned runtime Git blobs) produce 74 distinct document
+inputs, 100 ordered canonical strings, 32 invalid query controls, and one
+separate deep condition/resource-limit probe. All Wode condition strings
+parse back to the exact Wode text-normalized AST. The source corpus combines
+the prior Document Query collection and condition fixtures with explicit
+nested AND/OR, null-inclusive membership and NOT/NOR normalization cases.
+Existing document fixtures are unchanged. JSON SHA-256
+`165f238a20c0f9c4dff95d4baea07d777e361edab49db5dd407a6c1272879ac3`;
+Blood fixture SHA-256 `c07eb405190d8ffe5efbe93c8ac21bf91e7ad657f5c89f6b5c566382e5f2f015`.
+
+```sh
+node tools/query-compat/document-format.mjs /path/to/pinned/wode --check
+```
+
+The independent `examples/query-doc-miniquery` consumer imports only the
+optional bridge and JSON. The existing parser-free query-doc example and
+package requirements stay unchanged. Source and actual Wode oracle evidence
+only at this stage; no Blood compiler, Native/WASM, browser or performance
+claim for this integration until validated.

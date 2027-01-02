@@ -1,0 +1,63 @@
+namespace wood.api.openai.chat
+
+/// HTTP list envelope fields supplement the SDK generic cursor page.
+pub struct StoredPageInfo {
+    pub object_kind:std.FieldPatch<str> = .Set{value:"list"}
+    pub first_id:std.FieldPatch<str> = .Unchanged
+    pub last_id:std.FieldPatch<str> = .Unchanged
+    pub has_more:std.FieldPatch<bool> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+priv fn stored_page_keys()->Vec<str>{["object","data","first_id","last_id","has_more"]}
+priv fn read_stored_page(v:std.json.Value)->StoredPageInfo fails {wood.api.wire.WireError}{
+    let object=wood.api.wire.field_string(v,"object")?
+    match object{.Unchanged=>{},.Clear=>fail .WrongType{field:"object",expected:"list"},.Set{value}=>{if value!="list"{fail .WrongProtocol{expected:"list"}}}}
+    StoredPageInfo{object_kind:move object,first_id:wood.api.wire.field_string(v,"first_id")?,last_id:wood.api.wire.field_string(v,"last_id")?,has_more:wood.api.wire.field_bool(v,"has_more")?,extensions:wood.api.wire.Extensions.from_object(v,stored_page_keys())?}
+}
+priv fn write_stored_page(v:StoredPageInfo,data:std.json.Value)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.object_kind{.Unchanged=>{},.Clear=>fail .WrongType{field:"object",expected:"list"},.Set{value}=>{if value!="list"{fail .WrongProtocol{expected:"list"}};b.push("object",.Str{value:value.clone()})}}
+    b.push("data",data);push_string(mut b,"first_id",v.first_id);push_string(mut b,"last_id",v.last_id)
+    match v.has_more{.Unchanged=>{},.Clear=>b.push("has_more",.Null),.Set{value}=>b.push("has_more",.Bool{value})}
+    v.extensions.merge(b.finish(),stored_page_keys())?
+}
+/// Only returns an explicit nonempty provider cursor. Does not paginate.
+pub fn StoredPageInfo.next_after(v:StoredPageInfo)->Option<str> fails {wood.api.wire.WireError}{
+    let .Set{value:more}=v.has_more else{return .None}
+    if !more{return .None}
+    let .Set{value:cursor}=v.last_id else{fail .Missing{field:"last_id"}}
+    if cursor.len()==0{fail .OutOfRange{field:"last_id"}}
+    .Some(cursor.clone())
+}
+pub struct CompletionList {
+    pub data:Vec<Response>
+    pub page:StoredPageInfo = StoredPageInfo{}
+}
+pub fn CompletionList.new(data:Vec<Response>)->CompletionList{CompletionList{data:data.clone()}}
+pub fn CompletionList.from_value(v:std.json.Value)->CompletionList fails {wood.api.wire.WireError}{
+    let raw=wood.api.wire.required_kind(v,"data",.Array)?;let data=Vec.new<Response>()
+    for i in 0u64..raw.len(){let .Some(item)=raw.at_view(i) else{fail .OutOfRange{field:"data"}};data.push(Response.from_value(item.to_owned())?)}
+    CompletionList{data:move data,page:read_stored_page(v)?}
+}
+pub fn CompletionList.to_value(v:CompletionList)->std.json.Value fails {wood.api.wire.WireError}{
+    let list=std.buf.new<std.json.Value>();for item in v.data{list.push(item.to_value()?)}
+    write_stored_page(v.page,.List{items:move list})?
+}
+pub fn CompletionList.decode(v:str)->CompletionList fails {std.json.Bad,wood.api.wire.WireError}{CompletionList.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn CompletionList.encode(v:CompletionList)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+pub struct StoredMessageList {
+    pub data:Vec<StoredMessage>
+    pub page:StoredPageInfo = StoredPageInfo{}
+}
+pub fn StoredMessageList.new(data:Vec<StoredMessage>)->StoredMessageList{StoredMessageList{data:data.clone()}}
+pub fn StoredMessageList.from_value(v:std.json.Value)->StoredMessageList fails {wood.api.wire.WireError}{
+    let raw=wood.api.wire.required_kind(v,"data",.Array)?;let data=Vec.new<StoredMessage>()
+    for i in 0u64..raw.len(){let .Some(item)=raw.at_view(i) else{fail .OutOfRange{field:"data"}};data.push(StoredMessage.from_value(item.to_owned())?)}
+    StoredMessageList{data:move data,page:read_stored_page(v)?}
+}
+pub fn StoredMessageList.to_value(v:StoredMessageList)->std.json.Value fails {wood.api.wire.WireError}{
+    let list=std.buf.new<std.json.Value>();for item in v.data{list.push(item.to_value()?)}
+    write_stored_page(v.page,.List{items:move list})?
+}
+pub fn StoredMessageList.decode(v:str)->StoredMessageList fails {std.json.Bad,wood.api.wire.WireError}{StoredMessageList.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn StoredMessageList.encode(v:StoredMessageList)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
