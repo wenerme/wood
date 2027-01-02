@@ -1,0 +1,690 @@
+{
+  "revision": "52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d",
+  "blobs": {
+    "src/doc/formatDocumentQuery.ts": "318dbcc9d89be6c417f61eba006c62b32bf07c23",
+    "src/doc/lowerDocumentQuery.ts": "9c0a5c2ddd19b97793f840a8b6fd3ff56460a81e",
+    "src/doc/documentQueryToExpr.ts": "840d11477e271963784a04a4da80c45716a17998",
+    "src/ast/formatQuery.ts": "74d4762dc0098c40872c61ebe8a41e29609159bf",
+    "src/ast/queryText.ts": "bdaa29077d1228f73d6fb9b09f00ad396213ffa3",
+    "src/ast/parser.js": "091805a9dbab608335c9ed7321c73871e5195cd3"
+  },
+  "sourceFixtures": {
+    "collectionsSha256": "bb5749c8d6ac0b31cbfc78c3d5b9c24056258830a66b3844498ba990fcfcf116",
+    "conditionsSha256": "719a2f1494c4eedd1ed5ce28f0c134125023ba595af06013ff9ce774e4f13208"
+  },
+  "rows": [
+    {
+      "id": "size-zero",
+      "input": "{\"a\":{\"$size\":0}}",
+      "expected": [
+        "LENGTH(a) = 0"
+      ]
+    },
+    {
+      "id": "size-one",
+      "input": "{\"a\":{\"$size\":1}}",
+      "expected": [
+        "LENGTH(a) = 1"
+      ]
+    },
+    {
+      "id": "size-two",
+      "input": "{\"a\":{\"$size\":2}}",
+      "expected": [
+        "LENGTH(a) = 2"
+      ]
+    },
+    {
+      "id": "size-three",
+      "input": "{\"a\":{\"$size\":3}}",
+      "expected": [
+        "LENGTH(a) = 3"
+      ]
+    },
+    {
+      "id": "size-large",
+      "input": "{\"a\":{\"$size\":1e+100}}",
+      "expected": [
+        "LENGTH(a) = 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      ]
+    },
+    {
+      "id": "size-negative-zero",
+      "input": "{\"a\":{\"$size\":-0}}",
+      "expected": [
+        "LENGTH(a) = -0"
+      ]
+    },
+    {
+      "id": "all-empty",
+      "input": "{\"a\":{\"$all\":[]}}",
+      "expected": [
+        "a @> []"
+      ]
+    },
+    {
+      "id": "all-null",
+      "input": "{\"a\":{\"$all\":[null]}}",
+      "expected": [
+        "a @> [NULL]"
+      ]
+    },
+    {
+      "id": "all-duplicates",
+      "input": "{\"a\":{\"$all\":[1,1]}}",
+      "expected": [
+        "a @> [1, 1]"
+      ]
+    },
+    {
+      "id": "all-numbers",
+      "input": "{\"a\":{\"$all\":[1,2]}}",
+      "expected": [
+        "a @> [1, 2]"
+      ]
+    },
+    {
+      "id": "all-text",
+      "input": "{\"a\":{\"$all\":[\"1\",\"x\"]}}",
+      "expected": [
+        "a @> [\"1\", \"x\"]"
+      ]
+    },
+    {
+      "id": "all-mixed",
+      "input": "{\"a\":{\"$all\":[null,0,true,false,\"1\"]}}",
+      "expected": [
+        "a @> [NULL, 0, TRUE, FALSE, \"1\"]"
+      ]
+    },
+    {
+      "id": "all-signed-zero",
+      "input": "{\"a\":{\"$all\":[-0,0]}}",
+      "expected": [
+        "a @> [-0, 0]"
+      ]
+    },
+    {
+      "id": "all-indexed",
+      "input": "{\"a\":{\"$all\":[0,15]}}",
+      "expected": [
+        "a @> [0, 15]"
+      ]
+    },
+    {
+      "id": "size-all-and",
+      "input": "{\"a\":{\"$size\":2,\"$all\":[1]}}",
+      "expected": [
+        "a @> [1]",
+        "LENGTH(a) = 2"
+      ]
+    },
+    {
+      "id": "size-all-or",
+      "input": "{\"a\":{\"$or\":[{\"$size\":0},{\"$all\":[1]}]}}",
+      "expected": [
+        "(LENGTH(a) = 0 OR a @> [1])"
+      ]
+    },
+    {
+      "id": "size-not",
+      "input": "{\"a\":{\"$not\":{\"$size\":1}}}",
+      "expected": [
+        "(NOT LENGTH(a) = 1)"
+      ]
+    },
+    {
+      "id": "all-not",
+      "input": "{\"a\":{\"$not\":{\"$all\":[1]}}}",
+      "expected": [
+        "(NOT a @> [1])"
+      ]
+    },
+    {
+      "id": "size-nor",
+      "input": "{\"a\":{\"$nor\":[{\"$size\":0},{\"$size\":2}]}}",
+      "expected": [
+        "(NOT (LENGTH(a) = 0 OR LENGTH(a) = 2))"
+      ]
+    },
+    {
+      "id": "all-nor",
+      "input": "{\"a\":{\"$nor\":[{\"$all\":[1]},{\"$all\":[null]}]}}",
+      "expected": [
+        "(NOT (a @> [1] OR a @> [NULL]))"
+      ]
+    },
+    {
+      "id": "size-field-relative-named",
+      "input": "{\"a\":{\"$or\":{\"empty\":{\"$size\":0},\"contains\":{\"$all\":[1]},\"disabled\":{\"$$disable\":true}}}}",
+      "expected": [
+        "(a @> [1] OR LENGTH(a) = 0)"
+      ]
+    },
+    {
+      "id": "dotted-size",
+      "input": "{\"profile.tags\":{\"$size\":2}}",
+      "expected": [
+        "LENGTH(profile.tags) = 2"
+      ]
+    },
+    {
+      "id": "nested-all",
+      "input": "{\"profile\":{\"tags\":{\"$all\":[1]}}}",
+      "expected": [
+        "profile.tags @> [1]"
+      ]
+    },
+    {
+      "id": "root-and-mixed",
+      "input": "{\"$and\":[{\"a\":{\"$all\":[1]}},{\"b\":1}]}",
+      "expected": [
+        "(a @> [1] AND b = 1)"
+      ]
+    },
+    {
+      "id": "root-or-lazy",
+      "input": "{\"$or\":[{\"b\":1},{\"a\":{\"$size\":2}}]}",
+      "expected": [
+        "(b = 1 OR LENGTH(a) = 2)"
+      ]
+    },
+    {
+      "id": "root-or-empty",
+      "input": "{\"$or\":[{},{\"a\":{\"$all\":[1]}}]}",
+      "expected": []
+    },
+    {
+      "id": "root-nor-empty",
+      "input": "{\"$nor\":[{},{\"a\":{\"$size\":1}}]}",
+      "expected": [
+        "FALSE"
+      ]
+    },
+    {
+      "id": "disabled-malformed-size",
+      "input": "{\"a\":{\"$$disable\":true,\"$size\":-1}}",
+      "expected": []
+    },
+    {
+      "id": "disabled-malformed-all",
+      "input": "{\"a\":{\"$$disable\":true,\"$all\":1}}",
+      "expected": []
+    },
+    {
+      "id": "all-null-size-combined",
+      "input": "{\"a\":{\"$size\":1,\"$all\":[null]}}",
+      "expected": [
+        "a @> [NULL]",
+        "LENGTH(a) = 1"
+      ]
+    },
+    {
+      "id": "metadata-ignored",
+      "input": "{\"a\":{\"$all\":[1],\"$comment\":\"ignored\",\"$$note\":\"x\"}}",
+      "expected": [
+        "a @> [1]"
+      ]
+    },
+    {
+      "id": "null",
+      "input": "null",
+      "expected": []
+    },
+    {
+      "id": "empty",
+      "input": "{}",
+      "expected": []
+    },
+    {
+      "id": "metadata-only",
+      "input": "{\"$comment\":\"x\",\"$$note\":true}",
+      "expected": []
+    },
+    {
+      "id": "disabled-root",
+      "input": "{\"$$disable\":true,\"a\":1}",
+      "expected": []
+    },
+    {
+      "id": "sorted-fields",
+      "input": "{\"z\":1,\"b\":2,\"a\":3}",
+      "expected": [
+        "a = 3",
+        "b = 2",
+        "z = 1"
+      ]
+    },
+    {
+      "id": "nested-fields",
+      "input": "{\"profile\":{\"age\":{\"$gte\":18,\"$lt\":65},\"status\":\"active\"},\"a\":1}",
+      "expected": [
+        "a = 1",
+        "profile.age >= 18",
+        "profile.age < 65",
+        "profile.status = \"active\""
+      ]
+    },
+    {
+      "id": "mixed-field-operator-nesting",
+      "input": "{\"a\":{\"$gt\":1,\"b\":2,\"c\":3}}",
+      "expected": [
+        "a > 1",
+        "a.b = 2",
+        "a.c = 3"
+      ]
+    },
+    {
+      "id": "multiple-field-operators",
+      "input": "{\"a\":{\"$eq\":1,\"$ne\":2,\"$exists\":true}}",
+      "expected": [
+        "a = 1",
+        "a IS NOT NULL",
+        "a != 2"
+      ]
+    },
+    {
+      "id": "dotted-fields",
+      "input": "{\"profile.age\":{\"$gte\":18,\"$lt\":65},\"profile.status\":\"active\"}",
+      "expected": [
+        "profile.age >= 18",
+        "profile.age < 65",
+        "profile.status = \"active\""
+      ]
+    },
+    {
+      "id": "field-membership-null-inclusive",
+      "input": "{\"a\":{\"$in\":[1,null],\"$nin\":[2,null]}}",
+      "expected": [
+        "(a IN (1) OR a IS NULL)",
+        "(a NOT IN (2) AND a IS NOT NULL)"
+      ]
+    },
+    {
+      "id": "implicit-empty-and-disabled",
+      "input": "{\"a\":{},\"b\":{\"$$disable\":true},\"c\":1}",
+      "expected": [
+        "c = 1"
+      ]
+    },
+    {
+      "id": "top-and-group",
+      "input": "{\"$and\":[{\"a\":1},{\"b\":2}],\"c\":3}",
+      "expected": [
+        "(a = 1 AND b = 2)",
+        "c = 3"
+      ]
+    },
+    {
+      "id": "top-or-group",
+      "input": "{\"$or\":[{\"a\":1},{\"b\":2}],\"c\":3}",
+      "expected": [
+        "(a = 1 OR b = 2)",
+        "c = 3"
+      ]
+    },
+    {
+      "id": "nested-same-op",
+      "input": "{\"$and\":[{\"a\":1,\"$and\":[{\"b\":2},{\"c\":3}]},{\"z\":4}],\"b\":1}",
+      "expected": [
+        "(b = 2 AND c = 3 AND a = 1 AND z = 4)",
+        "b = 1"
+      ]
+    },
+    {
+      "id": "field-relative-group",
+      "input": "{\"a\":{\"$or\":[{\"$gt\":1},{\"$lt\":0}],\"$ne\":2},\"b\":1}",
+      "expected": [
+        "a != 2",
+        "(a > 1 OR a < 0)",
+        "b = 1"
+      ]
+    },
+    {
+      "id": "named-relative-group",
+      "input": "{\"a\":{\"$and\":{\"greater\":{\"$gt\":1},\"less\":{\"$lt\":5},\"off\":{\"$$disable\":true}}}}",
+      "expected": [
+        "(a > 1 AND a < 5)"
+      ]
+    },
+    {
+      "id": "nested-branch-objects",
+      "input": "{\"$or\":[{\"profile\":{\"age\":{\"$gte\":18,\"$lt\":65},\"status\":\"active\"}},{\"b\":2}],\"c\":3}",
+      "expected": [
+        "((profile.age >= 18 AND profile.age < 65 AND profile.status = \"active\") OR b = 2)",
+        "c = 3"
+      ]
+    },
+    {
+      "id": "root-list-order",
+      "input": "[{\"z\":1,\"a\":2},null,{\"b\":3},{\"$$disable\":true,\"a\":99},{\"a\":1}]",
+      "expected": [
+        "a = 2",
+        "z = 1",
+        "b = 3",
+        "a = 1"
+      ]
+    },
+    {
+      "id": "root-list-empty",
+      "input": "[]",
+      "expected": []
+    },
+    {
+      "id": "root-list-groups",
+      "input": "[{\"$or\":[{\"a\":1},{\"b\":1}]},{\"c\":1}]",
+      "expected": [
+        "(a = 1 OR b = 1)",
+        "c = 1"
+      ]
+    },
+    {
+      "id": "root-list-null-and-empty",
+      "input": "[null,{},{\"$$disable\":true}]",
+      "expected": []
+    },
+    {
+      "id": "empty-or-true",
+      "input": "{\"$or\":[{},{\"a\":1}],\"b\":2}",
+      "expected": [
+        "b = 2"
+      ]
+    },
+    {
+      "id": "empty-nor-false",
+      "input": "{\"$nor\":[{},{\"a\":1}],\"b\":2}",
+      "expected": [
+        "FALSE",
+        "b = 2"
+      ]
+    },
+    {
+      "id": "all-disabled-or",
+      "input": "{\"$or\":[{\"$$disable\":true}],\"a\":1}",
+      "expected": [
+        "a = 1"
+      ]
+    },
+    {
+      "id": "not-empty",
+      "input": "{\"$not\":{},\"a\":1}",
+      "expected": [
+        "FALSE",
+        "a = 1"
+      ]
+    },
+    {
+      "id": "not-disabled",
+      "input": "{\"$not\":{\"$$disable\":true},\"a\":1}",
+      "expected": [
+        "a = 1"
+      ]
+    },
+    {
+      "id": "size-all",
+      "input": "{\"a\":{\"$size\":2,\"$all\":[1,null],\"$exists\":true}}",
+      "expected": [
+        "a @> [1, NULL]",
+        "a IS NOT NULL",
+        "LENGTH(a) = 2"
+      ]
+    },
+    {
+      "id": "size-group",
+      "input": "{\"a\":{\"$or\":[{\"$size\":1},{\"$all\":[2]}],\"$size\":2}}",
+      "expected": [
+        "(LENGTH(a) = 1 OR a @> [2])",
+        "LENGTH(a) = 2"
+      ]
+    },
+    {
+      "id": "like-group",
+      "input": "{\"a\":{\"$like\":\"x%\",\"$nlike\":\"xa\"}}",
+      "expected": [
+        "a LIKE \"x%\"",
+        "a NOT LIKE \"xa\""
+      ]
+    },
+    {
+      "id": "disabled-text-root",
+      "input": "{\"$text\":{\"$$disable\":true,\"$search\":\"x\"},\"a\":1}",
+      "expected": [
+        "a = 1"
+      ]
+    },
+    {
+      "id": "disabled-text-malformed",
+      "input": "{\"$text\":{\"$$disable\":true,\"bad\":true},\"a\":1}",
+      "expected": [
+        "a = 1"
+      ]
+    },
+    {
+      "id": "disabled-text-branch",
+      "input": "{\"$or\":[{\"$text\":{\"$$disable\":true}},{\"a\":1}],\"b\":2}",
+      "expected": [
+        "a = 1",
+        "b = 2"
+      ]
+    },
+    {
+      "id": "manual-example-order",
+      "input": "[{\"z\":1},{\"tags\":{\"$all\":[\"a\",null],\"$size\":2}}]",
+      "expected": [
+        "z = 1",
+        "tags @> [\"a\", NULL]",
+        "LENGTH(tags) = 2"
+      ]
+    },
+    {
+      "id": "nested-and-flattens",
+      "input": "{\"$and\":[{\"a\":1},{\"$and\":[{\"b\":2},{\"c\":3}]}]}",
+      "expected": [
+        "(a = 1 AND b = 2 AND c = 3)"
+      ]
+    },
+    {
+      "id": "nested-or-flattens",
+      "input": "{\"$or\":[{\"a\":1},{\"$or\":[{\"b\":2},{\"c\":3}]}]}",
+      "expected": [
+        "(a = 1 OR b = 2 OR c = 3)"
+      ]
+    },
+    {
+      "id": "left-implicit-and-flattens",
+      "input": "{\"$and\":[{\"a\":{\"$gt\":1,\"$lt\":5},\"b\":2},{\"c\":3}]}",
+      "expected": [
+        "(a > 1 AND a < 5 AND b = 2 AND c = 3)"
+      ]
+    },
+    {
+      "id": "right-implicit-and-flattens",
+      "input": "{\"$and\":[{\"c\":3},{\"a\":{\"$gt\":1,\"$lt\":5},\"b\":2}]}",
+      "expected": [
+        "(c = 3 AND a > 1 AND a < 5 AND b = 2)"
+      ]
+    },
+    {
+      "id": "membership-null-or-flattens",
+      "input": "{\"$or\":[{\"a\":{\"$in\":[1,null]}},{\"b\":2}]}",
+      "expected": [
+        "(a IN (1) OR a IS NULL OR b = 2)"
+      ]
+    },
+    {
+      "id": "membership-null-and-flattens",
+      "input": "{\"$and\":[{\"a\":{\"$nin\":[1,null]}},{\"b\":2}]}",
+      "expected": [
+        "(a NOT IN (1) AND a IS NOT NULL AND b = 2)"
+      ]
+    },
+    {
+      "id": "not-and-inner-flattens",
+      "input": "{\"$not\":{\"$and\":[{\"a\":{\"$gte\":1,\"$lt\":5}},{\"$and\":[{\"b\":2},{\"c\":3}]}]}}",
+      "expected": [
+        "(NOT (a >= 1 AND a < 5 AND b = 2 AND c = 3))"
+      ]
+    },
+    {
+      "id": "nor-or-inner-flattens",
+      "input": "{\"$nor\":[{\"a\":1},{\"$or\":[{\"b\":2},{\"c\":3}]}]}",
+      "expected": [
+        "(NOT (a = 1 OR b = 2 OR c = 3))"
+      ]
+    },
+    {
+      "id": "mixed-group-preserved",
+      "input": "{\"$and\":[{\"a\":1},{\"$or\":[{\"b\":2},{\"c\":3}]}]}",
+      "expected": [
+        "(a = 1 AND (b = 2 OR c = 3))"
+      ]
+    },
+    {
+      "id": "array-groups-order",
+      "input": "[{\"$or\":[{\"a\":1},{\"b\":2}]},{\"c\":3,\"z\":1}]",
+      "expected": [
+        "(a = 1 OR b = 2)",
+        "c = 3",
+        "z = 1"
+      ]
+    }
+  ],
+  "rejected": [
+    {
+      "id": "size-negative",
+      "input": "{\"a\":{\"$size\":-1}}"
+    },
+    {
+      "id": "size-fraction",
+      "input": "{\"a\":{\"$size\":1.5}}"
+    },
+    {
+      "id": "size-subnormal",
+      "input": "{\"a\":{\"$size\":5e-324}}"
+    },
+    {
+      "id": "size-string",
+      "input": "{\"a\":{\"$size\":\"1\"}}"
+    },
+    {
+      "id": "size-bool",
+      "input": "{\"a\":{\"$size\":true}}"
+    },
+    {
+      "id": "size-null",
+      "input": "{\"a\":{\"$size\":null}}"
+    },
+    {
+      "id": "size-object",
+      "input": "{\"a\":{\"$size\":{}}}"
+    },
+    {
+      "id": "size-array",
+      "input": "{\"a\":{\"$size\":[]}}"
+    },
+    {
+      "id": "size-infinite",
+      "input": "{\"a\":{\"$size\":1e309}}"
+    },
+    {
+      "id": "all-not-list",
+      "input": "{\"a\":{\"$all\":1}}"
+    },
+    {
+      "id": "all-null-invalid",
+      "input": "{\"a\":{\"$all\":null}}"
+    },
+    {
+      "id": "all-object",
+      "input": "{\"a\":{\"$all\":{}}}"
+    },
+    {
+      "id": "all-nested-array",
+      "input": "{\"a\":{\"$all\":[[1]]}}"
+    },
+    {
+      "id": "all-nested-object",
+      "input": "{\"a\":{\"$all\":[{\"x\":1}]}}"
+    },
+    {
+      "id": "all-quotes",
+      "input": "{\"a\":{\"$all\":[\"both ' and \\\"\"]}}"
+    },
+    {
+      "id": "invalid-path-size",
+      "input": "{\"_id\":{\"$size\":1}}"
+    },
+    {
+      "id": "invalid-path-all",
+      "input": "{\"end\":{\"$all\":[]}}"
+    },
+    {
+      "id": "root-size",
+      "input": "{\"$size\":1}"
+    },
+    {
+      "id": "root-all",
+      "input": "{\"$all\":[1]}"
+    },
+    {
+      "id": "invalid-under-empty-or",
+      "input": "{\"$or\":[{},{\"a\":{\"$size\":-1}}]}"
+    },
+    {
+      "id": "invalid-all-under-empty-or",
+      "input": "{\"$or\":[{},{\"a\":{\"$all\":1}}]}"
+    },
+    {
+      "id": "root-number",
+      "input": "1"
+    },
+    {
+      "id": "root-string",
+      "input": "\"x\""
+    },
+    {
+      "id": "root-list-member-number",
+      "input": "[{},1]"
+    },
+    {
+      "id": "root-list-member-array",
+      "input": "[[]]"
+    },
+    {
+      "id": "where",
+      "input": "{\"$where\":\"x\"}"
+    },
+    {
+      "id": "bad-field",
+      "input": "{\"_id\":1}"
+    },
+    {
+      "id": "active-text-root",
+      "input": "{\"$text\":{\"$search\":\"hello\"}}"
+    },
+    {
+      "id": "active-text-field",
+      "input": "{\"a\":{\"$text\":{\"$search\":\"hello\"}}}"
+    },
+    {
+      "id": "disabled-text-field",
+      "input": "{\"a\":{\"$text\":{\"$$disable\":true,\"$search\":\"x\"},\"$exists\":true}}"
+    },
+    {
+      "id": "bad-group",
+      "input": "{\"$or\":1}"
+    },
+    {
+      "id": "list-invalid-after-valid",
+      "input": "[{\"a\":1},{\"b\":{\"$all\":1}}]"
+    }
+  ],
+  "limit": {
+    "id": "bounded-readback-whole-operation",
+    "input": "[{\"z\":1},{\"$and\":[{\"a\":13},{\"$or\":[{\"a\":12},{\"$and\":[{\"a\":11},{\"$or\":[{\"a\":10},{\"$and\":[{\"a\":9},{\"$or\":[{\"a\":8},{\"$and\":[{\"a\":7},{\"$or\":[{\"a\":6},{\"$and\":[{\"a\":5},{\"$or\":[{\"a\":4},{\"$and\":[{\"a\":3},{\"$or\":[{\"a\":2},{\"a\":1}]}]}]}]}]}]}]}]}]}]}]}]}]",
+    "expected": [
+      "z = 1",
+      "(a = 13 AND (a = 12 OR (a = 11 AND (a = 10 OR (a = 9 AND (a = 8 OR (a = 7 AND (a = 6 OR (a = 5 AND (a = 4 OR (a = 3 AND (a = 2 OR a = 1))))))))))))"
+    ]
+  }
+}

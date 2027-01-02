@@ -1,0 +1,68 @@
+namespace wood.query.doc.miniquery
+
+/// Optional document-to-language bridge. Query failures remain distinct
+/// from native syntax/projection failures and local normalization limits.
+@derive(Show)
+pub enum Error{
+    Query{error:wood.query.doc.Error}
+    Syntax{error:wood.lang.miniquery.ExpressionFormatError}
+    Limit
+}
+priv fn normalize_charge(depth:u64,mut budget:u64) fails {Error}{
+    if depth>64u64||budget==0u64{fail .Limit}
+    budget=budget-1u64
+}
+// Flatten same-operator input groups directly. The normalized root operator
+// never changes, so there is no need to construct and move a temporary group
+// merely to unpack it again. Borrowed input leaves are cloned once by
+// normalize; output exclusively owns its resulting expressions.
+priv fn append_group_item(mut output:Vec<wood.query.expr.Expr>,item:wood.query.expr.Expr,all:bool,depth:u64,mut budget:u64) fails {Error}{
+    if all{
+        if item is .All{items:children}{
+            normalize_charge(depth,mut budget)?
+            for child in children{append_group_item(mut output,child,all,depth+1u64,mut budget)?}
+            return
+        }
+    }else{
+        if item is .Any{items:children}{
+            normalize_charge(depth,mut budget)?
+            for child in children{append_group_item(mut output,child,all,depth+1u64,mut budget)?}
+            return
+        }
+    }
+    output.push(normalize(item,depth,mut budget)?)
+}
+priv fn normalize_group(items:Vec<wood.query.expr.Expr>,all:bool,depth:u64,mut budget:u64)->wood.query.expr.Expr fails {Error}{
+    let output=Vec.new<wood.query.expr.Expr>()
+    for item in items{append_group_item(mut output,item,all,depth,mut budget)?}
+    if all{.All{items:move output}}else{.Any{items:move output}}
+}
+priv fn normalize(expr:wood.query.expr.Expr,depth:u64,mut budget:u64)->wood.query.expr.Expr fails {Error}{
+    normalize_charge(depth,mut budget)?
+    match expr{
+        .All{items}=>normalize_group(items,true,depth+1u64,mut budget)?,
+        .Any{items}=>normalize_group(items,false,depth+1u64,mut budget)?,
+        .Not{operand}=>.Not{operand:Box.new(normalize(operand.view(),depth+1u64,mut budget)?)},
+        // The document lowerer produces no nested predicate-valued operands;
+        // leaves already have their precise shared typed semantics.
+        _=>expr.clone(),
+    }
+}
+/// Return the canonical MiniQuery condition strings in document condition
+/// order, following Wode's formatDocumentQuery. Empty/disabled queries return
+/// zero strings; combine with AND at the consumer if desired. Legacy root
+/// list form is accepted here only through the condition extraction API.
+/// No textual parser is used in document lowering. Formatting uses the
+/// native syntax projector and its strict readback policy. Unsupported
+/// constructs fail the whole operation rather than return partial text.
+pub fn format_conditions(query:std.json.Value)->Vec<str> fails {Error}{
+    let parts=wood.query.doc.conditions(query) catch {error=>fail .Query{error}}
+    let output=Vec.new<str>()
+    for part in parts{
+        let budget=65536u64
+        let projected=normalize(part,0u64,mut budget)?
+        let text=wood.lang.miniquery.format_predicate_expression(projected) catch {error=>fail .Syntax{error}}
+        output.push(move text)
+    }
+    move output
+}
