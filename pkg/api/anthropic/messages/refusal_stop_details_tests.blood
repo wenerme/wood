@@ -1,0 +1,79 @@
+namespace wood.api.anthropic.messages
+
+test "typed Anthropic refusal metadata roundtrips final and stream snapshot" {
+    let refusal=RefusalStopDetails.new()
+    refusal.category=.Set{value:.GeneralHarms}
+    refusal.explanation=.Set{value:"fixture"}
+    let gold="{\"type\":\"refusal\",\"category\":\"general_harms\",\"explanation\":\"fixture\"}"
+    assert refusal.encode()?==gold
+    let message=Response.new("m","fixture",[],Usage.new(0,0))
+    message.stop_details=.Set{value:.Refusal{value:refusal}}
+    message.stop_reason=.Set{value:.Refusal}
+    let read=Response.decode(message.encode()?)?
+    let .Set{value:.Refusal{value:details}}=read.stop_details else{assert false;return}
+    assert details.category is .Set{value:.GeneralHarms}&&details.explanation==.Set{value:"fixture"}
+    assert details.encode()?==gold
+    let delta=MessageDelta.new()
+    delta.container=.Set{value:Container.new("replacement","2027-01-02T15:00:00Z")}
+    delta.stop_details=.Set{value:.Refusal{value:details}}
+    delta.stop_reason=.Set{value:.Refusal}
+    let event=MessageDeltaEvent.new(delta,MessageDeltaUsage.new(1))
+    let event_gold="{\"type\":\"message_delta\",\"delta\":{\"container\":{\"id\":\"replacement\",\"expires_at\":\"2027-01-02T15:00:00Z\"},\"stop_details\":${gold},\"stop_reason\":\"refusal\"},\"usage\":{\"output_tokens\":1}}"
+    assert event.encode()?==event_gold
+    let streamed=MessageDeltaEvent.decode(event_gold)?
+    let .Set{value:returned}=streamed.delta.container else{assert false;return}
+    let .Set{value:.Refusal{value:stream_details}}=streamed.delta.stop_details else{assert false;return}
+    assert returned.id=="replacement"&&returned.expires_at==.Set{value:"2027-01-02T15:00:00Z"}
+    assert stream_details.encode()?==gold
+    let c=MessageCollector.new(MessageCollectorLimits{})
+    c.push(.Start{value:MessageStartEvent{message:Response.new("m","fixture",[],Usage.new(0,0))}})?
+    c.push(.Delta{value:streamed})?
+    c.push_json("{\"type\":\"message_delta\",\"delta\":{\"container\":null},\"usage\":{\"output_tokens\":2}}")?
+    c.push(.Stop{value:MessageStopEvent{}})?
+    let .Completed{message:collected}=c.finish()?.outcome else{assert false;return}
+    let .Set{value:container}=collected.container else{assert false;return}
+    let .Set{value:.Refusal{value:final_details}}=collected.stop_details else{assert false;return}
+    assert container.id=="replacement"&&final_details.encode()?==gold&&collected.usage.output_tokens==2u64
+}
+
+test "typed Anthropic refusal metadata preserves nullable values and future tags" {
+    let missing=RefusalStopDetails.new()
+    assert missing.encode()?=="{\"type\":\"refusal\"}"
+    let cleared=RefusalStopDetails.decode("{\"type\":\"refusal\",\"category\":null,\"explanation\":null}")?
+    assert cleared.category is .Clear&&cleared.explanation is .Clear
+    let future=RefusalStopDetails.decode("{\"type\":\"refusal\",\"category\":\"future_category\",\"explanation\":\"\",\"vendor\":1.00e50}")?
+    assert future.category is .Set{value:.Unknown{..}}&&future.explanation==.Set{value:""}
+    assert future.encode()?=="{\"type\":\"refusal\",\"category\":\"future_category\",\"explanation\":\"\",\"vendor\":1.00e50}"
+    let unknown=StopDetails.from_value(wood.api.wire.parse_object("{\"type\":\"future_stop\",\"n\":9007199254740993,\"n\":0}")?)?
+    assert unknown is .Opaque{..}
+    assert unknown.to_value()?.encode()=="{\"type\":\"future_stop\",\"n\":9007199254740993,\"n\":0}"
+    let opaque:StopDetails=.Opaque{kind:"refusal",extensions:wood.api.wire.Extensions.empty()}
+    assert (try opaque.to_value()).is_err()
+    for raw in ["{\"type\":\"refusal\",\"category\":0}","{\"type\":\"refusal\",\"explanation\":false}","{\"type\":\"wrong\"}"] {
+        let bad:Option<RefusalStopDetails> = try RefusalStopDetails.decode(raw)
+        assert bad.is_none()
+    }
+}
+
+test "typed Anthropic refusal category literals remain open and constructible" {
+    assert RefusalCategory.from_wire("cyber") is .Cyber
+    let cyber=RefusalCategory.Cyber
+    assert cyber.wire()=="cyber"
+    assert RefusalCategory.from_wire("bio") is .Bio
+    let bio=RefusalCategory.Bio
+    assert bio.wire()=="bio"
+    assert RefusalCategory.from_wire("frontier_llm") is .FrontierLlm
+    let frontier_llm=RefusalCategory.FrontierLlm
+    assert frontier_llm.wire()=="frontier_llm"
+    assert RefusalCategory.from_wire("reasoning_extraction") is .ReasoningExtraction
+    let reasoning_extraction=RefusalCategory.ReasoningExtraction
+    assert reasoning_extraction.wire()=="reasoning_extraction"
+    assert RefusalCategory.from_wire("general_harms") is .GeneralHarms
+    let general_harms=RefusalCategory.GeneralHarms
+    assert general_harms.wire()=="general_harms"
+    assert RefusalCategory.from_wire("cryptanalysis") is .Cryptanalysis
+    let cryptanalysis=RefusalCategory.Cryptanalysis
+    assert cryptanalysis.wire()=="cryptanalysis"
+    assert RefusalCategory.from_wire("future_fixture") is .Unknown{..}
+    assert RefusalCategory.from_wire("future_fixture").wire()=="future_fixture"
+}

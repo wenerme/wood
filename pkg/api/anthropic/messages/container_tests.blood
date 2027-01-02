@@ -1,0 +1,96 @@
+namespace wood.api.anthropic.messages
+
+test "typed Anthropic request container identifier and skill configuration roundtrip" {
+    let req=Request.new("fixture",1,[])
+    req.container=.Set{value:.Id{value:"container_fixture"}}
+    let id_gold="{\"model\":\"fixture\",\"max_tokens\":1,\"messages\":[],\"container\":\"container_fixture\"}"
+    assert req.encode()?==id_gold
+    let decoded_id=Request.decode(id_gold)?
+    let .Set{value:.Id{value:id}}=decoded_id.container else {assert false;return}
+    assert id=="container_fixture"
+    let builtin=SkillParams.new("fixture_builtin",.Anthropic)
+    let custom=SkillParams.new("fixture_custom",.Custom)
+    custom.version=.Set{value:"fixture_version"}
+    let params=ContainerParams.new()
+    params.id=.Clear
+    params.skills=.Set{value:[builtin,custom]}
+    params.validate_param_shape()?
+    req.container=.Set{value:.Params{value:params}}
+    let gold="{\"model\":\"fixture\",\"max_tokens\":1,\"messages\":[],\"container\":{\"id\":null,\"skills\":[{\"skill_id\":\"fixture_builtin\",\"type\":\"anthropic\"},{\"skill_id\":\"fixture_custom\",\"type\":\"custom\",\"version\":\"fixture_version\"}]}}"
+    assert req.encode()?==gold
+    let replay=Request.decode(gold)?
+    let .Set{value:.Params{value:p}}=replay.container else {assert false;return}
+    assert p.id is .Clear
+    let .Set{value:skills}=p.skills else {assert false;return}
+    assert skills[0].skill_id=="fixture_builtin"&&skills[0].kind is .Anthropic&&skills[0].version is .Unchanged
+    assert skills[1].skill_id=="fixture_custom"&&skills[1].kind is .Custom&&skills[1].version==.Set{value:"fixture_version"}
+    p.validate_param_shape()?
+    assert replay.encode()?==gold
+}
+
+test "typed Anthropic returned container and skill descriptors roundtrip" {
+    let c=Container.new("container_fixture","2027-01-02T15:00:00.000Z")
+    c.skills=.Set{value:[ContainerSkill.new("fixture_builtin",.Anthropic,"fixture_v1"),ContainerSkill.new("fixture_custom",.Custom,"fixture_v2")]}
+    c.validate_final_shape()?
+    let response=Response.new("m","fixture",[],Usage.new(0,0))
+    response.container=.Set{value:c}
+    let golden="{\"type\":\"message\",\"id\":\"m\",\"model\":\"fixture\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":0,\"output_tokens\":0},\"container\":{\"id\":\"container_fixture\",\"expires_at\":\"2027-01-02T15:00:00.000Z\",\"skills\":[{\"skill_id\":\"fixture_builtin\",\"type\":\"anthropic\",\"version\":\"fixture_v1\"},{\"skill_id\":\"fixture_custom\",\"type\":\"custom\",\"version\":\"fixture_v2\"}]}}"
+    assert response.encode()?==golden
+    let decoded=Response.decode(golden)?
+    let .Set{value:container}=decoded.container else {assert false;return}
+    assert container.id=="container_fixture"&&container.expires_at==.Set{value:"2027-01-02T15:00:00.000Z"}
+    let .Set{value:skills}=container.skills else {assert false;return}
+    assert skills[0].skill_id=="fixture_builtin"&&skills[0].kind is .Anthropic&&skills[0].version=="fixture_v1"
+    assert skills[1].skill_id=="fixture_custom"&&skills[1].kind is .Custom&&skills[1].version=="fixture_v2"
+    container.validate_final_shape()?
+    assert decoded.encode()?==golden
+}
+
+test "typed Anthropic container metadata preserves optionality future skill categories and extensions" {
+    let settings=ContainerParams.new()
+    assert settings.encode()?=="{}"
+    settings.id=.Clear
+    settings.skills=.Clear
+    assert settings.encode()?=="{\"id\":null,\"skills\":null}"
+    settings.skills=.Set{value:[]}
+    assert settings.encode()?=="{\"id\":null,\"skills\":[]}"
+    let raw="{\"id\":\"\",\"skills\":[{\"skill_id\":\"fixture\",\"type\":\"future_kind\",\"version\":null,\"vendor\":1.00e50}],\"vendor\":{\"n\":9007199254740993,\"n\":0}}"
+    let future=ContainerParams.decode(raw)?
+    assert future.encode()?==raw&&future.id==.Set{value:""}
+    let .Set{value:skills}=future.skills else{assert false;return}
+    assert skills[0].kind is .Unknown{..}&&skills[0].version is .Clear
+    assert (try future.validate_param_shape()).is_err()
+    let sparse=Container.decode("{\"id\":\"c\"}")?
+    assert sparse.expires_at is .Unchanged&&sparse.skills is .Unchanged
+    assert (try sparse.validate_final_shape()).is_err()
+    let explicit=Container.decode("{\"id\":\"c\",\"expires_at\":null,\"skills\":null}")?
+    assert explicit.expires_at is .Clear&&explicit.skills is .Clear
+    assert (try explicit.validate_final_shape()).is_err()
+    let returned_raw="{\"id\":\"c\",\"expires_at\":\"2027-01-02T15:00:00+08:00\",\"skills\":[{\"skill_id\":\"fixture\",\"type\":\"future_kind\",\"version\":\"future_version\",\"vendor\":false}],\"vendor\":1.00e50}"
+    let returned=Container.decode(returned_raw)?
+    assert returned.encode()?==returned_raw
+    returned.validate_final_shape()?
+    let .Set{value:observed}=returned.skills else{assert false;return}
+    assert observed[0].kind is .Unknown{..}
+    returned.expires_at=.Set{value:"changed"}
+    let changed=Container.decode(returned.encode()?)?
+    changed.expires_at=.Set{value:"2027-01-02T15:00:00+08:00"}
+    assert changed.encode()?==returned_raw
+    assert ContainerSkillType.from_wire("anthropic") is .Anthropic
+    assert ContainerSkillType.from_wire("custom") is .Custom
+    let builtin=ContainerSkillType.Anthropic
+    let custom=ContainerSkillType.Custom
+    assert builtin.wire()=="anthropic"&&custom.wire()=="custom"
+    assert ContainerSkillType.from_wire("future_fixture") is .Unknown{..}&&ContainerSkillType.from_wire("future_fixture").wire()=="future_fixture"
+}
+
+test "typed Anthropic container rejects malformed shape and required returned skill version" {
+    for raw in ["{}","{\"id\":null}","{\"id\":\"c\",\"expires_at\":0}","{\"id\":\"c\",\"skills\":false}","{\"id\":\"c\",\"skills\":[{\"skill_id\":\"fixture\",\"type\":\"custom\"}]}","{\"id\":\"c\",\"skills\":[{\"skill_id\":\"fixture\",\"type\":\"custom\",\"version\":null}]}","{\"id\":\"c\",\"id\":\"d\"}"] {
+        let invalid:Option<Container> = try Container.decode(raw)
+        assert invalid.is_none()
+    }
+    for raw in ["{\"model\":\"fixture\",\"max_tokens\":1,\"messages\":[],\"container\":false}","{\"model\":\"fixture\",\"max_tokens\":1,\"messages\":[],\"container\":{\"id\":0}}","{\"model\":\"fixture\",\"max_tokens\":1,\"messages\":[],\"container\":{\"skills\":[{\"skill_id\":\"fixture\"}]}}","{\"model\":\"fixture\",\"max_tokens\":1,\"messages\":[],\"container\":{\"skills\":[{\"skill_id\":\"fixture\",\"type\":\"custom\",\"version\":false}]}}"] {
+        let invalid:Option<Request> = try Request.decode(raw)
+        assert invalid.is_none()
+    }
+}

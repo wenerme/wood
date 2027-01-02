@@ -235,3 +235,14 @@ extensions survive. No billing calculation, tool execution or live provider
 support is inferred. Independent native and freestanding fixtures exercise
 construction and collection; 19 reviewed SDK site claims were added or
 upgraded rather than treating partial snapshots as complete usage.
+
+
+The native Container selector/config and request-side skill parameters now
+have distinct typed representations from the returned Container and resolved
+skill versions. Tolerant returned timestamps preserve lexical values and sparse
+legacy snapshots; explicit final-shape validation is separate. Native refusal
+stop details preserve known category metadata and future variants, including
+on MessageDelta, without policy decisions or provider-side execution. Independent
+native and freestanding fixtures verify the schema contracts and the existing
+collector behavior. The 38 additional reviewed canonical SDK sites are not
+claims about container provisioning, skill execution or refusal policy.

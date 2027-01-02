@@ -1,0 +1,62 @@
+namespace wood.api.anthropic.messages
+
+/// Returned container metadata; timestamps stay exact wire strings, not
+/// converted to local time. Older/sparse fixtures omit expires_at, so strict
+/// documented completeness is an explicit check rather than invented time.
+pub struct Container {
+    pub id:str
+    pub expires_at:std.FieldPatch<str> = .Unchanged
+    pub skills:std.FieldPatch<Vec<ContainerSkill>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn Container.new(id:str,expires_at:str)->Container{
+    Container{id:id.clone(),expires_at:.Set{value:expires_at.clone()}}
+}
+pub fn Container.from_value(v:std.json.Value)->Container fails {wood.api.wire.WireError}{
+    let skills:std.FieldPatch<Vec<ContainerSkill>> = match value_patch(v,"skills",.Array)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{
+            let list=Vec.new<ContainerSkill>()
+            for i in 0u64..value.len(){
+                let .Some(item)=value.at_view(i) else {fail .OutOfRange{field:"skills"}}
+                list.push(ContainerSkill.from_value(item.to_owned())?)
+            }
+            .Set{value:move list}
+        },
+    }
+    Container{
+        id:wood.api.wire.required_string(v,"id")?,
+        expires_at:wood.api.wire.field_string(v,"expires_at")?,
+        skills:move skills,
+        extensions:wood.api.wire.Extensions.from_object(v,["id","expires_at","skills"])?,
+    }
+}
+pub fn Container.to_value(v:Container)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("id",.Str{value:v.id.clone()})
+    put_string(mut b,"expires_at",v.expires_at)
+    match v.skills{
+        .Unchanged=>{},.Clear=>{b.push("skills",.Null)},
+        .Set{value}=>{
+            let list=std.buf.new<std.json.Value>()
+            for item in value{list.push(item.to_value()?)}
+            b.push("skills",.List{items:move list})
+        },
+    }
+    v.extensions.merge(b.finish(),["id","expires_at","skills"])?
+}
+pub fn Container.decode(text:str)->Container fails {std.json.Bad,wood.api.wire.WireError}{Container.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Container.encode(v:Container)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+pub fn Container.validate_final_shape(v:Container) fails {wood.api.wire.WireError}{
+    if v.expires_at is .Unchanged{fail .Missing{field:"expires_at"}}
+    if v.expires_at is .Clear{fail .WrongType{field:"expires_at",expected:"timestamp string"}}
+}
+
+priv fn returned_container_patch(v:std.json.Value)->std.FieldPatch<Container> fails {wood.api.wire.WireError}{
+    match value_patch(v,"container",.Object)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:Container.from_value(value)?},
+    }
+}
+priv fn put_returned_container(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Container>) fails {wood.api.wire.WireError}{
+    match p{.Unchanged=>{},.Clear=>{b.push("container",.Null)},.Set{value}=>{b.push("container",value.to_value()?)}}
+}

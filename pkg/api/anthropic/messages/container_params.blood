@@ -1,0 +1,62 @@
+namespace wood.api.anthropic.messages
+
+/// Declarative provider metadata only; does not load skills or allocate a container.
+pub struct ContainerParams {
+    pub id:std.FieldPatch<str> = .Unchanged
+    pub skills:std.FieldPatch<Vec<SkillParams>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ContainerParams.new()->ContainerParams{ContainerParams{}}
+pub fn ContainerParams.from_value(v:std.json.Value)->ContainerParams fails {wood.api.wire.WireError}{
+    let skills:std.FieldPatch<Vec<SkillParams>> = match value_patch(v,"skills",.Array)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>{
+            let list=Vec.new<SkillParams>()
+            for i in 0u64..value.len(){
+                let .Some(item)=value.at_view(i) else {fail .OutOfRange{field:"skills"}}
+                list.push(SkillParams.from_value(item.to_owned())?)
+            }
+            .Set{value:move list}
+        },
+    }
+    ContainerParams{
+        id:wood.api.wire.field_string(v,"id")?,
+        skills:move skills,
+        extensions:wood.api.wire.Extensions.from_object(v,["id","skills"])?,
+    }
+}
+pub fn ContainerParams.to_value(v:ContainerParams)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    put_string(mut b,"id",v.id)
+    match v.skills{
+        .Unchanged=>{},.Clear=>{b.push("skills",.Null)},
+        .Set{value}=>{
+            let list=std.buf.new<std.json.Value>()
+            for item in value{list.push(item.to_value()?)}
+            b.push("skills",.List{items:move list})
+        },
+    }
+    v.extensions.merge(b.finish(),["id","skills"])?
+}
+pub fn ContainerParams.decode(text:str)->ContainerParams fails {std.json.Bad,wood.api.wire.WireError}{ContainerParams.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ContainerParams.encode(v:ContainerParams)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+pub fn ContainerParams.validate_param_shape(v:ContainerParams) fails {wood.api.wire.WireError}{
+    if v.skills is .Set{value}{for item in value{item.validate_param_shape()?}}
+}
+
+/// Create-request union: opaque existing container identifier or configuration.
+pub enum ContainerRequest {
+    Id{value:str}
+    Params{value:ContainerParams}
+}
+pub fn ContainerRequest.from_value(v:std.json.Value)->ContainerRequest fails {wood.api.wire.WireError}{
+    if v.as_str() is .Some(s){return .Id{value:s.clone()}}
+    if v.is_object(){return .Params{value:ContainerParams.from_value(v)?}}
+    fail .WrongType{field:"container",expected:"string or object"}
+}
+pub fn ContainerRequest.to_value(v:ContainerRequest)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{.Id{value}=>.Str{value:value.clone()},.Params{value}=>value.to_value()?}
+}
+pub fn ContainerRequest.validate_param_shape(v:ContainerRequest) fails {wood.api.wire.WireError}{
+    if v is .Params{value}{value.validate_param_shape()?}
+}

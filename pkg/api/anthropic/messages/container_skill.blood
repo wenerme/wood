@@ -1,0 +1,68 @@
+namespace wood.api.anthropic.messages
+
+/// Native skill category; open for future wire values.
+pub enum ContainerSkillType {Anthropic, Custom, Unknown{wire:str}}
+pub fn ContainerSkillType.from_wire(v:str)->ContainerSkillType{
+    match v{"anthropic"=>.Anthropic,"custom"=>.Custom,_=>.Unknown{wire:v.clone()}}
+}
+pub fn ContainerSkillType.wire(v:ContainerSkillType)->str{
+    match v{.Anthropic=>"anthropic",.Custom=>"custom",.Unknown{wire}=>wire.clone()}
+}
+/// Returned skill metadata. A resolved version is required in this direction.
+pub struct ContainerSkill {
+    pub skill_id:str
+    pub kind:ContainerSkillType
+    pub version:str
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ContainerSkill.new(skill_id:str,kind:ContainerSkillType,version:str)->ContainerSkill{
+    ContainerSkill{skill_id:skill_id.clone(),kind:kind.clone(),version:version.clone()}
+}
+pub fn ContainerSkill.from_value(v:std.json.Value)->ContainerSkill fails {wood.api.wire.WireError}{
+    ContainerSkill{
+        skill_id:wood.api.wire.required_string(v,"skill_id")?,
+        kind:ContainerSkillType.from_wire(wood.api.wire.required_string(v,"type")?),
+        version:wood.api.wire.required_string(v,"version")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["skill_id","type","version"])?,
+    }
+}
+pub fn ContainerSkill.to_value(v:ContainerSkill)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("skill_id",.Str{value:v.skill_id.clone()})
+    b.push("type",.Str{value:v.kind.wire()})
+    b.push("version",.Str{value:v.version.clone()})
+    v.extensions.merge(b.finish(),["skill_id","type","version"])?
+}
+pub fn ContainerSkill.decode(text:str)->ContainerSkill fails {std.json.Bad,wood.api.wire.WireError}{ContainerSkill.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ContainerSkill.encode(v:ContainerSkill)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Request-side skill metadata, with version optional in the pinned Param.
+pub struct SkillParams {
+    pub skill_id:str
+    pub kind:ContainerSkillType
+    pub version:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn SkillParams.new(skill_id:str,kind:ContainerSkillType)->SkillParams{
+    SkillParams{skill_id:skill_id.clone(),kind:kind.clone()}
+}
+pub fn SkillParams.from_value(v:std.json.Value)->SkillParams fails {wood.api.wire.WireError}{
+    SkillParams{
+        skill_id:wood.api.wire.required_string(v,"skill_id")?,
+        kind:ContainerSkillType.from_wire(wood.api.wire.required_string(v,"type")?),
+        version:wood.api.wire.field_string(v,"version")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["skill_id","type","version"])?,
+    }
+}
+pub fn SkillParams.to_value(v:SkillParams)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("skill_id",.Str{value:v.skill_id.clone()})
+    b.push("type",.Str{value:v.kind.wire()})
+    put_string(mut b,"version",v.version)
+    v.extensions.merge(b.finish(),["skill_id","type","version"])?
+}
+pub fn SkillParams.decode(text:str)->SkillParams fails {std.json.Bad,wood.api.wire.WireError}{SkillParams.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn SkillParams.encode(v:SkillParams)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+pub fn SkillParams.validate_param_shape(v:SkillParams) fails {wood.api.wire.WireError}{
+    if v.version is .Clear{fail .WrongType{field:"version",expected:"string"}}
+}

@@ -1,0 +1,31 @@
+namespace wood.examples.anthropic_container_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError,wood.api.anthropic.messages.MessageCollectError}{
+    let req=wood.api.anthropic.messages.Request.new("fixture",1,[])
+    let skills=wood.api.anthropic.messages.ContainerParams.new()
+    skills.skills=.Set{value:[wood.api.anthropic.messages.SkillParams.new("fixture",.Custom)]}
+    req.container=.Set{value:.Params{value:skills}}
+    let gold="{\"model\":\"fixture\",\"max_tokens\":1,\"messages\":[],\"container\":{\"skills\":[{\"skill_id\":\"fixture\",\"type\":\"custom\"}]}}"
+    if req.encode()?!=gold{return false}
+    let read=wood.api.anthropic.messages.Request.decode(gold)?
+    let .Set{value:.Params{value:params}}=read.container else{return false}
+    params.validate_param_shape()?
+    let c=wood.api.anthropic.messages.MessageCollector.new(wood.api.anthropic.messages.MessageCollectorLimits{})
+    c.push(.Start{value:wood.api.anthropic.messages.MessageStartEvent{message:wood.api.anthropic.messages.Response.new("m","fixture",[],wood.api.anthropic.messages.Usage.new(0,0))}})?
+    let delta=wood.api.anthropic.messages.MessageDelta.new()
+    delta.container=.Set{value:wood.api.anthropic.messages.Container.new("fixture","2027-01-02T15:00:00Z")}
+    delta.stop_details=.Set{value:.Refusal{value:wood.api.anthropic.messages.RefusalStopDetails{category:.Clear,explanation:.Set{value:"fixture"}}}}
+    c.push(.Delta{value:wood.api.anthropic.messages.MessageDeltaEvent.new(delta,wood.api.anthropic.messages.MessageDeltaUsage.new(1))})?
+    c.push(.Stop{value:wood.api.anthropic.messages.MessageStopEvent{}})?
+    let .Completed{message}=c.finish()?.outcome else{return false}
+    let .Set{value:container}=message.container else{return false}
+    let .Set{value:.Refusal{value:refusal}}=message.stop_details else{return false}
+    container.validate_final_shape()?
+    container.id=="fixture"&&container.expires_at==.Set{value:"2027-01-02T15:00:00Z"}&&refusal.category is .Clear&&refusal.explanation==.Set{value:"fixture"}
+}
+@export("wood_anthropic_container_probe")
+pub fn wood_anthropic_container_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Anthropic container and stop metadata probe" {assert probe()?}

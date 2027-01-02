@@ -1,0 +1,65 @@
+namespace wood.api.anthropic.messages
+
+/// Reported category metadata; never interpreted as a local policy decision.
+pub enum RefusalCategory {Cyber, Bio, FrontierLlm, ReasoningExtraction, GeneralHarms, Cryptanalysis, Unknown{wire:str}}
+pub fn RefusalCategory.from_wire(v:str)->RefusalCategory{
+    match v{"cyber"=>.Cyber,"bio"=>.Bio,"frontier_llm"=>.FrontierLlm,"reasoning_extraction"=>.ReasoningExtraction,"general_harms"=>.GeneralHarms,"cryptanalysis"=>.Cryptanalysis,_=>.Unknown{wire:v.clone()}}
+}
+pub fn RefusalCategory.wire(v:RefusalCategory)->str{
+    match v{.Cyber=>"cyber",.Bio=>"bio",.FrontierLlm=>"frontier_llm",.ReasoningExtraction=>"reasoning_extraction",.GeneralHarms=>"general_harms",.Cryptanalysis=>"cryptanalysis",.Unknown{wire}=>wire.clone()}
+}
+pub struct RefusalStopDetails {
+    pub category:std.FieldPatch<RefusalCategory> = .Unchanged
+    pub explanation:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn RefusalStopDetails.new()->RefusalStopDetails{RefusalStopDetails{}}
+pub fn RefusalStopDetails.from_value(v:std.json.Value)->RefusalStopDetails fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="refusal"{fail .WrongProtocol{expected:"refusal"}}
+    RefusalStopDetails{
+        category:match wood.api.wire.field_string(v,"category")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:RefusalCategory.from_wire(value)},
+        },
+        explanation:wood.api.wire.field_string(v,"explanation")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["type","category","explanation"])?,
+    }
+}
+pub fn RefusalStopDetails.to_value(v:RefusalStopDetails)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:"refusal"})
+    match v.category{.Unchanged=>{},.Clear=>{b.push("category",.Null)},.Set{value}=>{b.push("category",.Str{value:value.wire()})}}
+    put_string(mut b,"explanation",v.explanation)
+    v.extensions.merge(b.finish(),["type","category","explanation"])?
+}
+pub fn RefusalStopDetails.decode(text:str)->RefusalStopDetails fails {std.json.Bad,wood.api.wire.WireError}{RefusalStopDetails.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn RefusalStopDetails.encode(v:RefusalStopDetails)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Native refusal details or future typed-tagged stop metadata.
+pub enum StopDetails {
+    Refusal{value:RefusalStopDetails}
+    Opaque{kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn StopDetails.from_value(v:std.json.Value)->StopDetails fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    if kind=="refusal"{return .Refusal{value:RefusalStopDetails.from_value(v)?}}
+    .Opaque{kind:move kind,extensions:wood.api.wire.Extensions.from_object(v,["type"])?}
+}
+pub fn StopDetails.to_value(v:StopDetails)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Refusal{value}=>value.to_value()?,
+        .Opaque{kind,extensions}=>{
+            if kind=="refusal"{fail .WrongProtocol{expected:"typed refusal details"}}
+            let b=std.json.object()
+            b.push("type",.Str{value:kind.clone()})
+            extensions.merge(b.finish(),["type"])?
+        },
+    }
+}
+priv fn stop_details_patch(v:std.json.Value)->std.FieldPatch<StopDetails> fails {wood.api.wire.WireError}{
+    match value_patch(v,"stop_details",.Object)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:StopDetails.from_value(value)?},
+    }
+}
+priv fn put_stop_details(mut b:std.json.ObjectBuilder,p:std.FieldPatch<StopDetails>) fails {wood.api.wire.WireError}{
+    match p{.Unchanged=>{},.Clear=>{b.push("stop_details",.Null)},.Set{value}=>{b.push("stop_details",value.to_value()?)}}
+}
