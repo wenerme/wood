@@ -1,0 +1,104 @@
+namespace wood.api.openai.chat
+
+test "stored chat list and message query parameters retain typed filters and presence" {
+    let filters=StoredMetadata.new([MetadataEntry{key:"group",value:""},MetadataEntry{key:"name",value:"fixture"}])
+    let cp=CompletionListParams{after:.Set{value:"last"},limit:.Set{value:0},metadata:.Set{value:filters},model:.Set{value:"fixture"},order:.Set{value:.Asc}}
+    let raw=r#"{"after":"last","limit":0,"metadata":{"group":"","name":"fixture"},"model":"fixture","order":"asc"}"#
+    assert cp.encode()?==raw
+    let decoded=CompletionListParams.decode(raw)?
+    let .Set{value:metadata}=decoded.metadata else{assert false;return}
+    assert metadata.entries[0].key=="group"&&metadata.entries[0].value==""&&metadata.entries[1].value=="fixture"
+    assert decoded.after==.Set{value:"last"}&&decoded.limit==.Set{value:0u64}&&decoded.model==.Set{value:"fixture"}&&decoded.order is .Set{value:.Asc}
+    let desc=CompletionListParams{order:.Set{value:.Desc}}
+    assert desc.encode()?==r#"{"order":"desc"}"#&&CompletionListParams.decode(desc.encode()?)?.order is .Set{value:.Desc}
+    let mp=MessageListParams{after:.Set{value:"message"},limit:.Set{value:5},order:.Set{value:.Desc}}
+    let mr=r#"{"after":"message","limit":5,"order":"desc"}"#
+    assert mp.encode()?==mr
+    let m=MessageListParams.decode(mr)?
+    assert m.after==.Set{value:"message"}&&m.limit==.Set{value:5u64}&&m.order is .Set{value:.Desc}
+    let a=MessageListParams{order:.Set{value:.Asc}}
+    assert a.encode()?==r#"{"order":"asc"}"#&&MessageListParams.decode(a.encode()?)?.order is .Set{value:.Asc}
+    let future=r#"{"after":null,"limit":null,"metadata":null,"model":null,"order":"future","vendor":{"n":1.00e50,"n":0}}"#
+    let f=CompletionListParams.decode(future)?
+    assert f.metadata is .Clear&&f.order is .Set{value:.Unknown{..}}&&f.encode()?==future
+    assert CompletionListParams.decode("{}")?.encode()?=="{}"
+    for wrong in [r#"{"metadata":{"key":0}}"#,r#"{"metadata":{"key":"a","key":"b"}}"#,r#"{"limit":-1}"#,r#"{"order":0}"#]{
+        let bad:Option<CompletionListParams> = try CompletionListParams.decode(wrong);assert bad.is_none()
+    }
+}
+test "stored completion update and deletion receipt preserve required nullable and false" {
+    let replacement=CompletionUpdateParams.new(.Some(StoredMetadata.new([MetadataEntry{key:"fixture",value:""}])))
+    let reset=CompletionUpdateParams.new(.None)
+    let raw=r#"{"metadata":{"fixture":""}}"#
+    assert replacement.encode()?==raw&&reset.encode()?==r#"{"metadata":null}"#
+    let observed=CompletionUpdateParams.decode(raw)?
+    let .Some(metadata)=observed.metadata else{assert false;return}
+    assert metadata.entries[0].key=="fixture"&&metadata.entries[0].value==""
+    assert CompletionUpdateParams.decode(reset.encode()?)?.metadata.is_none()
+    let empty=CompletionUpdateParams.new(.Some(StoredMetadata.new([])))
+    assert empty.encode()?==r#"{"metadata":{}}"#
+    let missing:Option<CompletionUpdateParams> = try CompletionUpdateParams.decode("{}");assert missing.is_none()
+    let receipt=CompletionDeleted.new("fixture",false)
+    let actual=r#"{"id":"fixture","deleted":false,"object":"chat.completion.deleted"}"#
+    assert receipt.encode()?==actual
+    let decoded=CompletionDeleted.decode(actual)?
+    assert decoded.id=="fixture"&&!decoded.deleted
+    let yes=CompletionDeleted.new("fixture",true)
+    assert CompletionDeleted.decode(yes.encode()?)?.deleted
+    let unknown=r#"{"id":"fixture","deleted":true,"object":"chat.completion.deleted","vendor":null}"#
+    assert CompletionDeleted.decode(unknown)?.encode()?==unknown
+    for wrong in [r#"{"id":"fixture","object":"chat.completion.deleted"}"#,r#"{"id":"fixture","deleted":false,"object":"list"}"#,r#"{"id":"fixture","deleted":null,"object":"chat.completion.deleted"}"#]{
+        let bad:Option<CompletionDeleted> = try CompletionDeleted.decode(wrong);assert bad.is_none()
+    }
+}
+test "stored message list uses documented roles and content parts without outbound validation" {
+    let msg=StoredMessage.new("message",.User)
+    msg.content=.Set{value:"fixture"};msg.name=.Clear
+    let image=ImageUrl.new("fixture")
+    let file=FileInput.new();file.file_id=.Set{value:"file"}
+    let parts:Vec<StoredContentPart>=[
+        StoredContentPart.text(""),StoredContentPart.image(image),
+        .Audio{input_audio:.Set{value:InputAudio.new("opaque fixture",.Wav)},prompt_cache_breakpoint:.Unchanged,extensions:wood.api.wire.Extensions.empty()},
+        .File{file:.Set{value:file},prompt_cache_breakpoint:.Unchanged,extensions:wood.api.wire.Extensions.empty()},
+    ]
+    msg.content_parts=.Set{value:parts}
+    let page=StoredMessageList.new([msg])
+    page.page.first_id=.Set{value:"message"};page.page.last_id=.Set{value:"message"};page.page.has_more=.Set{value:true}
+    let raw=r#"{"object":"list","data":[{"id":"message","role":"user","content":"fixture","content_parts":[{"type":"text","text":""},{"type":"image_url","image_url":{"url":"fixture"}},{"type":"input_audio","input_audio":{"data":"opaque fixture","format":"wav"}},{"type":"file","file":{"file_id":"file"}}],"name":null}],"first_id":"message","last_id":"message","has_more":true}"#
+    assert page.encode()?==raw
+    let p=StoredMessageList.decode(raw)?
+    let m=p.data[0]
+    assert m.id=="message"&&m.role is .User&&m.content==.Set{value:"fixture"}&&m.name is .Clear
+    let .Set{value:read_parts}=m.content_parts else{assert false;return}
+    let .Text{text,..}=read_parts[0] else{assert false;return}
+    let .Image{image_url:.Set{value:read_image},..}=read_parts[1] else{assert false;return}
+    let .Audio{input_audio:.Set{value:read_audio},..}=read_parts[2] else{assert false;return}
+    let .File{file:.Set{value:read_file},..}=read_parts[3] else{assert false;return}
+    assert text==.Set{value:""}&&read_image.url=="fixture"&&read_audio.data=="opaque fixture"&&read_file.file_id==.Set{value:"file"}
+    assert p.page.next_after()?==.Some("message")&&p.encode()?==raw
+    let assistant=StoredMessage.new("assistant",.Assistant);assistant.content_parts=.Clear
+    let raw_assistant=r#"{"id":"assistant","role":"assistant","content_parts":null}"#
+    assert assistant.encode()?==raw_assistant&&StoredMessage.decode(raw_assistant)?.content_parts is .Clear
+}
+test "stored page compatibility preserves nullable sparse envelope and unknown nested content" {
+    let response=Response.new("resp",9007199254740993,"fixture",[])
+    let page=CompletionList.new([response])
+    page.page.first_id=.Set{value:"resp"};page.page.last_id=.Set{value:"resp"};page.page.has_more=.Set{value:false}
+    let raw=r#"{"object":"list","data":[{"id":"resp","object":"chat.completion","created":9007199254740993,"model":"fixture","choices":[]}],"first_id":"resp","last_id":"resp","has_more":false}"#
+    assert page.encode()?==raw
+    let p=CompletionList.decode(raw)?
+    assert p.data[0].id=="resp"&&p.data[0].created==9007199254740993u64&&p.page.next_after()?.is_none()&&p.encode()?==raw
+    let thin=r#"{"data":[],"has_more":null,"vendor":false}"#
+    assert CompletionList.decode(thin)?.encode()?==thin
+    let future=r#"{"id":"message","role":"future","content_parts":[{"type":"text","text":null,"vendor":{"n":1.00e50,"n":0}},{"type":"image_url"},{"type":"future","vendor":null}],"name":null,"vendor":false}"#
+    let f=StoredMessage.decode(future)?
+    assert f.role is .Unknown{..}&&f.encode()?==future
+    let .Set{value:parts}=f.content_parts else{assert false;return}
+    assert parts[0] is .Text{text:.Clear,..}&&parts[1] is .Image{image_url:.Unchanged,..}&&parts[2] is .Opaque{..}
+    for wrong in [r#"{"data":[],"object":"wrong"}"#,r#"{"object":"list","data":null}"#,r#"{"data":[],"has_more":0}"#]{
+        let bad:Option<CompletionList> = try CompletionList.decode(wrong);assert bad.is_none()
+    }
+    let absent=StoredPageInfo{has_more:.Set{value:true}}
+    let rejected:Option<Option<str>> = try absent.next_after()
+    assert rejected.is_none()
+}

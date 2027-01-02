@@ -1,0 +1,52 @@
+namespace wood.api.openai.chat
+
+/// Stored-history parts use the HTTP read contract (nullable/missing payload)
+/// rather than enforcing outbound message-part requirements. Pinned SDK only
+/// models text/image; official HTTP docs also list file/audio. No media access.
+pub enum StoredContentPart {
+    Text{text:std.FieldPatch<str>,prompt_cache_breakpoint:std.FieldPatch<PromptCacheBreakpoint>,extensions:wood.api.wire.Extensions}
+    Image{image_url:std.FieldPatch<ImageUrl>,prompt_cache_breakpoint:std.FieldPatch<PromptCacheBreakpoint>,extensions:wood.api.wire.Extensions}
+    Audio{input_audio:std.FieldPatch<InputAudio>,prompt_cache_breakpoint:std.FieldPatch<PromptCacheBreakpoint>,extensions:wood.api.wire.Extensions}
+    File{file:std.FieldPatch<FileInput>,prompt_cache_breakpoint:std.FieldPatch<PromptCacheBreakpoint>,extensions:wood.api.wire.Extensions}
+    Opaque{kind:str,wire:std.json.Value}
+}
+pub fn StoredContentPart.text(text:str)->StoredContentPart{.Text{text:.Set{value:text.clone()},prompt_cache_breakpoint:.Unchanged,extensions:wood.api.wire.Extensions.empty()}}
+pub fn StoredContentPart.image(image:ImageUrl)->StoredContentPart{.Image{image_url:.Set{value:image.clone()},prompt_cache_breakpoint:.Unchanged,extensions:wood.api.wire.Extensions.empty()}}
+pub fn StoredContentPart.from_value(v:std.json.Value)->StoredContentPart fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    match kind{
+        "text"=>.Text{text:wood.api.wire.field_string(v,"text")?,prompt_cache_breakpoint:read_cache_breakpoint(v)?,extensions:wood.api.wire.Extensions.from_object(v,["type","text","prompt_cache_breakpoint"])?},
+        "image_url"=>.Image{image_url:match wood.api.wire.wire_field(v,"image_url")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ImageUrl.from_value(value)?}},prompt_cache_breakpoint:read_cache_breakpoint(v)?,extensions:wood.api.wire.Extensions.from_object(v,["type","image_url","prompt_cache_breakpoint"])?},
+        "input_audio"=>.Audio{input_audio:match wood.api.wire.wire_field(v,"input_audio")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:InputAudio.from_value(value)?}},prompt_cache_breakpoint:read_cache_breakpoint(v)?,extensions:wood.api.wire.Extensions.from_object(v,["type","input_audio","prompt_cache_breakpoint"])?},
+        "file"=>.File{file:match wood.api.wire.wire_field(v,"file")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:FileInput.from_value(value)?}},prompt_cache_breakpoint:read_cache_breakpoint(v)?,extensions:wood.api.wire.Extensions.from_object(v,["type","file","prompt_cache_breakpoint"])?},
+        _=>.Opaque{kind:kind.clone(),wire:v.clone()},
+    }
+}
+pub fn StoredContentPart.to_value(v:StoredContentPart)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v{
+        .Text{text,prompt_cache_breakpoint,extensions}=>{
+            b.push("type",.Str{value:"text"});push_string(mut b,"text",text);emit_cache_breakpoint(mut b,prompt_cache_breakpoint)?
+            extensions.merge(b.finish(),["type","text","prompt_cache_breakpoint"])?
+        },
+        .Image{image_url,prompt_cache_breakpoint,extensions}=>{
+            b.push("type",.Str{value:"image_url"})
+            match image_url{.Unchanged=>{},.Clear=>b.push("image_url",.Null),.Set{value}=>b.push("image_url",value.wire()?)}
+            emit_cache_breakpoint(mut b,prompt_cache_breakpoint)?;extensions.merge(b.finish(),["type","image_url","prompt_cache_breakpoint"])?
+        },
+        .Audio{input_audio,prompt_cache_breakpoint,extensions}=>{
+            b.push("type",.Str{value:"input_audio"})
+            match input_audio{.Unchanged=>{},.Clear=>b.push("input_audio",.Null),.Set{value}=>b.push("input_audio",value.wire()?)}
+            emit_cache_breakpoint(mut b,prompt_cache_breakpoint)?;extensions.merge(b.finish(),["type","input_audio","prompt_cache_breakpoint"])?
+        },
+        .File{file,prompt_cache_breakpoint,extensions}=>{
+            b.push("type",.Str{value:"file"})
+            match file{.Unchanged=>{},.Clear=>b.push("file",.Null),.Set{value}=>b.push("file",value.wire()?)}
+            emit_cache_breakpoint(mut b,prompt_cache_breakpoint)?;extensions.merge(b.finish(),["type","file","prompt_cache_breakpoint"])?
+        },
+        .Opaque{kind,wire}=>{
+            if kind=="text"||kind=="image_url"||kind=="input_audio"||kind=="file"||wood.api.wire.required_string(wire,"type")?!=kind{fail .WrongProtocol{expected:"opaque stored content part"}}
+            wire.clone()
+        },
+    }
+}

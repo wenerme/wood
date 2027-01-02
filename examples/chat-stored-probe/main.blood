@@ -1,0 +1,19 @@
+namespace wood.examples.chat_stored_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let query=wood.api.openai.chat.CompletionListParams{model:.Set{value:"fixture"},order:.Set{value:.Desc}}
+    if query.encode()?!=r#"{"model":"fixture","order":"desc"}"#{return false}
+    let message=wood.api.openai.chat.StoredMessage.new("fixture",.User);message.content=.Set{value:""};message.content_parts=.Clear
+    let page=wood.api.openai.chat.StoredMessageList.new([message]);page.page.first_id=.Set{value:"fixture"};page.page.last_id=.Set{value:"fixture"};page.page.has_more=.Set{value:false}
+    let expected=r#"{"object":"list","data":[{"id":"fixture","role":"user","content":"","content_parts":null}],"first_id":"fixture","last_id":"fixture","has_more":false}"#
+    if page.encode()?!=expected{return false}
+    let read=wood.api.openai.chat.StoredMessageList.decode(expected)?
+    let receipt=wood.api.openai.chat.CompletionDeleted.new("fixture",false)
+    read.data[0].role is .User&&read.page.next_after()?.is_none()&&read.encode()?==expected&&!receipt.deleted
+}
+@export("wood_chat_stored_probe")
+pub fn wood_chat_stored_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native stored chat schemas probe" {assert probe()?}

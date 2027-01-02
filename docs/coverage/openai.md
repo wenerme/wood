@@ -317,3 +317,12 @@ provider metadata; no grammar or tool execution or stored-call retrieval
 is implied. The 117 newly reviewed SDK sites have native and portable
 independent consumer evidence; overlapping aliases and SDK-only fields
 remain excluded.
+
+Chat stored-completion lifecycle now has typed list and message query
+parameters, nullable-required metadata updates, deletion receipts and
+separate completion/history page envelopes. Documented HTTP history roles
+and stored multipart content are represented even where the pinned SDK uses
+a narrower assistant-message inheritance; only actual inventory sites are
+credited. Twenty-eight reviewed SDK sites have independent native and WASM
+consumer evidence. This adds native DTOs, not HTTP operations, automatic
+pagination or real endpoint requests.
