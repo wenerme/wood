@@ -61,3 +61,16 @@ evaluation returned true, woctl type-list selected builtin.retry, and
 validate-config accepted the explicit positive sample. This is baseline
 functionality; generated frontend and general script/workspace integration
 are the next acceptance gates.
+
+## C2 registry migration evidence
+
+Exact historical 79a8 source: old and registry runners produced identical ordered
+144 build and 145 invocation argument vectors through fake tools, including
+retry multi-argument, WASI stdout, expected-zero and host-only cases. The actual
+registry built all 144 targets and executed 145 host assertions successfully
+(with frozen lock and partially warm object cache, BLOOD_JOBS=2; 987.617s wall).
+The script shrank from 57,674 to 18,960 bytes. Its immutable baseline subset
+proof protects the old contract while the current manifest/package audit
+requires newly added export-bearing examples. Integrated registry with three
+new targets reports 147 builds and 148 assertions, preserving the historical
+trace. This is equivalence evidence, not a timing speedup claim.

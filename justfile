@@ -45,10 +45,14 @@ contracts:
 wode-reference:
     ./scripts/verify-wode-reference.sh pkg/api/openai/fixtures
 
-wasm:
-    ./scripts/wood wasm-test
+wasm *args:
+    ./scripts/wood wasm-test "$@"
 
-wasm-test: wasm
+wasm-test *args:
+    ./scripts/wood wasm-test "$@"
+
+wasm-plan *args:
+    ./scripts/wood wasm-plan "$@"
 
 clean:
     ./scripts/wood clean

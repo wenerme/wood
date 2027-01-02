@@ -79,11 +79,14 @@ Additional apps and packages are created when they have concrete responsibility;
 | just size | Reproducible release binary/WASM sizes and compile timings, see docs/size.md |
 | just contracts | Verify fixture contracts against the compiled CLI |
 | just codec-gen-check | Verify experimental deterministic codec generation output |
-| just wasm | Build and execute freestanding and WASI examples |
+| just wasm | Build and execute all registered freestanding and WASI examples |
+| just wasm --group peg | Select a registry group |
+| just wasm --artifact shared-value | Verify one portable artifact |
+| just wasm-plan | Inspect the ordered verification plan without compiling |
 | just clean | Remove generated target and workspace .blood |
 | just ci | Dependency resolution, checks and execution tests |
 
-The root justfile is the development and CI entry point; it calls the pinned Blood CLI through repository scripts. The current verification inventory is being consolidated without removing existing checks.
+The root justfile is the development and CI entry point. Its portable WASM registry selects explicitly declared targets and results while preserving the historical verification sequence. See [development](docs/development.md) for selection, full verification and reproducible migration evidence.
 
 ## Try existing capabilities
 

@@ -389,3 +389,15 @@ records carry their identifier, action and five known reasons via open enums;
 future records remain opaque. The ordered list preserves missing, null and
 empty observations and unknown extensions. This is an inspection contract,
 not an implementation of content modification or recovery.
+
+The typed native ResponseError owns its code and message, optional
+parameter/type and inert reported classification metadata; known values
+are open enums. StreamErrorEvent remains a separate contract. No error
+metadata triggers automatic retry, steering, continuation or policy behavior.
+
+A complete offline example is available in
+[responses-function-workflow](../../examples/responses-function-workflow):
+typed requests, a declarative operation, fixed buffered and fragmented
+SSE mocks, explicit deterministic result continuation, final text and usage.
+The separate Vercel AI SDK reference asserts its own exact requests and
+equivalent fixture outcomes rather than asserting wire-body equality.

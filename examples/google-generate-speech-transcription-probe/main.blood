@@ -1,0 +1,19 @@
+namespace wood.examples.google_generate_speech_transcription_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let cfg=wood.api.google.generate_content.GenerationConfig.new()
+    cfg.audio_transcription_config=.Set{value:wood.api.google.generate_content.AudioTranscriptionConfig{
+        language_codes:.Set{value:["zh"]},mode:.Set{value:.Verbatim},word_timestamp:.Set{value:false}
+    }}
+    let golden=r#"{"audioTranscriptionConfig":{"languageCodes":["zh"],"wordTimestamp":false,"mode":"VERBATIM"}}"#
+    if cfg.to_value()?.encode()!=golden{return false}
+    let decoded=wood.api.google.generate_content.GenerationConfig.from_value(wood.api.wire.parse_object(golden)?)?
+    let .Set{value:audio}=decoded.audio_transcription_config else {return false}
+    audio.word_timestamp==.Set{value:false}
+}
+@export("wood_google_generate_speech_transcription_probe")
+pub fn wood_google_generate_speech_transcription_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external typed native GenerateContent transcription declaration" {assert probe()?}

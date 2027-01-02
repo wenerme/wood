@@ -1,0 +1,94 @@
+namespace wood.api.openai.responses
+
+/// Reported provider classification; never interpreted as permission or an instruction.
+@derive(std.Eq)
+pub enum MisalignmentErrorType {
+    PotentiallyUnintendedDataTransfer
+    PotentiallyUnintendedDataAccess
+    PotentiallyUnintendedDestructiveActivity
+    Other
+    Unknown{wire:str}
+}
+pub fn MisalignmentErrorType.from_wire(s:str)->MisalignmentErrorType{
+    match s{
+        "potentially_unintended_data_transfer"=>.PotentiallyUnintendedDataTransfer,
+        "potentially_unintended_data_access"=>.PotentiallyUnintendedDataAccess,
+        "potentially_unintended_destructive_activity"=>.PotentiallyUnintendedDestructiveActivity,
+        "other"=>.Other,
+        _=>.Unknown{wire:s.clone()},
+    }
+}
+pub fn MisalignmentErrorType.wire(v:MisalignmentErrorType)->str{
+    match v{
+        .PotentiallyUnintendedDataTransfer=>"potentially_unintended_data_transfer",
+        .PotentiallyUnintendedDataAccess=>"potentially_unintended_data_access",
+        .PotentiallyUnintendedDestructiveActivity=>"potentially_unintended_destructive_activity",
+        .Other=>"other",
+        .Unknown{wire}=>wire.clone(),
+    }
+}
+
+/// Public text supplied in an error envelope, retained verbatim as data.
+/// No automatic continuation, review, steering or execution.
+pub struct MisalignmentSteer {
+    pub message:str
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn MisalignmentSteer.new(message:str)->MisalignmentSteer{
+    MisalignmentSteer{message:message.clone()}
+}
+pub fn MisalignmentSteer.from_value(v:std.json.Value)->MisalignmentSteer fails {wood.api.wire.WireError}{
+    MisalignmentSteer{
+        message:wood.api.wire.required_string(v,"message")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["message"])?,
+    }
+}
+pub fn MisalignmentSteer.to_value(v:MisalignmentSteer)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("message",.Str{value:v.message.clone()})
+    v.extensions.merge(b.finish(),["message"])?
+}
+pub fn MisalignmentSteer.decode(v:str)->MisalignmentSteer fails {std.json.Bad,wood.api.wire.WireError}{
+    MisalignmentSteer.from_value(wood.api.wire.parse_object(v)?)?
+}
+pub fn MisalignmentSteer.encode(v:MisalignmentSteer)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Error metadata only. review_target remains opaque; no resolution,
+/// review operation, retry, steering or access decision is implemented.
+pub struct Misalignment {
+    pub detailed_explanation:std.FieldPatch<str> = .Unchanged
+    pub error_type:std.FieldPatch<MisalignmentErrorType> = .Unchanged
+    pub review_target:std.FieldPatch<str> = .Unchanged
+    pub steer:std.FieldPatch<MisalignmentSteer> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn Misalignment.new()->Misalignment{Misalignment{}}
+pub fn Misalignment.from_value(v:std.json.Value)->Misalignment fails {wood.api.wire.WireError}{
+    Misalignment{
+        detailed_explanation:wood.api.wire.field_string(v,"detailed_explanation")?,
+        error_type:match wood.api.wire.field_string(v,"error_type")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:MisalignmentErrorType.from_wire(value)},
+        },
+        review_target:wood.api.wire.field_string(v,"review_target")?,
+        steer:match read_shape(v,"steer",.Object)?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:MisalignmentSteer.from_value(value)?},
+        },
+        extensions:wood.api.wire.Extensions.from_object(v,["detailed_explanation","error_type","review_target","steer"])?,
+    }
+}
+pub fn Misalignment.to_value(v:Misalignment)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_str(mut b,"detailed_explanation",v.detailed_explanation)
+    match v.error_type{
+        .Unchanged=>{},.Clear=>{b.push("error_type",.Null)},.Set{value}=>{b.push("error_type",.Str{value:value.wire()})},
+    }
+    emit_str(mut b,"review_target",v.review_target)
+    match v.steer{
+        .Unchanged=>{},.Clear=>{b.push("steer",.Null)},.Set{value}=>{b.push("steer",value.to_value()?)},
+    }
+    v.extensions.merge(b.finish(),["detailed_explanation","error_type","review_target","steer"])?
+}
+pub fn Misalignment.decode(v:str)->Misalignment fails {std.json.Bad,wood.api.wire.WireError}{
+    Misalignment.from_value(wood.api.wire.parse_object(v)?)?
+}
+pub fn Misalignment.encode(v:Misalignment)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

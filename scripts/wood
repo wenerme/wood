@@ -2,6 +2,7 @@
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
+. "$root/scripts/wasm-registry.sh"
 version=$(sed -n 's/^[[:space:]]*toolchain: "\([0-9.]*\)"[[:space:]]*$/\1/p' workspace.blood)
 case "$(uname -s):$(uname -m)" in
  Linux:x86_64) blood_host=linux-x86_64; wasm_host=x86_64-linux ;;
@@ -13,8 +14,9 @@ command=${1:-help}
 [ "$#" -eq 0 ] || shift
 case "$command" in
  bootstrap) exec "$root/scripts/bootstrap" "$@" ;;
+ wasm-plan) wasm_registry_select "$@"; exit $? ;;
  clean) rm -rf "$root/target" "$root/.blood"; exit 0 ;;
- help|-h|--help) echo "Usage: scripts/wood bootstrap|fetch|doctor|check|lint|test|build|build-woody|run|woody|woctl|bench|contracts|wasm|wasm-test|wasm-browser|clean|ci [args]"; exit 0 ;;
+ help|-h|--help) echo "Usage: scripts/wood bootstrap|fetch|doctor|check|lint|test|build|build-woody|run|woody|woctl|bench|contracts|wasm|wasm-test|wasm-plan|wasm-browser|clean|ci [args]"; exit 0 ;;
 esac
 local_blood="$root/.wood/toolchains/blood-$version-$blood_host/blood"
 if [ -n "${BLOOD_BIN:-}" ]; then blood_bin=$BLOOD_BIN
@@ -65,155 +67,10 @@ build() {
  blood build wood.app.woctl.main -o target/woctl
 }
 wasm_browser() {
- mkdir -p target
- blood build wood.examples.woctl_browser.run -o target/woctl-browser.wasm --emit cdylib --target wasm32-unknown-unknown
+ wasm_build --artifact woctl-browser
 }
 wasm() {
- mkdir -p target
- blood build wood.examples.retry_wasm.wood_retry_delay_ms -o target/retry.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.protocol_wasm.main -o target/protocol.wasm --target wasm32-wasip1
- blood build wood.examples.jsonschema_wasm.wood_jsonschema_smoke -o target/jsonschema.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.req_wasm.wood_req_smoke -o target/req.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.protocol_families_wasm.wood_protocol_families -o target/families.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.wecom_wasm.wood_wecom_smoke -o target/wecom.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.config_wasm.wood_config_smoke -o target/config.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.schema_typed_wasm.wood_schema_typed_smoke -o target/schema-typed.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.service_window.wood_service_window_smoke -o target/service-window.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.typed_openai_operations.wood_typed_ops_smoke -o target/typed-openai-operations.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_response_probe.wood_google_response_probe -o target/google-response.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.wire_contracts.wood_wire_contracts_smoke -o target/wire-contracts.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.query_doc.wood_query_doc_smoke -o target/query-doc.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.query_doc_miniquery.wood_query_doc_miniquery_smoke -o target/query-doc-miniquery.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.shared_value.wood_shared_value_smoke -o target/shared-value.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_parse_probe.wood_peg_parse_probe -o target/peg-parse.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_bundle_generated.wood_peg_bundle_smoke -o target/peg-bundle.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_module_plan.wood_peg_module_plan_smoke -o target/peg-module.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.sqlite_parameter.wood_sqlite_parameter_smoke -o target/sqlite-parameter.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.sqlite_trivia.wood_sqlite_trivia_smoke -o target/sqlite-trivia.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.sqlite_string.wood_sqlite_string_smoke -o target/sqlite-string.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_pg_number_generated.wood_peg_wode_pg_number_smoke -o target/peg-wode-pg-number.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_pg_trivia_generated.wood_peg_wode_pg_trivia_smoke -o target/peg-wode-pg-trivia.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_generated.wood_peg_generated_smoke -o target/peg-generated.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_capture_generated.wood_peg_capture_smoke -o target/peg-capture.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_class_generated.wood_peg_class_smoke -o target/peg-class.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_delimited_generated.wood_peg_delimited_smoke -o target/peg-delimited.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_semantic_generated.wood_peg_semantic_smoke -o target/peg-semantic.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_scoped_generated.wood_peg_scoped_smoke -o target/peg-scoped.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_string_generated.wood_peg_wode_string_smoke -o target/peg-wode-string.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_logic_generated.wood_peg_wode_logic_smoke -o target/peg-wode-logic.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_boundary_generated.wood_peg_wode_boundary_smoke -o target/peg-wode-boundary.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_keywords_generated.wood_peg_wode_keywords_smoke -o target/peg-wode-keywords.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_nested_generated.wood_peg_wode_nested_smoke -o target/peg-wode-nested.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_search_main_generated.wood_peg_wode_search_main_smoke -o target/peg-wode-search-main.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_search_full_generated.wood_peg_wode_search_full_smoke -o target/peg-wode-search-full.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_comparison_generated.wood_peg_wode_comparison_smoke -o target/peg-wode-comparison.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_search_grammar_generated.wood_peg_wode_search_grammar_smoke -o target/peg-wode-search-grammar.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.search_typed.wood_search_typed_smoke -o target/search-typed.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.search_query_browser.run -o target/search-query.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_number_probe.wood_peg_wode_number_mismatches -o target/peg-wode-number.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_number_format.wood_peg_wode_number_format_mismatches -o target/peg-wode-number-format.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_miniquery_value_generated.wood_peg_wode_miniquery_value_smoke -o target/peg-wode-miniquery-value.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_named_pluck_generated.wood_peg_named_pluck_smoke -o target/peg-named-pluck.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_miniquery_wrapper_generated.wood_peg_wode_miniquery_wrapper_smoke -o target/peg-wode-miniquery-wrapper.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_miniquery_values_generated.wood_peg_wode_miniquery_values_smoke -o target/peg-wode-miniquery-values.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_miniquery_expr_generated.wood_peg_wode_miniquery_expr_smoke -o target/peg-wode-miniquery-expr.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_miniquery_alias_exprs_generated.wood_peg_wode_miniquery_alias_exprs_smoke -o target/peg-wode-miniquery-alias-exprs.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_miniquery_main_generated.wood_peg_wode_miniquery_main_smoke -o target/peg-wode-miniquery-main.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_wode_miniquery_full_generated.wood_peg_wode_miniquery_full_smoke -o target/peg-wode-miniquery-full.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.anthropic_tool_search_probe.wood_anthropic_tool_search_probe -o target/anthropic-tool-search.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.anthropic_code_result_probe.wood_anthropic_code_result_probe -o target/anthropic-code-result.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.anthropic_editor_result_probe.wood_anthropic_editor_result_probe -o target/anthropic-editor-result.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.anthropic_output_config_probe.wood_anthropic_output_config_probe -o target/anthropic-output-config.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.anthropic_count_tokens_probe.wood_anthropic_count_tokens_probe -o target/anthropic-count-tokens.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.anthropic_diagnostics_probe.wood_anthropic_diagnostics_probe -o target/anthropic-diagnostics.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.anthropic_web_fetch_probe.wood_anthropic_web_fetch_probe -o target/anthropic-web-fetch.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.anthropic_stream_probe.wood_anthropic_stream_probe -o target/anthropic-stream.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.anthropic_api_error_probe.wood_anthropic_api_error_probe -o target/anthropic-api-error.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.anthropic_memory_wait_probe.wood_anthropic_memory_wait_probe -o target/anthropic-memory-wait.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.anthropic_client_tools_probe.wood_anthropic_client_tools_probe -o target/anthropic-client-tools.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.anthropic_tool_use_probe.wood_anthropic_tool_use_probe -o target/anthropic-tool-use.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.anthropic_system_text_probe.wood_anthropic_system_text_probe -o target/anthropic-system-text.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.anthropic_response_replay_probe.wood_anthropic_response_replay_probe -o target/anthropic-response-replay.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_compaction_replay_probe.wood_responses_compaction_replay_probe -o target/responses-compaction-replay.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_lifecycle_metadata_probe.wood_responses_lifecycle_metadata_probe -o target/responses-lifecycle-metadata.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_request_controls_probe.wood_responses_request_controls_probe -o target/responses-request-controls.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_conversation_probe.wood_responses_conversation_probe -o target/responses-conversation.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_image_options_probe.wood_responses_image_options_probe -o target/responses-image-options.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_tool_usage_probe.wood_responses_tool_usage_probe -o target/responses-tool-usage.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_input_transformations_probe.wood_responses_input_transformations_probe -o target/responses-input-transformations.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.openai_metadata_probe.wood_openai_metadata_probe -o target/openai-metadata.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.chat_sampling_output_probe.wood_chat_sampling_output_probe -o target/chat-sampling-output.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.sqlite_identifier.wood_sqlite_identifier_smoke -o target/sqlite-identifier.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.sqlite_name_path.wood_sqlite_name_path_smoke -o target/sqlite-name-path.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.sqlite_type_name.wood_sqlite_type_name_smoke -o target/sqlite-type-name.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.sqlite_scalar.wood_sqlite_scalar_smoke -o target/sqlite-scalar.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.sqlite_number.wood_sqlite_number_smoke -o target/sqlite-number.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.sqlite_signed_number.wood_sqlite_signed_number_smoke -o target/sqlite-signed-number.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_exact_count_generated.wood_peg_exact_count_smoke -o target/peg-exact-count.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.search_optimize.wood_search_optimize_smoke -o target/search-optimize.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_checked_text_generated.wood_peg_checked_text_smoke -o target/peg-checked-text.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_checked_failure_generated.wood_peg_checked_failure_smoke -o target/peg-checked-failure.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.sqlite_literal.wood_sqlite_literal_smoke -o target/sqlite-literal.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.postgres_lex.wood_postgres_lex_smoke -o target/postgres-lex.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.postgres_identifier.wood_postgres_identifier_smoke -o target/postgres-identifier.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.postgres_string.wood_postgres_string_smoke -o target/postgres-string.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.postgres_string_literal.wood_postgres_string_literal_smoke -o target/postgres-string-literal.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.postgres_operator.wood_postgres_operator_smoke -o target/postgres-operator.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.postgres_qualified.wood_postgres_qualified_smoke -o target/postgres-qualified.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.anthropic_usage_probe.wood_anthropic_usage_probe -o target/anthropic-usage.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.anthropic_container_probe.wood_anthropic_container_probe -o target/anthropic-container.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.anthropic_request_options_probe.wood_anthropic_request_options_probe -o target/anthropic-request-options.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.peg_query_browser.run -o target/peg-query.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_file_search_probe.wood_responses_file_search_probe -o target/responses-file-search.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_web_search_probe.wood_responses_web_search_probe -o target/responses-web-search.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_web_search_tool_probe.wood_responses_web_search_tool_probe -o target/responses-web-search-tool.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_code_interpreter_probe.wood_responses_code_interpreter_probe -o target/responses-code-interpreter.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_interpreter_tool_probe.wood_responses_interpreter_tool_probe -o target/responses-interpreter-tool.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_image_generation_probe.wood_responses_image_generation_probe -o target/responses-image-generation.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_image_tool_probe.wood_responses_image_tool_probe -o target/responses-image-tool.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_prompt_cache_probe.wood_responses_prompt_cache_probe -o target/responses-prompt-cache.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_output_text_probe.wood_responses_output_text_probe -o target/responses-output-text.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_native_stream_probe.wood_responses_native_stream_probe -o target/responses-native-stream.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_custom_tool_probe.wood_responses_custom_tool_probe -o target/responses-custom-tool.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.chat_stored_probe.wood_chat_stored_probe -o target/chat-stored.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_file_filter_probe.wood_responses_file_filter_probe -o target/responses-file-filter.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.responses_function_stream_probe.wood_responses_function_stream_probe -o target/responses-function-stream.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.chat_role_probe.wood_chat_role_probe -o target/chat-role.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_tool_probe.wood_google_tool_probe -o target/google-tool.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.miniquery.wood_miniquery_smoke -o target/miniquery.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.miniquery_typed_probe.wood_miniquery_typed_smoke -o target/miniquery-typed.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.miniquery_native_format_probe.wood_miniquery_native_format_smoke -o target/miniquery-native-format.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.anthropic_citation_probe.wood_anthropic_citation_probe -o target/anthropic-citation.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.anthropic_web_search_probe.wood_anthropic_web_search_probe -o target/anthropic-web-search.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.chat_moderation_probe.wood_chat_moderation_probe -o target/chat-moderation.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_generation_config_probe.wood_google_generation_config_probe -o target/google-generation-config.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_embedding_probe.wood_google_embedding_probe -o target/google-embedding.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_embedding_operations_probe.wood_google_embedding_operations_probe -o target/google-embedding-operations.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_generate_content_operations_probe.wood_google_generate_content_operations_probe -o target/google-generate-content-operations.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_count_tokens_probe.wood_google_count_tokens_probe -o target/google-count-tokens.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_compute_tokens_probe.wood_google_compute_tokens_probe -o target/google-compute-tokens.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_probe.wood_google_interactions_probe -o target/google-interactions.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_step_probe.wood_google_interactions_step_probe -o target/google-interactions-step.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_function_probe.wood_google_interactions_function_probe -o target/google-interactions-function.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_image_thought_probe.wood_google_interactions_image_thought_probe -o target/google-interactions-image-thought.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_media_probe.wood_google_interactions_media_probe -o target/google-interactions-media.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_grounding_probe.wood_google_interactions_grounding_probe -o target/google-interactions-grounding.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_file_maps_probe.wood_google_interactions_file_maps_probe -o target/google-interactions-file-maps.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_mcp_tool_search_probe.wood_google_interactions_mcp_tool_search_probe -o target/google-interactions-mcp-tool-search.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_retrieval_processing_probe.wood_google_interactions_retrieval_processing_probe -o target/google-interactions-retrieval-processing.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_final_wire_probe.wood_google_interactions_final_wire_probe -o target/google-interactions-final-wire.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_tool_definitions_probe.wood_google_interactions_tool_definitions_probe -o target/google-interactions-tool-definitions.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_tool_remaining_probe.wood_google_interactions_tool_remaining_probe -o target/google-interactions-tool-remaining.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_create_model_probe.wood_google_interactions_create_model_probe -o target/google-interactions-create-model.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_create_agent_probe.wood_google_interactions_create_agent_probe -o target/google-interactions-create-agent.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_resource_probe.wood_google_interactions_resource_probe -o target/google-interactions-resource.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_transcription_probe.wood_google_interactions_transcription_probe -o target/google-interactions-transcription.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_speech_config_probe.wood_google_interactions_speech_config_probe -o target/google-interactions-speech-config.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_image_video_config_probe.wood_google_interactions_image_video_config_probe -o target/google-interactions-image-video-config.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_response_format_probe.wood_google_interactions_response_format_probe -o target/google-interactions-response-format.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_operation_probe.wood_google_interactions_operation_probe -o target/google-interactions-operation.wasm --emit cdylib --target wasm32-unknown-unknown
- blood build wood.examples.google_interactions_stream_probe.wood_google_interactions_stream_probe -o target/google-interactions-stream.wasm --emit cdylib --target wasm32-unknown-unknown
- wasm_browser
+ wasm_build "$@"
 }
 check_wasm_host() {
  [ -n "$wasm_bin" ] || { echo "A WASM host is required. Run scripts/bootstrap --wasmtime." >&2; exit 1; }
@@ -222,155 +79,7 @@ check_wasm_host() {
  printf '%s\n' "$actual_wasm"
 }
 wasm_test() {
- check_wasm_host
- for pair in '0 250' '3 2000' '100 30000'; do
-  set -- $pair
-  got=$("$wasm_bin" run --invoke wood_retry_delay_ms target/retry.wasm "$1")
-  [ "$got" = "$2" ] || { echo "WASM retry-delay($1): expected $2, got $got" >&2; exit 1; }
- done
- [ "$("$wasm_bin" run target/protocol.wasm)" = "Wood protocol WASM passed" ]
- [ "$("$wasm_bin" run --invoke wood_jsonschema_smoke target/jsonschema.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_req_smoke target/req.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_protocol_families target/families.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_wecom_smoke target/wecom.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_config_smoke target/config.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_schema_typed_smoke target/schema-typed.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_service_window_smoke target/service-window.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_typed_ops_smoke target/typed-openai-operations.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_response_probe target/google-response.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_wire_contracts_smoke target/wire-contracts.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_query_doc_smoke target/query-doc.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_query_doc_miniquery_smoke target/query-doc-miniquery.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_shared_value_smoke target/shared-value.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_parse_probe target/peg-parse.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_bundle_smoke target/peg-bundle.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_module_plan_smoke target/peg-module.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_sqlite_parameter_smoke target/sqlite-parameter.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_sqlite_trivia_smoke target/sqlite-trivia.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_sqlite_string_smoke target/sqlite-string.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_pg_number_smoke target/peg-wode-pg-number.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_pg_trivia_smoke target/peg-wode-pg-trivia.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_generated_smoke target/peg-generated.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_capture_smoke target/peg-capture.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_class_smoke target/peg-class.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_delimited_smoke target/peg-delimited.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_semantic_smoke target/peg-semantic.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_scoped_smoke target/peg-scoped.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_string_smoke target/peg-wode-string.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_logic_smoke target/peg-wode-logic.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_boundary_smoke target/peg-wode-boundary.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_keywords_smoke target/peg-wode-keywords.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_nested_smoke target/peg-wode-nested.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_search_main_smoke target/peg-wode-search-main.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_search_full_smoke target/peg-wode-search-full.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_comparison_smoke target/peg-wode-comparison.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_search_grammar_smoke target/peg-wode-search-grammar.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_search_typed_smoke target/search-typed.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_query_abi_version target/search-query.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_number_mismatches target/peg-wode-number.wasm)" = 0 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_number_format_mismatches target/peg-wode-number-format.wasm)" = 0 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_miniquery_value_smoke target/peg-wode-miniquery-value.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_named_pluck_smoke target/peg-named-pluck.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_miniquery_wrapper_smoke target/peg-wode-miniquery-wrapper.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_miniquery_values_smoke target/peg-wode-miniquery-values.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_miniquery_expr_smoke target/peg-wode-miniquery-expr.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_miniquery_alias_exprs_smoke target/peg-wode-miniquery-alias-exprs.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_miniquery_main_smoke target/peg-wode-miniquery-main.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_wode_miniquery_full_smoke target/peg-wode-miniquery-full.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_anthropic_tool_search_probe target/anthropic-tool-search.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_anthropic_code_result_probe target/anthropic-code-result.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_anthropic_editor_result_probe target/anthropic-editor-result.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_anthropic_output_config_probe target/anthropic-output-config.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_anthropic_count_tokens_probe target/anthropic-count-tokens.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_anthropic_diagnostics_probe target/anthropic-diagnostics.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_anthropic_web_fetch_probe target/anthropic-web-fetch.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_anthropic_stream_probe target/anthropic-stream.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_anthropic_api_error_probe target/anthropic-api-error.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_anthropic_memory_wait_probe target/anthropic-memory-wait.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_anthropic_client_tools_probe target/anthropic-client-tools.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_anthropic_tool_use_probe target/anthropic-tool-use.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_anthropic_system_text_probe target/anthropic-system-text.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_anthropic_response_replay_probe target/anthropic-response-replay.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_compaction_replay_probe target/responses-compaction-replay.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_lifecycle_metadata_probe target/responses-lifecycle-metadata.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_request_controls_probe target/responses-request-controls.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_conversation_probe target/responses-conversation.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_image_options_probe target/responses-image-options.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_tool_usage_probe target/responses-tool-usage.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_input_transformations_probe target/responses-input-transformations.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_openai_metadata_probe target/openai-metadata.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_chat_sampling_output_probe target/chat-sampling-output.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_sqlite_identifier_smoke target/sqlite-identifier.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_sqlite_name_path_smoke target/sqlite-name-path.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_sqlite_type_name_smoke target/sqlite-type-name.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_sqlite_scalar_smoke target/sqlite-scalar.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_sqlite_number_smoke target/sqlite-number.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_sqlite_signed_number_smoke target/sqlite-signed-number.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_exact_count_smoke target/peg-exact-count.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_search_optimize_smoke target/search-optimize.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_checked_text_smoke target/peg-checked-text.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_checked_failure_smoke target/peg-checked-failure.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_sqlite_literal_smoke target/sqlite-literal.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_postgres_lex_smoke target/postgres-lex.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_postgres_identifier_smoke target/postgres-identifier.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_postgres_string_smoke target/postgres-string.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_postgres_string_literal_smoke target/postgres-string-literal.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_postgres_operator_smoke target/postgres-operator.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_postgres_qualified_smoke target/postgres-qualified.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_anthropic_usage_probe target/anthropic-usage.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_anthropic_container_probe target/anthropic-container.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_anthropic_request_options_probe target/anthropic-request-options.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_peg_query_abi_version target/peg-query.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_file_search_probe target/responses-file-search.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_web_search_probe target/responses-web-search.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_web_search_tool_probe target/responses-web-search-tool.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_code_interpreter_probe target/responses-code-interpreter.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_interpreter_tool_probe target/responses-interpreter-tool.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_image_generation_probe target/responses-image-generation.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_image_tool_probe target/responses-image-tool.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_prompt_cache_probe target/responses-prompt-cache.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_output_text_probe target/responses-output-text.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_native_stream_probe target/responses-native-stream.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_custom_tool_probe target/responses-custom-tool.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_chat_stored_probe target/chat-stored.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_file_filter_probe target/responses-file-filter.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_responses_function_stream_probe target/responses-function-stream.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_chat_role_probe target/chat-role.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_tool_probe target/google-tool.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_miniquery_smoke target/miniquery.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_miniquery_typed_smoke target/miniquery-typed.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_miniquery_native_format_smoke target/miniquery-native-format.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_anthropic_citation_probe target/anthropic-citation.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_anthropic_web_search_probe target/anthropic-web-search.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_chat_moderation_probe target/chat-moderation.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_generation_config_probe target/google-generation-config.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_embedding_probe target/google-embedding.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_embedding_operations_probe target/google-embedding-operations.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_generate_content_operations_probe target/google-generate-content-operations.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_count_tokens_probe target/google-count-tokens.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_compute_tokens_probe target/google-compute-tokens.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_probe target/google-interactions.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_step_probe target/google-interactions-step.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_function_probe target/google-interactions-function.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_image_thought_probe target/google-interactions-image-thought.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_media_probe target/google-interactions-media.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_grounding_probe target/google-interactions-grounding.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_file_maps_probe target/google-interactions-file-maps.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_mcp_tool_search_probe target/google-interactions-mcp-tool-search.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_retrieval_processing_probe target/google-interactions-retrieval-processing.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_final_wire_probe target/google-interactions-final-wire.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_tool_definitions_probe target/google-interactions-tool-definitions.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_tool_remaining_probe target/google-interactions-tool-remaining.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_create_model_probe target/google-interactions-create-model.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_create_agent_probe target/google-interactions-create-agent.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_resource_probe target/google-interactions-resource.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_transcription_probe target/google-interactions-transcription.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_speech_config_probe target/google-interactions-speech-config.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_image_video_config_probe target/google-interactions-image-video-config.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_response_format_probe target/google-interactions-response-format.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_operation_probe target/google-interactions-operation.wasm)" = 1 ]
- [ "$("$wasm_bin" run --invoke wood_google_interactions_stream_probe target/google-interactions-stream.wasm)" = 1 ]
- echo "WASM host checks passed"
+ wasm_assert_selected "$@"
 }
 native_test() {
  [ "$(target/woody retry-delay 0)" = 250 ]
@@ -461,8 +170,8 @@ case "$command" in
  wasm-browser) wasm_browser ;;
  bench) blood bench "$@" ;;
  contracts) build; python3 scripts/check-protocol-fixtures.py target/woody ;;
- wasm) wasm ;;
- wasm-test) wasm; wasm_test ;;
+ wasm) wasm "$@" ;;
+ wasm-test) wasm "$@"; wasm_test "$@" ;;
  ci)
   check_cc
   [ -f package.lock ] || { echo "Missing committed package.lock" >&2; exit 1; }
@@ -471,6 +180,7 @@ case "$command" in
   cp package.lock "$before"
   fetch_locked
   cmp package.lock "$before"
+  python3 scripts/test-wasm-registry.py
   python3 scripts/check-package-boundaries.py --self-test
   blood pkg graph | python3 scripts/check-package-boundaries.py
   BLOOD_BIN="$blood_bin" "$root/scripts/check-native-internal.sh"

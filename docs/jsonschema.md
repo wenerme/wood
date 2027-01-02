@@ -28,7 +28,7 @@ vocabularies: object or boolean documents, seven common type names (including
 integer), properties, required, additionalProperties, items, simple type
 unions, enum, const, title, description, comments, default, examples,
 format and lifecycle/directional metadata, anyOf/oneOf/allOf,
-`$ref` and `$defs`. `with_dialect` records an explicit `$schema` URI but never
+`$id`, `$anchor`, `$dynamicAnchor`, `$ref`, `$dynamicRef` and `$defs`. `with_dialect` records an explicit `$schema` URI but never
 implies validation; a dialect is not inserted automatically. More keywords,
 including vendor extensions, can be represented verbatim as JSON via
 `with_keyword`. Provider-specific restrictions and transformations belong
@@ -1851,3 +1851,47 @@ or nested dialect support is introduced. The five external groups
 / thirteen cases in the pinned suite are not claimed as covered.
 A document can explicitly bundle local resources with the correct
 identities, but this is not an implicit bundling operation.
+
+
+### Typed resource and reference authoring
+
+Use `Schema.with_id(schema, uri)`, `Schema.with_dynamic_anchor(schema,
+name)` and `Schema.with_dynamic_ref(schema, uri)` alongside the existing
+`with_anchor`, `with_ref` and `with_definition`. These complete the
+resource/reference representation builders for the supported core.
+They produce the actual wire keys, not a separate intermediate schema.
+Anchor methods share the same plain-name validation; URI methods
+preserve the original spelling, including relative references,
+percent escapes, empty references and query text. The document's
+base and target identities, identifier syntax, duplicate anchors,
+and external reference refusal still belong to `check_schema` /
+preparation. Authoring does not resolve or load any resource.
+
+The independently compiled `examples/jsonschema-wasm` consumer
+constructs a bundled dynamic override using these methods and
+validates the resulting exact JSON document, then exercises it
+through prepared schema validation. Known properties and unrelated
+extensions retain the existing authoritative DOM ordering and
+lexical number fidelity.
+
+Core test audit at Test Suite revision 8f7e745:
+- [id.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/id.json):
+  all 52 local cases already represented as exact native fixtures.
+- [ref.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/ref.json)
+  (blob 493b5f0d0a2a0a162f5340f89d242f65dfded282):
+  39 local cases, of which 12 already existed as exact literal
+  case rows. The other 27 are now independently checked by
+  `scripts/check-jsonschema-reference-official.py`, including
+  escaped names, recursive root, literal reference-looking data,
+  boolean targets and adjacent unevaluated scope.
+- [dynamicRef.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/dynamicRef.json):
+  all 35 local modern cases have native contract vectors, as above.
+- [vocabulary.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/vocabulary.json)
+  (blob 00b1a66369417353a6e2f2b9a40fa85f86fb91c1):
+  all three modern groups / seven cases require external custom
+  metaschemas. They are deliberately outside the admitted dialect.
+
+These counts describe exact fixture coverage, not general
+Draft 2020-12 compliance: external references/custom vocabularies,
+format assertions, unsupported regex constructs and non-schema
+reference targets remain explicit boundaries.

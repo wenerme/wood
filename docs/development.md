@@ -101,6 +101,88 @@ Inspect blood pkg search, blood pkg show and blood pkg graph before adding depen
 
 Run just wasm. Builds a freestanding wasm32-unknown-unknown cdylib with an explicit scalar export. No JS build tooling or browser dependencies. To test with any compatible host, call wood_retry_delay_ms(3) and expect 2000. Wasmtime's scalar invoke flags currently carry an experimental notice; no host APIs are required. Extend WASM at separate boundary packages rather than granting host capabilities to portable domain code.
 
+### WASM verification registry
+
+`scripts/wasm-targets.txt` is the single ordered inventory for WASM
+builds and Wasmtime assertions. Each row is
+`group|artifact|Blood entrypoint|mode|export|argument:expected;...`.
+A `-` argument means no arguments; use a nonnegative decimal argument
+for the current scalar ABI. A `-` export means WASI main or a
+browser-host-only build; a `-` assertion marks browser-host-only
+artifacts and requires a separate host test gate. Expected values
+are simple stdout strings, compared exactly after shell trailing
+newline removal. The only build modes are `freestanding`
+(`--emit cdylib --target wasm32-unknown-unknown`) and `wasi`
+(`--target wasm32-wasip1`). Add an artifact once rather than modifying
+parallel build and test functions.
+
+```sh
+just wasm-plan
+just wasm-plan --group google
+just wasm-test --artifact jsonschema
+just wasm-test --group peg
+just wasm                         # all build and host checks (unchanged)
+./scripts/wood wasm --group openai # build only
+just wasm-browser                 # woctl browser build (unchanged)
+```
+
+The runner uses POSIX shell and awk, with no Bun/Node/Python dependency
+for the WASM commands. It validates the entire registry before selecting
+a group/artifact and rejects duplicate artifacts or invocation
+arguments, invalid fields, empty registries and unknown selectors.
+A stale output is removed before each selected build and a missing or
+empty artifact is an error. Host nonzero exit and unexpected stdout
+both fail even if another assertion would pass. Selection does not
+change the full CI default; the separate browser-host/browser gates
+remain responsible for host-only artifacts. An explicitly selected
+host-only artifact has no Wasmtime assertions, so use the browser
+build and host verification commands rather than reporting a
+successful scalar test.
+
+Migration evidence at 79a8d410: the 143 explicit build/assertion
+entries plus the final woctl browser build became 144 registry rows.
+The retry probe retains its three argument cases; the protocol WASI
+stdout, two zero-valued PEG mismatch probes, and separate browser
+ABI exports are unchanged. Running both the old and new scripts
+against fake compiler and Wasmtime programs produced identical
+ordered 144 build / 145 invocation argument vectors (trace SHA-256
+`2d60b34bfcec16ad31e97dbbfaeddc4ae1886f1199375a7cb372c1a18d54f841`).
+The immutable historical artifact list and normalized row digest are
+in `scripts/wasm-registry-baseline.txt`. The self-test checks the
+historical subset in its original order, including expected values,
+and compares the actual historical command trace to the pinned
+digest; new rows may be inserted in the live registry without
+rewriting historical evidence. The live registry is still the only
+operational source and every new row is built/tested by default.
+Changing an existing baseline contract requires an intentional
+review of the pinned migration evidence. This proves command
+migration, not actual compiler correctness or performance. The CI self-test `python3 scripts/test-wasm-registry.py`
+checks the registry interpreter and negative cases. It also checks the
+example manifests: all packages with declared FFI exports or a
+`*_wasm` name require a registry row, and each host scalar export
+must be declared by its package. At migration, all 143 exporting
+example packages plus the WASI protocol package were covered;
+17 other examples were native-only Stdio probes. Removing a required
+row fails this check even when the remaining plan is well formed.
+Add generated probe packages and their registry row together, then run
+`just wasm-test --artifact NAME`; the default CI selects the full
+registry. The optional
+`--compare-legacy PATH` repeats the migration proof if the old
+script is available. The actual native/WASM and browser checks
+continue to run using their pinned toolchains.
+
+Actual migration verification at 79a8d410 (Linux x86_64, pinned Blood
+0.0.30 and Wasmtime 52.0.1, external cache seeded only with the five
+verified package dependencies, two compiler jobs): all 144 frozen
+builds and 145 host assertions passed in registry order, with the
+host-only browser build separately reported. The checked-in lock
+remained byte-identical and incremental object verification reported
+zero mismatches. The full run used a partially warm object cache
+after selected retry, WASI, two expected-zero PEG and browser-only
+checks; elapsed 987.617 seconds, target output 64 MB, compiler
+cache 1.1 GB. This is an observed end-to-end verification time, not
+a cold/warm comparison or an assertion of migration speedup.
+
 For protocol changes, run just contracts (Python 3 standard library only) and just wasm. The optional Wode reference comparison is documented in docs/protocols.md; Node is not needed for ordinary Blood development or the local native/WASM CI recipe; the Linux Actions browser-host/Chromium integration is a separate pinned host-specific gate.
 
 ### Search development loop

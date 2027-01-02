@@ -306,18 +306,43 @@ pub fn Schema.with_examples(move schema: Schema, move values: Vec<std.json.Value
     Schema.with_keyword(move schema, "examples", .List { items: values.items })?
 }
 
+/// Record a schema resource identifier, without resolving or fetching it.
+/// Its syntax and enclosing base are validated by structural admission,
+/// not by this representation-only builder. Relative IDs remain intact.
+pub fn Schema.with_id(move schema: Schema, uri: str) -> Schema fails { Error } {
+    Schema.with_keyword(move schema, "$$id", .Str { value: uri.clone() })?
+}
+
+priv fn named_anchor(move schema:Schema,key:str,name:str)->Schema fails {Error} {
+    if !anchor_name_valid(name) {
+        fail .InvalidKeyword{key:key.clone(),expected:"plain-name anchor"}
+    }
+    Schema.with_keyword(move schema,key,.Str{value:name.clone()})?
+}
+
 /// Author a static local anchor name. This checks the Draft 2020-12
 /// plain-name spelling; full declaration uniqueness is checked by
 /// structural schema admission.
 pub fn Schema.with_anchor(move schema: Schema, name: str) -> Schema fails {Error} {
-    if !anchor_name_valid(name) {
-        fail .InvalidKeyword{key:"$$anchor",expected:"plain-name anchor"}
-    }
-    Schema.with_keyword(move schema,"$$anchor",.Str{value:name.clone()})?
+    named_anchor(move schema,"$$anchor",name)?
 }
 
+/// Dynamic anchor uses the same plain-name syntax and resource-local
+/// namespace as a static anchor. Dynamic scope is resolved at evaluation.
+pub fn Schema.with_dynamic_anchor(move schema:Schema,name:str)->Schema fails {Error} {
+    named_anchor(move schema,"$$dynamicAnchor",name)?
+}
+
+/// Preserve a reference URI verbatim. Structural admission checks
+/// resolution within the admitted document; authoring does not fetch it.
 pub fn Schema.with_ref(move schema: Schema, uri: str) -> Schema fails { Error } {
     Schema.with_keyword(move schema, "$$ref", .Str { value: uri.clone() })?
+}
+
+/// Preserve a dynamic-reference URI verbatim, just like with_ref.
+/// Initial target resolution and actual dynamic scope are evaluated later.
+pub fn Schema.with_dynamic_ref(move schema:Schema,uri:str)->Schema fails {Error} {
+    Schema.with_keyword(move schema,"$$dynamicRef",.Str{value:uri.clone()})?
 }
 
 priv fn with_branches(move schema: Schema, key: str, move branches: Vec<Schema>) -> Schema fails { Error } {

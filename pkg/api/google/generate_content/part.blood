@@ -20,12 +20,12 @@ pub struct Part {
     pub media_resolution:std.FieldPatch<std.json.Value> = .Unchanged
     pub video_metadata:std.FieldPatch<std.json.Value> = .Unchanged
     pub part_metadata:std.FieldPatch<std.json.Value> = .Unchanged
-    pub audio_transcription:std.FieldPatch<std.json.Value> = .Unchanged
+    pub audio_transcription:std.FieldPatch<Transcription> = .Unchanged
     pub media_processing:std.FieldPatch<str> = .Unchanged
-    pub speech_metadata:std.FieldPatch<std.json.Value> = .Unchanged
+    pub speech_metadata:std.FieldPatch<SpeechMetadata> = .Unchanged
     pub document_metadata:std.FieldPatch<std.json.Value> = .Unchanged
     pub spreadsheet_metadata:std.FieldPatch<std.json.Value> = .Unchanged
-    pub audio_metadata:std.FieldPatch<std.json.Value> = .Unchanged
+    pub audio_metadata:std.FieldPatch<AudioMetadata> = .Unchanged
     pub image_metadata:std.FieldPatch<std.json.Value> = .Unchanged
     pub extensions:wood.api.wire.Extensions
 }
@@ -59,10 +59,10 @@ pub fn Part.from_value(v:std.json.Value)->Part fails {wood.api.wire.WireError} {
         tool_call:read_shape(v,"toolCall",.Object)?,tool_response:read_shape(v,"toolResponse",.Object)?,
         thought:wood.api.wire.field_bool(v,"thought")?,thought_signature:wood.api.wire.field_string(v,"thoughtSignature")?,
         media_resolution:read_shape(v,"mediaResolution",.Object)?,video_metadata:read_shape(v,"videoMetadata",.Object)?,
-        part_metadata:read_shape(v,"partMetadata",.Object)?,audio_transcription:read_shape(v,"audioTranscription",.Object)?,
-        media_processing:wood.api.wire.field_string(v,"mediaProcessing")?,speech_metadata:read_shape(v,"speechMetadata",.Object)?,
+        part_metadata:read_shape(v,"partMetadata",.Object)?,audio_transcription:match wood.api.wire.wire_field(v,"audioTranscription")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:Transcription.from_value(value)?}},
+        media_processing:wood.api.wire.field_string(v,"mediaProcessing")?,speech_metadata:match wood.api.wire.wire_field(v,"speechMetadata")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:SpeechMetadata.from_value(value)?}},
         document_metadata:read_shape(v,"documentMetadata",.Object)?,spreadsheet_metadata:read_shape(v,"spreadsheetMetadata",.Object)?,
-        audio_metadata:read_shape(v,"audioMetadata",.Object)?,image_metadata:read_shape(v,"imageMetadata",.Object)?,
+        audio_metadata:match wood.api.wire.wire_field(v,"audioMetadata")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:AudioMetadata.from_value(value)?}},image_metadata:read_shape(v,"imageMetadata",.Object)?,
         extensions:wood.api.wire.Extensions.from_object(v,part_fields())?,
     }
 }
@@ -81,12 +81,12 @@ pub fn Part.wire(v:Part)->std.json.Value fails {wood.api.wire.WireError} {
     emit_shape(mut b,"mediaResolution",v.media_resolution,.Object)?
     emit_shape(mut b,"videoMetadata",v.video_metadata,.Object)?
     emit_shape(mut b,"partMetadata",v.part_metadata,.Object)?
-    emit_shape(mut b,"audioTranscription",v.audio_transcription,.Object)?
+    match v.audio_transcription{.Unchanged=>{},.Clear=>{b.push("audioTranscription",.Null)},.Set{value}=>{b.push("audioTranscription",value.to_value()?)}}
     emit_string(mut b,"mediaProcessing",v.media_processing)
-    emit_shape(mut b,"speechMetadata",v.speech_metadata,.Object)?
+    match v.speech_metadata{.Unchanged=>{},.Clear=>{b.push("speechMetadata",.Null)},.Set{value}=>{b.push("speechMetadata",value.to_value()?)}}
     emit_shape(mut b,"documentMetadata",v.document_metadata,.Object)?
     emit_shape(mut b,"spreadsheetMetadata",v.spreadsheet_metadata,.Object)?
-    emit_shape(mut b,"audioMetadata",v.audio_metadata,.Object)?
+    match v.audio_metadata{.Unchanged=>{},.Clear=>{b.push("audioMetadata",.Null)},.Set{value}=>{b.push("audioMetadata",value.to_value()?)}}
     emit_shape(mut b,"imageMetadata",v.image_metadata,.Object)?
     let value=v.extensions.merge(b.finish(),part_fields())?
     check_data(value)?

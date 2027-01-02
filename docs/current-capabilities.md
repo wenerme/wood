@@ -55,6 +55,8 @@ No generic coverage percentage is implied; see the current
 documented nested fields remain opaque and streaming/tool-assembly
 workflows are not universally complete.
 
+An offline end-to-end [Responses function workflow](../examples/responses-function-workflow/README.md) demonstrates the two typed operations, deterministic mock transport, incremental SSE collector and explicit tool-result continuation; the separate executable Vercel AI SDK test asserts the corresponding SDK behavior without making real requests.
+
 ## JSON and JSON Schema
 
 Strict JSON preserves lexical numeric/presence distinctions, rejects
@@ -86,7 +88,9 @@ currently under completion; no default paid provider is installed.
 ## Verification
 
 The pinned Blood compiler and native workspace manifests remain the
-authority. Use `just check`, `just lint`, `just test`, `just ci`,
+authority. The ordered WASM registry supports explicit artifact/group
+selection and a plan without compiling; the default remains the full suite.
+Use `just check`, `just lint`, `just test`, `just ci`,
 `just contracts` and the applicable fixture/build/host recipes. Development
 reference tests may use pinned Node, Bun, pnpm, Vitest, Python and Playwright;
 normal native library consumers and generated parser runtime do not require

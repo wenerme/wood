@@ -1,0 +1,84 @@
+namespace wood.jsonschema
+
+priv fn reference_official_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let instance=wood.json.parse(input)?
+    let actual=try {validate(schema,instance,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+test "remaining exact pinned local reference goldens" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/ref.json
+    // MIT notice fixtures/reference/jsonschema-test-suite.LICENSE.
+    // root pointer ref
+    reference_official_case(r#"{"properties":{"foo":{"$ref":"\u0023"}},"additionalProperties":false}"#,r#"{"foo":false}"#,true)?
+    reference_official_case(r#"{"properties":{"foo":{"$ref":"\u0023"}},"additionalProperties":false}"#,r#"{"foo":{"foo":false}}"#,true)?
+    reference_official_case(r#"{"properties":{"foo":{"$ref":"\u0023"}},"additionalProperties":false}"#,r#"{"bar":false}"#,false)?
+    reference_official_case(r#"{"properties":{"foo":{"$ref":"\u0023"}},"additionalProperties":false}"#,r#"{"foo":{"bar":false}}"#,false)?
+    // escaped pointer ref
+    reference_official_case(r#"{"$defs":{"tilde~field":{"type":"integer"},"slash/field":{"type":"integer"},"percent%field":{"type":"integer"}},"properties":{"tilde":{"$ref":"\u0023/$defs/tilde~0field"},"slash":{"$ref":"\u0023/$defs/slash~1field"},"percent":{"$ref":"\u0023/$defs/percent%25field"}}}"#,r#"{"slash":"aoeu"}"#,false)?
+    reference_official_case(r#"{"$defs":{"tilde~field":{"type":"integer"},"slash/field":{"type":"integer"},"percent%field":{"type":"integer"}},"properties":{"tilde":{"$ref":"\u0023/$defs/tilde~0field"},"slash":{"$ref":"\u0023/$defs/slash~1field"},"percent":{"$ref":"\u0023/$defs/percent%25field"}}}"#,r#"{"tilde":"aoeu"}"#,false)?
+    reference_official_case(r#"{"$defs":{"tilde~field":{"type":"integer"},"slash/field":{"type":"integer"},"percent%field":{"type":"integer"}},"properties":{"tilde":{"$ref":"\u0023/$defs/tilde~0field"},"slash":{"$ref":"\u0023/$defs/slash~1field"},"percent":{"$ref":"\u0023/$defs/percent%25field"}}}"#,r#"{"percent":"aoeu"}"#,false)?
+    reference_official_case(r#"{"$defs":{"tilde~field":{"type":"integer"},"slash/field":{"type":"integer"},"percent%field":{"type":"integer"}},"properties":{"tilde":{"$ref":"\u0023/$defs/tilde~0field"},"slash":{"$ref":"\u0023/$defs/slash~1field"},"percent":{"$ref":"\u0023/$defs/percent%25field"}}}"#,r#"{"slash":123}"#,true)?
+    reference_official_case(r#"{"$defs":{"tilde~field":{"type":"integer"},"slash/field":{"type":"integer"},"percent%field":{"type":"integer"}},"properties":{"tilde":{"$ref":"\u0023/$defs/tilde~0field"},"slash":{"$ref":"\u0023/$defs/slash~1field"},"percent":{"$ref":"\u0023/$defs/percent%25field"}}}"#,r#"{"tilde":123}"#,true)?
+    reference_official_case(r#"{"$defs":{"tilde~field":{"type":"integer"},"slash/field":{"type":"integer"},"percent%field":{"type":"integer"}},"properties":{"tilde":{"$ref":"\u0023/$defs/tilde~0field"},"slash":{"$ref":"\u0023/$defs/slash~1field"},"percent":{"$ref":"\u0023/$defs/percent%25field"}}}"#,r#"{"percent":123}"#,true)?
+    // nested refs
+    reference_official_case(r#"{"$defs":{"a":{"type":"integer"},"b":{"$ref":"\u0023/$defs/a"},"c":{"$ref":"\u0023/$defs/b"}},"$ref":"\u0023/$defs/c"}"#,r#"5"#,true)?
+    reference_official_case(r#"{"$defs":{"a":{"type":"integer"},"b":{"$ref":"\u0023/$defs/a"},"c":{"$ref":"\u0023/$defs/b"}},"$ref":"\u0023/$defs/c"}"#,r#""a""#,false)?
+    // ref applies alongside sibling keywords
+    reference_official_case(r#"{"$defs":{"reffed":{"type":"array"}},"properties":{"foo":{"$ref":"\u0023/$defs/reffed","maxItems":2}}}"#,r#"{"foo":[]}"#,true)?
+    reference_official_case(r#"{"$defs":{"reffed":{"type":"array"}},"properties":{"foo":{"$ref":"\u0023/$defs/reffed","maxItems":2}}}"#,r#"{"foo":[1,2,3]}"#,false)?
+    reference_official_case(r#"{"$defs":{"reffed":{"type":"array"}},"properties":{"foo":{"$ref":"\u0023/$defs/reffed","maxItems":2}}}"#,r#"{"foo":"string"}"#,false)?
+    // property named $ref that is not a reference
+    reference_official_case(r#"{"properties":{"$ref":{"type":"string"}}}"#,r#"{"$ref":"a"}"#,true)?
+    reference_official_case(r#"{"properties":{"$ref":{"type":"string"}}}"#,r#"{"$ref":2}"#,false)?
+    // property named $ref, containing an actual $ref
+    reference_official_case(r#"{"properties":{"$ref":{"$ref":"\u0023/$defs/is-string"}},"$defs":{"is-string":{"type":"string"}}}"#,r#"{"$ref":"a"}"#,true)?
+    reference_official_case(r#"{"properties":{"$ref":{"$ref":"\u0023/$defs/is-string"}},"$defs":{"is-string":{"type":"string"}}}"#,r#"{"$ref":2}"#,false)?
+    // naive replacement of $ref with its destination is not correct
+    reference_official_case(r#"{"$defs":{"a_string":{"type":"string"}},"enum":[{"$ref":"\u0023/$defs/a_string"}]}"#,r#""this is a string""#,false)?
+    reference_official_case(r#"{"$defs":{"a_string":{"type":"string"}},"enum":[{"$ref":"\u0023/$defs/a_string"}]}"#,r#"{"type":"string"}"#,false)?
+    reference_official_case(r#"{"$defs":{"a_string":{"type":"string"}},"enum":[{"$ref":"\u0023/$defs/a_string"}]}"#,r#"{"$ref":"\u0023/$defs/a_string"}"#,true)?
+    // $ref to boolean schema true
+    reference_official_case(r#"{"$ref":"\u0023/$defs/bool","$defs":{"bool":true}}"#,r#""foo""#,true)?
+    // $ref to boolean schema false
+    reference_official_case(r#"{"$ref":"\u0023/$defs/bool","$defs":{"bool":false}}"#,r#""foo""#,false)?
+    // refs with quote
+    reference_official_case(r#"{"properties":{"foo\"bar":{"$ref":"\u0023/$defs/foo%22bar"}},"$defs":{"foo\"bar":{"type":"number"}}}"#,r#"{"foo\"bar":1}"#,true)?
+    reference_official_case(r#"{"properties":{"foo\"bar":{"$ref":"\u0023/$defs/foo%22bar"}},"$defs":{"foo\"bar":{"type":"number"}}}"#,r#"{"foo\"bar":"1"}"#,false)?
+    // ref creates new scope when adjacent to keywords
+    reference_official_case(r#"{"$defs":{"A":{"unevaluatedProperties":false}},"properties":{"prop1":{"type":"string"}},"$ref":"\u0023/$defs/A"}"#,r#"{"prop1":"match"}"#,false)?
+}
+
+test "typed reference authoring preserves raw URIs and unrelated fields" {
+    let schema=Schema.parse(r#"{"x-extension":{"n":1.00e+2},"$id":"old"}"#)?
+    let schema=Schema.with_id(move schema,"https://example.invalid/a/../b?x=1%20z")?
+    let schema=Schema.with_dynamic_anchor(move schema,"node_1")?
+    let schema=Schema.with_dynamic_ref(move schema,"other#node_1")?
+    assert schema.encode()=="{\"x-extension\":{\"n\":1.00e+2},\"$$id\":\"https://example.invalid/a/../b?x=1%20z\",\"$$dynamicAnchor\":\"node_1\",\"$$dynamicRef\":\"other#node_1\"}"
+    let schema=Schema.with_dynamic_ref(move schema,"")?
+    assert schema.keyword("$$dynamicRef").is_some()
+    assert schema.encode()=="{\"x-extension\":{\"n\":1.00e+2},\"$$id\":\"https://example.invalid/a/../b?x=1%20z\",\"$$dynamicAnchor\":\"node_1\",\"$$dynamicRef\":\"\"}"
+}
+
+test "typed reference builders do not grant external resources or bypass admission" {
+    let root=Schema.with_id(Schema.any(),"relative.json")?
+    let refused=try {check_schema(root,100000u64)?;false} catch {ValidationError.Unsupported{schema_path}=>schema_path=="/$$id",_=>?}
+    assert refused
+    let root=Schema.with_id(Schema.any(),"https://example.invalid/root#fragment")?
+    let invalid=try {check_schema(root,100000u64)?;false} catch {ValidationError.InvalidSchema{schema_path}=>schema_path=="/$$id",_=>?}
+    assert invalid
+    let root=Schema.with_dynamic_ref(Schema.any(),"https://example.invalid/external#node")?
+    let refused=try {check_schema(root,100000u64)?;false} catch {ValidationError.Unsupported{schema_path}=>schema_path=="/$$dynamicRef",_=>?}
+    assert refused
+    for name in ["","1node","node:scope","雪"] {
+        let bad=try {let _=Schema.with_dynamic_anchor(Schema.any(),name)?;false} catch {
+            Error.InvalidKeyword{key,..}=>key=="$$dynamicAnchor",_=>?,
+        }
+        assert bad
+    }
+    let bad=try {let _=Schema.with_id(Schema.boolean(true),"urn:wood:a")?;false} catch {Error.ExpectedObject=>true,_=>?}
+    assert bad
+}

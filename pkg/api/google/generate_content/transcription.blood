@@ -1,0 +1,40 @@
+namespace wood.api.google.generate_content
+
+/// Native transcription observation; no audio processing or text editing.
+pub struct Transcription {
+    pub text:std.FieldPatch<str> = .Unchanged
+    pub finished:std.FieldPatch<bool> = .Unchanged
+    pub language_code:std.FieldPatch<str> = .Unchanged
+    pub speaker_label:std.FieldPatch<str> = .Unchanged
+    pub words:std.FieldPatch<Vec<WordInfo>> = .Unchanged
+    pub start_offset:std.FieldPatch<str> = .Unchanged
+    pub end_offset:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn Transcription.new()->Transcription{Transcription{}}
+priv fn transcription_fields()->Vec<str>{["text","finished","languageCode","speakerLabel","words","startOffset","endOffset"]}
+pub fn Transcription.from_value(v:std.json.Value)->Transcription fails {wood.api.wire.WireError}{
+    Transcription{
+        text:wood.api.wire.field_string(v,"text")?,
+        finished:wood.api.wire.field_bool(v,"finished")?,
+        language_code:wood.api.wire.field_string(v,"languageCode")?,
+        speaker_label:wood.api.wire.field_string(v,"speakerLabel")?,
+        words:read_transcription_words(v)?,
+        start_offset:wood.api.wire.field_string(v,"startOffset")?,
+        end_offset:wood.api.wire.field_string(v,"endOffset")?,
+        extensions:wood.api.wire.Extensions.from_object(v,transcription_fields())?
+    }
+}
+pub fn Transcription.to_value(v:Transcription)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_string(mut b,"text",v.text)
+    emit_bool(mut b,"finished",v.finished)
+    emit_string(mut b,"languageCode",v.language_code)
+    emit_string(mut b,"speakerLabel",v.speaker_label)
+    emit_transcription_words(mut b,v.words)?
+    emit_string(mut b,"startOffset",v.start_offset)
+    emit_string(mut b,"endOffset",v.end_offset)
+    v.extensions.merge(b.finish(),transcription_fields())?
+}
+pub fn Transcription.decode(text:str)->Transcription fails {std.json.Bad,wood.api.wire.WireError}{Transcription.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Transcription.encode(v:Transcription)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

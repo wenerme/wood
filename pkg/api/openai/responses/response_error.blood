@@ -1,0 +1,121 @@
+namespace wood.api.openai.responses
+
+/// Reported native error code; neither a retry policy nor an access policy.
+@derive(std.Eq)
+pub enum ResponseErrorCode {
+    ServerError
+    RateLimitExceeded
+    InvalidPrompt
+    DataResidencyMismatch
+    BioPolicy
+    MisalignmentPolicyViolation
+    VectorStoreTimeout
+    InvalidImage
+    InvalidImageFormat
+    InvalidBase64Image
+    InvalidImageUrl
+    ImageTooLarge
+    ImageTooSmall
+    ImageParseError
+    ImageContentPolicyViolation
+    InvalidImageMode
+    ImageFileTooLarge
+    UnsupportedImageMediaType
+    EmptyImageFile
+    FailedToDownloadImage
+    ImageFileNotFound
+    Unknown{wire:str}
+}
+pub fn ResponseErrorCode.from_wire(s:str)->ResponseErrorCode{
+    match s{
+        "server_error"=>.ServerError,
+        "rate_limit_exceeded"=>.RateLimitExceeded,
+        "invalid_prompt"=>.InvalidPrompt,
+        "data_residency_mismatch"=>.DataResidencyMismatch,
+        "bio_policy"=>.BioPolicy,
+        "misalignment_policy_violation"=>.MisalignmentPolicyViolation,
+        "vector_store_timeout"=>.VectorStoreTimeout,
+        "invalid_image"=>.InvalidImage,
+        "invalid_image_format"=>.InvalidImageFormat,
+        "invalid_base64_image"=>.InvalidBase64Image,
+        "invalid_image_url"=>.InvalidImageUrl,
+        "image_too_large"=>.ImageTooLarge,
+        "image_too_small"=>.ImageTooSmall,
+        "image_parse_error"=>.ImageParseError,
+        "image_content_policy_violation"=>.ImageContentPolicyViolation,
+        "invalid_image_mode"=>.InvalidImageMode,
+        "image_file_too_large"=>.ImageFileTooLarge,
+        "unsupported_image_media_type"=>.UnsupportedImageMediaType,
+        "empty_image_file"=>.EmptyImageFile,
+        "failed_to_download_image"=>.FailedToDownloadImage,
+        "image_file_not_found"=>.ImageFileNotFound,
+        _=>.Unknown{wire:s.clone()},
+    }
+}
+pub fn ResponseErrorCode.wire(v:ResponseErrorCode)->str{
+    match v{
+        .ServerError=>"server_error",
+        .RateLimitExceeded=>"rate_limit_exceeded",
+        .InvalidPrompt=>"invalid_prompt",
+        .DataResidencyMismatch=>"data_residency_mismatch",
+        .BioPolicy=>"bio_policy",
+        .MisalignmentPolicyViolation=>"misalignment_policy_violation",
+        .VectorStoreTimeout=>"vector_store_timeout",
+        .InvalidImage=>"invalid_image",
+        .InvalidImageFormat=>"invalid_image_format",
+        .InvalidBase64Image=>"invalid_base64_image",
+        .InvalidImageUrl=>"invalid_image_url",
+        .ImageTooLarge=>"image_too_large",
+        .ImageTooSmall=>"image_too_small",
+        .ImageParseError=>"image_parse_error",
+        .ImageContentPolicyViolation=>"image_content_policy_violation",
+        .InvalidImageMode=>"invalid_image_mode",
+        .ImageFileTooLarge=>"image_file_too_large",
+        .UnsupportedImageMediaType=>"unsupported_image_media_type",
+        .EmptyImageFile=>"empty_image_file",
+        .FailedToDownloadImage=>"failed_to_download_image",
+        .ImageFileNotFound=>"image_file_not_found",
+        .Unknown{wire}=>wire.clone(),
+    }
+}
+
+/// Error contained in a native Response. Distinct from API HTTP error
+/// envelopes and the stream error event, whose code may be omitted.
+pub struct ResponseError {
+    pub code:ResponseErrorCode
+    pub message:str
+    pub misalignment:std.FieldPatch<Misalignment> = .Unchanged
+    pub param:std.FieldPatch<str> = .Unchanged
+    pub kind:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ResponseError.new(code:ResponseErrorCode,message:str)->ResponseError{
+    ResponseError{code:code.clone(),message:message.clone()}
+}
+pub fn ResponseError.from_value(v:std.json.Value)->ResponseError fails {wood.api.wire.WireError}{
+    ResponseError{
+        code:ResponseErrorCode.from_wire(wood.api.wire.required_string(v,"code")?),
+        message:wood.api.wire.required_string(v,"message")?,
+        misalignment:match read_shape(v,"misalignment",.Object)?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:Misalignment.from_value(value)?},
+        },
+        param:wood.api.wire.field_string(v,"param")?,
+        kind:wood.api.wire.field_string(v,"type")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["code","message","misalignment","param","type"])?,
+    }
+}
+pub fn ResponseError.to_value(v:ResponseError)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("code",.Str{value:v.code.wire()})
+    b.push("message",.Str{value:v.message.clone()})
+    match v.misalignment{
+        .Unchanged=>{},.Clear=>{b.push("misalignment",.Null)},.Set{value}=>{b.push("misalignment",value.to_value()?)},
+    }
+    emit_str(mut b,"param",v.param)
+    emit_str(mut b,"type",v.kind)
+    v.extensions.merge(b.finish(),["code","message","misalignment","param","type"])?
+}
+pub fn ResponseError.decode(v:str)->ResponseError fails {std.json.Bad,wood.api.wire.WireError}{
+    ResponseError.from_value(wood.api.wire.parse_object(v)?)?
+}
+pub fn ResponseError.encode(v:ResponseError)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
