@@ -1,0 +1,126 @@
+namespace wood.service
+
+// A realistic closed service request, not a provider wire schema. The same
+// DTO is used by the typed caller, dynamic dispatch and schema export.
+@derive(std.Json, std.JsonSchema)
+@std.Json(tag:"kind", rename_all:"snake_case")
+priv enum PageSelection {
+    ByOffset { offset: u64 }
+    ByName { name: str }
+}
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct PageOptions {
+    priv selection: PageSelection
+    @std.Json(omit_empty:true)
+    priv enabled: std.FieldPatch<bool>
+}
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct PageReceipt {
+    priv state: str
+}
+
+priv fn page_operation() -> Operation fails { Error } {
+    Operation.typed<PageOptions,PageReceipt>("select", .Some("Select a page"), true)?
+}
+
+priv service PageSelector {
+    fn select(input: PageOptions) -> PageReceipt fails { Error };
+}
+
+priv layer PageSelector.Fixture: PageSelector {
+    fn select(input: PageOptions) -> PageReceipt fails { Error } {
+        let state = match input.enabled {
+            .Unchanged => "absent",
+            .Clear => "null",
+            .Set { value } => if value { "true" } else { "false" },
+        }
+        PageReceipt { state: state.clone() }
+    }
+}
+
+priv layer Runtime.SchemaContractFixture: Runtime needs { PageSelector } {
+    fn describe(name: str) -> Schema fails { Error } {
+        if name != "fixture-page" { fail .UnknownService }
+        Schema.new(name, [page_operation()?])?
+    }
+    fn call(request: Call) -> std.json.Value fails { Error } {
+        if request.service != "fixture-page" { fail .UnknownService }
+        if request.operation != "select" { fail .UnknownOperation }
+        let input = decode_input<PageOptions>(request.input)?
+        encode_output(PageSelector.select(input)?)?
+    }
+}
+
+test "derived operation schema supports tagged requests and missing null false typed invocation" {
+    provide { PageSelector.Fixture, Runtime.SchemaContractFixture } {
+        let schema = describe("fixture-page")?
+        let .Some(operation) = schema.find("select") else { assert false; return }
+        assert operation.description == .Some("Select a page")
+        assert operation.input_schema.encode().contains(r#""required":["selection"]"#)
+        assert operation.input_schema.encode().contains(r#""additionalProperties":false"#)
+        assert operation.input_schema.encode().contains(r#""oneOf""#)
+        let .Some(output_schema) = operation.output_schema else { assert false; return }
+
+        let typed = PageOptions {
+            selection: .ByName { name: "example" },
+            enabled: .Set(false),
+        }
+        let encoded = encode_input(typed)?
+        assert encoded.encode() == r#"{"selection":{"kind":"by_name","name":"example"},"enabled":false}"#
+        wood.jsonschema.validate(operation.input_schema, encoded, 100000u64)?
+        let result = invoke_typed<PageOptions,PageReceipt>("fixture-page", "select", typed)?
+        assert result.state == "false"
+
+        // Independent canonical wire fixtures; no JSON assembled by the typed
+        // service caller. The generated schema is consumable by a separate
+        // structural validator as well as by service metadata readers.
+        for pair in [
+            (r#"{"selection":{"kind":"by_offset","offset":0}}"#, "absent"),
+            (r#"{"selection":{"kind":"by_offset","offset":0},"enabled":null}"#, "null"),
+            (r#"{"selection":{"kind":"by_name","name":"example"},"enabled":false}"#, "false"),
+        ] {
+            let (wire, expected) = pair
+            let input = std.json.Value.parse(wire)?
+            wood.jsonschema.validate(operation.input_schema, input, 100000u64)?
+            let typed = decode_input<PageOptions>(input)?
+            assert encode_input(typed)?.encode() == wire
+            let receipt = invoke_typed<PageOptions,PageReceipt>("fixture-page", "select", typed)?
+            assert receipt.state == expected
+            wood.jsonschema.validate(output_schema, encode_output(receipt)?, 100000u64)?
+        }
+    }
+}
+
+test "generated service schema rejects unknown tags and wrong wire values independently of dispatch" {
+    let operation = page_operation()?
+    for wire in [
+        r#"{}"#,
+        r#"{"selection":{"kind":"future"}}"#,
+        r#"{"selection":{"kind":"by_offset","offset":-1}}"#,
+        r#"{"selection":{"kind":"by_name","name":"example"},"enabled":0}"#,
+        r#"{"selection":{"kind":"by_name","name":"example"},"unknown":null}"#,
+    ] {
+        let value = std.json.Value.parse(wire)?
+        assert (try {
+            wood.jsonschema.validate(operation.input_schema, value, 100000u64)?
+            false
+        } catch {
+            wood.jsonschema.ValidationError.Mismatch { .. } => true,
+            _ => ?,
+        })
+        assert (try { let _=decode_input<PageOptions>(value)?; false } catch { Error.InvalidInput=>true,_=>? })
+    }
+}
+
+test "generated service schema is descriptive and cannot replace the pinned typed integer decoder" {
+    let operation = page_operation()?
+    let wire = std.json.Value.parse(r#"{"selection":{"kind":"by_offset","offset":1e2}}"#)?
+    // Draft 2020-12 integer accepts exact integral decimal/exponent forms.
+    // Blood 0.0.30's u64 JSON decoder accepts integer tokens only.
+    wood.jsonschema.validate(operation.input_schema, wire, 100000u64)?
+    assert (try { let _=decode_input<PageOptions>(wire)?; false } catch { Error.InvalidInput=>true,_=>? })
+}

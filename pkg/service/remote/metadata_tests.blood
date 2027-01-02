@@ -100,3 +100,25 @@ test "metadata is available through explicit offline discovery without invoking 
         assert MetadataCount.count()==1u64
     }
 }
+
+test "common schema retains reduced declared metadata without selectors or routing substitution" {
+    let raw=metadata_fixture()
+    let d=Discovery.from_value(std.json.Value.parse(raw)?)?
+    let schema=d.to_service_schema("configured-alias")?
+    assert schema.name=="configured-alias"
+    let .Some(common)=schema.metadata else {assert false;return}
+    let .Some(declared)=common.declared_service else {assert false;return}
+    assert declared.id==.Some("provider-object") && declared.name==.Some("declared name")
+    assert declared.provider==.Some("fixture") && declared.read_only==.Some(false)
+    assert common.identity_count==.Some(3u64) && common.principal_binding==.Some(true)
+    assert common.to_value().encode()==r#"{"declaredService":{"id":"provider-object","name":"declared name","provider":"fixture","readOnly":false},"identityCount":3,"principalBinding":true}"#
+    let .Some(original)=d.metadata() else {assert false;return}
+    let .Some(selectors)=original.identities else {assert false;return}
+    assert selectors.len()==3u64 && selectors[0]==selectors[2] && d.wire().encode()==raw
+    let absent=Discovery.from_value(std.json.Value.parse(r#"{"tools":{}}"#)?)?
+    assert absent.to_service_schema("fixture")?.metadata.is_none()
+    let empty=Discovery.from_value(std.json.Value.parse(r#"{"tools":{},"service":{},"identities":[]}"#)?)?
+    let .Some(zero)=empty.to_service_schema("fixture")?.metadata else {assert false;return}
+    assert zero.declared_service.is_some() && zero.identity_count==.Some(0u64) && zero.principal_binding.is_none()
+    assert zero.to_value().encode()==r#"{"declaredService":{},"identityCount":0}"#
+}

@@ -18,6 +18,8 @@ test('native and freestanding WebAssembly execute the same Blood command definit
     ['--help'], ['--version'], ['context','list'], ['context','current'], ['service','list'], ['service','list','--details'],
     ['service','describe','retry'], ['service','describe','retry','--method','delay'],
     ['service','describe','retry','--operations'],
+    ['service','describe','retry','--metadata'],
+    ['service','describe','retry','--metadata','--operations'],
     ['service','describe','retry','--operations','--method','delay'],
     ['service','describe','retry','--operations','--schema','input'],
     ['service','describe','retry','--method','delay','--schema','input'], ['service','describe','retry','--method','delay','--schema','output'],
@@ -40,6 +42,9 @@ test('native and freestanding WebAssembly execute the same Blood command definit
     assert.deepEqual(guest.stdout, new Uint8Array(process.stdout),args.join(' '));
     assert.deepEqual(guest.stderr, new Uint8Array(process.stderr),args.join(' '));
   }
+  const metadata=cli.run(['service','describe','retry','--metadata'],{env});
+  assert.equal(metadata.exitCode,0);assert.equal(text(metadata.stderr),'');
+  assert.equal(text(metadata.stdout),'{"configuredId":"retry"}\n');
   const summary=cli.run(['service','describe','retry','--operations'],{env});
   assert.equal(summary.exitCode,0);assert.equal(text(summary.stderr),'');
   assert.deepEqual(JSON.parse(text(summary.stdout)),{name:'retry',operations:[{name:'delay',description:'Calculate retry delay in milliseconds',required:['attempt'],readOnly:true}]});

@@ -17,6 +17,7 @@ next_method = 'changed_' + uuid.uuid4().hex
 secret = 'Bearer fixture-only-' + uuid.uuid4().hex
 current = [method]
 input_schema = [{"type":"object","x-max":9007199254740993}]
+metadata = [{}]
 requests = []
 redirect_followed = []
 
@@ -58,7 +59,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, {'tools': {current[0]: {
                 'inputSchema': input_schema[0], 'outputSchema': {'type':'integer'},
                 'description': 'Added after executable was built', 'title': 'Fixture method',
-                'annotations': {'readOnlyHint':True,'destructiveHint':False,'supportsDryRun':True}}, 'legacy':{'inputSchema':{}}}})
+                'annotations': {'readOnlyHint':True,'destructiveHint':False,'supportsDryRun':True}}, 'legacy':{'inputSchema':{}}},
+                **metadata[0]})
         else:
             self.reply(404, {'secret':secret})
 
@@ -117,11 +119,53 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
             # Listing describes only the configured identifier, not endpoint viability.
             assert json.loads(run('--context',bad,'service','list',auth=False)) == ['demo']
         assert not requests
-        schema=json.loads(run('--context','loopback','service','describe','demo'))
+        full_without_metadata=run('--context','loopback','service','describe','demo')
+        schema=json.loads(full_without_metadata)
         assert [o['name'] for o in schema['operations']] == [method,'legacy']
         assert schema['operations'][0]['title'] == 'Fixture method'
         assert schema['operations'][0]['readOnly'] is True
         assert schema['operations'][0]['annotations'] == {'readOnlyHint':True,'destructiveHint':False,'supportsDryRun':True}
+        # Explicit reduced metadata and compatibility of the original projections.
+        describe=('--context','loopback','service','describe','demo')
+        begin=len(requests)
+        operations_without_metadata=run(*describe,'--operations')
+        assert run(*describe,'--metadata')==b'{"configuredId":"demo"}\n'
+        assert requests[begin:]==[('GET','/service/demo/schema',secret)]*2
+        identity='private-selector-'+uuid.uuid4().hex
+        second_identity='another-selector-'+uuid.uuid4().hex
+        principal='private-principal-'+uuid.uuid4().hex
+        credential='private-credential-'+uuid.uuid4().hex
+        metadata[0]={
+          'service':{'id':'declared-provider-id','name':'Declared service','provider':'fixture',
+                     'readOnly':False,'future':credential},
+          'identities':[identity,second_identity,identity],'principalBinding':True,
+          'principal':principal,'authorization':credential,'headers':{'authorization':credential},
+        }
+        begin=len(requests)
+        reduced=run(*describe,'--metadata')
+        assert reduced==(
+          b'{"configuredId":"demo","metadata":{"declaredService":{"id":"declared-provider-id",'
+          b'"name":"Declared service","provider":"fixture","readOnly":false},'
+          b'"identityCount":3,"principalBinding":true}}\n'
+        )
+        assert requests[begin:]==[('GET','/service/demo/schema',secret)]
+        for withheld in [identity,second_identity,principal,credential]:
+            assert withheld.encode() not in reduced
+        assert run(*describe)==full_without_metadata
+        assert run(*describe,'--operations')==operations_without_metadata
+        assert requests[begin:]==[('GET','/service/demo/schema',secret)]*3
+        begin=len(requests)
+        for conflict in [('--operations',),('--method',method),('--schema','input')]:
+            run(*describe,'--metadata',*conflict,code=2)
+        assert len(requests)==begin
+        # Missing, present empty, and explicit false are distinct declarations.
+        metadata[0]={'service':{},'identities':[]}
+        assert run(*describe,'--metadata')==b'{"configuredId":"demo","metadata":{"declaredService":{},"identityCount":0}}\n'
+        metadata[0]={'service':{'readOnly':False}}
+        assert run(*describe,'--metadata')==b'{"configuredId":"demo","metadata":{"declaredService":{"readOnly":false}}}\n'
+        metadata[0]={}
+        assert run(*describe,'--metadata')==b'{"configuredId":"demo"}\n'
+        assert requests[begin:]==[('GET','/service/demo/schema',secret)]*3
         begin=len(requests)
         assert json.loads(run('--context','loopback','service','describe','demo','--method',method)) == {'name':'demo','operations':[schema['operations'][0]]}
         assert json.loads(run('--context','loopback','service','describe','demo','--method',method,'--schema','input')) == schema['operations'][0]['inputSchema']
@@ -196,4 +240,4 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
     finally:
         server.shutdown()
         worker.join(timeout=5)
-print('woctl loopback: dynamic discovery/call, validation GET-only, stable binary, host auth and transport limits passed')
+print('woctl loopback: dynamic discovery/call, validation and reduced metadata GET-only, stable binary, host auth and transport limits passed')

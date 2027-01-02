@@ -57,6 +57,8 @@ priv enum ServiceCommand {
         schema: Option<str>
         @cli.Command(help: "List compact operation metadata without schemas", default: "false")
         operations: bool
+        @cli.Command(help: "Show declared service metadata without identity selectors", default: "false")
+        metadata: bool
     }
     @cli.Command(help: "Validate input against a discovered schema (never invoke the operation)")
     Validate {
@@ -231,8 +233,8 @@ priv fn run_service(command: ServiceCommand, catalog: wood.service.Catalog, sele
     needs { wood.cli.io.Stdio, wood.service.Runtime } fails { wood.cli.io.Error, wood.config.Error } {
     match command {
         .List { details } => list_configured_services(catalog,selected,environment,backend,details)?,
-        .Describe { name,method,schema,operations } => {
-            let .Some(presentation)=description_view_with_operations(method,schema,operations) else {return usage_error("invalid service description selection")?}
+        .Describe { name,method,schema,operations,metadata } => {
+            let .Some(presentation)=description_view_with_options(method,schema,operations,metadata) else {return usage_error("invalid service description selection")?}
             if !backend_matches(selected,environment,backend)? {
                 return usage_error("selected service backend is not available in this host")?
             }
@@ -425,9 +427,9 @@ pub fn start_remote_with_stdin(args:Vec<str>,environment:std.sys.EnvMap,document
     let presentation:DescriptionView=.All
     let goal:wood.service.remote.Goal = match options.command {
         .Service { action } => match action {
-            .Describe { name,method,schema,operations } => {
+            .Describe { name,method,schema,operations,metadata } => {
                 if name!=service.value { return .None }
-                let .Some(view)=description_view_with_operations(method,schema,operations) else {return .None}
+                let .Some(view)=description_view_with_options(method,schema,operations,metadata) else {return .None}
                 presentation=move view
                 .Describe{name:name.clone()}
             },

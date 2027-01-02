@@ -144,3 +144,26 @@ test "native and stepped remote CLI emit identical safe diagnostics for admitted
         }
     }
 }
+
+priv service DeclarationCount {fn count()->u64;}
+priv layer wood.req.Transport.WoctlDeclaration:wood.req.Transport,DeclarationCount {
+    let counter:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0u64)
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError} {
+        std.sync.Shared.with_mutex<u64,()>(counter,|mut n:u64|{n=n+1u64;assert n==1u64})
+        assert request.method=="GET" && request.url=="https://offline.test/service/retry/schema" && request.body.is_none()
+        let wire=r#"{"service":{"id":"provider-object","name":"Declared fixture","provider":"example","readOnly":false,"future":"private-extension"},"identities":["private-selector","other-selector"],"principalBinding":true,"tools":{"serverOnly":{"inputSchema":{}}},"future":"private-root-extension"}"#
+        wood.req.Response{status:200u16,headers:[],body:std.bytes.of_str(wire)}
+    }
+    fn count()->u64 {std.sync.Shared.with_mutex<u64,u64>(counter,|mut n:u64|->u64{n})}
+}
+test "native remote metadata view discovers once and separates configured selector from declared wire id" {
+    let environment=std.sys.EnvMap.empty_in(.Exact)
+    provide {wood.cli.io.Stdio.Buffered(test_buffer()),wood.config.Store.RemoteFixture,wood.service.remote.Endpoint.WoctlFixture,wood.req.Transport.WoctlDeclaration,wood.service.Runtime.Remote} {
+        assert run(["service","describe","retry","--metadata"],environment,local_catalog(),"remote")?==0u8
+        let captured=wood.cli.io.Capture.snapshot()
+        let expected=r#"{"configuredId":"retry","metadata":{"declaredService":{"id":"provider-object","name":"Declared fixture","provider":"example","readOnly":false},"identityCount":2,"principalBinding":true}}"#
+        expected.push("\n")
+        assert std.bytes.to_str(captured.stdout.view_of())?==expected && captured.stderr.is_empty()
+        assert DeclarationCount.count()==1u64
+    }
+}

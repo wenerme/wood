@@ -321,3 +321,28 @@ test('stepped remote reports known result and schema projection errors without l
   mode='transport';assert.equal((await check(call(),'service invocation failed\n')).transportError,'fetch-failed');
   assert.deepEqual(methods,['POST','GET','POST','GET','POST']);
 });
+
+test('declared metadata is explicit, reduced and never substitutes configured routing identity',async()=>{
+  const methods=[];let wire={service:{id:'provider-object',name:'Declared fixture',provider:'example',readOnly:false,future:'private-extension'},identities:['private-selector','other-selector'],principalBinding:true,tools:{[tool]:{inputSchema:{}}},future:'private-root-extension'};
+  const remote=await loadWoodCliRemote(module,{endpoint,fetchImpl:async(url,options)=>{
+    methods.push(options.method);assert.equal(options.method,'GET');assert.equal(url,endpoint+'/service/fixture/schema');assert.equal(options.body,undefined);
+    return response(JSON.stringify(wire));
+  }});
+  const args=[...describe,'--metadata'];
+  const shown=success(await remote.run(args,{config:config()}));
+  assert.deepEqual(JSON.parse(shown),{configuredId:'fixture',metadata:{declaredService:{id:'provider-object',name:'Declared fixture',provider:'example',readOnly:false},identityCount:2,principalBinding:true}});
+  assert.ok(!shown.includes('private-')&&!shown.includes('other-selector'));
+  assert.deepEqual(methods,['GET']);
+  for(const conflict of [['--operations'],['--method',tool],['--schema','input']]){
+    assert.equal((await remote.run([...args,...conflict],{config:config()})).abiError,'unsupported-command');
+  }
+  assert.deepEqual(methods,['GET']);
+  const full=JSON.parse(success(await remote.run(describe,{config:config()})));
+  assert.deepEqual(full,{name:'fixture',operations:[{name:tool,inputSchema:{},readOnly:false}]});
+  assert.deepEqual(JSON.parse(success(await remote.run([...describe,'--operations'],{config:config()}))),{name:'fixture',operations:[{name:tool,readOnly:false}]});
+  wire={tools:{},service:{},identities:[]};
+  assert.deepEqual(JSON.parse(success(await remote.run(args,{config:config()}))),{configuredId:'fixture',metadata:{declaredService:{},identityCount:0}});
+  wire={tools:{}};
+  assert.deepEqual(JSON.parse(success(await remote.run(args,{config:config()}))),{configuredId:'fixture'});
+  assert.deepEqual(methods,Array(5).fill('GET'));
+});

@@ -34,6 +34,24 @@ including vendor extensions, can be represented verbatim as JSON via
 `with_keyword`. Provider-specific restrictions and transformations belong
 above this package.
 
+## Typed service metadata remains descriptive
+
+For Wood-owned, closed request DTOs, derive both `std.Json` and
+`std.JsonSchema` on the same types. `wood.service.Operation.typed<I,O>`
+then supplies the input and output schema directly to dynamic discovery;
+the service implementation can decode those exact request types and
+`wood.service.invoke_typed<I,O>` can invoke the selected runtime. No
+provider-native schema or client dependency is required.
+
+Compiler-derived tagged enums and omitted `std.FieldPatch<T>` fields are useful
+for service methods that need a discriminator and absent/null/value
+semantics. Structural validation of the emitted schema is optional and
+does not replace the typed codec or cross-field domain checks. In particular,
+Draft 2020-12 accepts an exact integral exponent representation such as
+`1e2` for an integer; the pinned Blood `u64` decoder rejects that wire
+spelling. Schema validation therefore must not be treated as proof that
+every admitted value is decodable or executable by a service.
+
 ## Construct a tool parameter schema
 
 The public type is `wood.jsonschema.Schema`. Example (inside a function

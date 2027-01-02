@@ -426,8 +426,10 @@ and optional `principalBinding:true`, as declared by the returned document.
 `Discovery.wire()` retains the complete original discovery DOM and unknown
 extensions. The configured service selector remains independent. These
 declarations neither select an execution identity nor establish permission,
-and the projection performs no additional discovery or call. CLI
-`service describe` continues to expose the portable operation description.
+and the projection performs no additional discovery or call.
+The portable `wood.service.Schema.metadata` field is optional and carries
+only reduced descriptive claims; it does not retain identity selectors. CLI
+`service describe` continues to expose the portable operation description by default.
 Wode's pinned [ServiceSchema](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/runtime/types.ts)
 and [HTTP discovery client](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/runtime/createHttpServiceRuntimeClient.ts)
 only define schema/call routes; the configured catalog is not a remote
@@ -463,7 +465,23 @@ only if the input schema explicitly has a unique top-level string array
 (including an empty array, omitting malformed or absent declarations).
 There is no nested/conditional inference, no input/output schema payload,
 no synthesized request example, no permission grant or invocation.
-It requires one explicit discovery; cannot combine with --method or --schema.
+It requires one explicit discovery; cannot combine with --method or --schema
+or --metadata.
+
+Use `woctl service describe NAME --metadata` for the explicit reduced metadata
+projection. It returns the configured routing ID as `configuredId`, distinct
+from the optional provider's `metadata.declaredService` (id, name, provider,
+readOnly). It includes only the number of declared identity entries, not unique
+or usable identities. A present, empty selector list yields `identityCount: 0`;
+missing declarations are omitted. The optional `principalBinding` field is a
+descriptive boolean. No raw identity selectors, principal values, credentials,
+headers or unknown wire extensions are projected. The permitted declaration
+strings are arbitrary provider claims, not a content-level redaction boundary.
+These claims do not imply
+authorization, select identities, or change the route. The native and stepped
+browser paths use the same single discovery, with no new invocation.
+This view cannot be combined with --operations, --method or --schema and
+does not change the default full or compact operation outputs.
 
 Native remote invocation and the stepped host return the same fixed
 diagnostics for invalid admitted output DOM and failed common schema
