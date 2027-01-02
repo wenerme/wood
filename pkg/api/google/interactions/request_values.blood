@@ -1,0 +1,110 @@
+namespace wood.api.google.interactions
+
+/// Environment reference vs literal declaration. Nested environment fields
+/// stay opaque; no provisioning, file, network, or secret access.
+pub enum EnvironmentValue {
+    Reference{value:str}
+    Declaration{wire:std.json.Value}
+}
+pub fn EnvironmentValue.from_value(v:std.json.Value)->EnvironmentValue fails {wood.api.wire.WireError}{
+    if v.as_str() is .Some(text){return .Reference{value:text}}
+    if v.is_object(){return .Declaration{wire:v.clone()}}
+    fail .WrongType{field:"environment",expected:"string or object"}
+}
+pub fn EnvironmentValue.to_value(v:EnvironmentValue)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Reference{value}=>.Str{value:value.clone()},
+        .Declaration{wire}=>{if !wire.is_object(){fail .WrongType{field:"environment",expected:"object"}};wire.clone()}
+    }
+}
+/// Ordered native string-map entry. No normalization or label interpretation.
+pub struct Label {
+    pub name:str
+    pub value:str
+}
+priv fn read_labels(v:std.json.Value)->std.FieldPatch<Vec<Label>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"labels")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            let .Object{keys,values}=value else {fail .WrongType{field:"labels",expected:"object"}}
+            let entries=Vec.new<Label>()
+            for i in 0u64..keys.len(){
+                let item=values.get(i)
+                let .Some(text)=item.as_str() else {fail .WrongType{field:"labels",expected:"string values"}}
+                entries.push(Label{name:keys.get(i).clone(),value:move text})
+            }
+            .Set{value:move entries}
+        }
+    }
+}
+priv fn emit_labels(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<Label>>){
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("labels",.Null)},.Set{value}=>{
+            let map=std.json.object()
+            for entry in value{map.push(entry.name,.Str{value:entry.value.clone()})}
+            b.push("labels",map.finish())
+        }
+    }
+}
+priv fn read_modalities(v:std.json.Value)->std.FieldPatch<Vec<Modality>> fails {wood.api.wire.WireError}{
+    match read_grounding_strings(v,"response_modalities")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            let entries=Vec.new<Modality>()
+            for entry in value{entries.push(Modality.from_wire(entry))}
+            .Set{value:move entries}
+        }
+    }
+}
+priv fn emit_modalities(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<Modality>>){
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("response_modalities",.Null)},.Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for entry in value{items.push(.Str{value:entry.wire()})}
+            b.push("response_modalities",.List{items:move items})
+        }
+    }
+}
+priv fn read_raw_safety(v:std.json.Value)->std.FieldPatch<Vec<std.json.Value>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"safety_settings")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:"safety_settings",expected:"array"}}
+            let entries=Vec.new<std.json.Value>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"safety_settings"}}
+                let raw=entry.to_owned()
+                if !raw.is_object(){fail .WrongType{field:"safety_settings",expected:"object entries"}}
+                entries.push(move raw)
+            }
+            .Set{value:move entries}
+        }
+    }
+}
+priv fn emit_raw_safety(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<std.json.Value>>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("safety_settings",.Null)},.Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for entry in value{
+                if !entry.is_object(){fail .WrongType{field:"safety_settings",expected:"object entries"}}
+                items.push(entry.clone())
+            }
+            b.push("safety_settings",.List{items:move items})
+        }
+    }
+}
+priv fn validate_object_or_array(v:std.json.Value,key:str) fails {wood.api.wire.WireError}{
+    if v.is_object(){return}
+    if !v.is_array(){fail .WrongType{field:key.clone(),expected:"object or object array"}}
+    for i in 0u64..v.len(){
+        let .Some(entry)=v.at_view(i) else {fail .OutOfRange{field:key.clone()}}
+        if !entry.to_owned().is_object(){fail .WrongType{field:key.clone(),expected:"object entries"}}
+    }
+}
+priv fn read_object_or_array(v:std.json.Value,key:str)->std.FieldPatch<std.json.Value> fails {wood.api.wire.WireError}{
+    let p=wood.api.wire.wire_field(v,key)?
+    if p is .Set{value}{validate_object_or_array(value,key)?}
+    p
+}
+priv fn emit_object_or_array(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<std.json.Value>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{validate_object_or_array(value,key)?;b.push(key,value)}
+    }
+}

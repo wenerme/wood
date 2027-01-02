@@ -1,0 +1,65 @@
+namespace wood.api.openai.responses
+
+test "native ResponseStatus supports all six documented values and future status" {
+    let values:Vec<ResponseStatus> = [.Completed,.Failed,.InProgress,.Cancelled,.Queued,.Incomplete]
+    let names:Vec<str> = ["completed","failed","in_progress","cancelled","queued","incomplete"]
+    for i in 0u64..values.len(){
+        let status=values[i].clone()
+        let name=names[i].clone()
+        let response=Response.new("fixture",[])
+        response.status=.Set{value:status.clone()}
+        let golden="{\"id\":\"fixture\",\"object\":\"response\",\"output\":[],\"status\":\"${name}\"}"
+        assert response.encode()?==golden
+        let read=Response.decode(golden)?
+        assert read.status==.Set{value:status}&&read.encode()?==golden
+        assert ResponseStatus.from_wire(name)==status&&status.wire()==name
+    }
+    let future=Response.decode(r#"{"id":"fixture","object":"response","output":[],"status":"future"}"#)?
+    let .Set{value:.Unknown{wire}}=future.status else{assert false;return}
+    assert wire=="future"&&future.encode()?==r#"{"id":"fixture","object":"response","output":[],"status":"future"}"#
+    let missing=Response.new("fixture",[])
+    assert missing.status is .Unchanged&&missing.incomplete_details is .Unchanged
+    let nullable=Response.decode(r#"{"id":"fixture","object":"response","output":[],"incomplete_details":null,"status":null}"#)?
+    assert nullable.status is .Clear&&nullable.incomplete_details is .Clear
+    assert nullable.encode()?==r#"{"id":"fixture","object":"response","output":[],"incomplete_details":null,"status":null}"#
+}
+test "native incomplete details type five reasons and survive lifecycle event" {
+    let reasons:Vec<IncompleteReason> = [.MaxOutputTokens,.MaxMessages,.ContentFilter,.Steered,.ReasoningDeadlineExceeded]
+    let names:Vec<str> = ["max_output_tokens","max_messages","content_filter","steered","reasoning_deadline_exceeded"]
+    for i in 0u64..reasons.len(){
+        let reason=reasons[i].clone()
+        let name=names[i].clone()
+        let detail=IncompleteDetails.new(reason.clone())
+        let detail_gold="{\"reason\":\"${name}\"}"
+        assert detail.encode()?==detail_gold
+        assert IncompleteDetails.decode(detail_gold)?.reason==.Set{value:reason.clone()}
+        let response=Response.new("fixture",[])
+        response.status=.Set{value:.Incomplete}
+        response.incomplete_details=.Set{value:detail}
+        let golden="{\"id\":\"fixture\",\"object\":\"response\",\"output\":[],\"incomplete_details\":${detail_gold},\"status\":\"incomplete\"}"
+        assert response.encode()?==golden
+        let event=LifecycleEvent.new(.Incomplete,9007199254740993, response)
+        let event_gold="{\"type\":\"response.incomplete\",\"sequence_number\":9007199254740993,\"response\":${golden}}"
+        assert event.encode()?==event_gold
+        let read=LifecycleEvent.decode(event_gold)?
+        let .Set{value:observed}=read.response.incomplete_details else {assert false;return}
+        assert observed.reason==.Set{value:reason}&&read.response.status==.Set{value:.Incomplete}
+        assert read.encode()?==event_gold
+    }
+}
+test "native incomplete details preserve missing null unknown and reject malformed known fields" {
+    assert IncompleteDetails.decode("{}")?.reason is .Unchanged
+    assert IncompleteDetails.decode(r#"{"reason":null}"#)?.reason is .Clear
+    let raw=r#"{"reason":"future_reason","vendor":9007199254740993,"vendor":false}"#
+    let detail=IncompleteDetails.decode(raw)?
+    let .Set{value:.Unknown{wire}}=detail.reason else {assert false;return}
+    assert wire=="future_reason"&&detail.encode()?==raw
+    detail.reason=.Set{value:.MaxMessages}
+    assert detail.encode()?==r#"{"reason":"max_messages","vendor":9007199254740993,"vendor":false}"#
+    for raw in [
+        r#"{"id":"fixture","object":"response","output":[],"status":false}"#,
+        r#"{"id":"fixture","object":"response","output":[],"incomplete_details":[]}"#,
+        r#"{"id":"fixture","object":"response","output":[],"incomplete_details":{"reason":1}}"#,
+        r#"{"id":"fixture","object":"response","output":[],"incomplete_details":{"reason":null,"reason":"max_messages"}}"#,
+    ] {let invalid:Option<Response> = try Response.decode(raw);assert invalid.is_none()}
+}

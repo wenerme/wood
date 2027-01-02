@@ -42,5 +42,21 @@ Actual existing scoped-private Woody generation admitted exact closure and
 binding, two generations byte-identical23,211 bytes SHA-256
 `b8af22b6b7d3b7908134841e3805082411a9599084fcd79b6a0eeb19f89a8b10`.
 Private generated child namespace, no runtime PEG dependency or host
-capabilities. Typed facade/hook and independent consumer source-only pending
-actual compiler, Native, and freestanding WASM checks.
+capabilities. Typed facade/hook and independent consumer verified below.
+
+
+## Verified implementation receipt
+
+Exact Wood candidate `0d7872454538898f680a9b9d91345a2e7b77e567` plus this
+isolated overlay, pinned Blood 0.0.30: library and independent importer
+both checked and linted with zero findings. Native SQLite lexical tests
+13/13 including all 2,121 independent blob/keyword outcomes and prior
+regressions; importer 1/1. Current Woody regeneration unchanged;
+`blood pkg lock` verified five external dependencies and left the original
+lock byte-identical.
+
+Freestanding release `wasm32-unknown-unknown` build of export
+`wood.examples.sqlite_literal.wood_sqlite_literal_smoke` produced 40,852
+bytes SHA-256 `16bb6c27195e8e862111c90402531ce93abe745300d7117adce2e04a1a95c4d8`.
+Actual Wasmtime and Node both returned 1; module has zero imports.
+No clock, SQL execution, full parser, or browser support is asserted.

@@ -1,0 +1,50 @@
+namespace wood.api.openai.responses
+
+/// Provider-native response status, distinct from output item status and
+/// event kind. Unknown future wire values remain distinguishable.
+@derive(std.Eq)
+pub enum ResponseStatus {
+    Completed
+    Failed
+    InProgress
+    Cancelled
+    Queued
+    Incomplete
+    Unknown{wire:str}
+}
+pub fn ResponseStatus.from_wire(s:str)->ResponseStatus{
+    match s{
+        "completed"=>.Completed,
+        "failed"=>.Failed,
+        "in_progress"=>.InProgress,
+        "cancelled"=>.Cancelled,
+        "queued"=>.Queued,
+        "incomplete"=>.Incomplete,
+        _=>.Unknown{wire:s.clone()},
+    }
+}
+pub fn ResponseStatus.wire(v:ResponseStatus)->str{
+    match v{
+        .Completed=>"completed",
+        .Failed=>"failed",
+        .InProgress=>"in_progress",
+        .Cancelled=>"cancelled",
+        .Queued=>"queued",
+        .Incomplete=>"incomplete",
+        .Unknown{wire}=>wire.clone(),
+    }
+}
+priv fn read_response_status(v:std.json.Value)->std.FieldPatch<ResponseStatus> fails {wood.api.wire.WireError}{
+    match wood.api.wire.field_string(v,"status")?{
+        .Unchanged=>.Unchanged,
+        .Clear=>.Clear,
+        .Set{value}=>.Set{value:ResponseStatus.from_wire(value)},
+    }
+}
+priv fn emit_response_status(mut b:std.json.ObjectBuilder,p:std.FieldPatch<ResponseStatus>){
+    match p{
+        .Unchanged=>{},
+        .Clear=>{b.push("status",.Null)},
+        .Set{value}=>{b.push("status",.Str{value:value.wire()})},
+    }
+}

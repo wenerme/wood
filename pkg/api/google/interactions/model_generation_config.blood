@@ -1,0 +1,84 @@
+namespace wood.api.google.interactions
+
+/// Native Interactions generation controls; distinct from camelCase GenerateContent.
+pub struct ModelGenerationConfig {
+    /// Declared object, nested fields not typed here.
+    pub audio_config:std.FieldPatch<std.json.Value> = .Unchanged
+    /// Declared object; deprecated upstream.
+    pub image_config:std.FieldPatch<std.json.Value> = .Unchanged
+    pub max_output_tokens:std.FieldPatch<u64> = .Unchanged
+    /// Declared object, nested fields not typed here.
+    pub proactivity_config:std.FieldPatch<std.json.Value> = .Unchanged
+    /// Signed deterministic seed metadata.
+    pub seed:std.FieldPatch<i64> = .Unchanged
+    /// Declared speaker object or speech options array, nested fields not typed here.
+    pub speech_config:std.FieldPatch<std.json.Value> = .Unchanged
+    pub stop_sequences:std.FieldPatch<Vec<str>> = .Unchanged
+    pub stream_function_call_arguments:std.FieldPatch<bool> = .Unchanged
+    pub temperature:std.FieldPatch<std.json.Number> = .Unchanged
+    pub thinking_level:std.FieldPatch<ModelThinkingLevel> = .Unchanged
+    pub thinking_summaries:std.FieldPatch<ThinkingSummaries> = .Unchanged
+    pub tool_choice:std.FieldPatch<ModelToolChoice> = .Unchanged
+    pub top_p:std.FieldPatch<std.json.Number> = .Unchanged
+    /// Declared object, nested fields not typed here.
+    pub transcription_config:std.FieldPatch<std.json.Value> = .Unchanged
+    /// Declared object, nested fields not typed here.
+    pub video_config:std.FieldPatch<std.json.Value> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ModelGenerationConfig.new()->ModelGenerationConfig{ModelGenerationConfig{}}
+priv fn model_generation_config_fields()->Vec<str>{["audio_config","image_config","max_output_tokens","proactivity_config","seed","speech_config","stop_sequences","stream_function_call_arguments","temperature","thinking_level","thinking_summaries","tool_choice","top_p","transcription_config","video_config"]}
+pub fn ModelGenerationConfig.from_value(v:std.json.Value)->ModelGenerationConfig fails {wood.api.wire.WireError}{
+    ModelGenerationConfig{
+        audio_config:read_config_object(v,"audio_config")?,
+        image_config:read_config_object(v,"image_config")?,
+        max_output_tokens:wood.api.wire.field_u64(v,"max_output_tokens")?,
+        proactivity_config:read_config_object(v,"proactivity_config")?,
+        seed:wood.api.wire.field_i64(v,"seed")?,
+        speech_config:read_object_or_array(v,"speech_config")?,
+        stop_sequences:read_grounding_strings(v,"stop_sequences")?,
+        stream_function_call_arguments:wood.api.wire.field_bool(v,"stream_function_call_arguments")?,
+        temperature:wood.api.wire.field_number(v,"temperature")?,
+        thinking_level:match wood.api.wire.field_string(v,"thinking_level")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ModelThinkingLevel.from_wire(value)}},
+        thinking_summaries:match wood.api.wire.field_string(v,"thinking_summaries")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ThinkingSummaries.from_wire(value)}},
+        tool_choice:match wood.api.wire.wire_field(v,"tool_choice")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ModelToolChoice.from_value(value)?}},
+        top_p:wood.api.wire.field_number(v,"top_p")?,
+        transcription_config:read_config_object(v,"transcription_config")?,
+        video_config:read_config_object(v,"video_config")?,
+        extensions:wood.api.wire.Extensions.from_object(v,model_generation_config_fields())?
+    }
+}
+pub fn ModelGenerationConfig.to_value(v:ModelGenerationConfig)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_config_object(mut b,"audio_config",v.audio_config)?
+    emit_config_object(mut b,"image_config",v.image_config)?
+    emit_count(mut b,"max_output_tokens",v.max_output_tokens)
+    emit_config_object(mut b,"proactivity_config",v.proactivity_config)?
+    match v.seed{.Unchanged=>{},.Clear=>{b.push("seed",.Null)},.Set{value}=>{b.push("seed",.Number{value:std.json.Number{text:std.text.show(value)}})}}
+    emit_object_or_array(mut b,"speech_config",v.speech_config)?
+    emit_grounding_strings(mut b,"stop_sequences",v.stop_sequences)
+    emit_function_bool(mut b,"stream_function_call_arguments",v.stream_function_call_arguments)
+    emit_tool_number(mut b,"temperature",v.temperature)?
+    match v.thinking_level{.Unchanged=>{},.Clear=>{b.push("thinking_level",.Null)},.Set{value}=>{b.push("thinking_level",.Str{value:value.wire()})}}
+    match v.thinking_summaries{.Unchanged=>{},.Clear=>{b.push("thinking_summaries",.Null)},.Set{value}=>{b.push("thinking_summaries",.Str{value:value.wire()})}}
+    match v.tool_choice{.Unchanged=>{},.Clear=>{b.push("tool_choice",.Null)},.Set{value}=>{b.push("tool_choice",value.to_value()?)}}
+    emit_tool_number(mut b,"top_p",v.top_p)?
+    emit_config_object(mut b,"transcription_config",v.transcription_config)?
+    emit_config_object(mut b,"video_config",v.video_config)?
+    v.extensions.merge(b.finish(),model_generation_config_fields())?
+}
+pub fn ModelGenerationConfig.decode(text:str)->ModelGenerationConfig fails {std.json.Bad,wood.api.wire.WireError}{ModelGenerationConfig.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ModelGenerationConfig.encode(v:ModelGenerationConfig)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Convenient finite numeric construction without changing exact decoded
+/// numeric lexemes for existing documents.
+pub fn ModelGenerationConfig.with_temperature(move v:ModelGenerationConfig,value:f64)->ModelGenerationConfig fails {wood.api.wire.WireError}{
+    let .Some(number)=wood.json.number_from_f64(value) else {fail .OutOfRange{field:"temperature"}}
+    v.temperature=.Set{value:move number}
+    v
+}
+pub fn ModelGenerationConfig.with_top_p(move v:ModelGenerationConfig,value:f64)->ModelGenerationConfig fails {wood.api.wire.WireError}{
+    let .Some(number)=wood.json.number_from_f64(value) else {fail .OutOfRange{field:"top_p"}}
+    v.top_p=.Set{value:move number}
+    v
+}

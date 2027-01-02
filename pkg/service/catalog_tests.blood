@@ -187,3 +187,44 @@ test "registered type metadata importer rejects wrong or ambiguous envelope and 
     let registered=ServiceType.from_value(std.json.Value.parse(r#"{"id":"fixture","documentationUrl":"opaque documentation reference"}"#)?)?
     assert registered.documentation_url==.Some("opaque documentation reference")
 }
+
+test "public type metadata and static methods join only on exact registered identity" {
+    let metadata=r#"{"id":"fixture","description":"Public fixture","publicConfigSchema":false,"aliases":["alias"],"capabilities":["read"],"documentationUrl":"fixture docs"}"#
+    let methods=r#"{"id":"fixture","operations":[{"name":"query","inputSchema":{"type":"object","x-number":1.00e+2},"outputSchema":false,"readOnly":true}]}"#
+    let parent=ServiceType.from_value(std.json.Value.parse(metadata)?)?
+    let composed=parent.with_method_descriptions(std.json.Value.parse(methods)?)?
+    assert parent.declared_operations.is_none()
+    assert composed.to_value().encode()==metadata
+    let .Some(snapshot)=composed.method_descriptions()? else {assert false;return}
+    assert snapshot.encode()==methods
+    let .Some(method)=composed.find_declared_operation("query")? else {assert false;return}
+    assert method.input_schema.encode()==r#"{"type":"object","x-number":1.00e+2}"#
+    let same=composed.with_method_descriptions(std.json.Value.parse(methods)?)?
+    assert same.to_value().encode()==metadata
+    let .Some(repeated)=same.method_descriptions()? else {assert false;return}
+    assert repeated.encode()==methods
+    for wrong in [r#"{"id":"alias","operations":[]}"#,r#"{"id":"FIXTURE","operations":[]}"#,r#"{"name":"fixture","operations":[]}"#] {
+        let raw=std.json.Value.parse(wrong)?
+        assert (try {let _=parent.with_method_descriptions(raw)?;false} catch {Error.InvalidDefinition=>true,_=>?})
+    }
+}
+
+test "composing snapshots never silently replaces an admitted method declaration, including empty" {
+    let parent=ServiceType.from_value(std.json.Value.parse(r#"{"id":"fixture"}"#)?)?
+    let empty=std.json.Value.parse(r#"{"id":"fixture","operations":[]}"#)?
+    let original=std.json.Value.parse(r#"{"id":"fixture","operations":[{"name":"read","inputSchema":true,"readOnly":true}]}"#)?
+    let changed=std.json.Value.parse(r#"{"id":"fixture","operations":[{"name":"read","inputSchema":false,"readOnly":true}]}"#)?
+    let invalid=std.json.Value.parse(r#"{"id":"fixture","operations":[{"name":"read","inputSchema":true,"readOnly":true},{"name":"read","inputSchema":true,"readOnly":true}]}"#)?
+    let absent=parent.with_method_descriptions(empty)?
+    assert absent.declared_operations.is_some()
+    let empty_again=absent.with_method_descriptions(empty)?
+    let .Some(snapshot)=empty_again.method_descriptions()? else {assert false;return}
+    assert snapshot.encode()==empty.encode()
+    assert (try {let _=absent.with_method_descriptions(original)?;false} catch {Error.InvalidDefinition=>true,_=>?})
+    let populated=parent.with_method_descriptions(original)?
+    assert (try {let _=populated.with_method_descriptions(empty)?;false} catch {Error.InvalidDefinition=>true,_=>?})
+    assert (try {let _=populated.with_method_descriptions(changed)?;false} catch {Error.InvalidDefinition=>true,_=>?})
+    assert (try {let _=populated.with_method_descriptions(invalid)?;false} catch {Error.InvalidDefinition=>true,_=>?})
+    let .Some(preserved)=populated.method_descriptions()? else {assert false;return}
+    assert preserved.encode()==original.encode()
+}
