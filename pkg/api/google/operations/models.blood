@@ -1,0 +1,45 @@
+namespace wood.api.google.operations
+
+/// Base Developer API only; explicitly versioned route on an unversioned
+/// base. No tuned-model, Vertex, authentication or pagination policy.
+pub fn list_models_operation()->wood.req.Operation{
+    wood.req.Operation{id:"listModels",method:.Some("GET"),path:[.Parameter{name:"api_version"},.Literal{value:"models"}],response_format:.Json,replay:.Unknown}
+}
+pub fn get_model_operation()->wood.req.Operation{
+    wood.req.Operation{id:"getModel",method:.Some("GET"),path:[.Parameter{name:"api_version"},.Literal{value:"models"},.Parameter{name:"model"}],response_format:.Json,replay:.Unknown}
+}
+priv fn model_query_options(options:wood.req.Options)->wood.req.Options{
+    let configured=options.clone()
+    configured.method=.Set{value:"GET"}
+    configured.body=.Clear
+    configured.headers.push(.Set{name:"accept",value:"application/json"})
+    configured.query.push(.Remove{name:"pageSize"})
+    configured.query.push(.Remove{name:"pageToken"})
+    configured.query.push(.Remove{name:"alt"})
+    configured
+}
+pub fn prepare_list_models(client:wood.req.Client,options:wood.req.Options,api_version:str,query:wood.api.google.models.ListQuery)->wood.req.Request fails {wood.req.RequestError}{
+    let configured=model_query_options(options)
+    if query.page_size is .Some(n){configured.query.push(.Set{name:"pageSize",value:std.text.show(n)})}
+    if query.page_token is .Some(token){configured.query.push(.Set{name:"pageToken",value:token.clone()})}
+    wood.req.resolve(client,list_models_operation(),configured,[wood.req.Field{name:"api_version",value:api_version.clone()}])?
+}
+pub fn prepare_get_model(client:wood.req.Client,options:wood.req.Options,api_version:str,model:str)->wood.req.Request fails {wood.req.RequestError}{
+    wood.req.resolve(client,get_model_operation(),model_query_options(options),[wood.req.Field{name:"api_version",value:api_version.clone()},wood.req.Field{name:"model",value:generate_model_id(model)?}])?
+}
+pub fn decode_list_models(raw:wood.req.Response)->Outcome<wood.api.google.models.ListResponse>{
+    if raw.status<200u16 || raw.status>299u16{return http_error(raw)}
+    let text:Option<str> = try raw.body.clone().into_str()
+    let .Some(s)=text else {return .InvalidBody{raw:raw.clone(),reason:.InvalidUtf8}}
+    let parsed:Option<wood.api.google.models.ListResponse> = try wood.api.google.models.ListResponse.decode(s)
+    let .Some(value)=parsed else {return .InvalidBody{raw:raw.clone(),reason:.InvalidNativeBody}}
+    .Success{raw:raw.clone(),value:move value}
+}
+pub fn decode_get_model(raw:wood.req.Response)->Outcome<wood.api.google.models.Model>{
+    if raw.status<200u16 || raw.status>299u16{return http_error(raw)}
+    let text:Option<str> = try raw.body.clone().into_str()
+    let .Some(s)=text else {return .InvalidBody{raw:raw.clone(),reason:.InvalidUtf8}}
+    let parsed:Option<wood.api.google.models.Model> = try wood.api.google.models.Model.decode(s)
+    let .Some(value)=parsed else {return .InvalidBody{raw:raw.clone(),reason:.InvalidNativeBody}}
+    .Success{raw:raw.clone(),value:move value}
+}
