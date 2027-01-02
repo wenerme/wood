@@ -1,0 +1,31 @@
+namespace wood.lang.sqlite.lex
+
+test "actual pinned Peggy SQLite trivia matrix" {
+    let rules:Vec<TriviaRule> = [.OptionalSequence,.RequiredSequence,.White,.LineComment,.BlockComment]
+    let expected:Vec<u64> = [260u64,259u64,6u64,49u64,81u64]
+    for i in 0u64..rules.len(){
+        let total=0u64
+        let accepted=0u64
+        for group in 0u64..trivia_case_groups(){
+            for c in trivia_cases(group){
+                total=total+1u64
+                let actual=recognize_trivia_units(c.input,rules[i])?
+                assert actual==c.matches[i]
+                if actual{accepted=accepted+1u64}
+            }
+        }
+        assert total==616u64&&accepted==expected[i]
+    }
+}
+
+test "SQLite trivia exact grammar boundaries and resource refusal" {
+    assert recognize_trivia("",.OptionalSequence)?
+    assert !recognize_trivia("",.RequiredSequence)?
+    assert !recognize_trivia("/*",.BlockComment)?
+    assert recognize_trivia("/*x",.BlockComment)?
+    assert !recognize_trivia("/*x*/x",.BlockComment)?
+    assert recognize_trivia_units([45u16,45u16,55296u16],.LineComment)?
+    let oversized=Vec.filled<u16>(1048577u64,32u16)
+    let result:Result<bool,TriviaError> =try recognize_trivia_units(oversized,.OptionalSequence)
+    assert result is .Err(.InputLimit)
+}

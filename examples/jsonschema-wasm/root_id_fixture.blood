@@ -1,0 +1,17 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn root_id_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"$id":"urn:wood:portable","$defs":{"base":{"$anchor":"base","properties":{"a":true}}},"$ref":"urn:wood:portable#base","unevaluatedProperties":false}"#)?
+    let prepared=wood.jsonschema.prepare_schema(move schema,100000u64)?
+    wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"{"a":1}"#)?,100000u64)?
+    let invalid=try {wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"{"a":1,"b":2}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{schema_path,instance_path,keyword}=>schema_path=="/unevaluatedProperties"&&instance_path=="/b"&&keyword=="false",_=>?,
+    }
+    let external=wood.jsonschema.Schema.parse(r#"{"$id":"urn:wood:portable","$ref":"urn:wood:other"}"#)?
+    let refused=try {wood.jsonschema.check_schema(external,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Unsupported{schema_path}=>schema_path=="/$$ref",_=>?,
+    }
+    invalid&&refused
+}
+
+test "portable root resource identity requires exact local match" {assert root_id_fixture()?}

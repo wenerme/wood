@@ -1,0 +1,65 @@
+namespace wood.api.anthropic.messages
+
+test "versioned client tool declarations preserve known literals and typed options" {
+    let options=ClientToolOptions{
+        allowed_callers:.Set{value:[.Direct,.CodeExecution20250825,.CodeExecution20260120,.CodeExecution20260521]},
+        cache_control:.Set{value:CacheControl.ephemeral_ttl(.FiveMinutes)},defer_loading:.Set{value:false},
+        input_examples:.Set{value:[std.json.object().finish()]},strict:.Set{value:false},
+    }
+    let bash=BashTool{options:options.clone()}
+    let editor1=TextEditorTool{version:.V20250124,options:options.clone()}
+    let editor2=TextEditorTool{version:.V20250429,options:options.clone()}
+    let editor3=TextEditorTool{version:.V20250728,options:options.clone(),max_characters:.Set{value:9007199254740993}}
+    let rb=r#"{"type":"bash_20250124","name":"bash","allowed_callers":["direct","code_execution_20250825","code_execution_20260120","code_execution_20260521"],"cache_control":{"type":"ephemeral","ttl":"5m"},"defer_loading":false,"input_examples":[{}],"strict":false}"#
+    let r1=r#"{"type":"text_editor_20250124","name":"str_replace_editor","allowed_callers":["direct","code_execution_20250825","code_execution_20260120","code_execution_20260521"],"cache_control":{"type":"ephemeral","ttl":"5m"},"defer_loading":false,"input_examples":[{}],"strict":false}"#
+    let r2=r#"{"type":"text_editor_20250429","name":"str_replace_based_edit_tool","allowed_callers":["direct","code_execution_20250825","code_execution_20260120","code_execution_20260521"],"cache_control":{"type":"ephemeral","ttl":"5m"},"defer_loading":false,"input_examples":[{}],"strict":false}"#
+    let r3=r#"{"type":"text_editor_20250728","name":"str_replace_based_edit_tool","allowed_callers":["direct","code_execution_20250825","code_execution_20260120","code_execution_20260521"],"cache_control":{"type":"ephemeral","ttl":"5m"},"defer_loading":false,"input_examples":[{}],"strict":false,"max_characters":9007199254740993}"#
+    assert bash.encode()?==rb&&editor1.encode()?==r1&&editor2.encode()?==r2&&editor3.encode()?==r3
+    let wb:ToolDeclaration=.Bash{tool:bash}
+    let w1:ToolDeclaration=.TextEditor{tool:editor1}
+    let w2:ToolDeclaration=.TextEditor{tool:editor2}
+    let w3:ToolDeclaration=.TextEditor{tool:editor3}
+    assert wb.encode()?==rb&&w1.encode()?==r1&&w2.encode()?==r2&&w3.encode()?==r3
+    let req=Request.new("fixture",16,[]);req.tools=.Set{value:[wb,w1,w2,w3]}
+    let rd=Request.decode(req.encode()?)?
+    let .Set{value:tools}=rd.tools else{assert false;return}
+    let .Bash{tool:b}=tools[0] else{assert false;return}
+    let .TextEditor{tool:e1}=tools[1] else{assert false;return}
+    let .TextEditor{tool:e2}=tools[2] else{assert false;return}
+    let .TextEditor{tool:e3}=tools[3] else{assert false;return}
+    assert e1.version==.V20250124&&e2.version==.V20250429&&e3.version==.V20250728&&e3.max_characters==.Set{value:9007199254740993u64}
+    for o in [b.options.clone(),e1.options.clone(),e2.options.clone(),e3.options.clone()]{
+        let .Set{value:callers}=o.allowed_callers else{assert false;return}
+        assert callers[0] is .Direct&&callers[1] is .CodeExecution20250825&&callers[2] is .CodeExecution20260120&&callers[3] is .CodeExecution20260521
+        assert o.cache_control is .Set{value:.Ephemeral{ttl:.Set{value:.FiveMinutes},..}}&&o.defer_loading==.Set{value:false}&&o.strict==.Set{value:false}
+        let .Set{value:examples}=o.input_examples else{assert false;return}
+        assert examples.len()==1u64&&examples[0].encode()=="{}"
+    }
+    assert b.encode()?==rb&&e1.encode()?==r1&&e2.encode()?==r2&&e3.encode()?==r3
+}
+test "version-specific editor fields preserve unknowns and reject malformed known fields" {
+    let old=r#"{"type":"text_editor_20250124","name":"str_replace_editor","max_characters":false,"vendor":{"n":1.00e50,"n":0}}"#
+    let a=TextEditorTool.decode(old)?
+    assert a.max_characters is .Unchanged&&a.encode()?==old
+    let zero=TextEditorTool{version:.V20250728,max_characters:.Set{value:0}}
+    let nulls=TextEditorTool{version:.V20250728,max_characters:.Clear}
+    assert zero.encode()?==r#"{"type":"text_editor_20250728","name":"str_replace_based_edit_tool","max_characters":0}"#
+    assert nulls.encode()?==r#"{"type":"text_editor_20250728","name":"str_replace_based_edit_tool","max_characters":null}"#
+    assert TextEditorTool.decode(zero.encode()?)?.max_characters==.Set{value:0u64}&&TextEditorTool.decode(nulls.encode()?)?.max_characters is .Clear
+    let illegal=TextEditorTool{version:.V20250429,max_characters:.Set{value:1}}
+    assert (try illegal.encode()).is_err()
+    let unknown=r#"{"type":"bash_20250124","name":"bash","allowed_callers":["future"],"cache_control":null,"defer_loading":null,"input_examples":[],"strict":null,"vendor":false}"#
+    assert BashTool.decode(unknown)?.encode()?==unknown
+    for wrong in [
+        r#"{"type":"text_editor_20250124","name":"str_replace_based_edit_tool"}"#,
+        r#"{"type":"text_editor_20250728","name":"str_replace_editor"}"#,
+        r#"{"type":"text_editor_20250728","name":"str_replace_based_edit_tool","max_characters":-1}"#,
+        r#"{"type":"text_editor_20250728","name":"str_replace_based_edit_tool","max_characters":0,"max_characters":1}"#,
+        r#"{"type":"bash_20250124","name":"wrong"}"#,
+        r#"{"type":"bash_20250124","name":"bash","input_examples":[false]}"#,
+    ]{let bad:Option<ToolDeclaration> = try ToolDeclaration.decode(wrong);assert bad.is_none()}
+    let forged:ToolDeclaration=.Opaque{kind:"text_editor_20250728",extensions:wood.api.wire.Extensions.empty()}
+    assert (try forged.encode()).is_err()
+    let future=r#"{"type":"text_editor_future","name":"future","vendor":null}"#
+    assert ToolDeclaration.decode(future)?.encode()?==future
+}

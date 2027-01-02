@@ -143,12 +143,14 @@ match or a structured `ValidationError`. The supported constraints are:
 - `minItems`/`maxItems`, `minProperties`/`maxProperties`,
   `minLength`/`maxLength`, and exact `uniqueItems`.
 - Match-count applicator `contains`, with `minContains` and `maxContains`,
-  plus local and successful allOf/anyOf/oneOf `unevaluatedItems` and `unevaluatedProperties` coverage
-  (restricted combinations below).
+  plus bounded local and same-instance `unevaluatedItems` / `unevaluatedProperties`
+  coverage across admitted conjunction, disjunction, conditional, triggered
+  dependencies and static same-document references.
 - Logical applicators `allOf`, `anyOf`, `oneOf`, `not` and conditional
   `if`, `then`, `else`.
-- Bounded local `$ref` via root (`#`), recognized schema-location JSON Pointers
-  and static same-document anchors.
+- Bounded same-document `$ref` via root (`#`), recognized schema-location JSON
+  Pointers and static anchors; optional single absolute root `$id` permits
+  exact same-resource absolute references without retrieval or normalization.
 - Non-asserting `title`, `description`, `$comment`, `default`, `examples`,
   `deprecated`, `readOnly`, `writeOnly`, `format`,
   `contentMediaType`, `contentEncoding`, and `contentSchema`.
@@ -158,17 +160,19 @@ All schema positions are preflighted **before** instance evaluation; even an
 unsupported keyword inside an absent property fails with `Unsupported`. This
 is deliberately stricter than a general dialect implementation that can treat
 unknown vocabulary as annotations. External and non-schema-location references,
-resource IDs, dynamic anchors/references, legacy dependencies, format assertions,
-regex/patterns, legacy array-form items, additionalItems,
-cross-applicator unevaluatedItems/unevaluatedProperties outside the successful allOf/anyOf/oneOf subset
-and any other keyword are currently
+nested resource IDs, relative URI resolution, dynamic anchors/references,
+legacy dependencies, format assertions, regex/patterns, legacy array-form
+items, additionalItems, and unknown keywords are currently
 unsupported. Representation remains able to carry these keywords. Invalid
 keyword shapes return `InvalidSchema`. An invalid or duplicate member in
 a `type` array or `required` now points to its exact index (not the whole
 array); empty/invalid container shapes still point to the keyword. Wood
 retains the existing stricter empty-enum rejection although the general
 2020-12 meta-schema admits it. This is a subset of 2020-12 semantics,
-not a claim of full compliance or meta-schema validation.
+not a claim of full compliance or meta-schema validation. The incremental
+coverage sections below describe earlier restrictions and their subsequent
+expansion; the latest same-document reference and root identifier sections
+define the current resource boundary.
 
 `Mismatch` identifies the first failing constraint in deterministic document
 order with an instance JSON Pointer, a schema JSON Pointer and the keyword.
@@ -1207,3 +1211,56 @@ scope isolation and sibling assertion errors. Native tests also
 inspect logical resolver depth, canonical paths and fail-closed
 cycles, including a cycle encountered only through a referenced
 target's branchless conditional annotation search.
+
+
+### Single-document absolute resource identifier
+
+A root `$id` can now name the schema document supplied to the
+validator. The supported subset accepts an absolute ASCII URI in
+the pinned standard parser's syntax, without a nonempty fragment.
+An optional empty fragment is ignored for identity comparison.
+Relative identifiers remain Unsupported because the caller does not
+supply a retrieval/base URI. Nested identifiers remain Unsupported
+because they would establish additional resources.
+
+Ordinary fragment references remain available. A reference with an
+absolute resource component is admitted only when that component
+equals the authored root identifier exactly (excluding the optional
+empty fragment). A bare matching URI names the root; a following
+fragment uses the existing local pointer/static-anchor parser.
+An absolute reference is not matched merely because it starts with
+the identifier. No case folding, percent normalization, dot-segment
+removal, URI aliasing, retrieval, relative resolution, dynamic
+resource scope or external registry is performed. The same rule
+applies to assertions and annotation coverage. A URI is an identity
+string here, never a network or filesystem target, including file:
+and non-HTTP schemes.
+
+Root identifier syntax uses pinned Blood's
+[std.url.parse_view](https://github.com/anomalyco/blood/blob/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/std/url/parse.blood),
+a zero-allocation RFC3986 slice parser, not WHATWG parse/resolve.
+Explicit ASCII and path/query percent/component checks keep the
+admitted representation strict; the standard parser checks the
+scheme and authority. The accepted shape is a syntactic subset,
+not scheme-specific URI validation or general IRI support.
+Identifier/reference text is limited to 4096 bytes. The shared
+budget charges bounded parser input passes, component validation,
+identifier copies, exact resource comparison, and all existing
+reference target traversal work; no separate allowance is introduced.
+The direct and coverage reference recursion limits are unchanged.
+
+Independent jsonschema 4.26.0 covers 24 exact pinned modern official
+vectors from
+[id.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/id.json)
+(20: URN, tag, arbitrary schemes, file identifiers) and
+[anchor.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/anchor.json)
+(4: HTTP and URN absolute references to local anchors),
+plus 20 Wood controls for order, exact root identity, empty fragment,
+query-containing identifiers, escaped/percent-encoded target
+pointers, successful reference annotation coverage and sibling
+assertions. The oracle denies all external retrieval. Cases with
+nested resource IDs, relative resolution, external retrieval and
+URI aliases are deliberately outside this subset, not counted as
+implemented. Native tests exercise invalid identifier shapes,
+unsupported resources, exact reference-prefix boundaries, malformed
+targets, shared work exhaustion and nonterminating self-reference.

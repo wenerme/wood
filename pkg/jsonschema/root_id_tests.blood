@@ -1,0 +1,123 @@
+namespace wood.jsonschema
+
+priv fn root_id_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+test "pinned root-only absolute identifier vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/id.json.
+    // MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE.
+    root_id_case(r#"{"$comment":"URIs do not have to have HTTP(s) schemes","$id":"urn:uuid:deadbeef-1234-ffff-ffff-4321feebdaed","minimum":30,"properties":{"foo":{"$ref":"urn:uuid:deadbeef-1234-ffff-ffff-4321feebdaed"}}}"#,r#"{"foo":37}"#,true)?
+    root_id_case(r#"{"$comment":"URIs do not have to have HTTP(s) schemes","$id":"urn:uuid:deadbeef-1234-ffff-ffff-4321feebdaed","minimum":30,"properties":{"foo":{"$ref":"urn:uuid:deadbeef-1234-ffff-ffff-4321feebdaed"}}}"#,r#"{"foo":12}"#,false)?
+    root_id_case(r#"{"$comment":"URIs do not have to have HTTP(s) schemes","$id":"tag:foo.example,2025:bar/baz","minimum":30,"properties":{"foo":{"$ref":"tag:foo.example,2025:bar/baz"}}}"#,r#"{"foo":37}"#,true)?
+    root_id_case(r#"{"$comment":"URIs do not have to have HTTP(s) schemes","$id":"tag:foo.example,2025:bar/baz","minimum":30,"properties":{"foo":{"$ref":"tag:foo.example,2025:bar/baz"}}}"#,r#"{"foo":12}"#,false)?
+    root_id_case(r#"{"$comment":"URIs do not have to have HTTP(s) schemes","$id":"foo:bar/baz","minimum":30,"properties":{"foo":{"$ref":"foo:bar/baz"}}}"#,r#"{"foo":37}"#,true)?
+    root_id_case(r#"{"$comment":"URIs do not have to have HTTP(s) schemes","$id":"foo:bar/baz","minimum":30,"properties":{"foo":{"$ref":"foo:bar/baz"}}}"#,r#"{"foo":12}"#,false)?
+    root_id_case(r#"{"$comment":"URIs do not have to have HTTP(s) schemes","$id":"urn:uuid:deadbeef-1234-00ff-ff00-4321feebdaed","properties":{"foo":{"$ref":"\u0023/$defs/bar"}},"$defs":{"bar":{"type":"string"}}}"#,r#"{"foo":"bar"}"#,true)?
+    root_id_case(r#"{"$comment":"URIs do not have to have HTTP(s) schemes","$id":"urn:uuid:deadbeef-1234-00ff-ff00-4321feebdaed","properties":{"foo":{"$ref":"\u0023/$defs/bar"}},"$defs":{"bar":{"type":"string"}}}"#,r#"{"foo":12}"#,false)?
+    root_id_case(r#"{"$comment":"RFC 8141 §2.2","$id":"urn:example:1/406/47452/2","properties":{"foo":{"$ref":"\u0023/$defs/bar"}},"$defs":{"bar":{"type":"string"}}}"#,r#"{"foo":"bar"}"#,true)?
+    root_id_case(r#"{"$comment":"RFC 8141 §2.2","$id":"urn:example:1/406/47452/2","properties":{"foo":{"$ref":"\u0023/$defs/bar"}},"$defs":{"bar":{"type":"string"}}}"#,r#"{"foo":12}"#,false)?
+    root_id_case(r#"{"$comment":"RFC 8141 §2.3.1","$id":"urn:example:foo-bar-baz-qux?+CCResolve:cc=uk","properties":{"foo":{"$ref":"\u0023/$defs/bar"}},"$defs":{"bar":{"type":"string"}}}"#,r#"{"foo":"bar"}"#,true)?
+    root_id_case(r#"{"$comment":"RFC 8141 §2.3.1","$id":"urn:example:foo-bar-baz-qux?+CCResolve:cc=uk","properties":{"foo":{"$ref":"\u0023/$defs/bar"}},"$defs":{"bar":{"type":"string"}}}"#,r#"{"foo":12}"#,false)?
+    root_id_case(r#"{"$comment":"RFC 8141 §2.3.2","$id":"urn:example:weather?=op=map&lat=39.56&lon=-104.85&datetime=1969-07-21T02:56:15Z","properties":{"foo":{"$ref":"\u0023/$defs/bar"}},"$defs":{"bar":{"type":"string"}}}"#,r#"{"foo":"bar"}"#,true)?
+    root_id_case(r#"{"$comment":"RFC 8141 §2.3.2","$id":"urn:example:weather?=op=map&lat=39.56&lon=-104.85&datetime=1969-07-21T02:56:15Z","properties":{"foo":{"$ref":"\u0023/$defs/bar"}},"$defs":{"bar":{"type":"string"}}}"#,r#"{"foo":12}"#,false)?
+    root_id_case(r#"{"$id":"urn:uuid:deadbeef-1234-0000-0000-4321feebdaed","properties":{"foo":{"$ref":"urn:uuid:deadbeef-1234-0000-0000-4321feebdaed#/$defs/bar"}},"$defs":{"bar":{"type":"string"}}}"#,r#"{"foo":"bar"}"#,true)?
+    root_id_case(r#"{"$id":"urn:uuid:deadbeef-1234-0000-0000-4321feebdaed","properties":{"foo":{"$ref":"urn:uuid:deadbeef-1234-0000-0000-4321feebdaed#/$defs/bar"}},"$defs":{"bar":{"type":"string"}}}"#,r#"{"foo":12}"#,false)?
+    root_id_case(r#"{"$id":"file:///folder/file.json","$defs":{"foo":{"type":"number"}},"$ref":"\u0023/$defs/foo"}"#,r#"1"#,true)?
+    root_id_case(r#"{"$id":"file:///folder/file.json","$defs":{"foo":{"type":"number"}},"$ref":"\u0023/$defs/foo"}"#,r#""a""#,false)?
+    root_id_case(r#"{"$id":"file:///c:/folder/file.json","$defs":{"foo":{"type":"number"}},"$ref":"\u0023/$defs/foo"}"#,r#"1"#,true)?
+    root_id_case(r#"{"$id":"file:///c:/folder/file.json","$defs":{"foo":{"type":"number"}},"$ref":"\u0023/$defs/foo"}"#,r#""a""#,false)?
+}
+
+test "pinned root identifier and absolute anchor reference vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/anchor.json.
+    root_id_case(r#"{"$id":"https://example.com/schema-with-anchor","allOf":[{"$ref":"https://example.com/schema-with-anchor#foo"}],"$defs":{"A":{"$anchor":"foo","type":"integer"}}}"#,r#"1"#,true)?
+    root_id_case(r#"{"$id":"https://example.com/schema-with-anchor","allOf":[{"$ref":"https://example.com/schema-with-anchor#foo"}],"$defs":{"A":{"$anchor":"foo","type":"integer"}}}"#,r#""a""#,false)?
+    root_id_case(r#"{"$id":"urn:uuid:deadbeef-1234-ff00-00ff-4321feebdaed","properties":{"foo":{"$ref":"urn:uuid:deadbeef-1234-ff00-00ff-4321feebdaed#something"}},"$defs":{"bar":{"$anchor":"something","type":"string"}}}"#,r#"{"foo":"bar"}"#,true)?
+    root_id_case(r#"{"$id":"urn:uuid:deadbeef-1234-ff00-00ff-4321feebdaed","properties":{"foo":{"$ref":"urn:uuid:deadbeef-1234-ff00-00ff-4321feebdaed#something"}},"$defs":{"bar":{"$anchor":"something","type":"string"}}}"#,r#"{"foo":12}"#,false)?
+}
+
+test "root identifier exact resource identity with pointer anchor and annotation coverage" {
+    root_id_case(r#"{"$id":"https://example.invalid/schema","type":"string"}"#,r#""ok""#,true)?
+    root_id_case(r#"{"$id":"https://example.invalid/schema","type":"string"}"#,r#"1"#,false)?
+    root_id_case(r#"{"$ref":"\u0023/$defs/a","$id":"https://example.invalid/schema","$defs":{"a":{"const":1}}}"#,r#"1"#,true)?
+    root_id_case(r#"{"$ref":"\u0023/$defs/a","$id":"https://example.invalid/schema","$defs":{"a":{"const":1}}}"#,r#"0"#,false)?
+    root_id_case(r#"{"$ref":"https://example.invalid/schema#/$defs/a","$id":"https://example.invalid/schema","$defs":{"a":{"const":1}}}"#,r#"1"#,true)?
+    root_id_case(r#"{"$ref":"https://example.invalid/schema#/$defs/a","$id":"https://example.invalid/schema","$defs":{"a":{"const":1}}}"#,r#"false"#,false)?
+    root_id_case(r#"{"$id":"https://example.invalid/schema","properties":{"child":{"$ref":"https://example.invalid/schema"}},"type":"object"}"#,r#"{"child":{}}"#,true)?
+    root_id_case(r#"{"$id":"https://example.invalid/schema","properties":{"child":{"$ref":"https://example.invalid/schema"}},"type":"object"}"#,r#"{"child":1}"#,false)?
+    root_id_case(r#"{"$id":"https://example.invalid/schema","properties":{"child":{"$ref":"https://example.invalid/schema#"}},"type":"object"}"#,r#"{"child":{}}"#,true)?
+    root_id_case(r#"{"$id":"urn:wood:resource","properties":{"child":{"$ref":"urn:wood:resource#"}},"type":"object"}"#,r#"{"child":1}"#,false)?
+    root_id_case(r#"{"$id":"https://example.invalid/schema#","properties":{"child":{"$ref":"https://example.invalid/schema"}},"type":"object"}"#,r#"{"child":{}}"#,true)?
+    root_id_case(r#"{"$id":"https://example.invalid/schema#","properties":{"child":{"$ref":"https://example.invalid/schema#"}},"type":"object"}"#,r#"{"child":1}"#,false)?
+    root_id_case(r#"{"$id":"https://example.invalid/schema?x=1","$defs":{"a":{"$anchor":"target","const":5}},"$ref":"https://example.invalid/schema?x=1#target"}"#,r#"5"#,true)?
+    root_id_case(r#"{"$id":"https://example.invalid/schema?x=1","$defs":{"a":{"$anchor":"target","const":5}},"$ref":"https://example.invalid/schema?x=1#target"}"#,r#"6"#,false)?
+    root_id_case(r#"{"$id":"urn:wood:resource","$defs":{"~/雪":{"properties":{"a":true}}},"$ref":"urn:wood:resource#/$defs/~0~1%E9%9B%AA","unevaluatedProperties":false}"#,r#"{"a":1}"#,true)?
+    root_id_case(r#"{"$id":"urn:wood:resource","$defs":{"~/雪":{"properties":{"a":true}}},"$ref":"urn:wood:resource#/$defs/~0~1%E9%9B%AA","unevaluatedProperties":false}"#,r#"{"a":1,"b":2}"#,false)?
+    root_id_case(r#"{"$id":"urn:wood:resource","$defs":{"a":{"$anchor":"items","prefixItems":[true,true]}},"$ref":"urn:wood:resource#items","unevaluatedItems":false}"#,r#"[0,1]"#,true)?
+    root_id_case(r#"{"$id":"urn:wood:resource","$defs":{"a":{"$anchor":"items","prefixItems":[true,true]}},"$ref":"urn:wood:resource#items","unevaluatedItems":false}"#,r#"[0,1,2]"#,false)?
+    root_id_case(r#"{"$id":"https://example.invalid/schema","properties":{"a":{"type":"string"}},"$defs":{"b":{"properties":{"b":true}}},"allOf":[{"$ref":"https://example.invalid/schema#/$defs/b"}],"unevaluatedProperties":false}"#,r#"{"a":"a","b":2}"#,true)?
+    root_id_case(r#"{"$id":"https://example.invalid/schema","properties":{"a":{"type":"string"}},"$defs":{"b":{"properties":{"b":true}}},"allOf":[{"$ref":"https://example.invalid/schema#/$defs/b"}],"unevaluatedProperties":false}"#,r#"{"a":"a","b":2,"c":3}"#,false)?
+}
+
+
+test "root identifier rejects malformed absolute names and unknown resource scopes" {
+    for source in [
+        r#"{"$id":true}"#,
+        r#"{"$id":"https://example.invalid/schema#bad"}"#,
+        r#"{"$id":"https://example.invalid/bad%GG"}"#,
+        r#"{"$id":"https://example.invalid/bad|path"}"#,
+        r#"{"$id":"https://example.invalid/雪"}"#,
+        r#"{"$id":"https://example.invalid/bad path"}"#,
+    ] {
+        let invalid=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path=="/$$id",_=>?,
+        }
+        assert invalid
+    }
+    for pair in [
+        (r#"{"$id":"relative/schema.json"}"#,"/$$id"),
+        (r#"{"$id":"https://example.invalid/schema","$defs":{"nested":{"$id":"https://example.invalid/nested"}}}"#,"/$$defs/nested/$$id"),
+        (r#"{"$id":"https://example.invalid/schema","$ref":"other.json"}"#,"/$$ref"),
+        (r#"{"$id":"https://example.invalid/schema","$ref":"https://example.invalid/other"}"#,"/$$ref"),
+        (r#"{"$id":"https://example.invalid/schema","$ref":"https://example.invalid/schema-other"}"#,"/$$ref"),
+        (r#"{"$id":"https://example.invalid/schema","$ref":"https://EXAMPLE.invalid/schema"}"#,"/$$ref"),
+        (r#"{"$id":"https://example.invalid/schema","$ref":"https://example.invalid/schema?alias"}"#,"/$$ref"),
+        (r#"{"$id":"https://example.invalid/schema","$dynamicRef":"\u0023foo"}"#,"/$$dynamicRef"),
+    ] {
+        let (source,path)=pair
+        let refused=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {
+            ValidationError.Unsupported{schema_path}=>schema_path==path,_=>?,
+        }
+        assert refused
+    }
+    // Resource identity is exact string equality, never a prefix match,
+    // case-fold, path resolution or query mutation.
+    let missing=Schema.parse(r#"{"$id":"urn:wood:test","$ref":"urn:wood:test#/$defs/missing","$defs":{}}"#)?
+    let invalid=try {check_schema(missing,100000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/$$ref",_=>?,
+    }
+    assert invalid
+}
+
+test "root identifier admission and exact resource lookup share bounded work" {
+    let schema=Schema.parse(r#"{"$id":"urn:wood:test","$defs":{"base":{"properties":{"a":true}}},"$ref":"urn:wood:test#/$defs/base","unevaluatedProperties":false}"#)?
+    let limited=try {check_schema(schema,50u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limited
+    let prepared=prepare_schema(schema,100000u64)?
+    let value=wood.json.parse(r#"{"a":1}"#)?
+    validate_prepared(prepared,value,100000u64)?
+    let capped=try {validate_prepared(prepared,value,prepared.admission_work())?;false} catch {
+        ValidationError.Limit=>true,_=>?,
+    }
+    assert capped
+    let recursive=Schema.parse(r#"{"$id":"urn:wood:cycle","$ref":"urn:wood:cycle","unevaluatedProperties":false}"#)?
+    let prepared=prepare_schema(recursive,100000u64)?
+    let limit=try {validate_prepared(prepared,value,1000000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limit
+}

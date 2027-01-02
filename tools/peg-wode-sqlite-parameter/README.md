@@ -60,3 +60,22 @@ rejects such potential Unicode optimizer interactions (source-code prediction,
 not a compiled admission verdict). Do not silently weaken that guard, rewrite
 these rules or claim a generated PostgreSQL lexer. No full SQL bundle code
 execution is implied by either closure.
+
+## Verified implementation receipt
+
+On Wood main `3aafaedc373d54147d4a6dd521a7411152c275f4` plus this
+isolated exact source overlay, the pinned Blood 0.0.30 compiler checked
+both `wood.lang.sqlite.lex` and separate importer
+`wood.examples.sqlite_parameter`; each linted with zero findings.
+Native tests passed 3/3 and 1/1 respectively, including all 589 independent
+UTF-16 oracle inputs. `blood pkg lock` verified five external dependencies
+and kept the original workspace lock byte-identical. The generated code
+has no runtime dependency on PEG or on host facilities.
+
+Freestanding `wasm32-unknown-unknown` release build of
+`wood.examples.sqlite_parameter.wood_sqlite_parameter_smoke` produced
+31,496 bytes (SHA-256
+`82ad805eafcc2bdd2c7e1975f259e4ded72c25119739aa605eb0d32307ceaec6`).
+Actual Wasmtime and Node WebAssembly independently returned 1 with zero
+imports. This is a portable lexical consumer receipt, not a browser or SQL
+parser conformance test.

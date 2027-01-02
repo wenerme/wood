@@ -1,0 +1,20 @@
+namespace wood.examples.anthropic_client_tools_probe
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let b=wood.api.anthropic.messages.BashTool{options:wood.api.anthropic.messages.ClientToolOptions{strict:.Set{value:false}}}
+    let e=wood.api.anthropic.messages.TextEditorTool{version:.V20250728,max_characters:.Set{value:0}}
+    let req=wood.api.anthropic.messages.Request.new("fixture",16,[])
+    req.tools=.Set{value:[.Bash{tool:b},.TextEditor{tool:e}]}
+    let raw=r#"{"model":"fixture","max_tokens":16,"messages":[],"tools":[{"type":"bash_20250124","name":"bash","strict":false},{"type":"text_editor_20250728","name":"str_replace_based_edit_tool","max_characters":0}]}"#
+    if req.encode()?!=raw{return false}
+    let read=wood.api.anthropic.messages.Request.decode(raw)?
+    let .Set{value:tools}=read.tools else{return false}
+    let .Bash{tool:bb}=tools[0] else{return false}
+    let .TextEditor{tool:ee}=tools[1] else{return false}
+    bb.options.strict==.Set{value:false}&&ee.max_characters==.Set{value:0u64}&&read.encode()?==raw
+}
+@export("wood_anthropic_client_tools_probe")
+pub fn wood_anthropic_client_tools_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Anthropic client tool declaration probe" {assert probe()?}

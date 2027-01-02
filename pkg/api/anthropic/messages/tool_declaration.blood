@@ -3,6 +3,8 @@ namespace wood.api.anthropic.messages
 /// Stable custom and selected stable hosted tool declarations; other hosted/future declarations opaque.
 pub enum ToolDeclaration {
     Custom {tool:CustomTool}
+    Bash {tool:BashTool}
+    TextEditor {tool:TextEditorTool}
     Memory {tool:MemoryTool}
     Wait {tool:WaitTool}
     WebSearch {tool:WebSearchTool}
@@ -15,19 +17,21 @@ pub fn ToolDeclaration.from_value(v:std.json.Value)->ToolDeclaration fails {wood
     match wood.api.wire.field_string(v,"type")? {
         .Unchanged=>.Custom{tool:CustomTool.from_value(v)?},
         .Clear=>.Custom{tool:CustomTool.from_value(v)?},
-        .Set{value}=>{if value=="custom" {return .Custom{tool:CustomTool.from_value(v)?}};if value=="memory_20250818"{return .Memory{tool:MemoryTool.from_value(v)?}};if value=="wait_20261101"{return .Wait{tool:WaitTool.from_value(v)?}};if is_web_search_version(value){return .WebSearch{tool:WebSearchTool.from_value(v)?}};if is_web_fetch_version(value){return .WebFetch{tool:WebFetchTool.from_value(v)?}};if tool_search_variant(value).is_some(){return .ToolSearch{tool:ToolSearchTool.from_value(v)?}};if code_execution_version(value).is_some(){return .CodeExecution{tool:CodeExecutionTool.from_value(v)?}};.Opaque{kind:value.clone(),extensions:wood.api.wire.Extensions.from_object(v,["type"])?}},
+        .Set{value}=>{if value=="custom" {return .Custom{tool:CustomTool.from_value(v)?}};if value=="bash_20250124"{return .Bash{tool:BashTool.from_value(v)?}};if text_editor_version(value).is_some(){return .TextEditor{tool:TextEditorTool.from_value(v)?}};if value=="memory_20250818"{return .Memory{tool:MemoryTool.from_value(v)?}};if value=="wait_20261101"{return .Wait{tool:WaitTool.from_value(v)?}};if is_web_search_version(value){return .WebSearch{tool:WebSearchTool.from_value(v)?}};if is_web_fetch_version(value){return .WebFetch{tool:WebFetchTool.from_value(v)?}};if tool_search_variant(value).is_some(){return .ToolSearch{tool:ToolSearchTool.from_value(v)?}};if code_execution_version(value).is_some(){return .CodeExecution{tool:CodeExecutionTool.from_value(v)?}};.Opaque{kind:value.clone(),extensions:wood.api.wire.Extensions.from_object(v,["type"])?}},
     }
 }
 pub fn ToolDeclaration.to_value(v:ToolDeclaration)->std.json.Value fails {wood.api.wire.WireError} {
     match v {
         .Custom{tool}=>tool.to_value()?,
+        .Bash{tool}=>tool.to_value()?,
+        .TextEditor{tool}=>tool.to_value()?,
         .Memory{tool}=>tool.to_value()?,
         .Wait{tool}=>tool.to_value()?,
         .WebSearch{tool}=>tool.to_value()?,
         .WebFetch{tool}=>tool.to_value()?,
         .ToolSearch{tool}=>tool.to_value()?,
         .CodeExecution{tool}=>tool.to_value()?,
-        .Opaque{kind,extensions}=>{if kind=="custom" || kind=="memory_20250818" || kind=="wait_20261101" || is_web_search_version(kind) || is_web_fetch_version(kind) || tool_search_variant(kind).is_some() || code_execution_version(kind).is_some() {fail .WrongProtocol{expected:"typed known tool declaration"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
+        .Opaque{kind,extensions}=>{if kind=="custom" || kind=="bash_20250124" || text_editor_version(kind).is_some() || kind=="memory_20250818" || kind=="wait_20261101" || is_web_search_version(kind) || is_web_fetch_version(kind) || tool_search_variant(kind).is_some() || code_execution_version(kind).is_some() {fail .WrongProtocol{expected:"typed known tool declaration"}};let b=std.json.object();b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
     }
 }
 pub fn ToolDeclaration.decode(text:str)->ToolDeclaration fails {std.json.Bad,wood.api.wire.WireError} {ToolDeclaration.from_value(wood.api.wire.parse_object(text)?)?}

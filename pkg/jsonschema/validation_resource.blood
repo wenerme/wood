@@ -1,0 +1,82 @@
+namespace wood.jsonschema
+
+// RFC3986 path/query components admit pchar plus slash (and question
+// mark in the query). The pinned standard parser already separates
+// authority, query and fragment; validate the remaining raw URI bytes
+// explicitly rather than accepting WHATWG URL normalization.
+priv fn identifier_component(component:str,path:str,mut budget:u64) fails {ValidationError} {
+    spend(mut budget,component.len()+1u64)?
+    let i=0u64
+    while i<component.len() {
+        let byte=component.byte(i)
+        if byte==37u8 {
+            if i+2u64>=component.len(){fail .InvalidSchema{schema_path:path.clone()}}
+            if hex_digit(component.byte(i+1u64)).is_none()||hex_digit(component.byte(i+2u64)).is_none(){
+                fail .InvalidSchema{schema_path:path.clone()}
+            }
+            i=i+3u64
+        } else {
+            if !fragment_ascii(byte){fail .InvalidSchema{schema_path:path.clone()}}
+            i=i+1u64
+        }
+    }
+}
+
+// A single root identifier may name the supplied document. No base URI
+// is supplied by the host, so relative identifiers are unsupported.
+// Retain exact lexical identity, except an optional empty fragment.
+// The RFC3986 parser is std.url.parse_view, not WHATWG parse/resolve.
+priv fn root_identifier(raw:std.json.Value,path:str,mut budget:u64)->str fails {ValidationError} {
+    let .Str{value:id}=raw else {fail .InvalidSchema{schema_path:path.clone()}}
+    spend(mut budget,id.len()+1u64)?
+    if id.len()>4096u64{fail .Limit}
+    let colon=false
+    for i in 0u64..id.len() {
+        let byte=id.byte(i)
+        if byte>=128u8||byte<=32u8||byte==127u8||byte==92u8 {
+            fail .InvalidSchema{schema_path:path.clone()}
+        }
+        if !colon {
+            if byte==58u8 {
+                colon=true
+            } else if byte==47u8||byte==63u8||byte==35u8 {
+                fail .Unsupported{schema_path:path.clone()}
+            }
+        }
+    }
+    if !colon{fail .Unsupported{schema_path:path.clone()}}
+    // Bound the parser's linear passes, including authority and port
+    // handling. No unbounded parsing or canonicalizing URL allocation.
+    spend(mut budget,id.len()*8u64+1u64)?
+    let parsed=std.url.parse_view(id) catch {
+        _=>fail .InvalidSchema{schema_path:path.clone()},
+    }
+    identifier_component(parsed.path,path,mut budget)?
+    if parsed.query is .Some(query){identifier_component(query,path,mut budget)?}
+    if parsed.fragment is .Some(fragment) {
+        if !fragment.is_empty(){fail .InvalidSchema{schema_path:path.clone()}}
+        spend(mut budget,id.len())?
+        return id[0u64..id.len()-1u64].clone()
+    }
+    spend(mut budget,id.len()+1u64)?
+    id.clone()
+}
+
+// Match exact authored root identity, never fetch or resolve a URI
+// relative to it. A matching absolute resource name can be reduced to
+// the same fragment parser already used by root-local references.
+priv fn parse_schema_reference(root:std.json.Value,raw:std.json.Value,path:str,mut budget:u64)->LocalReference fails {ValidationError} {
+    let .Str{value:uri}=raw else {fail .InvalidSchema{schema_path:path.clone()}}
+    if uri.starts_with("#"){return parse_reference(raw,path,mut budget)?}
+    spend(mut budget,uri.len()+1u64)?
+    if uri.len()>4096u64{fail .Limit}
+    lookup_cost(root,"$$id",mut budget)?
+    let .Some(id)=root.get_view("$$id") else {fail .Unsupported{schema_path:path.clone()}}
+    let base=root_identifier(id,"/$$id",mut budget)?
+    spend(mut budget,uri.len()+base.len()+1u64)?
+    if uri==base{return parse_pointer_fragment("",path,mut budget)?}
+    if uri.len()>base.len()&&uri.starts_with(base)&&uri.byte(base.len())==35u8 {
+        return parse_reference_text(uri[base.len()..uri.len()],path,mut budget)?
+    }
+    fail .Unsupported{schema_path:path.clone()}
+}
