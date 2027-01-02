@@ -1,0 +1,17 @@
+namespace wood.api.google.operations
+
+test "versioned embedding route preserves body model identity and escapes model exactly once" {
+    let request=wood.api.google.embed_content.Request.new("models/a:b%20",wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part.new_text("fixture")]))
+    let client=wood.req.Client.new("https://fixture.invalid")
+    let opts=wood.req.Options.new()
+    let direct=prepare_embed_versioned(client,opts,"v1beta",request)?
+    assert direct.url=="https://fixture.invalid/v1beta/models/a%3Ab%2520:embedContent"
+    let batch=wood.api.google.embed_content.BatchRequest.new([request])
+    let versioned=prepare_batch_embed_versioned(client,opts,"v1beta","a:b%20",batch)?
+    let legacy=prepare_batch_embed(wood.req.Client.new("https://fixture.invalid/v1beta"),opts,"models/a:b%20",batch)?
+    assert versioned.url==legacy.url && versioned.body==legacy.body
+    let wrong:Option<wood.req.Request> = try prepare_batch_embed_versioned(client,opts,"v1beta","other",batch)
+    assert wrong is .None
+    let invalid:Option<wood.req.Request> = try prepare_batch_embed_versioned(client,opts,"v1beta","models/a/b",batch)
+    assert invalid is .None
+}

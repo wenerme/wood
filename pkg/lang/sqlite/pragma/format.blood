@@ -1,0 +1,54 @@
+namespace wood.lang.sqlite.pragma
+
+priv fn append_text(mut out:Vec<u16>,text:str){
+    for unit in std.utf16.utf8_to_utf16(text){out.push(unit)}
+}
+priv fn append_name(mut out:Vec<u16>,token:wood.lang.sqlite.lex.identifier.Token) fails {Error}{
+    let units=wood.lang.sqlite.lex.identifier.format_units(token) catch{_=>fail .InvalidIdentifier}
+    for unit in units{out.push(unit)}
+}
+priv fn append_value(mut out:Vec<u16>,value:Value) fails {Error}{
+    match value{
+        .Number{token}=>{
+            let raw=token.raw()
+            let units=std.utf16.utf8_to_utf16(raw)
+            for unit in units{if unit==95u16{fail .InvalidLiteral}}
+            // Public SignedToken may have been modified. Require validated,
+            // normalized spelling before rendering it as a PRAGMA argument.
+            let verified=signed(units)?
+            if verified.raw()!=raw||verified.number.kind!=token.number.kind{fail .InvalidLiteral}
+            append_text(mut out,raw)
+        },
+        .Name{value:name}=>{
+            match name{
+                .Identifier{token}=>append_name(mut out,token)?,
+                .Reserved{kind,raw}=>{
+                    let check=reserved_kind(std.utf16.utf8_to_utf16(raw))
+                    if check!=.Some(kind){fail .InvalidIdentifier}
+                    append_text(mut out,raw)
+                },
+            }
+        },
+    }
+}
+/// Canonical Wode formatting preserves quote style, numeric spelling, and
+/// argument form. It does not execute or validate against a live database.
+pub fn format_units(statement:Statement)->Vec<u16> fails {Error}{
+    let out=Vec.new<u16>()
+    append_text(mut out,"PRAGMA ")
+    if statement.name.parts.is_empty()||statement.name.parts.len()>2u64{fail .InvalidIdentifier}
+    for i in 0u64..statement.name.parts.len(){
+        if i>0u64{out.push(46u16)}
+        append_name(mut out,statement.name.parts[i])?
+    }
+    if statement.argument is .Some(argument){
+        match argument.style{
+            .Equals=>{append_text(mut out," = ");append_value(mut out,argument.value)?},
+            .Parentheses=>{out.push(40u16);append_value(mut out,argument.value)?;out.push(41u16)},
+        }
+    }
+    out
+}
+pub fn format_utf8(statement:Statement)->str fails {Error,std.Malformed}{
+    std.utf16.utf16_to_utf8_strict(format_units(statement)?)?
+}

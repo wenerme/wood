@@ -1,0 +1,366 @@
+{
+  "revision": "52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d",
+  "peggyVersion": "5.1.1",
+  "spans": [
+    {
+      "path": "grammar/write.peggy",
+      "name": "WritePragma",
+      "start": 3769,
+      "end": 3914,
+      "source": "WritePragma\n  = W_PRAGMA _ name:QualifiedName argument:(_ @WritePragmaArgument)? {\n      return at({ type: 'Pragma', name, ...argument });\n    }\n"
+    },
+    {
+      "path": "grammar/write.peggy",
+      "name": "WritePragmaArgument",
+      "start": 3915,
+      "end": 4076,
+      "source": "WritePragmaArgument\n  = '=' _ value:WritePragmaValue { return { style: '=', value }; }\n  / '(' _ value:WritePragmaValue _ ')' { return { style: '()', value }; }\n"
+    },
+    {
+      "path": "grammar/write.peggy",
+      "name": "WritePragmaValue",
+      "start": 4077,
+      "end": 4269,
+      "source": "WritePragmaValue\n  = value:SignedNumber &{ return !value.includes('_'); } { return at({ type: 'PragmaNumber', value }); }\n  / name:WritePragmaName { return at({ type: 'PragmaName', name }); }\n"
+    },
+    {
+      "path": "grammar/write.peggy",
+      "name": "WritePragmaName",
+      "start": 4270,
+      "end": 4368,
+      "source": "WritePragmaName\n  = ObjectIdentifier\n  / name:$(W_ON / W_DELETE / W_DEFAULT) { return { name }; }\n"
+    },
+    {
+      "path": "grammar/write.peggy",
+      "name": "W_DEFAULT",
+      "start": 5513,
+      "end": 5548,
+      "source": "W_DEFAULT = 'DEFAULT'i !ident_part\n"
+    },
+    {
+      "path": "grammar/write.peggy",
+      "name": "W_DELETE",
+      "start": 5585,
+      "end": 5618,
+      "source": "W_DELETE = 'DELETE'i !ident_part\n"
+    },
+    {
+      "path": "grammar/write.peggy",
+      "name": "W_ON",
+      "start": 6027,
+      "end": 6052,
+      "source": "W_ON = 'ON'i !ident_part\n"
+    },
+    {
+      "path": "grammar/write.peggy",
+      "name": "W_PRAGMA",
+      "start": 6077,
+      "end": 6110,
+      "source": "W_PRAGMA = 'PRAGMA'i !ident_part\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "_",
+      "start": 95,
+      "end": 139,
+      "source": "_ = (white / line_comment / block_comment)*\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "white",
+      "start": 184,
+      "end": 210,
+      "source": "white = [ \\t\\r\\n\\f\\uFEFF]\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "line_comment",
+      "start": 210,
+      "end": 239,
+      "source": "line_comment = '--' [^\\n\\0]*\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "block_comment",
+      "start": 239,
+      "end": 290,
+      "source": "block_comment = '/*' &. (!'*/' [^\\0])* ('*/' / !.)\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "Identifier",
+      "start": 383,
+      "end": 717,
+      "source": "Identifier \"identifier\"\n  = name:bare_name { return { name }; }\n  / '\"' content:$(('\"\"' / [^\"\\0])*) '\"' { return { name: content.replaceAll('\"\"', '\"'), quote: '\"' }; }\n  / '`' content:$(('``' / [^`\\0])*) '`' { return { name: content.replaceAll('``', '`'), quote: '`' }; }\n  / '[' name:$([^\\]\\0]*) ']' { return { name, quote: '[' }; }\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "ObjectIdentifier",
+      "start": 718,
+      "end": 801,
+      "source": "ObjectIdentifier = Identifier / name:string_value { return { name, quote: \"'\" }; }\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "QualifiedName",
+      "start": 802,
+      "end": 924,
+      "source": "QualifiedName = first:ObjectIdentifier second:(_ '.' _ @ObjectIdentifier)? { return second ? [first, second] : [first]; }\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "bare_name",
+      "start": 1076,
+      "end": 1191,
+      "source": "bare_name = !('x'i \"'\") name:$(ident_start ident_part*) &{ return isSqliteBareIdentifier(name); } { return name; }\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "ident_start",
+      "start": 1285,
+      "end": 1322,
+      "source": "ident_start = [A-Za-z_\\u0080-\\uFFFF]\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "ident_part",
+      "start": 1322,
+      "end": 1362,
+      "source": "ident_part = [A-Za-z_0-9$\\u0080-\\uFFFF]\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "string_value",
+      "start": 2072,
+      "end": 2178,
+      "source": "string_value \"string literal\" = \"'\" body:$( (\"''\" / [^'\\0])* ) \"'\" { return body.replaceAll(\"''\", \"'\"); }\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "SignedNumber",
+      "start": 2273,
+      "end": 2352,
+      "source": "SignedNumber = sign:('+' / '-')? _ n:number_token { return (sign ?? '') + n; }\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "number_token",
+      "start": 2352,
+      "end": 2540,
+      "source": "number_token \"number\"\n  = value:$((('0x'i hex_digits) / decimal_number) !ident_part) {\n      if (!isSqliteNumber(value)) error('invalid SQLite numeric literal');\n      return value;\n    }\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "hex_digits",
+      "start": 2540,
+      "end": 2585,
+      "source": "hex_digits = [0-9A-Fa-f] ('_'? [0-9A-Fa-f])*\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "digits",
+      "start": 2585,
+      "end": 2614,
+      "source": "digits = [0-9] ('_'? [0-9])*\n"
+    },
+    {
+      "path": "grammar/tokens.peggy",
+      "name": "decimal_number",
+      "start": 2614,
+      "end": 2689,
+      "source": "decimal_number = (digits ('.' digits?)? / '.' digits) ([eE] [+-]? digits)?\n"
+    }
+  ],
+  "closureSha256": "545cfb44c2cee1de70df98de609b5075592e0b4e73b2310fe5367fdec21bb29d",
+  "helpers": {
+    "at": "906153761088220c31447759bc71a97e34aaf44e8f4675ad973c655c3b726302",
+    "identifier": "86edb13c4afdbc95b6fe7d2f4755a4742ef7451f61d3f49536aeb419adc57c57",
+    "number": "1034c75daea82388390aea7db71343dd0208d4d1c6c4fa694c3a8633c9a6af41",
+    "formatter": "0949cf6565c8864065efcb469e7eb572fdcd582f29d40e24d823f6146ba7e0d4"
+  },
+  "bindings": [
+    {
+      "kind": "action",
+      "start": 81,
+      "end": 144,
+      "expected_body": "\n      return at({ type: 'Pragma', name, ...argument });\n    ",
+      "function_name": "hook_pragma",
+      "labels": [
+        "name",
+        "argument"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 198,
+      "end": 231,
+      "expected_body": " return { style: '=', value }; ",
+      "function_name": "hook_equals",
+      "labels": [
+        "value"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 271,
+      "end": 305,
+      "expected_body": " return { style: '()', value }; ",
+      "function_name": "hook_parens",
+      "labels": [
+        "value"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 380,
+      "end": 427,
+      "expected_body": " return at({ type: 'PragmaNumber', value }); ",
+      "function_name": "hook_value_number",
+      "labels": [
+        "value"
+      ]
+    },
+    {
+      "kind": "positive_predicate",
+      "start": 347,
+      "end": 379,
+      "expected_body": " return !value.includes('_'); ",
+      "function_name": "hook_no_underscore",
+      "labels": [
+        "value"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 453,
+      "end": 497,
+      "expected_body": " return at({ type: 'PragmaName', name }); ",
+      "function_name": "hook_value_name",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 575,
+      "end": 595,
+      "expected_body": " return { name }; ",
+      "function_name": "hook_name_raw",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 915,
+      "end": 935,
+      "expected_body": " return { name }; ",
+      "function_name": "hook_name_raw",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 976,
+      "end": 1039,
+      "expected_body": " return { name: content.replaceAll('\"\"', '\"'), quote: '\"' }; ",
+      "function_name": "hook_name_double",
+      "labels": [
+        "content"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1080,
+      "end": 1143,
+      "expected_body": " return { name: content.replaceAll('``', '`'), quote: '`' }; ",
+      "function_name": "hook_name_backtick",
+      "labels": [
+        "content"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1173,
+      "end": 1205,
+      "expected_body": " return { name, quote: '[' }; ",
+      "function_name": "hook_name_bracket",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1256,
+      "end": 1288,
+      "expected_body": " return { name, quote: \"'\" }; ",
+      "function_name": "hook_name_single",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1364,
+      "end": 1410,
+      "expected_body": " return second ? [first, second] : [first]; ",
+      "function_name": "hook_qualified",
+      "labels": [
+        "first",
+        "second"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1509,
+      "end": 1525,
+      "expected_body": " return name; ",
+      "function_name": "hook_text",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "positive_predicate",
+      "start": 1468,
+      "end": 1508,
+      "expected_body": " return isSqliteBareIdentifier(name); ",
+      "function_name": "hook_allowed",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1670,
+      "end": 1708,
+      "expected_body": " return body.replaceAll(\"''\", \"'\"); ",
+      "function_name": "hook_string",
+      "labels": [
+        "body"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1759,
+      "end": 1787,
+      "expected_body": " return (sign ?? '') + n; ",
+      "function_name": "hook_signed",
+      "labels": [
+        "sign",
+        "n"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1873,
+      "end": 1975,
+      "expected_body": "\n      if (!isSqliteNumber(value)) error('invalid SQLite numeric literal');\n      return value;\n    ",
+      "function_name": "hook_number",
+      "labels": [
+        "value"
+      ]
+    }
+  ]
+}

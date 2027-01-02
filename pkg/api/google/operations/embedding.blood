@@ -81,3 +81,36 @@ pub fn decode_batch_embed(raw:wood.req.Response)->Outcome<wood.api.google.embed_
     let .Some(value)=parsed else {return .InvalidBody{raw:raw.clone(),reason:.InvalidNativeBody}}
     .Success{raw:raw.clone(),value:move value}
 }
+
+/// Explicit versioned routes share the same unversioned base with Models,
+/// GenerateContent and Interactions. The native model resource in the body
+/// remains authoritative; the SDK bare-ID convenience is route-only.
+pub fn embed_versioned_operation()->wood.req.Operation{
+    let op=embed_operation()
+    op.path=[.Parameter{name:"api_version"},.Literal{value:"models"},.CustomVerb{name:"model",verb:"embedContent"}]
+    op
+}
+pub fn batch_embed_versioned_operation()->wood.req.Operation{
+    let op=batch_embed_operation()
+    op.path=[.Parameter{name:"api_version"},.Literal{value:"models"},.CustomVerb{name:"model",verb:"batchEmbedContents"}]
+    op
+}
+priv fn prepare_versioned_embedding_body(client:wood.req.Client,options:wood.req.Options,operation:wood.req.Operation,api_version:str,id:str,move body:std.json.Value)->wood.req.Request fails {wood.req.RequestError}{
+    let configured=options.clone()
+    configured.method=.Set{value:"POST"}
+    configured.body=.Set{value:.Json{value:move body}}
+    configured.query.push(.Remove{name:"alt"})
+    configured.headers.push(.Set{name:"accept",value:"application/json"})
+    configured.headers.push(.Set{name:"content-type",value:"application/json"})
+    wood.req.resolve(client,operation,configured,[wood.req.Field{name:"api_version",value:api_version.clone()},wood.req.Field{name:"model",value:id.clone()}])?
+}
+pub fn prepare_embed_versioned(client:wood.req.Client,options:wood.req.Options,api_version:str,value:wood.api.google.embed_content.Request)->wood.req.Request fails {wood.req.RequestError,wood.api.wire.WireError}{
+    prepare_versioned_embedding_body(client,options,embed_versioned_operation(),api_version,model_id(value.model)?,value.to_value()?)?
+}
+pub fn prepare_batch_embed_versioned(client:wood.req.Client,options:wood.req.Options,api_version:str,model:str,value:wood.api.google.embed_content.BatchRequest)->wood.req.Request fails {wood.req.RequestError,wood.api.wire.WireError}{
+    let id=generate_model_id(model)?
+    let resource="models/"
+    resource.push(id)
+    value.validate_models(resource)?
+    prepare_versioned_embedding_body(client,options,batch_embed_versioned_operation(),api_version,id,value.to_value()?)?
+}

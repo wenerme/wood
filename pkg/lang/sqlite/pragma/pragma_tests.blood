@@ -1,0 +1,93 @@
+namespace wood.lang.sqlite.pragma
+
+priv fn append_units(mut output:Vec<u16>,units:Vec<u16>){
+    output.push(units.len().to_u16())
+    for unit in units{output.push(unit)}
+}
+priv fn append_token(mut output:Vec<u16>,token:wood.lang.sqlite.lex.identifier.Token){
+    output.push(match token.quote{.Bare=>0u16,.Double=>1u16,.Backtick=>2u16,.Bracket=>3u16,.Single=>4u16})
+    append_units(mut output,token.utf16())
+}
+priv fn signature(statement:Statement)->Vec<u16>{
+    let output=Vec.new<u16>()
+    output.push(statement.name.parts.len().to_u16())
+    for token in statement.name.parts{append_token(mut output,token)}
+    match statement.argument{
+        .None=>output.push(0u16),
+        .Some(argument)=>{
+            output.push(match argument.style{.Equals=>1u16,.Parentheses=>2u16})
+            match argument.value{
+                .Number{token}=>{
+                    output.push(1u16)
+                    append_units(mut output,std.utf16.utf8_to_utf16(token.raw()))
+                },
+                .Name{value}=>{
+                    output.push(2u16)
+                    match value{
+                        .Identifier{token}=>append_token(mut output,token),
+                        .Reserved{kind,raw}=>{
+                            output.push(0u16)
+                            append_units(mut output,std.utf16.utf8_to_utf16(raw))
+                            assert reserved_kind(std.utf16.utf8_to_utf16(raw))==.Some(kind)
+                        },
+                    }
+                },
+            }
+        },
+    }
+    output
+}
+
+test "exact pinned Wode PRAGMA typed AST, nested locations, formatting and readback"{
+    let accepted=0u64
+    let rejected=0u64
+    let invalid=0u64
+    for group in 0u64..case_groups(){
+        for c in cases(group){
+            let actual:Result<Option<Statement>,Error> =try parse_units(c.input,true)
+            match c.expected{
+                .Mismatch=>{assert actual is .Ok(.None);rejected=rejected+1u64},
+                .InvalidLiteral=>{assert actual is .Err(.InvalidLiteral);invalid=invalid+1u64},
+                .Accepted{signature:expected,formatted,value_loc}=>{
+                    let .Ok(.Some(stmt))=actual else{assert false;return}
+                    assert signature(stmt)==expected
+                    assert stmt.loc==.Some(wood.lang.sqlite.lex.literal.Span{start:0u64,end:c.input.len()})
+                    match stmt.argument{
+                        .None=>assert value_loc is .None,
+                        .Some(arg)=>assert arg.loc==value_loc,
+                    }
+                    let rendered=format_units(stmt)?
+                    assert rendered==formatted
+                    let .Some(reparsed)=parse_units(rendered,false)? else{assert false;return}
+                    assert reparsed.loc is .None
+                    if reparsed.argument is .Some(arg){assert arg.loc is .None}
+                    assert signature(reparsed)==expected
+                    accepted=accepted+1u64
+                },
+            }
+        }
+    }
+    assert accepted==485u64
+    assert rejected==290u64
+    assert invalid==11u64
+}
+test "resource refusal, Unicode fidelity and reserved argument types"{
+    let oversized=Vec.filled<u16>(1048577u64,32u16)
+    let result:Result<Option<Statement>,Error> =try parse_units(oversized,false)
+    assert result is .Err(.InputLimit)
+    let .Some(stmt)=parse("PRAGMA user_version = -/*_*/2",true)? else{assert false;return}
+    assert format_utf8(stmt)? =="PRAGMA user_version = -2"
+    assert parse("PRAGMA user_version = 1_000",false)?.is_none()
+    let .Some(name)=parse("PRAGMA journal_mode(dElEtE)",false)? else{assert false;return}
+    let .Some(arg)=name.argument else{assert false;return}
+    let .Name{value:.Reserved{kind,raw}}=arg.value else{assert false;return}
+    assert kind==.Delete&&raw=="dElEtE"
+    let input=std.utf16.utf8_to_utf16("PRAGMA a(\"")
+    input.push(55296u16)
+    input.push(34u16)
+    input.push(41u16)
+    let .Some(lone)=parse_units(input,false)? else{assert false;return}
+    assert format_units(lone)? ==input
+    let encoded:Option<str> =try format_utf8(lone)
+    assert encoded is .None
+}

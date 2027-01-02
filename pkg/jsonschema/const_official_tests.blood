@@ -1,0 +1,68 @@
+namespace wood.jsonschema
+
+// Pinned official const goldens retain numeric lexemes, including signed zeros,
+// exact integer/float forms, Unicode escapes and nested Boolean distinction.
+priv fn const_official_case(schema:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let s=Schema.parse(schema)?
+    let v=wood.json.parse(input)?
+    let actual=try {validate(s,v,1000000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    assert actual==expected
+}
+
+test "pinned official const semantic equality vectors" {
+    const_official_case(r#"{"const":2}"#,r#"2"#,true)?
+    const_official_case(r#"{"const":2}"#,r#"5"#,false)?
+    const_official_case(r#"{"const":2}"#,r#""a""#,false)?
+    const_official_case(r#"{"const":{"foo":"bar","baz":"bax"}}"#,r#"{"foo":"bar","baz":"bax"}"#,true)?
+    const_official_case(r#"{"const":{"foo":"bar","baz":"bax"}}"#,r#"{"baz":"bax","foo":"bar"}"#,true)?
+    const_official_case(r#"{"const":{"foo":"bar","baz":"bax"}}"#,r#"{"foo":"bar"}"#,false)?
+    const_official_case(r#"{"const":{"foo":"bar","baz":"bax"}}"#,r#"[1,2]"#,false)?
+    const_official_case(r#"{"const":[{"foo":"bar"}]}"#,r#"[{"foo":"bar"}]"#,true)?
+    const_official_case(r#"{"const":[{"foo":"bar"}]}"#,r#"[2]"#,false)?
+    const_official_case(r#"{"const":[{"foo":"bar"}]}"#,r#"[1,2,3]"#,false)?
+    const_official_case(r#"{"const":null}"#,r#"null"#,true)?
+    const_official_case(r#"{"const":null}"#,r#"0"#,false)?
+    const_official_case(r#"{"const":false}"#,r#"false"#,true)?
+    const_official_case(r#"{"const":false}"#,r#"0"#,false)?
+    const_official_case(r#"{"const":false}"#,r#"0.0"#,false)?
+    const_official_case(r#"{"const":true}"#,r#"true"#,true)?
+    const_official_case(r#"{"const":true}"#,r#"1"#,false)?
+    const_official_case(r#"{"const":true}"#,r#"1.0"#,false)?
+    const_official_case(r#"{"const":[false]}"#,r#"[false]"#,true)?
+    const_official_case(r#"{"const":[false]}"#,r#"[0]"#,false)?
+    const_official_case(r#"{"const":[false]}"#,r#"[0.0]"#,false)?
+    const_official_case(r#"{"const":[true]}"#,r#"[true]"#,true)?
+    const_official_case(r#"{"const":[true]}"#,r#"[1]"#,false)?
+    const_official_case(r#"{"const":[true]}"#,r#"[1.0]"#,false)?
+    const_official_case(r#"{"const":{"a":false}}"#,r#"{"a":false}"#,true)?
+    const_official_case(r#"{"const":{"a":false}}"#,r#"{"a":0}"#,false)?
+    const_official_case(r#"{"const":{"a":false}}"#,r#"{"a":0.0}"#,false)?
+    const_official_case(r#"{"const":{"a":true}}"#,r#"{"a":true}"#,true)?
+    const_official_case(r#"{"const":{"a":true}}"#,r#"{"a":1}"#,false)?
+    const_official_case(r#"{"const":{"a":true}}"#,r#"{"a":1.0}"#,false)?
+    const_official_case(r#"{"const":0}"#,r#"false"#,false)?
+    const_official_case(r#"{"const":0}"#,r#"0"#,true)?
+    const_official_case(r#"{"const":0}"#,r#"0.0"#,true)?
+    const_official_case(r#"{"const":0}"#,r#"-0"#,true)?
+    const_official_case(r#"{"const":0}"#,r#"-0.0"#,true)?
+    const_official_case(r#"{"const":0}"#,r#"{}"#,false)?
+    const_official_case(r#"{"const":0}"#,r#"[]"#,false)?
+    const_official_case(r#"{"const":0}"#,r#""""#,false)?
+    const_official_case(r#"{"const":1}"#,r#"true"#,false)?
+    const_official_case(r#"{"const":1}"#,r#"1"#,true)?
+    const_official_case(r#"{"const":-2.0}"#,r#"-2"#,true)?
+    const_official_case(r#"{"const":-2.0}"#,r#"2"#,false)?
+    const_official_case(r#"{"const":-2.0}"#,r#"-2.0"#,true)?
+    const_official_case(r#"{"const":-2.0}"#,r#"2.0"#,false)?
+    const_official_case(r#"{"const":-2.0}"#,r#"-2.00001"#,false)?
+    const_official_case(r#"{"const":9007199254740992}"#,r#"9007199254740992"#,true)?
+    const_official_case(r#"{"const":9007199254740992}"#,r#"9007199254740991"#,false)?
+    const_official_case(r#"{"const":9007199254740992}"#,r#"9007199254740992.0"#,true)?
+    const_official_case(r#"{"const":9007199254740992}"#,r#"9007199254740991.0"#,false)?
+    const_official_case(r#"{"const":"hello\u0000there"}"#,r#""hello\u0000there""#,true)?
+    const_official_case(r#"{"const":"hello\u0000there"}"#,r#""hellothere""#,false)?
+    const_official_case(r#"{"const":"\u03bc","$comment":"U+03BC"}"#,r#""\u03bc""#,true)?
+    const_official_case(r#"{"const":"\u03bc","$comment":"U+03BC"}"#,r#""\u00b5""#,false)?
+    const_official_case(r#"{"const":"\u00e4","$comment":"U+00E4"}"#,r#""\u00e4""#,true)?
+    const_official_case(r#"{"const":"\u00e4","$comment":"U+00E4"}"#,r#""a\u0308""#,false)?
+}

@@ -1,0 +1,16 @@
+namespace wood.examples.sqlite_pragma
+priv fn smoke()->bool fails {wood.lang.sqlite.pragma.Error,std.Malformed}{
+    let .Some(stmt)=wood.lang.sqlite.pragma.parse("pragma main.user_version=+0xA",true)? else{return false}
+    let .Some(arg)=stmt.argument else{return false}
+    let .Number{token}=arg.value else{return false}
+    if token.raw()!="+0xA"{return false}
+    if wood.lang.sqlite.pragma.format_utf8(stmt)? !="PRAGMA main.user_version = +0xA"{return false}
+    let .Some(name)=wood.lang.sqlite.pragma.parse("PRAGMA journal_mode(dElEtE)",false)? else{return false}
+    let .Some(value)=name.argument else{return false}
+    let .Name{value:.Reserved{kind,raw}}=value.value else{return false}
+    kind==wood.lang.sqlite.pragma.Reserved.Delete&&raw=="dElEtE"
+}
+@export("wood_sqlite_pragma_smoke")
+pub fn wood_sqlite_pragma_smoke()->u32{let result:Option<bool> =try smoke();if result==.Some(true){1u32}else{0u32}}
+pub fn main()->u8{let result:Option<bool> =try smoke();if result==.Some(true){0u8}else{1u8}}
+test "independent PRAGMA parse and format consumer"{assert smoke()?}

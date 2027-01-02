@@ -1,0 +1,25 @@
+namespace wood.lang.sqlite.lex.identifier
+
+@derive(Copy,Eq,Show)
+pub enum FormatError { InvalidIdentifier }
+
+/// Format the pinned Wode identifier representation without changing quote
+/// style or case. UTF-16 code units preserve lone surrogate values.
+pub fn format_units(token:Token)->Vec<u16> fails {FormatError}{
+    let units=token.utf16()
+    let output=Vec.new<u16>()
+    let quote:u16=match token.quote{.Bare=>0u16,.Double=>34u16,.Backtick=>96u16,.Bracket=>91u16,.Single=>39u16}
+    if quote==0u16&&!is_bare_units(units){fail .InvalidIdentifier}
+    if quote!=0u16{output.push(quote)}
+    for unit in units{
+        if unit==0u16||(quote==91u16&&unit==93u16){fail .InvalidIdentifier}
+        output.push(unit)
+        if quote!=0u16&&quote!=91u16&&unit==quote{output.push(unit)}
+    }
+    if quote!=0u16{output.push(if quote==91u16{93u16}else{quote})}
+    output
+}
+
+pub fn format_utf8(token:Token)->str fails {FormatError,std.Malformed}{
+    std.utf16.utf16_to_utf8_strict(format_units(token)?)?
+}
