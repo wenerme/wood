@@ -1,11 +1,12 @@
 namespace wood.jsonschema
 
 // Self-contained JSON Pointer and static named-anchor references through
-// admitted schema locations. One exact root identity, no dynamic scopes or external data.
+// admitted schema locations and exact static absolute resource IDs. No dynamic scopes or external data.
 priv struct LocalReference {
     pub tokens: Vec<str>
     pub target_path: str
     pub anchor: Option<str> = .None
+    pub resource_path: str = ""
 }
 priv fn hex_digit(c:u8)->Option<u8> {
     if c>=48u8 && c<=57u8 {return .Some(c-48u8)}
@@ -132,7 +133,7 @@ priv fn resolve_reference_target(
     match keyword {
         "properties" | "dependentSchemas" | "$$defs" => {
             // Nested definitions are ordinary schema-map locations.
-            // They do not establish a new schema resource.
+            // A nested absolute identifier may establish a new resource.
             if index+1u64>=reference.tokens.len() {fail .Unsupported{schema_path:ref_path.clone()}}
             lookup_cost(current,keyword,mut budget)?
             let .Some(container)=current.get_view(keyword) else {fail .InvalidSchema{schema_path:ref_path.clone()}}
@@ -167,8 +168,15 @@ priv fn canonical_local_reference(root:std.json.Value,move reference:LocalRefere
     depth:u64,mut budget:u64,
 )->LocalReference fails {ValidationError} {
     if reference.anchor is .Some(name) {
-        let target=locate_anchor(root,name,ref_path,depth,mut budget)?
+        let target=locate_anchor(root,name,ref_path,reference.resource_path,depth,mut budget)?
         spend(mut budget,target.len()+1u64)?
+        return parse_pointer_fragment(target,ref_path,mut budget)?
+    }
+    if !reference.resource_path.is_empty() {
+        spend(mut budget,reference.resource_path.len()+reference.target_path.len()+1u64)?
+        let target=reference.resource_path.clone()
+        target.push(reference.target_path)
+        if target.len()>4096u64{fail .Limit}
         return parse_pointer_fragment(target,ref_path,mut budget)?
     }
     move reference

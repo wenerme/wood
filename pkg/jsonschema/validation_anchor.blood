@@ -41,13 +41,24 @@ priv fn anchor_child_path(path:str,member:str,mut budget:u64)->str fails {Valida
 // JSON object members under literal keywords such as default/enum/const.
 // No evaluation or ref following occurs here. Duplicate detection scans
 // the whole admitted shape instead of taking an arbitrary first match.
-priv fn search_anchor(current:std.json.Value,name:str,path:str,depth:u64,mut found:Option<str>,mut budget:u64) fails {ValidationError} {
+priv fn search_anchor(current:std.json.Value,name:str,path:str,resource_path:str,depth:u64,mut found:Option<str>,mut budget:u64) fails {ValidationError} {
     // DOM admission already limits tree depth. During evaluation the
     // search counts from the caller's existing evaluation depth, so its
     // temporary stack cannot exceed the shared recursion bound.
     if depth>128u64 {fail .Limit}
     spend(mut budget,1u64)?
     let .Object{keys,values}=current else {return}
+    spend(mut budget,path.len()+resource_path.len()+1u64)?
+    if path!=resource_path {
+        lookup_cost(current,"$$id",mut budget)?
+        // A nested resource owns its own anchors. Never search across
+        // that boundary, independently of member order.
+        if current.get_view("$$id") is .Some(id){
+            let id_path=anchor_child_path(path,"$$id",mut budget)?
+            let _=resource_identifier(id,id_path,mut budget)?
+            return
+        }
+    }
     for i in 0u64..keys.len(){
         let key=keys.get(i)
         let value=values.get(i)
@@ -66,11 +77,7 @@ priv fn search_anchor(current:std.json.Value,name:str,path:str,depth:u64,mut fou
             // Nested resource and dynamic resolution are explicitly unsupported
             // even if a reference is encountered before these declarations.
             "$$dynamicAnchor" | "$$dynamicRef" => fail .Unsupported{schema_path:anchor_child_path(path,key,mut budget)?},
-            "$$id"=>{
-                // The root identifier names this same document; nested
-                // identifiers would introduce unsupported resource scopes.
-                if !path.is_empty(){fail .Unsupported{schema_path:anchor_child_path(path,key,mut budget)?}}
-            },
+            "$$id"=>{}, // Scope admission is handled separately.
             "$$schema"=>{
                 if !path.is_empty(){fail .Unsupported{schema_path:anchor_child_path(path,key,mut budget)?}}
             },
@@ -79,7 +86,7 @@ priv fn search_anchor(current:std.json.Value,name:str,path:str,depth:u64,mut fou
                     let container=anchor_child_path(path,key,mut budget)?
                     for j in 0u64..names.len(){
                         let child=anchor_child_path(container,names.get(j),mut budget)?
-                        search_anchor(schemas.get(j),name,child,depth+1u64,mut found,mut budget)?
+                        search_anchor(schemas.get(j),name,child,resource_path,depth+1u64,mut found,mut budget)?
                     }
                 }
             },
@@ -88,22 +95,29 @@ priv fn search_anchor(current:std.json.Value,name:str,path:str,depth:u64,mut fou
                     let container=anchor_child_path(path,key,mut budget)?
                     for j in 0u64..items.len(){
                         let child=anchor_child_path(container,std.text.show(j),mut budget)?
-                        search_anchor(items.get(j),name,child,depth+1u64,mut found,mut budget)?
+                        search_anchor(items.get(j),name,child,resource_path,depth+1u64,mut found,mut budget)?
                     }
                 }
             },
             "items" | "contains" | "unevaluatedItems" | "additionalProperties" | "unevaluatedProperties" | "propertyNames" | "not" | "if" | "then" | "else" | "contentSchema"=>{
                 let child=anchor_child_path(path,key,mut budget)?
-                search_anchor(value,name,child,depth+1u64,mut found,mut budget)?
+                search_anchor(value,name,child,resource_path,depth+1u64,mut found,mut budget)?
             },
             _=>{}, // Other values are never interpreted as subschemas.
         }
     }
 }
 
-priv fn locate_anchor(root:std.json.Value,name:str,ref_path:str,depth:u64,mut budget:u64)->str fails {ValidationError} {
+priv fn locate_anchor(root:std.json.Value,name:str,ref_path:str,resource_path:str,depth:u64,mut budget:u64)->str fails {ValidationError} {
     let found:Option<str>=.None
-    search_anchor(root,name,"",depth,mut found,mut budget)?
+    if resource_path.is_empty(){
+        search_anchor(root,name,"","",depth,mut found,mut budget)?
+    } else {
+        let reference=parse_pointer_fragment(resource_path,ref_path,mut budget)?
+        let resolved_depth=depth
+        let resource=resolve_reference_target(root,reference,0u64,ref_path,mut resolved_depth,mut budget)?
+        search_anchor(resource,name,resource_path,resource_path,resolved_depth,mut found,mut budget)?
+    }
     let .Some(path)=found else {fail .InvalidSchema{schema_path:ref_path.clone()}}
     move path
 }
