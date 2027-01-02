@@ -40,6 +40,7 @@ test('native and freestanding WebAssembly execute the same Blood command definit
     ['service','type','info','unknown'],
     ['service','describe','retry'], ['service','describe','retry','--method','delay'],
     ['service','describe','retry','--operations'],
+    ['service','describe','retry','--operations','--read-only'], ['service','describe','retry','--read-only'],
     ['service','describe','retry','--metadata'],
     ['service','describe','retry','--wode-tools'],
     ['service','describe','retry','--wode-tools','--metadata'],

@@ -491,3 +491,14 @@ cases cover comment breaks, sign endings, the 63-unit limit and comparison
 normalization, with all earlier lexical references unchanged. Standalone
 Native/WASM consumers use no PEG runtime dependency. This is not SQL
 expression parsing or a precedence model.
+
+Opt-in private static start entries now avoid linking all start rules
+through a runtime selector for the measured SQLite facades. The
+[static-start receipt](../tools/peg-wode-sqlite-type-name/static-starts-receipt.json)
+records same-toolchain, same-flag A/B binaries: NamePath 96,496 → 70,499
+bytes (-26.94%), TypeName 102,429 → 87,462 (-14.61%); Identifier,
+Number and SignedNumber are byte-identical. 480 direct/dynamic
+capture/error/limit controls agree, all five consumer WASMs run, and
+45 existing no-flag generated outputs remain byte-identical. These
+measurements concern binary size, not runtime throughput or universal
+dead-code elimination.

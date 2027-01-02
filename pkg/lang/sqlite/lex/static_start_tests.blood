@@ -1,0 +1,61 @@
+namespace wood.lang.sqlite.lex.identifier
+
+priv fn same_capture(a:Capture,b:Capture)->bool{
+    match a{
+        .Text{units}=>match b{.Text{units:other}=>units==other,_=>false},
+        .Integer{value}=>match b{.Integer{value:other}=>value==other,_=>false},
+        .Null=>b is .Null,
+        .Undefined=>b is .Undefined,
+        .List{items}=>{
+            let .List{items:other}=b else{return false}
+            if items.len()!=other.len(){return false}
+            for i in 0u64..items.len(){if !same_capture(items[i],other[i]){return false}}
+            true
+        },
+    }
+}
+priv fn same_result(a:Result<Option<Capture>,RecognitionError>,b:Result<Option<Capture>,RecognitionError>)->bool{
+    match a{
+        .Err(error)=>match b{.Err(other)=>error==other,_=>false},
+        .Ok(.None)=>b is .Ok(.None),
+        .Ok(.Some(value))=>match b{.Ok(.Some(other))=>same_capture(value,other),_=>false},
+    }
+}
+priv fn static_probe(slot:u64,input:Vec<u16>,limits:RecognitionLimits)->Option<Capture> fails {RecognitionError}{
+    match slot{
+        0u64=>peg_parse_entry_0(input,limits)?,
+        1u64=>peg_parse_entry_1(input,limits)?,
+        2u64=>peg_parse_entry_2(input,limits)?,
+        3u64=>peg_parse_entry_3(input,limits)?,
+        4u64=>peg_parse_entry_4(input,limits)?,
+        5u64=>peg_parse_entry_5(input,limits)?,
+        _=>fail .InvalidStartRule,
+    }
+}
+test "six static starts equal dynamic results and resource refusals"{
+    let starts:Vec<str> = ["Identifier","ObjectIdentifier","QualifiedName","ColumnPath","TypeWord","TypeName"]
+    let inputs:Vec<Vec<u16>> = [[],std.utf16.utf8_to_utf16("a"),std.utf16.utf8_to_utf16("'a'"),std.utf16.utf8_to_utf16("a.b.c"),std.utf16.utf8_to_utf16("DOUBLE/*x*/PRECISION(- 1,+2)"),std.utf16.utf8_to_utf16("INT(0x123456789abcdef01!)"),std.utf16.utf8_to_utf16("SELECT"),[34u16,55296u16,34u16]]
+    let defaults=peg_limits_defaults()
+    let limits:Vec<RecognitionLimits> = [defaults,
+        RecognitionLimits{max_steps:0u64,max_depth:256u64,max_input_units:1048576u64},
+        RecognitionLimits{max_steps:10u64,max_depth:256u64,max_input_units:1048576u64},
+        RecognitionLimits{max_steps:100u64,max_depth:256u64,max_input_units:1048576u64},
+        RecognitionLimits{max_steps:1000000u64,max_depth:0u64,max_input_units:1048576u64},
+        RecognitionLimits{max_steps:1000000u64,max_depth:8u64,max_input_units:1048576u64},
+        RecognitionLimits{max_steps:1000000u64,max_depth:256u64,max_input_units:0u64},
+        RecognitionLimits{max_steps:1000001u64,max_depth:256u64,max_input_units:1048576u64},
+        RecognitionLimits{max_steps:1000000u64,max_depth:257u64,max_input_units:1048576u64},
+        RecognitionLimits{max_steps:1000000u64,max_depth:256u64,max_input_units:1048577u64}]
+    let checks=0u64
+    for slot in 0u64..starts.len(){
+        for input in inputs{
+            for limit in limits{
+                let dynamic:Result<Option<Capture>,RecognitionError> =try parse_capture_with(input,.Some(std.utf16.utf8_to_utf16(starts[slot])),limit)
+                let direct:Result<Option<Capture>,RecognitionError> =try static_probe(slot,input,limit)
+                assert same_result(dynamic,direct)
+                checks=checks+1u64
+            }
+        }
+    }
+    assert checks==480u64
+}

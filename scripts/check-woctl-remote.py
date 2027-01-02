@@ -174,8 +174,12 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
         describe=('--context','loopback','service','describe','demo')
         begin=len(requests)
         operations_without_metadata=run(*describe,'--operations')
+        selected=json.loads(run(*describe,'--operations','--read-only'))
+        assert selected=={'name':'demo','operations':[json.loads(operations_without_metadata)['operations'][0]]}
+        run(*describe,'--read-only',code=2)
+        run(*describe,'--operations','--read-only','--metadata',code=2)
         assert run(*describe,'--metadata')==b'{"configuredId":"demo"}\n'
-        assert requests[begin:]==[('GET','/service/demo/schema',secret)]*2
+        assert requests[begin:]==[('GET','/service/demo/schema',secret)]*3
         identity='private-selector-'+uuid.uuid4().hex
         second_identity='another-selector-'+uuid.uuid4().hex
         principal='private-principal-'+uuid.uuid4().hex

@@ -1,0 +1,36 @@
+namespace wood.api.google.interactions
+
+/// Native video response metadata only, no generation or storage access.
+pub struct VideoResponseFormat {
+    pub aspect_ratio:std.FieldPatch<VideoFormatAspectRatio> = .Unchanged
+    pub delivery:std.FieldPatch<FormatDelivery> = .Unchanged
+    pub duration:std.FieldPatch<str> = .Unchanged
+    pub gcs_uri:std.FieldPatch<str> = .Unchanged
+    pub resolution:std.FieldPatch<VideoResolution> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn VideoResponseFormat.new()->VideoResponseFormat{VideoResponseFormat{}}
+priv fn video_response_format_fields()->Vec<str>{["aspect_ratio","delivery","duration","gcs_uri","resolution","type"]}
+pub fn VideoResponseFormat.from_value(v:std.json.Value)->VideoResponseFormat fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="video"{fail .WrongProtocol{expected:"video format"}}
+    VideoResponseFormat{
+        aspect_ratio:match wood.api.wire.field_string(v,"aspect_ratio")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:VideoFormatAspectRatio.from_wire(value)}},
+        delivery:match wood.api.wire.field_string(v,"delivery")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:FormatDelivery.from_wire(value)}},
+        duration:wood.api.wire.field_string(v,"duration")?,
+        gcs_uri:wood.api.wire.field_string(v,"gcs_uri")?,
+        resolution:match wood.api.wire.field_string(v,"resolution")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:VideoResolution.from_wire(value)}},
+        extensions:wood.api.wire.Extensions.from_object(v,video_response_format_fields())?
+    }
+}
+pub fn VideoResponseFormat.to_value(v:VideoResponseFormat)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.aspect_ratio{.Unchanged=>{},.Clear=>{b.push("aspect_ratio",.Null)},.Set{value}=>{b.push("aspect_ratio",.Str{value:value.wire()})}}
+    match v.delivery{.Unchanged=>{},.Clear=>{b.push("delivery",.Null)},.Set{value}=>{b.push("delivery",.Str{value:value.wire()})}}
+    emit_string(mut b,"duration",v.duration)
+    emit_string(mut b,"gcs_uri",v.gcs_uri)
+    match v.resolution{.Unchanged=>{},.Clear=>{b.push("resolution",.Null)},.Set{value}=>{b.push("resolution",.Str{value:value.wire()})}}
+    b.push("type",.Str{value:"video"})
+    v.extensions.merge(b.finish(),video_response_format_fields())?
+}
+pub fn VideoResponseFormat.decode(text:str)->VideoResponseFormat fails {std.json.Bad,wood.api.wire.WireError}{VideoResponseFormat.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn VideoResponseFormat.encode(v:VideoResponseFormat)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

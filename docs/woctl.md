@@ -901,3 +901,19 @@ instance metadata. This is independent of discovery or invocation:
 `service describe NAME` is still the explicit discovery command.
 No endpoint/connection settings, configuration values, credentials or
 authority are loaded or inferred.
+
+### Read-only declaration view
+
+`woctl service describe NAME --operations --read-only` selects only
+operations with a declared read-only summary from the admitted discovery
+schema. This supports the read-only discovery view of pinned
+[Wode service inspect](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/apps/woctl/src/commands/service-extra.test.ts).
+Unlike Wode's human-facing default, Wood's existing `--operations`
+continues to list all operation declarations unchanged. The opt-in filter
+is compatible with compact output only; conflicting view flags fail
+before discovery. Remote discovery performs one GET and no invocation.
+An absent remote read-only hint is conservatively omitted. Read-only
+metadata is a provider-declared description, not proof of no side effects
+or information disclosure, and does not authorize or execute any method.
+The shared pure `Schema.read_only_operation_descriptions(mode)` projection
+does not perform discovery itself.

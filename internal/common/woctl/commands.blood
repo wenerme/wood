@@ -108,6 +108,8 @@ priv enum ServiceCommand {
         schema: Option<str>
         @cli.Command(help: "List compact operation metadata without schemas", default: "false")
         operations: bool
+        @cli.Command(help:"Filter compact --operations to declared read-only methods (not permission)",default:"false")
+        read_only:bool
         @cli.Command(help: "Show declared service metadata without identity selectors", default: "false")
         metadata: bool
         @cli.Command(help: "Export the operation contracts as Wode discovery tools (no identities)", default: "false")
@@ -280,8 +282,8 @@ priv fn run_service(command: ServiceCommand, catalog: wood.service.Catalog, sele
                 show_service_type(catalog,selected,environment,backend,id,.Method{name,part})?
             },
         },
-        .Describe { name,method,schema,operations,metadata,wode_tools } => {
-            let .Some(presentation)=description_view_with_options(method,schema,operations,metadata,wode_tools) else {return usage_error("invalid service description selection")?}
+        .Describe { name,method,schema,operations,metadata,wode_tools,read_only } => {
+            let .Some(presentation)=description_view_with_options(method,schema,operations,metadata,wode_tools,read_only) else {return usage_error("invalid service description selection")?}
             if !backend_matches(selected,environment,backend)? {
                 return usage_error("selected service backend is not available in this host")?
             }
@@ -476,9 +478,9 @@ pub fn start_remote_with_stdin(args:Vec<str>,environment:std.sys.EnvMap,document
     let presentation:DescriptionView=.All
     let goal:wood.service.remote.Goal = match options.command {
         .Service { action } => match action {
-            .Describe { name,method,schema,operations,metadata,wode_tools } => {
+            .Describe { name,method,schema,operations,metadata,wode_tools,read_only } => {
                 if name!=service.value { return .None }
-                let .Some(view)=description_view_with_options(method,schema,operations,metadata,wode_tools) else {return .None}
+                let .Some(view)=description_view_with_options(method,schema,operations,metadata,wode_tools,read_only) else {return .None}
                 presentation=move view
                 .Describe{name:name.clone()}
             },

@@ -280,14 +280,18 @@ test('compact remote operations discovers one dynamic contract without schema pa
     {name:'empty',required:[],readOnly:false},{name:'conditional',readOnly:false},{name:'malformed',readOnly:false},{name:'duplicate',readOnly:false},
   ]});
   assert.deepEqual(methods,['GET']);
+  const selected=JSON.parse(success(await remote.run([...describe,'--operations','--read-only'],{config:config()})));
+  assert.deepEqual(selected,{name:'fixture',operations:[compact.operations[0]]});
+  assert.deepEqual(methods,['GET','GET']);
+  assert.equal((await remote.run([...describe,'--read-only'],{config:config()})).abiError,'unsupported-command');
   for(const extra of [['--method',tool],['--schema','input']]){
     assert.equal((await remote.run([...describe,'--operations',...extra],{config:config()})).abiError,'unsupported-command');
   }
-  assert.deepEqual(methods,['GET']);
+  assert.deepEqual(methods,['GET','GET']);
   const full=JSON.parse(success(await remote.run(describe,{config:config()})));
   assert.deepEqual(full.operations[0].inputSchema,wire.tools[tool].inputSchema);
   assert.deepEqual(full.operations[0].outputSchema,wire.tools[tool].outputSchema);
-  assert.deepEqual(methods,['GET','GET']);
+  assert.deepEqual(methods,['GET','GET','GET']);
 });
 
 test('stepped remote reports known result and schema projection errors without leaking provider data',async()=>{

@@ -1,0 +1,30 @@
+namespace wood.app.woody
+
+test "Woody static starts opt in only for private V2 scoped captures" {
+    let opts=parse_options(["peg","generate","-","--capture","--bindings","bindings.json","--private","--static-starts"])?
+    assert opts.command is .Peg{command:.Generate{static_starts:true,private:true,..}}
+    let ordinary=parse_options(["peg","generate","-"])?
+    assert ordinary.command is .Peg{command:.Generate{static_starts:false,..}}
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("start='a'")
+        assert run(["peg","generate","-","--static-starts"])?==2u8
+        assert std.sys.Stdio.Capture.stdin_left()==9u64
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("--static-starts requires --private")
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Fs.write("grammar.peggy",std.bytes.of_str("start = a:'x' { return a; }"))?
+        std.sys.Fs.write("bindings.json",std.bytes.of_str(r#"{"version":2,"bindings":[{"kind":"action","start":14,"end":27,"expected_body":" return a; ","function_name":"hook_one","labels":["a"]}]}"#))?
+        assert run(["peg","generate","grammar.peggy","--capture","--bindings","bindings.json","--private","--static-starts"])?==0u8
+        let text=std.sys.Stdio.Capture.stdout_text()?
+        assert text.contains("priv fn peg_parse_entry_0")&&!text.contains("pub fn peg_parse_entry")
+        assert std.sys.Stdio.Capture.stderr_text()?==""
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Fs.write("grammar.peggy",std.bytes.of_str("start = 'x' { return 1; }"))?
+        std.sys.Fs.write("bindings.json",std.bytes.of_str(r#"{"version":1,"bindings":[{"kind":"action","start":12,"end":25,"expected_body":" return 1; ","function_name":"hook_one"}]}"#))?
+        assert run(["peg","generate","grammar.peggy","--capture","--bindings","bindings.json","--private","--static-starts"])?==2u8
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("--static-starts requires version 2")
+    }
+}

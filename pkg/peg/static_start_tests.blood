@@ -1,0 +1,21 @@
+namespace wood.peg
+
+test "opt-in static scoped starts preserve legacy source and allowed order" {
+    let g=parse("first=x:'a' { action(); }\nsecond='b'\nother='c'")?
+    let site=semantic_sites(g)?[0]
+    let bindings:Vec<ScopedHookBinding>=[ScopedHookBinding{binding:HookBinding{kind:site.kind,code_span:site.code.span,expected_body:" action(); ",function_name:"hook_value"},labels:[utf16_units("x")]}]
+    let starts:Vec<Vec<u16>> = [utf16_units("second"),utf16_units("first")]
+    let legacy=generate_scoped_private_bound_parser(g,"example.static_parser",starts,bindings)?
+    let specialized=generate_scoped_private_static_bound_parser(g,"example.static_parser",starts,bindings)?
+    assert specialized.starts_with(legacy)&&specialized.len()>legacy.len()
+    assert !legacy.contains("peg_parse_entry_")
+    assert specialized.contains("priv fn peg_parse_entry_0")&&specialized.contains("priv fn peg_parse_entry_1")
+    assert !specialized.contains("fn peg_parse_entry_2")&&!specialized.contains("pub fn peg_parse_entry")
+    // Selected order deliberately differs from grammar declaration order.
+    assert specialized.contains("let found=peg_cr1(input,0u64,1u64,mut budget)?;peg_capture_finish(input,move found)")
+    assert specialized.contains("let found=peg_cr0(input,0u64,1u64,mut budget)?;peg_capture_finish(input,move found)")
+    let implicit=generate_scoped_private_static_bound_parser(g,"example.static_parser",[],bindings)?
+    assert implicit.contains("priv fn peg_parse_entry_0")&&!implicit.contains("fn peg_parse_entry_1")
+    let duplicate:Result<str,GenerateError> =try generate_scoped_private_static_bound_parser(g,"example.static_parser",[utf16_units("first"),utf16_units("first")],bindings)
+    assert duplicate.is_err()
+}

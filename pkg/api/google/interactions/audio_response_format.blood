@@ -1,0 +1,33 @@
+namespace wood.api.google.interactions
+
+/// Native audio response metadata only, no generation or storage access.
+pub struct AudioResponseFormat {
+    pub bit_rate:std.FieldPatch<i64> = .Unchanged
+    pub delivery:std.FieldPatch<FormatDelivery> = .Unchanged
+    pub mime_type:std.FieldPatch<AudioFormatMime> = .Unchanged
+    pub sample_rate:std.FieldPatch<i64> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn AudioResponseFormat.new()->AudioResponseFormat{AudioResponseFormat{}}
+priv fn audio_response_format_fields()->Vec<str>{["bit_rate","delivery","mime_type","sample_rate","type"]}
+pub fn AudioResponseFormat.from_value(v:std.json.Value)->AudioResponseFormat fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="audio"{fail .WrongProtocol{expected:"audio format"}}
+    AudioResponseFormat{
+        bit_rate:wood.api.wire.field_i64(v,"bit_rate")?,
+        delivery:match wood.api.wire.field_string(v,"delivery")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:FormatDelivery.from_wire(value)}},
+        mime_type:match wood.api.wire.field_string(v,"mime_type")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:AudioFormatMime.from_wire(value)}},
+        sample_rate:wood.api.wire.field_i64(v,"sample_rate")?,
+        extensions:wood.api.wire.Extensions.from_object(v,audio_response_format_fields())?
+    }
+}
+pub fn AudioResponseFormat.to_value(v:AudioResponseFormat)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.bit_rate{.Unchanged=>{},.Clear=>{b.push("bit_rate",.Null)},.Set{value}=>{b.push("bit_rate",.Number{value:std.json.Number{text:std.text.show(value)}})}}
+    match v.delivery{.Unchanged=>{},.Clear=>{b.push("delivery",.Null)},.Set{value}=>{b.push("delivery",.Str{value:value.wire()})}}
+    match v.mime_type{.Unchanged=>{},.Clear=>{b.push("mime_type",.Null)},.Set{value}=>{b.push("mime_type",.Str{value:value.wire()})}}
+    match v.sample_rate{.Unchanged=>{},.Clear=>{b.push("sample_rate",.Null)},.Set{value}=>{b.push("sample_rate",.Number{value:std.json.Number{text:std.text.show(value)}})}}
+    b.push("type",.Str{value:"audio"})
+    v.extensions.merge(b.finish(),audio_response_format_fields())?
+}
+pub fn AudioResponseFormat.decode(text:str)->AudioResponseFormat fails {std.json.Bad,wood.api.wire.WireError}{AudioResponseFormat.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn AudioResponseFormat.encode(v:AudioResponseFormat)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

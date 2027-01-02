@@ -1465,7 +1465,7 @@ Admitted syntax:
   lazy modifier is admitted because no capture or match position
   is returned and greediness does not change sequence recognition.
 
-Grouping, alternation, lookaround, backreferences, numeric escapes
+Grouping, alternation, lookaround, backreferences, unadmitted numeric escapes
 and interior assertions remain unsupported. The following Unicode17
 section adds the exact admitted shorthand predicates and a single
 named Unicode property; other Unicode property escapes remain Unsupported. Unsupported constructs fail
@@ -1618,7 +1618,7 @@ Digit is ASCII 0–9. Word is ASCII letters, digits and underscore
 (no ignoreCase option). Space follows ECMAScript WhiteSpace and
 LineTerminator, including BOM, excluding NEL and U+180E.
 Other Unicode properties beyond the admitted categories, scripts,
-binary Unicode properties, numeric escapes, assertions, groups and
+binary Unicode properties, unadmitted numeric escapes, assertions, groups and
 arbitrary regex remain explicitly unsupported. This is not a general Unicode property
 registry. Pattern matching and patternProperties share the same
 predicates, reachability algorithm and caller-owned budget.
@@ -1672,8 +1672,8 @@ The exact admitted sequence syntax additionally supports ECMAScript
 control scalars 1 through 26. A following ASCII letter is required
 in Unicode mode, including inside a character class. These escapes
 are literal scalars, so valid ranges such as `[\cA-\cC]` work.
-Malformed control escapes fail InvalidSchema; numeric/hex Unicode
-escapes, word-boundary assertions, groups and unsupported property
+Malformed control escapes fail InvalidSchema; the later numeric literal
+section extends hexadecimal escapes. Word-boundary assertions, groups and unsupported property
 names still fail closed.
 
 From the same pinned Unicode17 DerivedGeneralCategory source we
@@ -1707,3 +1707,40 @@ code, regex backtracking or external resource retrieval is used.
 Native tests separately check Decimal_Number interval boundaries,
 malformed control and property-range syntax, unsupported properties
 in unvisited branches, shared work limits and portable execution.
+
+
+### Bounded numeric literal escapes
+
+The sequence matcher additionally recognizes ECMAScript Unicode-mode
+literal escapes: two hexadecimal digits after `\x`, four after `\u`,
+braced code points `\u{...}` up to U+10FFFF, and `\0` only when
+not followed by a decimal digit. Class-only `\b` represents U+0008;
+word-boundary assertions outside classes remain unsupported. These
+forms work as individual predicates and character-class range endpoints.
+Numeric spellings of syntax characters are literal, never operators.
+
+Adjacent fixed-width high/low surrogate escapes form one non-BMP
+scalar predicate; braced escapes do not participate in this pairing.
+A standalone escaped surrogate is a valid regex literal that cannot
+match any strict admitted JSON string scalar. A class range may span
+surrogate code units, but only actual Unicode scalars can match.
+Raw unpaired JSON surrogates are still rejected at DOM admission.
+Invalid hex digits, truncated escapes, empty or out-of-range braced
+code points, and decimal digits following `\0` fail InvalidSchema.
+Backreferences, octal escape behavior, assertions, groups and
+alternation remain unsupported, not silently ignored.
+
+All escape parsing, including inspected surrogate-pair digits, shares
+the caller's work budget and the existing 4,096-byte pattern bound.
+Accumulation checks the code point ceiling before multiplication.
+The same matcher serves pattern, propertyNames, and patternProperties;
+there is no new engine or runtime dependency.
+
+Reference: [ECMA-262 RegExp pattern syntax](https://tc39.es/ecma262/#sec-patterns),
+Unicode-mode RegExpUnicodeEscapeSequence, CharacterEscape and ClassEscape.
+The independent Node /u verifier
+`scripts/check-jsonschema-numeric-escape-reference.mjs` checks 80
+static schema/instance goldens and 18 invalid-pattern syntax vectors,
+including astral pairing, literal delimiters, Unicode ranges, class
+backspace, NUL, and object selectors. These are additional Wood
+goldens, not new claims of official test-suite coverage.

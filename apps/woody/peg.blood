@@ -55,7 +55,8 @@ priv fn semantic_diagnostic(source:str,finding:wood.peg.CheckDiagnostic,index:wo
 }
 priv fn run_peg(command:PegCommand)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {std.sys.IoError}{
     let source=match command{.Bundle{command:bundle}=>return run_peg_bundle(bundle)?,.Ast{source}=>source.clone(),.Check{source,..}=>source.clone(),.Fmt{source}=>source.clone(),.Generate{source,..}=>source.clone()}
-    if command is .Generate{private:private_output,capture,bindings,..}{
+    if command is .Generate{private:private_output,capture,bindings,static_starts,..}{
+        if static_starts&&!private_output{return error_line(source,"binding","--static-starts requires --private and version 2 scoped bindings",.None,.None)}
         if private_output&&(!capture||bindings.is_none()){
             return error_line(source,"binding","--private requires --capture and version 2 --bindings",.None,.None)
         }
@@ -83,7 +84,7 @@ priv fn run_peg(command:PegCommand)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {
         std.sys.Stdio.write_out(formatted)?
         return 0u8
     }
-    if command is .Generate {target, namespace_name, start_rule, capture, bindings, private:private_output, ..} {
+    if command is .Generate {target, namespace_name, start_rule, capture, bindings, private:private_output,static_starts, ..} {
         if target != "blood" {return error_line(source, "unsupported", "only target blood is implemented", .None, .None)}
         let starts=Vec.new<Vec<u16>>()
         for name in start_rule {starts.push(wood.peg.utf16_units(name))}
@@ -103,18 +104,22 @@ priv fn run_peg(command:PegCommand)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {
                 }
                 match hooks{
                     .Simple{bindings:value}=>{
+                        if static_starts{return error_line(path,"binding","--static-starts requires version 2 scoped bindings",.None,.None)}
                         if private_output{return error_line(path,"binding","--private requires a version 2 scoped binding manifest or version 3 scoped exact count or version 4 checked predicate manifest",.None,.None)}
                         wood.peg.generate_bound_parser(grammar,namespace_name,starts,value)?
                     },
                     .Scoped{bindings:value}=>{
-                        if private_output{wood.peg.generate_scoped_private_bound_parser(grammar,namespace_name,starts,value)?}
+                        if static_starts{wood.peg.generate_scoped_private_static_bound_parser(grammar,namespace_name,starts,value)?}
+                        else if private_output{wood.peg.generate_scoped_private_bound_parser(grammar,namespace_name,starts,value)?}
                         else{wood.peg.generate_scoped_bound_parser(grammar,namespace_name,starts,value)?}
                     },
                     .ScopedExactCount{bindings:value,counts}=>{
+                        if static_starts{return error_line(path,"binding","--static-starts requires version 2 scoped bindings",.None,.None)}
                         if private_output{wood.peg.generate_scoped_private_exact_count_parser(grammar,namespace_name,starts,value,counts)?}
                         else{wood.peg.generate_scoped_exact_count_parser(grammar,namespace_name,starts,value,counts)?}
                     },
                     .ScopedChecked{bindings:value,counts,checked}=>{
+                        if static_starts{return error_line(path,"binding","--static-starts requires version 2 scoped bindings",.None,.None)}
                         if private_output{wood.peg.generate_scoped_private_checked_parser(grammar,namespace_name,starts,value,counts,checked)?}
                         else{wood.peg.generate_scoped_checked_parser(grammar,namespace_name,starts,value,counts,checked)?}
                     },

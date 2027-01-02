@@ -5,6 +5,7 @@ pub enum DescriptionPart { Operation, Input, Output }
 pub enum DescriptionView {
     All
     Operations
+    ReadOnlyOperations
     Metadata
     WodeTools
     Method { name:str, part:DescriptionPart }
@@ -19,7 +20,8 @@ priv fn description_view(method:Option<str>,schema:Option<str>)->Option<Descript
     }
     .Some(.Method{name:name.clone(),part})
 }
-priv fn description_view_with_options(method:Option<str>,schema:Option<str>,operations:bool,metadata:bool,wode_tools:bool)->Option<DescriptionView> {
+priv fn description_view_with_options(method:Option<str>,schema:Option<str>,operations:bool,metadata:bool,wode_tools:bool,read_only:bool)->Option<DescriptionView> {
+    if read_only && !operations{return .None}
     if wode_tools {
         if operations || metadata || method.is_some() || schema.is_some() {return .None}
         return .Some(.WodeTools)
@@ -30,7 +32,7 @@ priv fn description_view_with_options(method:Option<str>,schema:Option<str>,oper
     }
     if operations {
         if method.is_some() || schema.is_some() {return .None}
-        return .Some(.Operations)
+        return if read_only{.Some(.ReadOnlyOperations)} else {.Some(.Operations)}
     }
     description_view(method,schema)
 }
@@ -50,6 +52,7 @@ priv fn describe_output(schema:wood.service.Schema,presentation:DescriptionView)
     match presentation {
         .All=>description_json(schema.operation_descriptions(.Full)),
         .Operations=>description_json(schema.operation_descriptions(.Compact)),
+        .ReadOnlyOperations=>description_json(schema.read_only_operation_descriptions(.Compact)),
         .Metadata=>description_json(service_metadata_json(schema)),
         .WodeTools=>{
             let exported:Option<wood.service.remote.Discovery>=try wood.service.remote.Discovery.from_operations(schema)

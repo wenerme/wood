@@ -115,14 +115,20 @@ priv fn capture_emit(mut b:std.text.Builder,g:Grammar,e:Expr,index:u64) fails {G
     }
     b.push_str("}\n")
 }
+// One source of the capture limits and starting budget for dynamic and
+// direct entry points. Concatenated legacy generation bytes are unchanged.
+priv fn capture_emit_limits(mut b:std.text.Builder,defaults:str){
+    b.push_str("    let ceilings=${defaults}()\n    if limits.max_steps>ceilings.max_steps||limits.max_depth>ceilings.max_depth||limits.max_input_units>ceilings.max_input_units{fail .InvalidLimits}\n    if input.len()>limits.max_input_units{fail .InputLimit}\n")
+    b.push_str("    let budget=PegBudget{remaining:limits.max_steps,max_depth:limits.max_depth}\n")
+}
 priv fn capture_emit_dispatch(mut b:std.text.Builder,g:Grammar,starts:Vec<u64>){capture_emit_dispatch_visibility(mut b,g,starts,"pub")}
 priv fn capture_emit_dispatch_visibility(mut b:std.text.Builder,g:Grammar,starts:Vec<u64>,visibility:str){
     let defaults=if visibility=="priv"{"peg_limits_defaults"}else{"RecognitionLimits.defaults"}
     let default_rule=std.text.show(starts[0])
     b.push_str("priv fn peg_capture_finish(input:Vec<u16>,move matched:Option<CaptureMatch>)->Option<Capture>{\n    let .Some(found)=matched else {return .None};if found.end==input.len(){.Some(move found.value)}else{.None}\n}\n")
     b.push_str("${visibility} fn parse_capture_with(input:Vec<u16>,start:Option<Vec<u16>>,limits:RecognitionLimits)->Option<Capture> fails {RecognitionError}{\n")
-    b.push_str("    let ceilings=${defaults}()\n    if limits.max_steps>ceilings.max_steps||limits.max_depth>ceilings.max_depth||limits.max_input_units>ceilings.max_input_units{fail .InvalidLimits}\n    if input.len()>limits.max_input_units{fail .InputLimit}\n")
-    b.push_str("    let budget=PegBudget{remaining:limits.max_steps,max_depth:limits.max_depth}\n    if start is .Some(name){\n        if name.len()>4096u64{fail .InvalidStartRule}\n")
+    capture_emit_limits(mut b,defaults)
+    b.push_str("    if start is .Some(name){\n        if name.len()>4096u64{fail .InvalidStartRule}\n")
     for rule in starts{
         let n=std.text.show(rule)
         b.push_str("        if name==[")
@@ -132,6 +138,18 @@ priv fn capture_emit_dispatch_visibility(mut b:std.text.Builder,g:Grammar,starts
     }
     b.push_str("        fail .InvalidStartRule\n    }\n    let found=peg_cr${default_rule}(input,0u64,1u64,mut budget)?;peg_capture_finish(input,move found)\n}\n")
     b.push_str("${visibility} fn parse_capture(input:Vec<u16>)->Option<Capture> fails {RecognitionError}{parse_capture_with(input,.None,${defaults}())?}\n")
+}
+/// Opt-in, private, compile-time start identities. Numeric entry suffixes
+/// follow the validated allowed-start vector (not grammar rule indexes).
+/// Keep legacy dynamic dispatch byte-for-byte unchanged. Each new entry
+/// applies the exact same limits/budget and complete-input finishing path.
+priv fn capture_emit_static_entries(mut b:std.text.Builder,starts:Vec<u64>){
+    for i in 0u64..starts.len(){
+        let slot=std.text.show(i);let rule=std.text.show(starts[i])
+        b.push_str("priv fn peg_parse_entry_${slot}(input:Vec<u16>,limits:RecognitionLimits)->Option<Capture> fails {RecognitionError}{\n")
+        capture_emit_limits(mut b,"peg_limits_defaults")
+        b.push_str("    let found=peg_cr${rule}(input,0u64,1u64,mut budget)?;peg_capture_finish(input,move found)\n}\n")
+    }
 }
 /// Extend the existing standalone recognizer with native action-free Peggy
 /// values. Recognition remains a separate no-value path. Parse failure is
