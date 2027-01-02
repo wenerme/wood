@@ -69,11 +69,18 @@ No submitted grammar code, arbitrary callback, or text query is executed.
   UTF-16 lexical order. The public expression path uses explicit segments.
 - Implicit scalar equality, implicit scalar array membership; `$eq`,
   `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$like`, `$nlike`,
-  `$exists`, `$and`, `$or`, `$nor`, `$not` (including named groups
+  `$exists`, `$size`, `$all`, `$and`, `$or`, `$nor`, `$not` (including named groups
   and field-relative operators). `$comment` and `$$` metadata ignored;
   `$$disable:true` skips its entire object. An active empty OR branch
   matches all rows; an active empty NOR branch matches none. Disabled
   branches are distinct from active empty conditions.
+- `$size` lowers directly to `LENGTH(field) = n` with a non-negative finite
+  integer literal, matching Wode's binary64 integer contract. Arrays count
+  elements; strings count Unicode code points; missing/NULL propagate and
+  reached invalid operand types fail. `$all` lowers to shared set containment
+  with a literal collection, including NULL members, duplicate-insensitive
+  matching and strict scalar types. Nested non-scalar members fail even when
+  the required list is empty or another member is absent.
 - Missing and explicit null are separately observable via
   `wood.query.eval.Presence`; the comparison policy folds both to SQL
   null. AND/OR/NOT preserve unknown and short-circuit. A filter accepts
@@ -120,9 +127,10 @@ can also be used independently of predicate compilation.
 
 ## Deliberate gaps
 
-Regex/options, `$size`, `$all`, `$text`,
-arithmetic, CASE, host functions, date/bigint/undefined and custom
-object/callback semantics are not yet implemented. The Wode-only JS types
+Regex/options, `$text`, date/bigint/undefined and custom
+object/callback semantics are not yet implemented in Document Query. It does
+not add arithmetic or CASE as document operators; those belong to the shared
+value expression model and native MiniQuery frontend. The Wode-only JS types
 and object features have no direct portable JSON representation. This
 slice only validates and evaluates the implemented document/AST subset.
 No claims are made about SQL dialect behavior, MiniQuery parser/formatter
@@ -160,5 +168,35 @@ Computed membership/bounds share the same scalar evaluator: `DynamicIn`
 checks members lazily in order, `Between` evaluates a single subject and
 lower-first bounds, and computed LIKE uses the existing prepared pattern and
 strict typed input. Existing static membership and legacy predicate forms
-remain supported. See the independent 104-case Wode value fixture for
+remain supported. The shared value layer also has typed LENGTH, collection
+subexpressions and containment; final array/object results remain outside the
+scalar result contract. See the independent 180-case Wode value fixture for
 reference results and explicit limitations.
+
+
+## Direct Document Query collection reference
+
+`tools/query-compat/document-collections.mjs` executes the pinned Wode direct
+lowering, expression and predicate implementations with verified runtime source
+blob identities. It generates 31 queries × 35 JSON records × two independently
+observed results (truth and matches), plus 21 invalid-query rejections. It
+covers `$size`/`$all`, NULL, nested/dotted paths, named/relative groups, metadata,
+short-circuit, literal validation, index threshold and exact error domains.
+
+```sh
+node tools/query-compat/document-collections.mjs /path/to/wode --check
+```
+
+The original 47×26 fixture is unchanged. No parser/runtime callbacks or new
+package dependencies are introduced. The legacy canonical MiniQuery formatter
+is intentionally not extended to the new computed operands. Actual verification with Blood 0.0.30 (#b47e811c), source base 2b6a2aab:
+check accepted, lint zero findings; Document Query Native 7/7, shared eval
+16/16, separate parser-free importing example 2/2. The new fixture has
+JSON SHA-256 `bb5749c8d6ac0b31cbfc78c3d5b9c24056258830a66b3844498ba990fcfcf116`
+and Blood SHA-256 `a6817160b08f391d0765989e2d64c115c1fa76d7a77cbc2bdcabaaae1247361b`.
+The freestanding release `wasm32-unknown-unknown` importing example is
+296,222 bytes, SHA-256 `3315bbb6506729f530c612749f19a556bc4c0b73a672046b73b152705fd22f70`;
+zero imports, Wasmtime 52.0.1 and Node WebAssembly both returned 1. This
+executes direct `$all`, `$size`, missing/NULL and Unicode length alongside
+prior document operations; the complete 31×35 matrix was executed in Native,
+not full corpus WASM or hosted browser. No throughput measurement performed.

@@ -1,0 +1,102 @@
+// Generated from pinned actual Wode document lowering + evaluator: do not hand edit.
+namespace wood.query.doc
+
+priv fn collection_doc_outcome(result:Result<wood.query.expr.Truth,wood.query.eval.Error>)->u8 {
+    match result{
+        .Ok{value:.True}=>84u8,.Ok{value:.False}=>70u8,.Ok{value:.Unknown}=>85u8,
+        .Err(.LengthOperand)=>76u8,.Err(.ContainmentOperand)=>67u8,.Err(.NonScalar)=>83u8,.Err(.Incomparable)=>73u8,
+        _=>0u8,
+    }
+}
+priv fn collection_doc_match(result:Result<bool,wood.query.eval.Error>)->u8 {
+    match result{
+        .Ok{value}=>if value{84u8}else{70u8},
+        .Err(.LengthOperand)=>76u8,.Err(.ContainmentOperand)=>67u8,.Err(.NonScalar)=>83u8,.Err(.Incomparable)=>73u8,
+        _=>0u8,
+    }
+}
+test "actual pinned Wode document size and all shared evaluator matrix" {
+    let rows=wood.json.parse(r#"[{},{"a":null},{"a":false},{"a":true},{"a":0},{"a":1},{"a":{}},{"a":{"length":2}},{"a":""},{"a":"x"},{"a":"😀x"},{"a":"é"},{"a":"👨‍👩‍👧‍👦"},{"a":[]},{"a":[1]},{"a":[2]},{"a":[1,2]},{"a":[2,1,1]},{"a":[null]},{"a":[1,null]},{"a":[true,false]},{"a":[0,1,true,false,null,"1"]},{"a":["1","x"]},{"a":[[1]]},{"a":[{"x":1}]},{"a":[1,{}]},{"a":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]},{"a":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,null,true,false,"1"]},{"profile":{"tags":[1,2]}},{"profile":{"tags":[]}},{"profile":{"tags":"xy"}},{"profile":[{"tags":[1,2]}]},{"b":1,"a":{}},{"b":1,"a":[1]},{"b":2,"a":[1]}]"#)?
+    let cases=[
+        (r#"{"a":{"$size":0}}"#,"UULLLLLLTFFFFTFFFFFFFFFFFFFFUUUULFF","FFLLLLLLTFFFFTFFFFFFFFFFFFFFFFFFLFF"),
+        (r#"{"a":{"$size":1}}"#,"UULLLLLLFTFFFFTTFFTFFFFTTFFFUUUULTT","FFLLLLLLFTFFFFTTFFTFFFFTTFFFFFFFLTT"),
+        (r#"{"a":{"$size":2}}"#,"UULLLLLLFFTTFFFFTFFTTFTFFTFFUUUULFF","FFLLLLLLFFTTFFFFTFFTTFTFFTFFFFFFLFF"),
+        (r#"{"a":{"$size":3}}"#,"UULLLLLLFFFFFFFFFTFFFFFFFFFFUUUULFF","FFLLLLLLFFFFFFFFFTFFFFFFFFFFFFFFLFF"),
+        (r#"{"a":{"$size":1e+100}}"#,"UULLLLLLFFFFFFFFFFFFFFFFFFFFUUUULFF","FFLLLLLLFFFFFFFFFFFFFFFFFFFFFFFFLFF"),
+        (r#"{"a":{"$size":-0}}"#,"UULLLLLLTFFFFTFFFFFFFFFFFFFFUUUULFF","FFLLLLLLTFFFFTFFFFFFFFFFFFFFFFFFLFF"),
+        (r#"{"a":{"$all":[]}}"#,"UUCCCCCCCCCCCTTTTTTTTTTSSSTTUUUUCTT","FFCCCCCCCCCCCTTTTTTTTTTSSSTTFFFFCTT"),
+        (r#"{"a":{"$all":[null]}}"#,"UUCCCCCCCCCCCFFFFFTTFTFSSSFTUUUUCFF","FFCCCCCCCCCCCFFFFFTTFTFSSSFTFFFFCFF"),
+        (r#"{"a":{"$all":[1,1]}}"#,"UUCCCCCCCCCCCFTFTTFTFTFSSSTTUUUUCTT","FFCCCCCCCCCCCFTFTTFTFTFSSSTTFFFFCTT"),
+        (r#"{"a":{"$all":[1,2]}}"#,"UUCCCCCCCCCCCFFFTTFFFFFSSSTTUUUUCFF","FFCCCCCCCCCCCFFFTTFFFFFSSSTTFFFFCFF"),
+        (r#"{"a":{"$all":["1","x"]}}"#,"UUCCCCCCCCCCCFFFFFFFFFTSSSFFUUUUCFF","FFCCCCCCCCCCCFFFFFFFFFTSSSFFFFFFCFF"),
+        (r#"{"a":{"$all":[null,0,true,false,"1"]}}"#,"UUCCCCCCCCCCCFFFFFFFFTFSSSFTUUUUCFF","FFCCCCCCCCCCCFFFFFFFFTFSSSFTFFFFCFF"),
+        (r#"{"a":{"$all":[-0,0]}}"#,"UUCCCCCCCCCCCFFFFFFFFTFSSSTTUUUUCFF","FFCCCCCCCCCCCFFFFFFFFTFSSSTTFFFFCFF"),
+        (r#"{"a":{"$all":[0,15]}}"#,"UUCCCCCCCCCCCFFFFFFFFFFSSSTTUUUUCFF","FFCCCCCCCCCCCFFFFFFFFFFSSSTTFFFFCFF"),
+        (r#"{"a":{"$size":2,"$all":[1]}}"#,"UUCCCCCCCCCCCFFFTFFTFFFSSSFFUUUUCFF","FFCCCCCCCCCCCFFFTFFTFFFSSSFFFFFFCFF"),
+        (r#"{"a":{"$or":[{"$size":0},{"$all":[1]}]}}"#,"UULLLLLLTCCCCTTFTTFTFTFSSSTTUUUULTT","FFLLLLLLTCCCCTTFTTFTFTFSSSTTFFFFLTT"),
+        (r#"{"a":{"$not":{"$size":1}}}"#,"UULLLLLLTFTTTTFFTTFTTTTFFTTTUUUULFF","FFLLLLLLTFTTTTFFTTFTTTTFFTTTFFFFLFF"),
+        (r#"{"a":{"$not":{"$all":[1]}}}"#,"UUCCCCCCCCCCCTFTFFTFTFTSSSFFUUUUCFF","FFCCCCCCCCCCCTFTFFTFTFTSSSFFFFFFCFF"),
+        (r#"{"a":{"$nor":[{"$size":0},{"$size":2}]}}"#,"UULLLLLLFTFFTFTTFTTFFTFTTFTTUUUULTT","FFLLLLLLFTFFTFTTFTTFFTFTTFTTFFFFLTT"),
+        (r#"{"a":{"$nor":[{"$all":[1]},{"$all":[null]}]}}"#,"UUCCCCCCCCCCCTFTFFFFTFTSSSFFUUUUCFF","FFCCCCCCCCCCCTFTFFFFTFTSSSFFFFFFCFF"),
+        (r#"{"a":{"$or":{"empty":{"$size":0},"contains":{"$all":[1]},"disabled":{"$$disable":true}}}}"#,"UUCCCCCCCCCCCTTFTTFTFTFSSSTTUUUUCTT","FFCCCCCCCCCCCTTFTTFTFTFSSSTTFFFFCTT"),
+        (r#"{"profile.tags":{"$size":2}}"#,"UUUUUUUUUUUUUUUUUUUUUUUUUUUUTFTUUUU","FFFFFFFFFFFFFFFFFFFFFFFFFFFFTFTFFFF"),
+        (r#"{"profile":{"tags":{"$all":[1]}}}"#,"UUUUUUUUUUUUUUUUUUUUUUUUUUUUTFCUUUU","FFFFFFFFFFFFFFFFFFFFFFFFFFFFTFCFFFF"),
+        (r#"{"$and":[{"a":{"$all":[1]}},{"b":1}]}"#,"UUCCCCCCCCCCCFUFUUFUFUFSSSUUUUUUCTF","FFCCCCCCCCCCCFFFFFFFFFFSSSFFFFFFCTF"),
+        (r#"{"$or":[{"b":1},{"a":{"$size":2}}]}"#,"UULLLLLLUUTTUUUUTUUTTUTUUTUUUUUUTTF","FFLLLLLLFFTTFFFFTFFTTFTFFTFFFFFFTTF"),
+        (r#"{"$or":[{},{"a":{"$all":[1]}}]}"#,"TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT","TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"),
+        (r#"{"$nor":[{},{"a":{"$size":1}}]}"#,"FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF","FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"),
+        (r#"{"a":{"$$disable":true,"$size":-1}}"#,"TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT","TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"),
+        (r#"{"a":{"$$disable":true,"$all":1}}"#,"TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT","TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"),
+        (r#"{"a":{"$size":1,"$all":[null]}}"#,"UUCCCCCCCCCCCFFFFFTFFFFSSSFFUUUUCFF","FFCCCCCCCCCCCFFFFFTFFFFSSSFFFFFFCFF"),
+        (r#"{"a":{"$all":[1],"$comment":"ignored","$$note":"x"}}"#,"UUCCCCCCCCCCCFTFTTFTFTFSSSTTUUUUCTT","FFCCCCCCCCCCCFTFTTFTFTFSSSTTFFFFCTT")
+    ]
+    assert rows.len()==35u64&&cases.len()==31u64
+    for c in cases{
+        let program=compile(wood.json.parse(c.0)?)?
+        for i in 0u64..rows.len(){
+            let .Some(row)=rows.at_view(i) else{assert false;return}
+            let truth:Result<wood.query.expr.Truth,wood.query.eval.Error> =try program.evaluate(row.to_owned())
+            let matched:Result<bool,wood.query.eval.Error> =try program.matches(row.to_owned())
+            assert collection_doc_outcome(truth)==c.1.byte(i)
+            assert collection_doc_match(matched)==c.2.byte(i)
+        }
+    }
+}
+@derive(Copy,Eq)
+priv enum CollectionDocError{Size,AllList,AllScalar,AllQuote,Field,RootSize,RootAll}
+test "actual pinned Wode invalid size and all reject before evaluation" {
+    for c in [
+        (r#"{"a":{"$size":-1}}"#,CollectionDocError.Size),
+        (r#"{"a":{"$size":1.5}}"#,CollectionDocError.Size),
+        (r#"{"a":{"$size":5e-324}}"#,CollectionDocError.Size),
+        (r#"{"a":{"$size":"1"}}"#,CollectionDocError.Size),
+        (r#"{"a":{"$size":true}}"#,CollectionDocError.Size),
+        (r#"{"a":{"$size":null}}"#,CollectionDocError.Size),
+        (r#"{"a":{"$size":{}}}"#,CollectionDocError.Size),
+        (r#"{"a":{"$size":[]}}"#,CollectionDocError.Size),
+        (r#"{"a":{"$size":1e309}}"#,CollectionDocError.Size),
+        (r#"{"a":{"$all":1}}"#,CollectionDocError.AllList),
+        (r#"{"a":{"$all":null}}"#,CollectionDocError.AllList),
+        (r#"{"a":{"$all":{}}}"#,CollectionDocError.AllList),
+        (r#"{"a":{"$all":[[1]]}}"#,CollectionDocError.AllScalar),
+        (r#"{"a":{"$all":[{"x":1}]}}"#,CollectionDocError.AllScalar),
+        (r#"{"a":{"$all":["both ' and \""]}}"#,CollectionDocError.AllQuote),
+        (r#"{"_id":{"$size":1}}"#,CollectionDocError.Field),
+        (r#"{"end":{"$all":[]}}"#,CollectionDocError.Field),
+        (r#"{"$size":1}"#,CollectionDocError.RootSize),
+        (r#"{"$all":[1]}"#,CollectionDocError.RootAll),
+        (r#"{"$or":[{},{"a":{"$size":-1}}]}"#,CollectionDocError.Size),
+        (r#"{"$or":[{},{"a":{"$all":1}}]}"#,CollectionDocError.AllList)
+    ]{
+        let result:Result<wood.query.expr.Expr,Error> =try lower(wood.json.parse(c.0)?)
+        match c.1{
+            .Size=>assert result is .Err{error:.InvalidValue{operator:r#"$size"#}},
+            .AllList=>assert result is .Err{error:.ExpectedList{operator:r#"$all"#}},
+            .AllScalar=>assert result is .Err(.ExpectedScalar{..}),
+            .AllQuote=>assert result is .Err{error:.InvalidValue{operator:"literal"}},
+            .Field=>assert result is .Err(.InvalidField{..}),
+            .RootSize=>assert result is .Err{error:.UnsupportedOperator{operator:r#"$size"#,..}},
+            .RootAll=>assert result is .Err{error:.UnsupportedOperator{operator:r#"$all"#,..}},
+        }
+    }
+}

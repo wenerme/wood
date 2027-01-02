@@ -161,6 +161,24 @@ priv fn membership(path: wood.query.expr.Path, v: std.json.Value, negate: bool) 
     if includes_null{parts.push(null_test(path,negate)?)}
     if negate {combine_all(parts)}else{combine_any(parts,false)}
 }
+// Wode $size is LENGTH(field) = n. LENGTH counts string code points
+// or array elements, with NULL propagated and without coercing types.
+// Do not narrow Wode's Number.isInteger contract to machine/integer ranges.
+priv fn size_test(path:wood.query.expr.Path,v:std.json.Value)->Lowered fails {Error}{
+    let scalar=wood.query.eval.scalar_from_value(v) catch {_=>fail .InvalidValue{operator:r#"$size"#}}
+    let .Number{value}=scalar else{fail .InvalidValue{operator:r#"$size"#}}
+    if value<0.0||value%1.0f64!=0.0{fail .InvalidValue{operator:r#"$size"#}}
+    let left:wood.query.expr.Operand=.Length{operand:Box.new(operand(path)?)}
+    .Active{expr:.Compare{op:.Eq,left:move left,right:.Literal{value:.Number{value}}}}
+}
+// $all is set containment, not scalar membership. Keep all literal values,
+// including NULL, and reuse the same shared evaluator as native MiniQuery.
+priv fn all_test(path:wood.query.expr.Path,v:std.json.Value)->Lowered fails {Error}{
+    let .List{items}=v else{fail .ExpectedList{operator:r#"$all"#}}
+    let values=Vec.new<wood.query.expr.Operand>()
+    for i in 0u64..items.len(){values.push(.Literal{value:literal(items.get(i),path)?})}
+    .Active{expr:.Containment{op:.Contains,left:operand(path)?,right:.Collection{items:move values}}}
+}
 priv fn lower_field(v: std.json.Value,path: wood.query.expr.Path,depth:u64) -> Lowered fails { Error } {
     if depth>64u64 {fail .TooDeep}
     if disabled(v)? {return .Disabled}
@@ -192,6 +210,8 @@ priv fn lower_op(op: str,v: std.json.Value,path: wood.query.expr.Path,depth: u64
             return null_test(path,value)?
         }
         if op==r#"$in"#||op==r#"$nin"# {return membership(path,v,op==r#"$nin"#)?}
+        if op==r#"$size"# {return size_test(path,v)?}
+        if op==r#"$all"# {return all_test(path,v)?}
         if op==r#"$like"#||op==r#"$nlike"# {
             // Keep Wode literal representability checks as for other strings.
             let .Text{value}=literal(v,path)? else {fail .InvalidValue{operator:op.clone()}}
@@ -224,6 +244,7 @@ priv fn lower_query(v: std.json.Value,path: wood.query.expr.Path,depth:u64) -> L
 }
 
 /// Lower structured JSON directly into the shared typed expression.
+/// $size and $all lower directly to shared LENGTH and containment.
 /// No text parser, grammar compiler, JavaScript engine or callbacks are
 /// loaded. Unsupported operators are reported, not ignored.
 pub fn lower(v: std.json.Value) -> wood.query.expr.Expr fails { Error } {
