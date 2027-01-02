@@ -1,0 +1,58 @@
+namespace wood.lang.sqlite.lex.number
+
+/// Lexical kind, not a numeric machine representation; raw preserves every
+/// original digit, separator, exponent marker and case without rounding.
+@derive(Copy,Eq,Show)
+pub enum Kind { Decimal, Hexadecimal }
+pub struct Token { pub kind:Kind, pub raw:str }
+@derive(Copy,Eq,Show)
+pub enum Error { InvalidLiteral, StepLimit, DepthLimit, InputLimit, Invariant }
+
+priv fn hexadecimal(units:Vec<u16>)->bool{
+    units.len()>=2u64&&units[0]==48u16&&(units[1]==120u16||units[1]==88u16)
+}
+
+/// Preserve the original Wode isSqliteNumber helper's additional hex bound:
+/// after removing underscores and leading zeros, at most 16 digits remain.
+/// The exact preceding grammar guarantees the decimal and hex regex shape.
+/// The only deliberate semantic failure is Wode's error("invalid SQLite
+/// numeric literal"); unexpected hook capture shape produces an invariant
+/// sentinel instead, never an accepted numeric lexeme.
+priv fn hook_number_token(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=1u64||labels[0].name!=[118u16,97u16,108u16,117u16,101u16]{return .Some(.Null)}
+    let popped:Option<NamedCapture> =try labels.pop()
+    let .Some(label)=popped else{return .Some(.Null)}
+    let .Text{units}=label.value else{return .Some(.Null)}
+    if units.is_empty()||end>input.len()||end-start!=units.len(){return .Some(.Null)}
+    if hexadecimal(units){
+        let significant=0u64
+        for i in 2u64..units.len(){
+            let unit=units[i]
+            if unit!=95u16&&(unit!=48u16||significant>0u64){
+                significant=significant+1u64
+                if significant>16u64{return .None}
+            }
+        }
+    }
+    .Some(.Text{units:move units})
+}
+
+/// Full-input exact number_token. A grammar mismatch returns None. The
+/// original action failure is InvalidLiteral (including an invalid long
+/// hex prefix before non-identifier trailing input). Signs are outside this
+/// rule, and no float/integers are inferred or converted.
+pub fn parse_units(input:Vec<u16>)->Option<Token> fails {Error}{
+    let result=parse_capture_with(input,.None,peg_limits_defaults()) catch{
+        RecognitionError.SemanticHookFailed=>fail .InvalidLiteral,
+        RecognitionError.StepLimit=>fail .StepLimit,
+        RecognitionError.DepthLimit=>fail .DepthLimit,
+        RecognitionError.InputLimit=>fail .InputLimit,
+        _=>fail .Invariant,
+    }
+    let .Some(capture)=result else{return .None}
+    let .Text{units}=capture else{fail .Invariant}
+    let kind:Kind=if hexadecimal(units){.Hexadecimal}else{.Decimal}
+    let raw=std.utf16.utf16_to_utf8_strict(units) catch {std.Malformed{..}=>fail .Invariant}
+    .Some(Token{kind,raw})
+}
+pub fn parse(input:str)->Option<Token> fails {Error}{parse_units(std.utf16.utf8_to_utf16(input))?}

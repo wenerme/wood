@@ -1,0 +1,33 @@
+namespace wood.lang.sqlite.lex.number
+
+test "actual pinned Peggy SQLite number token with semantic error distinction"{
+    let total=0u64;let accepted=0u64;let mismatch=0u64;let invalid=0u64
+    for group in 0u64..number_case_groups(){
+        for c in number_cases(group){
+            let result:Result<Option<Token>,Error> =try parse_units(c.input)
+            total=total+1u64
+            match c.expected{
+                .Mismatch=>{assert result is .Ok(.None);mismatch=mismatch+1u64},
+                .InvalidLiteral=>{assert result is .Err(.InvalidLiteral);invalid=invalid+1u64},
+                .Accepted{kind,raw}=>{
+                    let .Ok(.Some(token))=result else{assert false;return}
+                    assert token.kind==kind&&token.raw==raw
+                    accepted=accepted+1u64
+                },
+            }
+        }
+    }
+    assert total==963u64&&accepted==228u64&&mismatch==631u64&&invalid==104u64
+}
+test "SQLite number raw lexeme and independent resource failure"{
+    let .Some(decimal)=parse("1_2.3_4E-5_6")? else{assert false;return}
+    assert decimal.kind==.Decimal&&decimal.raw=="1_2.3_4E-5_6"
+    let .Some(hex)=parse("0X0000f_f")? else{assert false;return}
+    assert hex.kind==.Hexadecimal&&hex.raw=="0X0000f_f"
+    let invalid:Result<Option<Token>,Error> =try parse("0x123456789abcdef01!")
+    assert invalid is .Err(.InvalidLiteral)
+    assert parse("0x123456789abcdef01x")?.is_none()
+    let oversized=Vec.filled<u16>(1048577u64,48u16)
+    let result:Result<Option<Token>,Error> =try parse_units(oversized)
+    assert result is .Err(.InputLimit)
+}
