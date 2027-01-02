@@ -1,0 +1,75 @@
+namespace wood.lang.miniquery
+
+// Pinned Blood supplies shortest binary64 digits. Only decimal layout
+// changes: unlike ECMAScript output, MiniQuery has no exponent grammar.
+// This is the plain-decimal counterpart of proven Search number layout;
+// no approximate floating arithmetic or new shortest-digit algorithm.
+priv fn ast_decimal_digit(c:u8)->bool{c>=48u8&&c<=57u8}
+priv fn ast_append_digits(mut out:std.bytes.Bytes,digits:Vec<u8>,start:u64,end:u64){
+    for i in start..end{out.push_byte(digits[i])}
+}
+priv fn ast_number_spelling(x:f64)->str fails {AstFormatError}{
+    if !x.is_finite(){fail .NonFiniteNumber}
+    if x==0.0{return if x.to_bits()==9223372036854775808u64{"-0"}else{"0"}}
+    let raw=""
+    std.text.push_f64_shortest_compact(mut raw,x)
+    if raw.len()==0u64{fail .NumericInvariant}
+    let negative=raw.byte(0u64)==45u8
+    let i=if negative{1u64}else{0u64}
+    let digits=Vec.new<u8>()
+    let point:Option<u64>=.None
+    while i<raw.len(){
+        let c=raw.byte(i)
+        if c==101u8||c==69u8{break}
+        if ast_decimal_digit(c){digits.push(c)}
+        else if c==46u8&&point.is_none(){point=.Some(digits.len())}
+        else{fail .NumericInvariant}
+        i=i+1u64
+    }
+    if digits.len()==0u64{fail .NumericInvariant}
+    let mantissa_point=point.unwrap_or(digits.len()).to_i64()
+    let exponent=0i64
+    if i<raw.len(){
+        i=i+1u64
+        let exp_negative=false
+        if i<raw.len()&&(raw.byte(i)==43u8||raw.byte(i)==45u8){
+            exp_negative=raw.byte(i)==45u8;i=i+1u64
+        }
+        if i==raw.len(){fail .NumericInvariant}
+        while i<raw.len(){
+            let c=raw.byte(i)
+            if !ast_decimal_digit(c)||exponent>400i64{fail .NumericInvariant}
+            exponent=exponent*10i64+(c-48u8).to_i64()
+            i=i+1u64
+        }
+        if exponent>400i64{fail .NumericInvariant}
+        if exp_negative{exponent= -exponent}
+    }
+    let first=0u64
+    while first<digits.len()&&digits[first]==48u8{first=first+1u64}
+    if first==digits.len(){fail .NumericInvariant}
+    let end=digits.len()
+    while end>first+1u64&&digits[end-1u64]==48u8{end=end-1u64}
+    let count=(end-first).to_i64()
+    let n=mantissa_point+exponent-first.to_i64()
+    if n < -400i64||n>400i64{fail .NumericInvariant}
+    let out=std.bytes.Bytes.with_capacity(32u64)
+    if negative{out.push_byte(45u8)}
+    if n<=0i64{
+        out.push_byte(48u8);out.push_byte(46u8)
+        for _ in 0u64..(-n).to_u64(){out.push_byte(48u8)}
+        ast_append_digits(mut out,digits,first,end)
+    }else if n>=count{
+        ast_append_digits(mut out,digits,first,end)
+        for _ in count.to_u64()..n.to_u64(){out.push_byte(48u8)}
+    }else{
+        let split=first+n.to_u64()
+        ast_append_digits(mut out,digits,first,split)
+        out.push_byte(46u8)
+        ast_append_digits(mut out,digits,split,end)
+    }
+    let spelling=out.into_str() catch {std.Malformed{..}=>fail .NumericInvariant}
+    let back=std.num.parse_f64(spelling) catch {std.Malformed{..}=>fail .NumericInvariant}
+    if x.to_bits()!=back.to_bits(){fail .NumericInvariant}
+    spelling
+}

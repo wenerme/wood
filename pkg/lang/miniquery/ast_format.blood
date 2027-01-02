@@ -1,0 +1,206 @@
+namespace wood.lang.miniquery
+
+/// The native formatter preserves normalized syntax, not original spelling.
+/// It is distinct from the shared predicate formatter and evaluator.
+@derive(Copy,Eq,Show)
+pub enum AstFormatError{
+    InvalidShape
+    UnrepresentableString
+    NonFiniteNumber
+    NumericInvariant
+    Limit
+    VerificationLimit
+    ReadbackMismatch
+    CaptureInvariant
+    UnrepresentableText
+}
+priv fn ast_format_charge(mut remaining:u64,cost:u64) fails {AstFormatError}{
+    if cost>remaining{fail .Limit}
+    remaining=remaining-cost
+}
+priv fn ast_format_ascii(mut out:Vec<u16>,text:str,mut remaining:u64) fails {AstFormatError}{
+    ast_format_charge(mut remaining,text.len())?
+    for i in 0u64..text.len(){
+        let c=text.byte(i)
+        if c>127u8{fail .InvalidShape}
+        out.push(c.to_u16())
+    }
+}
+priv fn ast_format_name(mut out:Vec<u16>,name:wood.lang.miniquery.ast.Name,mut remaining:u64) fails {AstFormatError}{
+    if name.len()>remaining{fail .Limit}
+    ast_format_ascii(mut out,name.as_str(),mut remaining)?
+}
+priv fn ast_format_literal(mut out:Vec<u16>,literal:wood.lang.miniquery.ast.Literal,mut remaining:u64) fails {AstFormatError}{
+    match literal{
+        .Null=>ast_format_ascii(mut out,"NULL",mut remaining)?,
+        .Bool{value}=>ast_format_ascii(mut out,if value{"TRUE"}else{"FALSE"},mut remaining)?,
+        .Number{value}=>ast_format_ascii(mut out,ast_number_spelling(value.as_f64())?,mut remaining)?,
+        .Text{value}=>{
+            ast_format_charge(mut remaining,value.len())?
+            ast_format_charge(mut remaining,2u64)?
+            let units=value.utf16()
+            let single=false;let double_quote=false
+            for unit in units{if unit==39u16{single=true};if unit==34u16{double_quote=true}}
+            if single&&double_quote{fail .UnrepresentableString}
+            let quote=if double_quote{39u16}else{34u16}
+            out.push(quote)
+            for unit in units{out.push(unit)}
+            out.push(quote)
+        },
+    }
+}
+priv fn ast_format_value(mut out:Vec<u16>,value:wood.lang.miniquery.ast.Value,mut remaining:u64) fails {AstFormatError}{
+    ast_format_charge(mut remaining,1u64)?
+    match value{
+        .Literal{value:literal}=>ast_format_literal(mut out,literal,mut remaining)?,
+        .Ref{segments}=>{
+            if segments.len()==0u64{fail .InvalidShape}
+            for i in 0u64..segments.len(){
+                if i>0u64{ast_format_ascii(mut out,".",mut remaining)?}
+                ast_format_name(mut out,segments[i],mut remaining)?
+            }
+        },
+    }
+}
+priv fn ast_format_values(mut out:Vec<u16>,values:Vec<wood.lang.miniquery.ast.Value>,mut remaining:u64) fails {AstFormatError}{
+    for i in 0u64..values.len(){
+        if i>0u64{ast_format_ascii(mut out,", ",mut remaining)?}
+        ast_format_value(mut out,values[i],mut remaining)?
+    }
+}
+priv fn ast_format_binary(operator:wood.lang.miniquery.ast.BinaryOp)->str{
+    match operator{.Add=>" + ",.Subtract=>" - ",.Multiply=>" * ",.Divide=>" / ",.Remainder=>" % "}
+}
+priv fn ast_format_compare(operator:wood.lang.miniquery.ast.CompareOp)->str{
+    match operator{
+        .Eq=>" = ",.Ne=>" != ",.NeAngle=>" <> ",.Gt=>" > ",.Ge=>" >= ",.Lt=>" < ",.Le=>" <= ",
+        .In=>" IN ",.NotIn=>" NOT IN ",.Between=>" BETWEEN ",.NotBetween=>" NOT BETWEEN ",
+        .Like=>" LIKE ",.NotLike=>" NOT LIKE ",.Is=>" IS ",.IsNot=>" IS NOT ",
+        .Contains=>" @> ",.ContainedBy=>" <@ ",.Regex=>" ~ ",
+    }
+}
+// Wode operand specifically adds parentheses to a comparison. Binary,
+// logical and unary expressions already carry their own parentheses.
+priv fn ast_format_operand(mut out:Vec<u16>,expr:wood.lang.miniquery.ast.Expr,depth:u64,mut remaining:u64) fails {AstFormatError}{
+    let grouped=expr is .Compare{..}
+    if grouped{ast_format_ascii(mut out,"(",mut remaining)?}
+    ast_format_expr(mut out,expr,depth,mut remaining)?
+    if grouped{ast_format_ascii(mut out,")",mut remaining)?}
+}
+priv fn ast_format_comparison(mut out:Vec<u16>,operator:wood.lang.miniquery.ast.CompareOp,left:wood.lang.miniquery.ast.Expr,right:wood.lang.miniquery.ast.Expr,depth:u64,mut remaining:u64) fails {AstFormatError}{
+    ast_format_operand(mut out,left,depth,mut remaining)?
+    ast_format_ascii(mut out,ast_format_compare(operator),mut remaining)?
+    match operator{
+        .Between|.NotBetween=>{
+            let .List{items}=right else{fail .InvalidShape}
+            if items.len()!=2u64{fail .InvalidShape}
+            ast_format_value(mut out,items[0],mut remaining)?
+            ast_format_ascii(mut out," AND ",mut remaining)?
+            ast_format_value(mut out,items[1],mut remaining)?
+        },
+        .In|.NotIn=>{
+            let .List{items}=right else{fail .InvalidShape}
+            ast_format_ascii(mut out,"(",mut remaining)?
+            ast_format_values(mut out,items,mut remaining)?
+            ast_format_ascii(mut out,")",mut remaining)?
+        },
+        .Like|.NotLike=>{
+            if !(right is .Value{value:.Literal{value:.Text{..}}}){fail .InvalidShape}
+            ast_format_expr(mut out,right,depth,mut remaining)?
+        },
+        .Is|.IsNot=>{
+            if !(right is .Value{value:.Literal{value:.Null}})&&!(right is .Value{value:.Literal{value:.Bool{..}}}){fail .InvalidShape}
+            ast_format_expr(mut out,right,depth,mut remaining)?
+        },
+        _=>ast_format_operand(mut out,right,depth,mut remaining)?,
+    }
+}
+priv fn ast_format_expr(mut out:Vec<u16>,expr:wood.lang.miniquery.ast.Expr,depth:u64,mut remaining:u64) fails {AstFormatError}{
+    if depth>256u64{fail .Limit}
+    ast_format_charge(mut remaining,1u64)?
+    match expr{
+        .Value{value}=>ast_format_value(mut out,value,mut remaining)?,
+        .List{items}=>{
+            ast_format_ascii(mut out,"[",mut remaining)?
+            ast_format_values(mut out,items,mut remaining)?
+            ast_format_ascii(mut out,"]",mut remaining)?
+        },
+        .Function{name,args}=>{
+            ast_format_name(mut out,name,mut remaining)?
+            ast_format_ascii(mut out,"(",mut remaining)?
+            ast_format_values(mut out,args,mut remaining)?
+            ast_format_ascii(mut out,")",mut remaining)?
+        },
+        .Binary{operator,left,right}=>{
+            ast_format_ascii(mut out,"(",mut remaining)?
+            ast_format_operand(mut out,left.view(),depth+1u64,mut remaining)?
+            ast_format_ascii(mut out,ast_format_binary(operator),mut remaining)?
+            ast_format_operand(mut out,right.view(),depth+1u64,mut remaining)?
+            ast_format_ascii(mut out,")",mut remaining)?
+        },
+        .Compare{operator,left,right}=>ast_format_comparison(mut out,operator,left.view(),right.view(),depth+1u64,mut remaining)?,
+        .Logic{operator,items}=>{
+            if items.len()<2u64{fail .InvalidShape}
+            // Native grammar flattens a same-op left logical head, so a
+            // manual left-nested same-op node cannot roundtrip as that AST.
+            if items[0] is .Logic{operator:first,..}{if first==operator{fail .InvalidShape}}
+            ast_format_ascii(mut out,"(",mut remaining)?
+            let separator=if operator==.And{" AND "}else{" OR "}
+            for i in 0u64..items.len(){
+                if i>0u64{ast_format_ascii(mut out,separator,mut remaining)?}
+                ast_format_expr(mut out,items[i],depth+1u64,mut remaining)?
+            }
+            ast_format_ascii(mut out,")",mut remaining)?
+        },
+        .Unary{operator:.Not,operand}=>{
+            ast_format_ascii(mut out,"(NOT ",mut remaining)?
+            ast_format_expr(mut out,operand.view(),depth+1u64,mut remaining)?
+            ast_format_ascii(mut out,")",mut remaining)?
+        },
+        .Case{condition,clauses,otherwise}=>{
+            if clauses.len()==0u64{fail .InvalidShape}
+            ast_format_ascii(mut out,"CASE",mut remaining)?
+            if condition is .Some(value){
+                ast_format_ascii(mut out," ",mut remaining)?
+                ast_format_expr(mut out,value.view(),depth+1u64,mut remaining)?
+            }
+            for clause in clauses{
+                ast_format_ascii(mut out," WHEN ",mut remaining)?
+                ast_format_expr(mut out,clause.when_expr.view(),depth+1u64,mut remaining)?
+                ast_format_ascii(mut out," THEN ",mut remaining)?
+                ast_format_expr(mut out,clause.then_expr.view(),depth+1u64,mut remaining)?
+            }
+            if otherwise is .Some(value){
+                ast_format_ascii(mut out," ELSE ",mut remaining)?
+                ast_format_expr(mut out,value.view(),depth+1u64,mut remaining)?
+            }
+            ast_format_ascii(mut out," END",mut remaining)?
+        },
+    }
+}
+priv fn ast_format_candidate(expr:wood.lang.miniquery.ast.Expr)->Vec<u16> fails {AstFormatError}{
+    let output=Vec.new<u16>()
+    // Explicit work/output ceiling, aligned to the existing parser's
+    // accepted source unit scale; no unchecked recursive formatter.
+    let remaining=1048576u64
+    ast_format_expr(mut output,expr,0u64,mut remaining)?
+    move output
+}
+/// Canonical Wode spelling, admitted only when bounded Main readback
+/// reproduces the exact typed AST, including UTF-16 and binary64 bits.
+pub fn format_ast_units(expr:wood.lang.miniquery.ast.Expr)->wood.lang.miniquery.ast.Text fails {AstFormatError}{
+    let candidate=ast_format_candidate(expr)?
+    let reread=parse_ast_units(candidate,AstLimits.defaults()) catch{
+        AstParseError.StepLimit|AstParseError.DepthLimit|AstParseError.InputLimit=>fail .VerificationLimit,
+        AstParseError.NoMatch=>fail .ReadbackMismatch,
+        AstParseError.CaptureInvariant|AstParseError.InvalidLimits=>fail .CaptureInvariant,
+    }
+    let remaining=1048576u64
+    if !ast_format_equal(expr,reread,0u64,mut remaining)?{fail .ReadbackMismatch}
+    wood.lang.miniquery.ast.Text.new(move candidate)
+}
+/// UTF-8 convenience rejects unpaired UTF-16 rather than replacing it.
+pub fn format_ast(expr:wood.lang.miniquery.ast.Expr)->str fails {AstFormatError}{
+    let output=format_ast_units(expr)?
+    output.to_utf8() catch {std.Malformed{..}=>fail .UnrepresentableText}
+}

@@ -1,0 +1,23 @@
+namespace wood.examples.miniquery_native_format_probe
+
+priv fn smoke()->bool{
+    let parsed:Option<wood.lang.miniquery.ast.Expr> =try wood.lang.miniquery.parse_ast("case when true then f(1,a.b) else null end")
+    let .Some(expr)=parsed else{return false}
+    let actual:Option<str> =try wood.lang.miniquery.format_ast(expr)
+    if actual!=.Some("CASE WHEN TRUE THEN f(1, a.b) ELSE NULL END"){return false}
+    let arithmetic:Option<wood.lang.miniquery.ast.Expr> =try wood.lang.miniquery.parse_ast("1+2*3")
+    let .Some(binary)=arithmetic else{return false}
+    let expression:Option<str> =try wood.lang.miniquery.format_ast(binary)
+    if expression!=.Some("(1 + (2 * 3))"){return false}
+    let raw:wood.lang.miniquery.ast.Expr=.Value{value:.Literal{value:.Text{value:wood.lang.miniquery.ast.Text.new([55296u16])}}}
+    let units:Option<wood.lang.miniquery.ast.Text> =try wood.lang.miniquery.format_ast_units(raw)
+    let .Some(text)=units else{return false}
+    if text.utf16()!=[34u16,55296u16,34u16]{return false}
+    let strict:Result<str,wood.lang.miniquery.AstFormatError> =try wood.lang.miniquery.format_ast(raw)
+    strict is .Err(.UnrepresentableText)
+}
+
+@export("wood_miniquery_native_format_smoke")
+pub fn wood_miniquery_native_format_smoke()->u32{if smoke(){1u32}else{0u32}}
+pub fn main()->u8{if smoke(){0u8}else{1u8}}
+test "public native format preserves native syntax independent of evaluator"{assert smoke()}

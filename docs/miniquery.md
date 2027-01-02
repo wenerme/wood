@@ -193,3 +193,21 @@ of compiler-level allocation elimination, unbounded input safety, full API
 bridge latency or universal speedup. The depth and work-meter experiments
 remain separate. Reproduce and inspect the raw data under
 `tools/peg-wode-bench/main-profile`.
+
+
+### Native typed syntax formatter
+
+The additive `format_ast_units` returns the Wode-compatible spelling as
+raw UTF-16 units. `format_ast` provides a strict UTF-8 string when the result
+is representable. Canonical spacing, precedence, quoting, exact binary64
+spelling and CASE field distinctions follow the pinned Wode formatter.
+An independent parser readback requires exact typed AST equality rather
+than silently changing meaning. Explicit errors distinguish unsupported
+shapes, unrepresentable text/nonfinite numbers, changed AST and readback
+resource limits. The legacy shared-predicate formatter remains unchanged.
+Independent native tests exercise 550 reference inputs (543 Wode exact
+roundtrips, six nonfinite refusals and one both-quote refusal) and explicit
+readback limits; a caps-free importing WASM smoke verifies representative
+arithmetic, CASE, and UTF-16 behavior. This is not full-corpus Wasm/browser
+parity or a production parser replacement. See
+`tools/miniquery-native-format` for the pinned oracle and limitations.

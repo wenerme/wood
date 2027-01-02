@@ -1,0 +1,113 @@
+namespace wood.lang.miniquery
+
+test "actual pinned Wode native formatter source corpus" {
+    for group in 0u64..ast_format_source_groups(){
+        for c in ast_format_source_cases(group){
+            let expr=parse_ast_units(c.input,AstLimits.defaults())?
+            let result:Result<wood.lang.miniquery.ast.Text,AstFormatError> =try format_ast_units(expr)
+            match c.status{
+                .Exact=>{
+                    match result{
+                        .Ok{value}=>assert value.utf16()==c.expected,
+                        .Err{error:.VerificationLimit}=>{
+                            // A Wode-correct spelling may add parentheses
+                            // and exceed Wood's current generated frame
+                            // limit. It is an explicit resource refusal,
+                            // not a permitted spelling or syntax mismatch.
+                            assert ast_format_candidate(expr)?==c.expected
+                            let reread:Result<wood.lang.miniquery.ast.Expr,AstParseError> =try parse_ast_units(c.expected,AstLimits.defaults())
+                            assert reread is .Err(.StepLimit)||reread is .Err(.DepthLimit)||reread is .Err(.InputLimit)
+                        },
+                        _=>assert false,
+                    }
+                },
+                .NonFinite=>assert result is .Err(.NonFiniteNumber),
+                .StringRefusal=>assert result is .Err(.UnrepresentableString),
+                .Mismatch=>{
+                    assert ast_format_candidate(expr)?==c.expected
+                    assert result is .Err(.ReadbackMismatch)||result is .Err(.VerificationLimit)
+                },
+            }
+        }
+    }
+}
+test "actual pinned Wode native binary64 formatter bits and spelling" {
+    for group in 0u64..ast_format_number_groups(){
+        for c in ast_format_number_cases(group){
+            let expr:wood.lang.miniquery.ast.Expr=.Value{value:.Literal{value:.Number{value:wood.lang.miniquery.ast.Number.from_bits(c.bits)}}}
+            let result:Result<str,AstFormatError> =try format_ast(expr)
+            match c.status{
+                .Exact=>{let .Ok{value}=result else{assert false;return};assert value==c.expected},
+                .NonFinite=>assert result is .Err(.NonFiniteNumber),
+                .Mismatch=>assert result is .Err(.ReadbackMismatch),
+                .StringRefusal=>assert false,
+            }
+        }
+    }
+}
+test "actual pinned Wode manual UTF16 string formatter contract" {
+    for group in 0u64..ast_format_string_groups(){
+        for c in ast_format_string_cases(group){
+            let expr:wood.lang.miniquery.ast.Expr=.Value{value:.Literal{value:.Text{value:wood.lang.miniquery.ast.Text.new(c.units.clone())}}}
+            let result:Result<wood.lang.miniquery.ast.Text,AstFormatError> =try format_ast_units(expr)
+            match c.status{
+                .Exact=>{let .Ok{value}=result else{assert false;return};assert value.utf16()==c.expected},
+                .StringRefusal=>assert result is .Err(.UnrepresentableString),
+                _=>assert false,
+            }
+        }
+    }
+}
+priv fn format_test_ref(name:str)->wood.lang.miniquery.ast.Expr fails {wood.lang.miniquery.ast.NameError}{
+    .Value{value:.Ref{segments:[wood.lang.miniquery.ast.Name.new(name)?]}}
+}
+priv fn format_test_invalid(expr:wood.lang.miniquery.ast.Expr)->bool{
+    let result:Result<wood.lang.miniquery.ast.Text,AstFormatError> =try format_ast_units(expr)
+    result is .Err(.InvalidShape)
+}
+test "native formatter refuses invalid manual AST shapes as Wode does" {
+    let ref_a=format_test_ref("a")?
+    let ref_b=format_test_ref("b")?
+    let ref_c=format_test_ref("c")?
+    let number:wood.lang.miniquery.ast.Expr=.Value{value:.Literal{value:.Number{value:wood.lang.miniquery.ast.Number.new(1.0)}}}
+    let empty_ref:wood.lang.miniquery.ast.Expr=.Value{value:.Ref{segments:[]}}
+    assert format_test_invalid(empty_ref)
+    assert format_test_invalid(.Logic{operator:.Or,items:[]})
+    assert format_test_invalid(.Logic{operator:.And,items:[ref_a.clone()]})
+    let nested:wood.lang.miniquery.ast.Expr=.Logic{operator:.And,items:[ref_a.clone(),ref_b.clone()]}
+    assert format_test_invalid(.Logic{operator:.And,items:[nested,ref_c.clone()]})
+    assert format_test_invalid(.Case{condition:.None,clauses:[],otherwise:.None})
+    assert format_test_invalid(.Compare{operator:.Is,left:Box.new(ref_a.clone()),right:Box.new(number.clone())})
+    assert format_test_invalid(.Compare{operator:.Like,left:Box.new(ref_a.clone()),right:Box.new(number.clone())})
+    assert format_test_invalid(.Compare{operator:.In,left:Box.new(ref_a.clone()),right:Box.new(number.clone())})
+    let one:wood.lang.miniquery.ast.Expr=.List{items:[.Literal{value:.Null}]}
+    assert format_test_invalid(.Compare{operator:.Between,left:Box.new(ref_a),right:Box.new(one)})
+}
+test "native formatter has no escape invention and preserves UTF16 output" {
+    let both:wood.lang.miniquery.ast.Expr=.Value{value:.Literal{value:.Text{value:wood.lang.miniquery.ast.Text.from_utf8("a'\"b")}}}
+    let refused:Result<wood.lang.miniquery.ast.Text,AstFormatError> =try format_ast_units(both)
+    assert refused is .Err(.UnrepresentableString)
+    let lone:wood.lang.miniquery.ast.Expr=.Value{value:.Literal{value:.Text{value:wood.lang.miniquery.ast.Text.new([55296u16])}}}
+    assert format_ast_units(lone)?.utf16()==[34u16,55296u16,34u16]
+    let strict:Result<str,AstFormatError> =try format_ast(lone)
+    assert strict is .Err(.UnrepresentableText)
+}
+test "native formatter preserves Wode syntax and exact typed idempotence" {
+    for entry in [
+        ("a AND (b AND c)","(a AND (b AND c))"),
+        ("(a AND b) AND c","(a AND b AND c)"),
+        ("1+2*3","(1 + (2 * 3))"),
+        ("10-3-2","((10 - 3) - 2)"),
+        ("NOT a = 1","(NOT a = 1)"),
+        ("a <> -0","a <> -0"),
+        ("a between low and high","a BETWEEN low AND high"),
+        ("a in [b,null,]","a IN (b, NULL)"),
+        ("case null when null then 1 else null end","CASE NULL WHEN NULL THEN 1 ELSE NULL END"),
+        ("f(1, a.b,)","f(1, a.b)"),
+        ("a@>b","a @> b"),
+    ]{
+        let actual=format_ast(parse_ast(entry.0)?)?
+        assert actual==entry.1
+        assert format_ast(parse_ast(actual)?)?==actual
+    }
+}

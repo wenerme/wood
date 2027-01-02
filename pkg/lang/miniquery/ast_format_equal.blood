@@ -1,0 +1,89 @@
+namespace wood.lang.miniquery
+
+// Structural equality of the native typed AST. Used only for strict
+// formatter readback; unlike predicate equality it preserves operator
+// identity, AST grouping, UTF-16 units and exact binary64 bit patterns.
+priv fn ast_format_equal_name(a:wood.lang.miniquery.ast.Name,b:wood.lang.miniquery.ast.Name,mut remaining:u64)->bool fails {AstFormatError}{
+    if a.len()!=b.len(){return false}
+    ast_format_charge(mut remaining,a.len())?
+    ast_format_charge(mut remaining,b.len())?
+    a.as_str()==b.as_str()
+}
+priv fn ast_format_equal_literal(a:wood.lang.miniquery.ast.Literal,b:wood.lang.miniquery.ast.Literal,mut remaining:u64)->bool fails {AstFormatError}{
+    ast_format_charge(mut remaining,1u64)?
+    match a{
+        .Null=>b is .Null,
+        .Bool{value}=>{if b is .Bool{value:other}{value==other}else{false}},
+        .Number{value}=>{if b is .Number{value:other}{value.bits()==other.bits()}else{false}},
+        .Text{value}=>{
+            let .Text{value:other}=b else{return false}
+            if value.len()!=other.len(){return false}
+            ast_format_charge(mut remaining,value.len())?
+            ast_format_charge(mut remaining,other.len())?
+            value.utf16()==other.utf16()
+        },
+    }
+}
+priv fn ast_format_equal_value(a:wood.lang.miniquery.ast.Value,b:wood.lang.miniquery.ast.Value,mut remaining:u64)->bool fails {AstFormatError}{
+    ast_format_charge(mut remaining,1u64)?
+    match a{
+        .Literal{value}=>{if b is .Literal{value:other}{ast_format_equal_literal(value,other,mut remaining)?}else{false}},
+        .Ref{segments}=>{
+            let .Ref{segments:other}=b else{return false}
+            if segments.len()!=other.len(){return false}
+            for i in 0u64..segments.len(){if !ast_format_equal_name(segments[i],other[i],mut remaining)?{return false}}
+            true
+        },
+    }
+}
+priv fn ast_format_equal_values(a:Vec<wood.lang.miniquery.ast.Value>,b:Vec<wood.lang.miniquery.ast.Value>,mut remaining:u64)->bool fails {AstFormatError}{
+    if a.len()!=b.len(){return false}
+    for i in 0u64..a.len(){if !ast_format_equal_value(a[i],b[i],mut remaining)?{return false}}
+    true
+}
+priv fn ast_format_equal_optional(a:Option<Box<wood.lang.miniquery.ast.Expr>>,b:Option<Box<wood.lang.miniquery.ast.Expr>>,depth:u64,mut remaining:u64)->bool fails {AstFormatError}{
+    match a{
+        .None=>b.is_none(),
+        .Some(value)=>{if b is .Some(other){ast_format_equal(value.view(),other.view(),depth,mut remaining)?}else{false}},
+    }
+}
+priv fn ast_format_equal(a:wood.lang.miniquery.ast.Expr,b:wood.lang.miniquery.ast.Expr,depth:u64,mut remaining:u64)->bool fails {AstFormatError}{
+    if depth>256u64{fail .Limit}
+    ast_format_charge(mut remaining,1u64)?
+    match a{
+        .Value{value}=>{if b is .Value{value:other}{ast_format_equal_value(value,other,mut remaining)?}else{false}},
+        .List{items}=>{if b is .List{items:other}{ast_format_equal_values(items,other,mut remaining)?}else{false}},
+        .Function{name,args}=>{
+            let .Function{name:other_name,args:other_args}=b else{return false}
+            ast_format_equal_name(name,other_name,mut remaining)?&&ast_format_equal_values(args,other_args,mut remaining)?
+        },
+        .Binary{operator,left,right}=>{
+            let .Binary{operator:other_op,left:other_l,right:other_r}=b else{return false}
+            operator==other_op&&ast_format_equal(left.view(),other_l.view(),depth+1u64,mut remaining)?&&ast_format_equal(right.view(),other_r.view(),depth+1u64,mut remaining)?
+        },
+        .Compare{operator,left,right}=>{
+            let .Compare{operator:other_op,left:other_l,right:other_r}=b else{return false}
+            operator==other_op&&ast_format_equal(left.view(),other_l.view(),depth+1u64,mut remaining)?&&ast_format_equal(right.view(),other_r.view(),depth+1u64,mut remaining)?
+        },
+        .Logic{operator,items}=>{
+            let .Logic{operator:other_op,items:other}=b else{return false}
+            if operator!=other_op||items.len()!=other.len(){return false}
+            for i in 0u64..items.len(){if !ast_format_equal(items[i],other[i],depth+1u64,mut remaining)?{return false}}
+            true
+        },
+        .Unary{operator,operand}=>{
+            let .Unary{operator:other_op,operand:other}=b else{return false}
+            operator==other_op&&ast_format_equal(operand.view(),other.view(),depth+1u64,mut remaining)?
+        },
+        .Case{condition,clauses,otherwise}=>{
+            let .Case{condition:other_condition,clauses:other_clauses,otherwise:other_else}=b else{return false}
+            if clauses.len()!=other_clauses.len(){return false}
+            if !ast_format_equal_optional(condition,other_condition,depth+1u64,mut remaining)?{return false}
+            for i in 0u64..clauses.len(){
+                if !ast_format_equal(clauses[i].when_expr.view(),other_clauses[i].when_expr.view(),depth+1u64,mut remaining)?{return false}
+                if !ast_format_equal(clauses[i].then_expr.view(),other_clauses[i].then_expr.view(),depth+1u64,mut remaining)?{return false}
+            }
+            ast_format_equal_optional(otherwise,other_else,depth+1u64,mut remaining)?
+        },
+    }
+}
