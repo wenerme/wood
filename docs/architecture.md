@@ -4,6 +4,8 @@
 
 **Declarative First** favors straightforward native declarations, predictable composition, and separation of resolution and execution where useful. Ordinary requests do not need independent operation metadata. Optional provider-aware clients belong under `wood.api.<provider>.client`, with shared typed and direct request paths and explicit credential-origin boundaries. See [ADR 0016](../.agents/adr/0016-declarative-first.md). WeCom uses `wood.api.wecom.client`; OpenAI has an optional explicit endpoint binding in `wood.api.openai.client`.
 
+**Well-known types and open credentials** reserve `wood.wkt` for justified cross-domain pure data and `wood.auth` for small reusable credential values. Prefer explicit clock domains and coherent credential snapshots; clients remain lightweight, with externally managed sources and provider-specific compatibility adapters where justified. See [ADR 0017](../.agents/adr/0017-well-known-types-and-credential-boundaries.md).
+
 **Capability Completion** turns independently useful libraries into discoverable, callable, composable, verifiable and maintainable workflows. Select relevant checks at the real consumer boundary, preserve explicit capability/transport distinctions, and prove equivalent coverage before consolidating verification. See [ADR 0015](../.agents/adr/0015-capability-completion.md).
 
 **Reference-driven Development**, **Dogfooding**, and **minimal runtime dependencies** guide verification and developer productivity; dev-only Bun/pnpm/Vitest/Playwright are permitted with pinned versions. See [reference principles](reference-driven.md).
