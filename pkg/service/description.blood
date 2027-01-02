@@ -127,6 +127,24 @@ priv fn description_operation(value:std.json.Value)->Operation fails { Error } {
     }
 }
 
+/// Admit one complete saved operation descriptor, such as the output of
+/// static method inspection. It has neither a configured route nor a type ID.
+pub fn Operation.from_description_value(value:std.json.Value)->Operation fails { Error } {
+    wood.json.validate_unique_dom(value) catch {_=>fail .InvalidDefinition}
+    let operation=description_operation(value)?
+    validate_operations([operation.clone()])?
+    operation
+}
+
+priv fn description_operations(raw:std.json.Value)->Vec<Operation> fails {Error} {
+    let .List{items}=raw else {fail .InvalidDefinition}
+    let operations=Vec.new<Operation>()
+    for i in 0u64..items.len() {
+        operations.push(description_operation(items.get(i))?)
+    }
+    move operations
+}
+
 /// Admit a complete saved portable operation description without discovery.
 /// Compact summaries, null optional fields and unknown envelope/operation
 /// fields are not complete contracts and are rejected. Schema documents
@@ -137,11 +155,6 @@ pub fn Schema.from_operation_descriptions(value:std.json.Value)->Schema fails { 
     wood.json.validate_unique_dom(value) catch {_=>fail .InvalidDefinition}
     description_keys(value,["name","operations"])?
     let .Some(name)=description_string(value,"name")? else {fail .InvalidDefinition}
-    let raw=description_required(value,"operations")?
-    let .List{items}=raw else {fail .InvalidDefinition}
-    let operations=Vec.new<Operation>()
-    for i in 0u64..items.len() {
-        operations.push(description_operation(items.get(i))?)
-    }
+    let operations=description_operations(description_required(value,"operations")?)?
     Schema.new(name,move operations)?
 }

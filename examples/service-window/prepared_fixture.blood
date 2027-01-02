@@ -44,3 +44,28 @@ pub fn prepared_contract_fixture()->bool fails {std.json.Bad,wood.service.Error,
 test "one prepared typed service contract validates repeated input and output without replacing typed admission" {
     assert prepared_contract_fixture()?
 }
+
+/// Independent consumer imports a static type and a standalone method
+/// descriptor without creating a runtime, selecting a route or invoking a
+/// method. The typed DTO works with the exact imported contract.
+pub fn static_contract_fixture()->bool fails {wood.service.Error,wood.jsonschema.ValidationError} {
+    let local=page_schema()?
+    let declared=wood.service.ServiceType{id:"example.window",description:.None,public_config_schema:.None,declared_operations:.Some(local.operations.clone())}
+    let .Some(snapshot)=declared.method_descriptions()? else {return false}
+    let imported=wood.service.ServiceType.from_method_descriptions(snapshot)?
+    if imported.id!="example.window" || imported.to_value().encode()!=r#"{"id":"example.window"}"# {return false}
+    let .Some(serialized)=imported.method_descriptions()? else {return false}
+    if serialized.encode()!=snapshot.encode(){return false}
+    let .Some(operation)=imported.find_declared_operation("window")? else {return false}
+    let standalone=wood.service.Operation.from_description_value(operation.description_value(.Full))?
+    let input=wood.service.encode_input(Input{offset:2u64,limit:3u64,total:10u64})?
+    wood.jsonschema.validate(standalone.input_schema,input,100000u64)?
+    let .Some(output_schema)=standalone.output_schema else {return false}
+    let output=wood.service.encode_output(Output{start:2u64,end_exclusive:5u64,has_more:true})?
+    wood.jsonschema.validate(output_schema,output,100000u64)?
+    standalone.description_value(.Full).encode()==operation.description_value(.Full).encode()
+}
+
+test "independently compiled typed consumer imports static and standalone contracts without Runtime" {
+    assert static_contract_fixture()?
+}

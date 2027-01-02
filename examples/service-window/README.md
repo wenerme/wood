@@ -73,3 +73,11 @@ request/result JSON, the `u64` edge without overflow, empty windows, malformed
 input rejection before local execution or remote transport, and malformed or
 semantically incorrect outputs. No network, credentials, I/O capability, or
 runtime host imports are needed.
+
+The same portable consumer imports an explicitly registered type's full
+method declaration using `ServiceType.from_method_descriptions`, and imports
+one standalone full operation with `Operation.from_description_value`.
+The imported type ID is independent of the configured `page` instance;
+the example type-checks concrete DTO values against its imported schemas
+without selecting a Runtime. Both Native and freestanding WASM exercise
+this fixture.
