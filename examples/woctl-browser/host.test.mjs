@@ -16,6 +16,8 @@ test('native and freestanding WebAssembly execute the same Blood command definit
   const cli = await loadWoodCli(module);
   const cases = [
     ['--help'], ['--version'], ['context','list'], ['context','current'], ['service','list'], ['service','list','--details'],
+    ['service','list','--type','builtin.retry'], ['service','list','--type','unknown','--details'],
+    ['service','list','--type',''],
     ['service','describe','retry'], ['service','describe','retry','--method','delay'],
     ['service','describe','retry','--operations'],
     ['service','describe','retry','--metadata'],
@@ -48,6 +50,10 @@ test('native and freestanding WebAssembly execute the same Blood command definit
     assert.deepEqual(guest.stdout, new Uint8Array(process.stdout),args.join(' '));
     assert.deepEqual(guest.stderr, new Uint8Array(process.stderr),args.join(' '));
   }
+  const typeMatch=cli.run(['service','list','--type','builtin.retry'],{env});
+  assert.equal(typeMatch.exitCode,0);assert.equal(text(typeMatch.stdout),'["retry"]\n');
+  const noType=cli.run(['service','list','--type','BUILTIN.RETRY','--details'],{env});
+  assert.equal(noType.exitCode,0);assert.deepEqual(JSON.parse(text(noType.stdout)),{context:'local',backend:'local',source:'local-catalog',instances:[],types:[]});
   const outputArgs=['service','validate','retry','delay','--output','-'];
   const outputSample=Buffer.from('{"delay_ms":9007199254740993}');
   const checked=cli.run(outputArgs,{stdin:outputSample,env});
@@ -213,6 +219,13 @@ test('buffered catalog lists configured remote IDs without opening a remote requ
   });
   assert.equal(detailed.stderr.length,0);
   assert.equal(detailed.configUpdate,undefined);
+  const matched=cli.run(['service','list','--type','remote','--details'],{config});
+  assert.equal(matched.exitCode,0);assert.deepEqual(matched.stdout,detailed.stdout);
+  assert.equal(matched.stderr.length,0);assert.equal(matched.configUpdate,undefined);
+  const unmatched=cli.run(['service','list','--type','builtin.retry','--details'],{config});
+  assert.equal(unmatched.exitCode,0);
+  assert.deepEqual(JSON.parse(text(unmatched.stdout)),{context:'remote',backend:'remote',source:'remote-config',instances:[],types:[]});
+  assert.equal(unmatched.stderr.length,0);assert.equal(unmatched.configUpdate,undefined);
 });
 
 test('native and browser context lifecycle uses the same snapshots, metadata-only storage and refusal semantics',async()=>{

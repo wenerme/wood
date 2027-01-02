@@ -29,6 +29,14 @@ description is discovery, not an authorization to call an operation.
 `service list` preserves the compact JSON array of IDs. Use
 `service list --details` for a JSON object containing the selected
 `context`, `backend`, `source`, `instances` and registered `types`.
+Select an exact registered type identifier with `service list --type builtin.retry`
+or `service list --type remote --details`. This filters configured instances
+and the registered type descriptors independently, not by alias or case-folded
+name. A registered type with no configured instances remains visible in
+filtered details; an instance's type need not have a visible registered
+description. Unmatched type IDs produce an empty snapshot; an explicitly empty
+filter is invalid. No additional connection or request is made.
+
 The local source is `local-catalog`; a selected remote context is
 `remote-config`. Its list describes only explicitly configured
 `remote_service` metadata, not a discovered remote global inventory.
@@ -43,12 +51,22 @@ valid configured service. This differs from `describe` and `call`, which
 still require an admitted runtime and transport. The buffered browser host
 uses this same Blood catalog projection for remote context lists without
 starting a remote Fetch session. Only the explicit public description and
-public configuration schema fields from the supplied catalog appear;
+public configuration schema fields from the supplied catalog appear.
+Hosts may also declare optional instance key, title and summary and type
+title/summary fields, following Wode's `ServiceInfo` / `ServiceSchema`.
+A key is a descriptive short configuration name, not an automatic routing
+alias: the exact configured ID remains the invocation selector.
+`Catalog.find_instance_by_key` provides independent exact programmatic lookup;
+ambiguous keys are not selected. None of these fields establishes caller
+permissions;
 connection options, endpoints and secrets are not included.
 
 This follows Wode's configured service catalog separation:
 [`IServiceCatalog`](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/catalog/IServiceCatalog.ts)
 and [config-only discovery tests](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/apps/woctl/src/service-catalog-view.test.ts).
+The exact identifier filter and optional key metadata follow the pinned
+[Wode memory catalog](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/catalog/createMemoryServiceCatalog.ts);
+query, mutable registration and cursor pagination remain separate future work.
 Wood intentionally does not reproduce Wode's provider alias/default
 resolution or paginated catalog yet.
 

@@ -1,0 +1,37 @@
+namespace wood.service
+
+test "catalog type filtering keeps independent declarations and exact configured identifiers" {
+    let catalog=Catalog{
+        instances:[
+            Instance{id:"route-A",type_id:"type-A",key:.Some("short"),description:.None,read_only:true},
+            Instance{id:"short",type_id:"type-B",key:.Some("other"),description:.None,read_only:false},
+            Instance{id:"orphan",type_id:"unregistered",description:.None,read_only:false},
+        ],
+        types:[
+            ServiceType{id:"type-A",description:.None,public_config_schema:.Some(wood.jsonschema.Schema.boolean(false)),title:.Some("Type A")},
+            ServiceType{id:"type-B",description:.Some("Type B"),public_config_schema:.None},
+            ServiceType{id:"empty",description:.None,public_config_schema:.None},
+        ],
+    }
+    let selected=catalog.filter_type("type-A")
+    assert selected.instances.len()==1u64 && selected.instances[0].id=="route-A"
+    assert selected.types.len()==1u64 && selected.types[0].id=="type-A"
+    let .Some(schema)=selected.types[0].public_config_schema else {assert false;return}
+    assert schema.encode()=="false"
+    let empty=catalog.filter_type("empty")
+    assert empty.instances.is_empty() && empty.types.len()==1u64
+    let orphan=catalog.filter_type("unregistered")
+    assert orphan.instances.len()==1u64 && orphan.types.is_empty()
+    let unknown=catalog.filter_type("TYPE-A")
+    assert unknown.instances.is_empty() && unknown.types.is_empty()
+    assert catalog.instances.len()==3u64 && catalog.types.len()==3u64
+
+    let .Some(key)=catalog.find_instance_by_key("short") else {assert false;return}
+    let .Some(id)=catalog.find_instance("short") else {assert false;return}
+    assert key.id=="route-A" && id.id=="short"
+    assert catalog.find_instance_by_key("route-A").is_none()
+    assert catalog.find_instance_by_key("SHORT").is_none()
+    assert catalog.find_instance_by_key("").is_none()
+    let duplicate=Catalog{instances:[key.clone(),Instance{id:"different",type_id:"type-A",key:.Some("short"),description:.None,read_only:false}],types:[]}
+    assert duplicate.find_instance_by_key("short").is_none()
+}

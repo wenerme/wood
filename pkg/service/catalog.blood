@@ -5,12 +5,18 @@ pub struct Instance {
     pub type_id: str
     pub description: Option<str>
     pub read_only: bool
+    /// Optional short configuration name; not automatically a routing ID.
+    pub key: Option<str> = .None
+    pub title: Option<str> = .None
+    pub summary: Option<str> = .None
 }
 
 pub struct ServiceType {
     pub id: str
     pub description: Option<str>
     pub public_config_schema: Option<wood.jsonschema.Schema>
+    pub title: Option<str> = .None
+    pub summary: Option<str> = .None
 }
 
 // The application supplies the caller-visible snapshot. No probing or
@@ -28,4 +34,36 @@ pub fn Catalog.find_instance(catalog: Catalog, id: str) -> Option<Instance> {
 pub fn Catalog.find_type(catalog: Catalog, id: str) -> Option<ServiceType> {
     for item in catalog.types { if item.id == id { return .Some(item.clone()) } }
     .None
+}
+
+/// Exact key lookup within the supplied catalog only; never reinterpret an
+/// ID as a key or silently choose among ambiguous declarations.
+pub fn Catalog.find_instance_by_key(catalog: Catalog, key: str) -> Option<Instance> {
+    if key.is_empty(){return .None}
+    let found:Option<Instance>=.None
+    for item in catalog.instances {
+        if item.key is .Some(candidate) {
+            if candidate==key {
+                if found.is_some(){return .None}
+                found=.Some(item.clone())
+            }
+        }
+    }
+    found
+}
+
+/// Select a registered type and configured instances bearing that exact
+/// identifier, independently. A registered type can have no configured
+/// instances, and an instance can have no visible registered descriptor.
+/// No alias resolution, registration, host discovery or invocation occurs.
+pub fn Catalog.filter_type(catalog:Catalog,id:str)->Catalog {
+    let instances=Vec.new<Instance>()
+    let types=Vec.new<ServiceType>()
+    for item in catalog.instances {
+        if item.type_id==id {instances.push(item.clone())}
+    }
+    for item in catalog.types {
+        if item.id==id {types.push(item.clone())}
+    }
+    Catalog{instances:move instances,types:move types}
 }

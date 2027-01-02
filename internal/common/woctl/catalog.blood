@@ -31,6 +31,9 @@ priv fn catalog_document(catalog: wood.service.Catalog, context: str, backend: s
         info.push("type",.Str{value:instance.type_id.clone()})
         if instance.description is .Some(description) { info.push("description",.Str{value:description.clone()}) }
         info.push("readOnly",.Bool{value:instance.read_only})
+        if instance.key is .Some(key) { info.push("key",.Str{value:key.clone()}) }
+        if instance.title is .Some(title) { info.push("title",.Str{value:title.clone()}) }
+        if instance.summary is .Some(summary) { info.push("summary",.Str{value:summary.clone()}) }
         instances.push(info.finish())
     }
     let types = std.buf.new<std.json.Value>()
@@ -39,6 +42,8 @@ priv fn catalog_document(catalog: wood.service.Catalog, context: str, backend: s
         info.push("id",.Str{value:registered.id.clone()})
         if registered.description is .Some(description) { info.push("description",.Str{value:description.clone()}) }
         if registered.public_config_schema is .Some(schema) { info.push("publicConfigSchema",schema.as_value().clone()) }
+        if registered.title is .Some(title) { info.push("title",.Str{value:title.clone()}) }
+        if registered.summary is .Some(summary) { info.push("summary",.Str{value:summary.clone()}) }
         types.push(info.finish())
     }
     let document = std.json.object()
@@ -64,15 +69,22 @@ priv fn emit_catalog(catalog: wood.service.Catalog, context: str, backend: str, 
 }
 
 priv fn list_configured_services(catalog: wood.service.Catalog, selected: wood.config.SelectedContext, environment: std.sys.EnvMap,
-    backend: str, details: bool) -> u8 needs {wood.cli.io.Stdio} fails {wood.cli.io.Error,wood.config.Error} {
+    backend: str, details: bool, type_id:Option<str>) -> u8 needs {wood.cli.io.Stdio} fails {wood.cli.io.Error,wood.config.Error} {
+    if type_id is .Some(id) {if id.is_empty(){return usage_error("invalid service type selection")?}}
     let resolved = selected.resolve("backend",.None,environment.get("WOCTL_BACKEND"))?
     let configured_backend = match resolved {.Some(value) => value.value.clone(), .None => "local"}
     if configured_backend == "remote" {
         let configured = configured_remote_catalog(selected)?
+        if type_id is .Some(id) {
+            return emit_catalog(configured.filter_type(id),selected.name,"remote","remote-config",details)?
+        }
         return emit_catalog(configured,selected.name,"remote","remote-config",details)?
     }
     if configured_backend != backend {
         return usage_error("selected service backend is not available in this host")?
+    }
+    if type_id is .Some(id) {
+        return emit_catalog(catalog.filter_type(id),selected.name,backend,"local-catalog",details)?
     }
     emit_catalog(catalog,selected.name,backend,"local-catalog",details)?
 }
