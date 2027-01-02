@@ -65,7 +65,7 @@ priv fn type_matches(v: std.json.Value, name: str) -> bool fails { ValidationErr
         "null" => v.is_null(),
         "number" => v is .Number{..},
         "integer" => {
-            if v is .Number{value} { let d=decimal(value.text)?; return d.power>=0i64 }
+            if v is .Number{value} { let d=decimal(value.text)?; return d.is_integer() }
             false
         },
         _ => false,
@@ -128,7 +128,7 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
                 let .Number{value}=x else {fail .InvalidSchema{schema_path:p}}
                 spend(mut budget,value.text.len())?
                 let divisor=decimal(value.text)?
-                if divisor.negative || divisor.digits.is_empty(){fail .InvalidSchema{schema_path:p}}
+                if divisor.is_negative() || divisor.is_zero(){fail .InvalidSchema{schema_path:p}}
             },
             "enum" => {if x is .List{items} {if items.len()==0u64 {fail .InvalidSchema{schema_path:p}}} else {fail .InvalidSchema{schema_path:p}}},
             "const" => {},
@@ -186,7 +186,7 @@ priv fn equal_json(a: std.json.Value, b: std.json.Value, mut budget: u64) -> boo
         .Null => b.is_null(),
         .Bool{value} => if b is .Bool{value:other} {value==other} else {false},
         .Str{value} => if b is .Str{value:other} {spend(mut budget,value.len()+other.len())?;value==other} else {false},
-        .Number{value} => if b is .Number{value:other} {spend(mut budget,value.text.len()+other.text.len())?;compare_decimal(decimal(value.text)?,decimal(other.text)?)==0i64} else {false},
+        .Number{value} => if b is .Number{value:other} {spend(mut budget,value.text.len()+other.text.len())?;decimal(value.text)?.compare(decimal(other.text)?)==0i64} else {false},
         .List{items} => {
             let .List{items:other}=b else {return false}
             if items.len()!=other.len() {return false}
@@ -356,7 +356,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                 if value is .Number{value:n} {
                     if x is .Number{value:b} {
                         spend(mut budget,n.text.len()+b.text.len())?
-                        let order=compare_decimal(decimal(n.text)?,decimal(b.text)?)
+                        let order=decimal(n.text)?.compare(decimal(b.text)?)
                         let failed=match k {
                             "minimum"=>order<0i64,
                             "maximum"=>order>0i64,

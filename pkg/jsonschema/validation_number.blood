@@ -1,67 +1,11 @@
 namespace wood.jsonschema
 
-// Exact decimal comparison, without f64 rounding or exponent expansion.
-// Exponents/lexemes outside the documented subset are resource-limit errors.
-priv struct Decimal {
-    pub negative: bool
-    pub digits: Vec<u8>
-    pub power: i64
-}
-
-priv fn decimal(text: str) -> Decimal fails { ValidationError } {
-    if text.len() > 4096u64 { fail .Limit }
-    let negative = text.byte(0) == 45u8
-    let i = if negative {1u64} else {0u64}
-    let digits = Vec.new<u8>()
-    let fraction = 0i64
-    let dotted = false
-    while i < text.len() {
-        let c = text.byte(i)
-        if c == 101u8 || c == 69u8 { break }
-        if c == 46u8 { dotted = true }
-        else {
-            if dotted { fraction = fraction + 1i64 }
-            if c != 48u8 || digits.len() > 0u64 { digits.push(c) }
-        }
-        i = i + 1u64
+// The schema evaluator already admitted every number's RFC8259 syntax.
+// Reuse the portable exact decimal normalization and retain the existing
+// resource limit / structured validation boundary.
+priv fn decimal(text: str) -> wood.json.Decimal fails { ValidationError } {
+    wood.json.Decimal.parse(text) catch {
+        wood.json.DecimalError.Limit=>fail .Limit,
+        wood.json.DecimalError.InvalidNumber=>fail .InvalidSchema{schema_path:""},
     }
-    let exponent = 0i64
-    if i < text.len() {
-        i = i + 1u64
-        let negative_exp = text.byte(i) == 45u8
-        if negative_exp || text.byte(i) == 43u8 { i = i + 1u64 }
-        while i < text.len() {
-            exponent = exponent * 10i64 + (text.byte(i) - 48u8).to_i64()
-            if exponent > 1000000i64 { fail .Limit }
-            i = i + 1u64
-        }
-        if negative_exp { exponent = -exponent }
-    }
-    if digits.len() == 0u64 { return Decimal{negative:false,digits,power:0i64} }
-    let power = exponent - fraction
-    while digits[digits.len()-1u64] == 48u8 {
-        let _ = digits.pop() catch {_=>fail .Limit}
-        power = power + 1i64
-    }
-    Decimal{negative,digits,power}
-}
-
-priv fn compare_decimal(a: Decimal, b: Decimal) -> i64 {
-    if a.digits.len() == 0u64 && b.digits.len() == 0u64 { return 0i64 }
-    if a.negative != b.negative { return if a.negative {-1i64} else {1i64} }
-    let order = if a.negative {-1i64} else {1i64}
-    if a.digits.len() == 0u64 { return -order }
-    if b.digits.len() == 0u64 { return order }
-    let size_a = a.digits.len().to_i64() + a.power
-    let size_b = b.digits.len().to_i64() + b.power
-    if size_a < size_b { return -order }
-    if size_a > size_b { return order }
-    let n = if a.digits.len() > b.digits.len() {a.digits.len()} else {b.digits.len()}
-    for i in 0u64..n {
-        let x = if i < a.digits.len() {a.digits[i]} else {48u8}
-        let y = if i < b.digits.len() {b.digits[i]} else {48u8}
-        if x < y { return -order }
-        if x > y { return order }
-    }
-    0i64
 }

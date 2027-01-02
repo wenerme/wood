@@ -1,0 +1,18 @@
+namespace wood.api.openai.chat
+
+test "typed sampling numbers can compare exact mathematical values without rewriting their wire lexemes" {
+    let raw_a=r#"{"model":"m","messages":[{"role":"user","content":"hi"}],"temperature":0.1250,"top_p":1.00e-1}"#
+    let raw_b=r#"{"model":"m","messages":[{"role":"user","content":"hi"}],"temperature":125e-3,"top_p":0.1001}"#
+    let a=decode_request(raw_a)?
+    let b=decode_request(raw_b)?
+    let .Set{value:temperature_a}=a.temperature else {assert false;return}
+    let .Set{value:temperature_b}=b.temperature else {assert false;return}
+    let .Set{value:top_p_a}=a.top_p else {assert false;return}
+    let .Set{value:top_p_b}=b.top_p else {assert false;return}
+    assert wood.json.compare_numbers(temperature_a,temperature_b)?==0i64
+    assert wood.json.compare_numbers(top_p_a,top_p_b)?== -1i64
+    assert encode_request(a)?.contains(r#""temperature":0.1250"#)
+    assert encode_request(b)?.contains(r#""temperature":125e-3"#)
+    assert encode_request(a)?.contains(r#""top_p":1.00e-1"#)
+    assert encode_request(b)?.contains(r#""top_p":0.1001"#)
+}

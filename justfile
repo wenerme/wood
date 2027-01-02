@@ -207,3 +207,6 @@ json-pointer-lookup-reference:
 
 miniquery-native-format-reference wode:
     node tools/miniquery-native-format/oracle.mjs "{{wode}}" --check
+
+json-decimal-reference:
+    python3 scripts/check-json-decimal.py

@@ -778,3 +778,9 @@ instance admission and cyclic reference limits. Independent jsonschema
 4.26.0 compares the semantic fixtures without enabling format assertions
 or allowing external retrieval. No performance speedup is claimed absent
 cold/warm measurement.
+
+Exact normalization and comparison now use the shared bounded
+`wood.json.Decimal` primitive (see [JSON foundation](json.md#exact-decimal-comparison)).
+This does not change the validator's existing logical work charges,
+number syntax admission or diagnostic policy. The decimal parser also
+checks syntax independently for direct public consumers.

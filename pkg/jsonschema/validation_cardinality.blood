@@ -3,11 +3,11 @@ namespace wood.jsonschema
 // A JSON Schema cardinality is a nonnegative mathematical integer, not a
 // u64-sized wire integer. Use the existing exact decimal comparator, so a
 // huge admitted upper bound is not truncated or mistaken for invalid schema.
-priv fn cardinality_bound(v:std.json.Value,path:str,mut budget:u64)->Decimal fails {ValidationError} {
+priv fn cardinality_bound(v:std.json.Value,path:str,mut budget:u64)->wood.json.Decimal fails {ValidationError} {
     let .Number{value}=v else {fail .InvalidSchema{schema_path:path.clone()}}
     spend(mut budget,value.text.len())?
     let bound=decimal(value.text)?
-    if bound.negative || bound.power<0i64 {fail .InvalidSchema{schema_path:path.clone()}}
+    if bound.is_negative() || !bound.is_integer() {fail .InvalidSchema{schema_path:path.clone()}}
     bound
 }
 
@@ -46,10 +46,10 @@ priv fn cardinality_matches(bound:std.json.Value,v:std.json.Value,keyword:str,pa
 
 // Exact comparison of an admitted mathematical integer bound and a native
 // instance count, without narrowing the schema's range to u64.
-priv fn compare_count(count:u64,bound:Decimal,mut budget:u64)->i64 fails {ValidationError} {
+priv fn compare_count(count:u64,bound:wood.json.Decimal,mut budget:u64)->i64 fails {ValidationError} {
     let actual=decimal(std.text.show(count))?
-    spend(mut budget,actual.digits.len()+bound.digits.len()+1u64)?
-    compare_decimal(actual,bound)
+    spend(mut budget,actual.coefficient().len()+bound.coefficient().len()+1u64)?
+    actual.compare(bound)
 }
 
 // No lossy hashing or JS Number comparison. Compare each later array

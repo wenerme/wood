@@ -1,0 +1,105 @@
+namespace wood.json
+
+/// Parsing separates invalid JSON numeric syntax from the bounded decimal
+/// representation policy. Neither error coerces the original number.
+@derive(Copy, std.Show)
+pub enum DecimalError {
+    InvalidNumber
+    Limit
+}
+
+/// Immutable normalized exact JSON decimal. The coefficient is nonzero
+/// with no leading or trailing zeros, or empty for mathematical zero.
+/// A nonzero value is sign * coefficient * 10^power. This is a comparison
+/// representation, not a replacement for original std.json.Number text.
+pub struct Decimal {
+    priv negative: bool
+    priv digits: Vec<u8>
+    priv power: i64
+}
+
+/// Reject malformed numeric syntax, lexemes exceeding 4096 bytes or raw
+/// exponent magnitude exceeding 1,000,000. Never expand exponent digits
+/// or round through f64. Decimal zero has no negative sign after admission.
+pub fn Decimal.parse(text: str) -> Decimal fails { DecimalError } {
+    if text.len() > 4096u64 { fail .Limit }
+    if !valid_number_lexeme(text) { fail .InvalidNumber }
+    let negative = text.byte(0) == 45u8
+    let i = if negative {1u64} else {0u64}
+    let digits = Vec.new<u8>()
+    let fraction = 0i64
+    let dotted = false
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == 101u8 || c == 69u8 { break }
+        if c == 46u8 { dotted = true }
+        else {
+            if dotted { fraction = fraction + 1i64 }
+            if c != 48u8 || digits.len() > 0u64 { digits.push(c) }
+        }
+        i = i + 1u64
+    }
+    let exponent = 0i64
+    if i < text.len() {
+        i = i + 1u64
+        let negative_exp = text.byte(i) == 45u8
+        if negative_exp || text.byte(i) == 43u8 { i = i + 1u64 }
+        while i < text.len() {
+            exponent = exponent * 10i64 + (text.byte(i) - 48u8).to_i64()
+            if exponent > 1000000i64 { fail .Limit }
+            i = i + 1u64
+        }
+        if negative_exp { exponent = -exponent }
+    }
+    if digits.len() == 0u64 { return Decimal{negative:false,digits,power:0i64} }
+    let power = exponent - fraction
+    while digits[digits.len()-1u64] == 48u8 {
+        let _ = digits.pop() catch {_=>fail .Limit}
+        power = power + 1i64
+    }
+    Decimal{negative,digits,power}
+}
+
+pub fn Decimal.is_negative(value: Decimal) -> bool {value.negative}
+pub fn Decimal.is_zero(value: Decimal) -> bool {value.digits.is_empty()}
+pub fn Decimal.is_integer(value: Decimal) -> bool {value.power>=0i64}
+
+/// Normalized power of ten, not the raw textual exponent. Mathematical
+/// zero has power 0. Removing fractional/trailing coefficient digits may
+/// shift this exponent within the admitted lexeme's length.
+pub fn Decimal.power(value: Decimal) -> i64 {value.power}
+
+/// Read-only ASCII coefficient digits, empty for zero. This view supports
+/// bounded arithmetic such as divisibility without copying a large value.
+pub fn Decimal.coefficient(value: Decimal) -> view Vec<u8> from {value} {
+    value.digits
+}
+
+/// Compare admitted exact mathematical values: -1, 0 or 1. Complexity is
+/// bounded by admitted coefficient lengths, not numeric magnitude.
+pub fn Decimal.compare(a: Decimal, b: Decimal) -> i64 {
+    if a.digits.len() == 0u64 && b.digits.len() == 0u64 { return 0i64 }
+    if a.negative != b.negative { return if a.negative {-1i64} else {1i64} }
+    let order = if a.negative {-1i64} else {1i64}
+    if a.digits.len() == 0u64 { return -order }
+    if b.digits.len() == 0u64 { return order }
+    let size_a = a.digits.len().to_i64() + a.power
+    let size_b = b.digits.len().to_i64() + b.power
+    if size_a < size_b { return -order }
+    if size_a > size_b { return order }
+    let n = if a.digits.len() > b.digits.len() {a.digits.len()} else {b.digits.len()}
+    for i in 0u64..n {
+        let x = if i < a.digits.len() {a.digits[i]} else {48u8}
+        let y = if i < b.digits.len() {b.digits[i]} else {48u8}
+        if x < y { return -order }
+        if x > y { return order }
+    }
+    0i64
+}
+
+
+/// Compare two existing typed JSON Numbers without changing either wire
+/// lexeme. For repeated comparisons, parse them once and reuse Decimal.
+pub fn compare_numbers(a:std.json.Number,b:std.json.Number)->i64 fails {DecimalError} {
+    Decimal.parse(a.text)?.compare(Decimal.parse(b.text)?)
+}

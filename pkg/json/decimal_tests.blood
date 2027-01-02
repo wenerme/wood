@@ -1,0 +1,69 @@
+namespace wood.json
+
+priv fn decimal_case(a:str,b:str,expected:i64) fails {DecimalError} {
+    let lhs=Decimal.parse(a)?
+    let rhs=Decimal.parse(b)?
+    assert lhs.compare(rhs)==expected
+    assert rhs.compare(lhs)== -expected
+    assert lhs.compare(lhs)==0i64
+    assert compare_numbers(std.json.Number{text:a.clone()},std.json.Number{text:b.clone()})?==expected
+}
+
+test "exact JSON decimals compare without binary floating point" {
+    decimal_case("0","-0.000e+9",0i64)?
+    decimal_case("0.00","-0",0i64)?
+    decimal_case("0.1250","125e-3",0i64)?
+    decimal_case("1.00e-1","0.1",0i64)?
+    decimal_case("1.000","1",0i64)?
+    decimal_case("18446744073709551615","18446744073709551616",-1i64)?
+    decimal_case("184467440737095516160001","184467440737095516160000",1i64)?
+    decimal_case("9007199254740992","9007199254740993",-1i64)?
+    decimal_case("-9007199254740992","-9007199254740993",1i64)?
+    decimal_case("1e400","9.9e399",1i64)?
+    decimal_case("1e-1000000","0",1i64)?
+    decimal_case("-1e-1000000","-0",-1i64)?
+    decimal_case("1e1000000","9e999999",1i64)?
+    decimal_case("-1e1000000","-9e999999",-1i64)?
+    decimal_case("1.01","1.0100",0i64)?
+    decimal_case("1.01","1.0101",-1i64)?
+    decimal_case("-1.01","-1.0101",1i64)?
+    decimal_case("0.09","0.10",-1i64)?
+    decimal_case("0.00009","9e-5",0i64)?
+    decimal_case("-1","1",-1i64)?
+    decimal_case("123456789012345678901234567890.0001","123456789012345678901234567890.0002",-1i64)?
+    decimal_case("1e+000001","10",0i64)?
+    decimal_case("1E-00002","0.010000",0i64)?
+    decimal_case("0e1000000","-0e-1000000",0i64)?
+}
+
+test "normalized coefficient is read-only and zero is canonical" {
+    let parsed=Decimal.parse("-0.01200e+2")?
+    assert parsed.is_negative()
+    assert !parsed.is_zero()
+    assert !parsed.is_integer()
+    assert parsed.power()== -1i64
+    assert parsed.coefficient().len()==2u64
+    assert parsed.coefficient()[0u64]==49u8 && parsed.coefficient()[1u64]==50u8
+    let integer=Decimal.parse("120.00")?
+    assert integer.is_integer() && integer.power()==1i64
+    let zero=Decimal.parse("-0e999")?
+    assert !zero.is_negative() && zero.is_zero() && zero.is_integer()
+    assert zero.power()==0i64 && zero.coefficient().len()==0u64
+}
+
+test "decimal input syntax and bounded exponent policy are distinct" {
+    for raw in ["","-","01","+1","1e","1e+","1.","1..1","NaN","Infinity"," 1","1 ","0x1"] {
+        let invalid=try {let _=Decimal.parse(raw)?;false} catch {DecimalError.InvalidNumber=>true,_=>?}
+        assert invalid
+    }
+    for raw in ["1e1000001","-1e-1000001","0e1000001"] {
+        let limited=try {let _=Decimal.parse(raw)?;false} catch {DecimalError.Limit=>true,_=>?}
+        assert limited
+    }
+    let huge="1"
+    for _ in 0u64..4096u64 {huge.push("0")}
+    assert (try {let _=Decimal.parse(huge)?;false} catch {DecimalError.Limit=>true,_=>?})
+    let raw=std.json.Number{text:"0.1250"}
+    assert compare_numbers(raw,std.json.Number{text:"125e-3"})?==0i64
+    assert raw.text=="0.1250"
+}

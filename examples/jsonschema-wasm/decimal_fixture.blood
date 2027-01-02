@@ -1,0 +1,17 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn decimal_fixture()->bool fails {wood.json.DecimalError,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let a=std.json.Number{text:"184467440737095516160000"}
+    let b=std.json.Number{text:"184467440737095516160001"}
+    let equal=wood.json.compare_numbers(std.json.Number{text:"0.00e+9"},std.json.Number{text:"-0"})?==0i64
+    let less=wood.json.compare_numbers(a,b)?== -1i64
+    let normalized=wood.json.Decimal.parse("12500e-5")?
+    let schema=wood.jsonschema.Schema.with_minimum(wood.jsonschema.Schema.typed(.Number),a.clone())?
+    wood.jsonschema.validate(schema,std.json.Value.Number{value:b.clone()},100000u64)?
+    let invalid=try {let _=wood.json.Decimal.parse("1e")?;false} catch {
+        wood.json.DecimalError.InvalidNumber=>true,_=>?,
+    }
+    equal&&less&&invalid&&normalized.power()== -3i64&&normalized.coefficient().len()==3u64&&a.text=="184467440737095516160000"
+}
+
+test "portable exact decimal comparison and shared schema bounds" {assert decimal_fixture()?}

@@ -104,3 +104,42 @@ library parity. Native tests include RFC 6901's reference document, exact
 number spelling, missing/null distinction, duplicate-ambiguity and budget
 controls. The Python pair-preserving reference checks 20 successful
 lookups and 8 failure paths without using a last-wins object parser.
+
+
+## Exact decimal comparison
+
+Typed provider DTOs already use the native `std.json.Number` for fields
+such as OpenAI Chat `temperature` / `top_p` and Gemini generation
+configuration, so their original number lexemes remain available. Use
+`wood.json.compare_numbers(a,b)` when the intended comparison is of exact
+mathematical JSON numbers rather than text spelling or binary floating-point
+conversion. It returns -1, 0 or 1.
+
+For repeated comparisons, `Decimal.parse(number.text)` normalizes once and
+returns an immutable `wood.json.Decimal` whose `compare` method is exact.
+For example, `0.1250` and `125e-3` compare equal but retain different wire
+lexemes in their source DTOs. The normalized read-only ASCII coefficient
+and power of ten describe the mathematical representation; zero has an
+empty coefficient, nonnegative sign and power zero. `is_integer` reflects
+exact mathematical integrality, not lexical integer-token syntax.
+No implicit numeric conversion, rewriting, addition, multiplication or
+general decimal arithmetic is introduced.
+
+The public parser refuses malformed RFC 8259 number text
+(`DecimalError.InvalidNumber`) and enforces the existing JSON Schema
+decimal limits: at most 4096 bytes and textual exponent magnitude at
+most 1,000,000 (`DecimalError.Limit`). Exponents are not expanded into
+digits. The normalized exponent may shift by removing fractional or
+trailing coefficient digits within the admitted lexeme. Schema validation
+shares this primitive for exact comparison and coefficient-based
+divisibility; its existing schema/instance syntax admission, logical work
+charges and diagnostic errors remain authoritative. Public decimal
+admission independently checks syntax even when the original caller has
+already validated a DOM. No runtime performance improvement is claimed.
+
+Native fixtures compare 24 exact decimal pairs plus malformed/limited
+inputs; a separate Python `decimal.Decimal` oracle verifies their
+mathematical order without floating-point rounding. A provider consumer
+test compares the actual OpenAI Chat sampling DTOs and asserts unchanged
+wire spelling. The portable example exercises exact values beyond u64
+through schema bounds and direct comparison.
