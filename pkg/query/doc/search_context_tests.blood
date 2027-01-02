@@ -1,0 +1,45 @@
+// Generated from pinned actual Wode logical query vs field operator contexts.
+namespace wood.query.doc
+priv struct SearchContextCase{input:str,truth:str,matches:str,conditions:u64}
+test "disabled text search in logical groups is skipped but direct field semantics are retained" {
+    let rows=[r#"{}"#,r#"{"a":null}"#,r#"{"a":-1}"#,r#"{"a":0}"#,r#"{"a":1}"#,r#"{"a":2}"#,r#"{"a":3,"b":1}"#,r#"{"a":2,"b":1}"#,r#"{"a":2,"b":0}"#,r#"{"profile":{"age":17}}"#,r#"{"profile":{"age":18}}"#,r#"{"profile":{"age":null}}"#]
+    let cases=[
+        SearchContextCase{input:r#"{"$text":{"$$disable":true,"bad":true},"a":1}"#,truth:"UUFFTFFFFUUU",matches:"FFFFTFFFFFFF",conditions:1u64},
+        SearchContextCase{input:r#"{"a":{"$or":[{"$text":{"$$disable":true}},{"$gt":1}]}}"#,truth:"UUFFFTTTTUUU",matches:"FFFFFTTTTFFF",conditions:1u64},
+        SearchContextCase{input:r#"{"a":{"$and":[{"$text":{"$$disable":true,"bad":true}},{"$gt":1}]}}"#,truth:"UUFFFTTTTUUU",matches:"FFFFFTTTTFFF",conditions:1u64},
+        SearchContextCase{input:r#"{"a":{"$nor":[{"$text":{"$$disable":true}},{"$gt":1}]}}"#,truth:"UUTTTFFFFUUU",matches:"FFTTTFFFFFFF",conditions:1u64},
+        SearchContextCase{input:r#"{"a":{"$or":[{"$text":{"$$disable":true}}]}}"#,truth:"TTTTTTTTTTTT",matches:"TTTTTTTTTTTT",conditions:0u64},
+        SearchContextCase{input:r#"{"a":{"$or":{"off":{"$text":{"$$disable":true}},"on":{"$gt":1}}}}"#,truth:"UUFFFTTTTUUU",matches:"FFFFFTTTTFFF",conditions:1u64},
+        SearchContextCase{input:r#"{"a":{"$or":[{"$text":{"$$disable":true}},{}]}}"#,truth:"TTTTTTTTTTTT",matches:"TTTTTTTTTTTT",conditions:0u64},
+        SearchContextCase{input:r#"{"a":{"$nor":[{"$text":{"$$disable":true}},{}]}}"#,truth:"FFFFFFFFFFFF",matches:"FFFFFFFFFFFF",conditions:1u64},
+        SearchContextCase{input:r#"{"profile":{"age":{"$or":[{"$text":{"$$disable":true}},{"$gte":18}]}}}"#,truth:"UUUUUUUUUFTU",matches:"FFFFFFFFFFTF",conditions:1u64},
+        SearchContextCase{input:r#"{"$or":[{"$text":{"$$disable":true}},{"a":1}]}"#,truth:"UUFFTFFFFUUU",matches:"FFFFTFFFFFFF",conditions:1u64},
+        SearchContextCase{input:r#"{"a":{"$not":{"$or":[{"$text":{"$$disable":true}},{"$gt":1}]}}}"#,truth:"UUTTTFFFFUUU",matches:"FFTTTFFFFFFF",conditions:1u64},
+        SearchContextCase{input:r#"{"a":{"$or":[{"$text":{"$$disable":true}},{"$gt":1}],"$ne":3},"b":1}"#,truth:"UUFFFUFTFUUU",matches:"FFFFFFFTFFFF",conditions:3u64},
+    ]
+    for c in cases{
+        let query=wood.json.parse(c.input)?
+        let clauses=conditions(query)?
+        assert clauses.len()==c.conditions
+        let program=wood.query.eval.compile_value(.Predicate{expression:Box.new(lower(query)?)})?
+        let legacy=compile(query)?
+        for i in 0u64..rows.len(){
+            let row=wood.json.parse(rows[i])?
+            let value=program.evaluate(row)?
+            let truth=match value{.Null=>85u8,.Bool{value:flag}=>if flag{84u8}else{70u8},_=>0u8}
+            assert truth==c.truth.byte(i)
+            let matched=if program.matches(row)?{84u8}else{70u8}
+            let previous=if legacy.matches(row)?{84u8}else{70u8}
+            assert matched==c.matches.byte(i)&&previous==matched
+        }
+    }
+}
+test "active text and direct field text still refuse explicitly" {
+    for input in [r#"{"a":{"$text":{"$$disable":true}}}"#,r#"{"a":{"$text":{"$search":"x"}}}"#,r#"{"a":{"$or":[{"$text":{"$search":"x"}},{"$gt":1}]}}"#,r#"{"a":{"$or":[{"b":{"$text":{"$$disable":true}}},{"$gt":1}]}}"#,r#"{"a":{"$not":{"$text":{"$$disable":true}}}}"#,r#"{"$text":{"$search":"x"}}"#]{
+        let query=wood.json.parse(input)?
+        let result:Result<wood.query.expr.Expr,Error> =try lower(query)
+        let inspected:Result<Vec<wood.query.expr.Expr>,Error> =try conditions(query)
+        assert result is .Err{error:.UnsupportedOperator{operator:r#"$text"#,..}}
+        assert inspected is .Err{error:.UnsupportedOperator{operator:r#"$text"#,..}}
+    }
+}

@@ -1,0 +1,41 @@
+namespace wood.examples.peg_bundle_generated
+priv fn same(a:Capture,b:Capture)->bool{
+    match a{
+        .Text{units}=>{if b is .Text{units:other}{units==other}else{false}},
+        .List{items}=>{
+            let .List{items:other}=b else{return false}
+            if items.len()!=other.len(){return false}
+            for i in 0u64..items.len(){if !same(items[i],other[i]){return false}}
+            true
+        },
+        .Null=>b is .Null,
+        .Undefined=>b is .Undefined,
+    }
+}
+priv fn name(start:u8)->Vec<u16>{
+    match start{0u8=>[77u16,97u16,105u16,110u16],1u8=>[66u16,111u16,100u16,121u16],_=>[80u16,114u16,101u16,102u16,105u16,120u16]}
+}
+priv fn fixture()->bool{
+    let limits=RecognitionLimits.defaults()
+    for c in expected_cases(){
+        let expected=c.value.is_some()
+        let recognized:Result<bool,RecognitionError> =try recognize_with(c.input,.Some(name(c.start)),limits)
+        let .Ok{value:yes}=recognized else{return false}
+        if yes!=expected{return false}
+        let parsed:Result<Option<Capture>,RecognitionError> =try parse_capture_with(c.input,.Some(name(c.start)),limits)
+        let .Ok{value}=parsed else{return false}
+        match c.value{
+            .None=>{if value.is_some(){return false}},
+            .Some(ex)=>{let .Some(actual)=value else{return false};if !same(ex,actual){return false}},
+        }
+    }
+    let default_match:Result<bool,RecognitionError> =try recognize_with([97u16,98u16],.None,limits)
+    if !(default_match is .Ok{value:true}){return false}
+    let low=RecognitionLimits{max_steps:1,max_depth:256,max_input_units:1048576}
+    let bounded:Result<bool,RecognitionError> =try recognize_with([97u16,98u16],.None,low)
+    if !(bounded is .Err(.StepLimit)){return false}
+    true
+}
+@export("wood_peg_bundle_smoke")
+pub fn wood_peg_bundle_smoke()->u32{if fixture(){1u32}else{0u32}}
+test "independent Peggy multi-source action-free recognition and capture"{assert fixture()}
