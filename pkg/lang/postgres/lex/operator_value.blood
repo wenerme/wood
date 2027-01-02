@@ -1,0 +1,32 @@
+namespace wood.lang.postgres.lex
+
+/// Requested exact Wode PostgreSQL lexical operator rule, not a disjoint
+/// classification or expression-precedence model. Token is the general
+/// operator lexeme; Other excludes Wode's explicitly defined builtin set.
+@derive(Copy,Eq,Show)
+pub enum OperatorRule { Token, Other, Comparison, Sum, Product, Power }
+
+/// Raw lexical source and the requested rule's decoded value. Comparison
+/// normalizes != to <>; all other admitted results preserve the lexeme.
+/// Store a separate canonical value only when it differs from raw spelling.
+pub struct OperatorValue { pub rule:OperatorRule, priv raw:Vec<u16>, priv normalized:Option<Vec<u16>> }
+pub fn OperatorValue.raw_utf16(value:OperatorValue)->Vec<u16>{value.raw.clone()}
+pub fn OperatorValue.utf16(value:OperatorValue)->Vec<u16>{match value.normalized{.None=>value.raw.clone(),.Some(units)=>units.clone()}}
+pub fn OperatorValue.to_utf8(value:OperatorValue)->str fails {std.Malformed}{std.utf16.utf16_to_utf8_strict(value.utf16())?}
+pub fn OperatorValue.raw_to_utf8(value:OperatorValue)->str fails {std.Malformed}{std.utf16.utf16_to_utf8_strict(value.raw)?}
+
+/// Whole-input Wode operator rule. The original grammar handles comment
+/// openers, trailing signs and a 63 UTF16-unit cap. No scanning, whitespace
+/// skipping, SQL precedence evaluation or arbitrary database operator lookup.
+pub fn parse_operator_units_with(input:Vec<u16>,rule:OperatorRule,limits:Limits)->Option<OperatorValue> fails {Error}{
+    let start=match rule{.Token=>"op_token",.Other=>"other_operator",.Comparison=>"comparison_operator",.Sum=>"sum_operator",.Product=>"product_operator",.Power=>"power_operator"}
+    let .Some(decoded)=wood.lang.postgres.lex.operator_generated.decode_operator(input,start,limits)? else{return .None}
+    if input.is_empty()||input.len()>63u64{fail .Invariant}
+    let normalized:Option<Vec<u16>>=if decoded==input{.None}else{
+        if rule!=.Comparison||input!=[33u16,61u16]||decoded!=[60u16,62u16]{fail .Invariant}
+        .Some(move decoded)
+    }
+    .Some(OperatorValue{rule,raw:input.clone(),normalized:move normalized})
+}
+pub fn parse_operator_units(input:Vec<u16>,rule:OperatorRule)->Option<OperatorValue> fails {Error}{parse_operator_units_with(input,rule,Limits.defaults())?}
+pub fn parse_operator(input:str,rule:OperatorRule)->Option<OperatorValue> fails {Error}{parse_operator_units(std.utf16.utf8_to_utf16(input),rule)?}

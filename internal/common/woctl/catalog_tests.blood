@@ -320,3 +320,49 @@ test "registered type list rejects ambiguous descriptors before emitting output"
         assert std.bytes.to_str(captured.stderr.view_of())?=="service discovery failed: invalid definition\n"
     }
 }
+
+test "configured instance get selects exactly ID or explicit key and never calls Runtime" {
+    let catalog=wood.service.Catalog{instances:[
+        wood.service.Instance{id:"route-a",type_id:"orphan",description:.None,read_only:true,key:.Some("short")},
+        wood.service.Instance{id:"short",type_id:"type-b",description:.None,read_only:false,key:.Some("other")},
+    ],types:[]}
+    let environment=std.sys.EnvMap.from_in(.Exact,[])?
+    provide {wood.cli.io.Stdio.Buffered(catalog_buffer()),wood.config.Store.CatalogFixture,wood.service.Runtime.NoCatalogRuntime} {
+        assert run(["service","get","short"],environment,catalog,"local")?==0u8
+        assert run(["service","get","short","--key"],environment,catalog,"local")?==0u8
+        assert run(["service","get","route-a","--key"],environment,catalog,"local")?==2u8
+        assert run(["service","get","SHORT"],environment,catalog,"local")?==2u8
+        assert run(["service","get",""],environment,catalog,"local")?==2u8
+        assert run(["--context","configured","service","get","fixture"],environment,catalog,"local")?==0u8
+        assert run(["--context","configured","service","get","fixture","--key"],environment,catalog,"local")?==2u8
+        let output=wood.cli.io.Capture.snapshot()
+        let expected=r#"{"id":"short","type":"type-b","readOnly":false,"key":"other"}"#
+        expected.push("\n")
+        expected.push(r#"{"id":"route-a","type":"orphan","readOnly":true,"key":"short"}"#)
+        expected.push("\n")
+        expected.push(r#"{"id":"fixture","type":"remote","readOnly":false}"#)
+        expected.push("\n")
+        assert std.bytes.to_str(output.stdout.view_of())?==expected
+        assert std.bytes.to_str(output.stderr.view_of())?=="unknown or ambiguous service catalog entry\nunknown or ambiguous service catalog entry\ninvalid service catalog selection\nunknown or ambiguous service catalog entry\n"
+        assert output.stdin_remaining==1u64
+    }
+    assert !service_executes_runtime(["service","get","fixture"],environment)
+}
+
+test "configured instance get refuses ambiguous IDs or keys before output" {
+    let catalog=wood.service.Catalog{instances:[
+        wood.service.Instance{id:"same",type_id:"type-a",description:.None,read_only:true,key:.Some("one")},
+        wood.service.Instance{id:"same",type_id:"type-b",description:.None,read_only:false,key:.Some("two")},
+        wood.service.Instance{id:"left",type_id:"type-a",description:.None,read_only:true,key:.Some("shared")},
+        wood.service.Instance{id:"right",type_id:"type-b",description:.None,read_only:false,key:.Some("shared")},
+    ],types:[]}
+    let environment=std.sys.EnvMap.from_in(.Exact,[])?
+    provide {wood.cli.io.Stdio.Buffered(catalog_buffer()),wood.config.Store.CatalogFixture,wood.service.Runtime.NoCatalogRuntime} {
+        assert run(["service","get","same"],environment,catalog,"local")?==2u8
+        assert run(["service","get","one","--key"],environment,catalog,"local")?==2u8
+        assert run(["service","get","shared","--key"],environment,catalog,"local")?==2u8
+        let output=wood.cli.io.Capture.snapshot()
+        assert output.stdout.len()==0u64 && output.stdin_remaining==1u64
+        assert std.bytes.to_str(output.stderr.view_of())?=="unknown or ambiguous service catalog entry\nunknown or ambiguous service catalog entry\nunknown or ambiguous service catalog entry\n"
+    }
+}

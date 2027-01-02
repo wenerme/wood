@@ -1,0 +1,53 @@
+namespace wood.lang.postgres.lex
+
+test "public PostgreSQL operator rules match exact independent Peggy matrix" {
+    let rules:Vec<OperatorRule>=[.Token,.Other,.Comparison,.Sum,.Product,.Power]
+    let counts=Vec.filled<u64>(6u64,0u64)
+    let total=0u64
+    for group in 0u64..operator_case_groups(){
+        for c in operator_cases(group){
+            for i in 0u64..rules.len(){
+                let result=parse_operator_units(c.input,rules[i])?
+                assert result.is_some()==c.accepted[i]
+                if result is .Some(value){
+                    assert value.rule==rules[i]&&value.raw_utf16()==c.input
+                    if rules[i]==.Comparison&&c.comparison_alias{assert value.utf16()==[60u16,62u16]}
+                    else{assert value.utf16()==c.input}
+                    counts[i]=counts[i]+1u64
+                }
+                total=total+1u64
+            }
+        }
+    }
+    assert total==3756u64&&counts==[514u64,500u64,7u64,2u64,3u64,1u64]
+}
+
+test "operator rules preserve raw spelling and only comparison normalizes not-equal" {
+    let .Some(comparison)=parse_operator("!=",.Comparison)? else{assert false;return}
+    assert comparison.raw_to_utf8()?=="!="&&comparison.to_utf8()?=="<>"
+    let .Some(raw)=parse_operator("!=",.Token)? else{assert false;return}
+    assert raw.raw_to_utf8()?=="!="&&raw.to_utf8()?=="!="
+    assert parse_operator("=>",.Token)?.is_some()&&parse_operator("=>",.Other)?.is_none()
+    assert parse_operator("^",.Power)?.is_some()&&parse_operator("^",.Product)?.is_none()
+    assert parse_operator("!+-",.Other)?.is_some()&&parse_operator("*-",.Token)?.is_none()
+    assert parse_operator("--",.Token)?.is_none()&&parse_operator("/*",.Token)?.is_none()
+    assert parse_operator("+ ",.Token)?.is_none()
+    assert parse_operator_units(Vec.filled<u16>(63u64,126u16),.Token)?.is_some()
+    assert parse_operator_units(Vec.filled<u16>(64u64,126u16),.Token)?.is_none()
+}
+
+test "PostgreSQL operator resource limits are distinct from syntax mismatch" {
+    let low=Limits{max_steps:0,max_depth:256,max_input_units:1048576}
+    let stepped:Result<Option<OperatorValue>,Error> =try parse_operator_units_with([43u16],.Sum,low)
+    assert stepped is .Err(.StepLimit)
+    let depth=Limits{max_steps:1000000,max_depth:0,max_input_units:1048576}
+    let deep:Result<Option<OperatorValue>,Error> =try parse_operator_units_with([43u16],.Sum,depth)
+    assert deep is .Err(.DepthLimit)
+    let short=Limits{max_steps:1000000,max_depth:256,max_input_units:1}
+    let large:Result<Option<OperatorValue>,Error> =try parse_operator_units_with([33u16,61u16],.Comparison,short)
+    assert large is .Err(.InputLimit)
+    let invalid=Limits{max_steps:1000001,max_depth:256,max_input_units:1048576}
+    let bad:Result<Option<OperatorValue>,Error> =try parse_operator_units_with([43u16],.Sum,invalid)
+    assert bad is .Err(.InvalidLimits)
+    assert parse_operator("broken",.Token)?.is_none()
+}

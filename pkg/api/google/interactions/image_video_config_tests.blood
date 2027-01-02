@@ -1,0 +1,37 @@
+namespace wood.api.google.interactions
+
+test "typed image and video configuration preserve native wire names and independent choices" {
+    let cfg=ModelGenerationConfig{
+        image_config:.Set{value:ImageConfig{aspect_ratio:.Set{value:.R3x4},image_size:.Set{value:.K1},person_generation:.Set{value:.AllowNone},prominent_people:.Set{value:.Block}}},
+        video_config:.Set{value:VideoConfig{task:.Set{value:.Edit}}}
+    }
+    let raw=r#"{"image_config":{"aspect_ratio":"3:4","image_size":"1K","person_generation":"allow_none","prominent_people":"block"},"video_config":{"task":"edit"}}"#
+    assert cfg.encode()?==raw
+    let decoded=ModelGenerationConfig.decode(raw)?
+    let .Set{value:image}=decoded.image_config else {assert false;return}
+    let .Set{value:ratio}=image.aspect_ratio else {assert false;return}
+    assert ratio is .R3x4 && decoded.encode()?==raw
+}
+test "image configuration all five fields and video task preserve unknown strings, null and extension values" {
+    let raw=r#"{"image_config":{"aspect_ratio":"future","image_size":"512","person_generation":null,"prominent_people":null,"task":"future","extra":1.00e99},"video_config":{"task":"future","vendor":1.00e99}}"#
+    let cfg=ModelGenerationConfig.decode(raw)?
+    let .Set{value:image}=cfg.image_config else {assert false;return}
+    let .Set{value:ratio}=image.aspect_ratio else {assert false;return}
+    assert ratio is .Unknown{..} && image.person_generation is .Clear && cfg.encode()?==raw
+}
+test "image and video known enum values and malformed shapes" {
+    for raw in ["1:1","2:3","3:2","3:4","4:3","4:5","5:4","9:16","16:9","21:9","1:8","8:1","1:4","4:1"]{
+        let ratio=ImageAspectRatio.from_wire(raw)
+        assert !(ratio is .Unknown{..}) && ratio.wire()==raw
+    }
+    for raw in ["text_to_video","image_to_video","reference_to_video","edit","extend","upscale"]{
+        let task=VideoTask.from_wire(raw)
+        assert !(task is .Unknown{..}) && task.wire()==raw
+    }
+    for raw in [r#"{"image_config":{"image_size":false}}"#,r#"{"image_config":{"aspect_ratio":[]}}"#,r#"{"video_config":{"task":0}}"#]{
+        let bad:Option<ModelGenerationConfig> = try ModelGenerationConfig.decode(raw)
+        assert bad is .None
+    }
+    let absent=r#"{"image_config":null,"video_config":{}}"#
+    assert ModelGenerationConfig.decode(absent)?.encode()?==absent
+}

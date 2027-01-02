@@ -1,0 +1,22 @@
+namespace wood.examples.responses_image_options_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let image=wood.api.openai.responses.ImageOptions{context_compression:.Set{value:.Auto}}
+    let request=wood.api.openai.responses.CreateRequest.new()
+    request.image=.Set{value:image}
+    let request_gold=r#"{"image":{"context_compression":"auto"}}"#
+    if request.encode()?!=request_gold{return false}
+    let .Set{value:options}=wood.api.openai.responses.CreateRequest.decode(request_gold)?.image else{return false}
+    let response=wood.api.openai.responses.Response.new("fixture",[])
+    response.image=.Set{value:wood.api.openai.responses.EffectiveImageOptions.new(.Enabled)}
+    let response_gold=r#"{"id":"fixture","object":"response","output":[],"image":{"context_compression":"enabled"}}"#
+    if response.encode()?!=response_gold{return false}
+    let .Set{value:effective}=wood.api.openai.responses.Response.decode(response_gold)?.image else{return false}
+    options.context_compression==.Set{value:.Auto}&&effective.context_compression==.Enabled
+}
+@export("wood_responses_image_options_probe")
+pub fn wood_responses_image_options_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Responses image context options probe" {assert probe()?}

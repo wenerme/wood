@@ -1,0 +1,74 @@
+namespace wood.lang.postgres.lex.operator_generated
+
+// Exact reviewed Wode comparisonOps/builtinOps sets. The independent Peggy
+// oracle includes only those two original constant declarations, while native
+// hooks compare the typed ASCII wire lexeme without executing host code.
+priv fn comparison_op(units:Vec<u16>)->bool {
+    units==[61u16]||units==[60u16,62u16]||units==[33u16,61u16]||
+        units==[60u16]||units==[62u16]||units==[60u16,61u16]||units==[62u16,61u16]
+}
+priv fn builtin_op(units:Vec<u16>)->bool {
+    comparison_op(units)||units==[43u16]||units==[45u16]||units==[42u16]||
+        units==[47u16]||units==[37u16]||units==[94u16]||units==[61u16,62u16]
+}
+@derive(Copy)
+priv enum OpPredicate { Other, Comparison, Sum, Product, Power }
+
+/// Exact op_token semantic predicate, checked after generated recognition.
+priv fn hook_op_length(input:Vec<u16>,pos:u64,labels:Vec<NamedCapture>)->Option<bool>{
+    if pos>input.len()||labels.len()!=1u64||labels[0].name!=[118u16,97u16,108u16,117u16,101u16]{return .None}
+    let .Text{units}=labels[0].value else{return .None}
+    if units.is_empty(){return .None}
+    .Some(units.len()<=63u64)
+}
+priv fn check_op(input:Vec<u16>,pos:u64,labels:Vec<NamedCapture>,predicate:OpPredicate)->Option<bool>{
+    if pos>input.len()||labels.len()!=1u64||labels[0].name!=[111u16,112u16]{return .None}
+    let .Text{units}=labels[0].value else{return .None}
+    if units.is_empty()||units.len()>63u64{return .None}
+    .Some(match predicate{
+        .Other=>!builtin_op(units),
+        .Comparison=>comparison_op(units),
+        .Sum=>units==[43u16]||units==[45u16],
+        .Product=>units==[42u16]||units==[47u16]||units==[37u16],
+        .Power=>units==[94u16],
+    })
+}
+priv fn hook_op_other(input:Vec<u16>,pos:u64,labels:Vec<NamedCapture>)->Option<bool>{check_op(input,pos,labels,.Other)}
+priv fn hook_op_comparison(input:Vec<u16>,pos:u64,labels:Vec<NamedCapture>)->Option<bool>{check_op(input,pos,labels,.Comparison)}
+priv fn hook_op_sum(input:Vec<u16>,pos:u64,labels:Vec<NamedCapture>)->Option<bool>{check_op(input,pos,labels,.Sum)}
+priv fn hook_op_product(input:Vec<u16>,pos:u64,labels:Vec<NamedCapture>)->Option<bool>{check_op(input,pos,labels,.Product)}
+priv fn hook_op_power(input:Vec<u16>,pos:u64,labels:Vec<NamedCapture>)->Option<bool>{check_op(input,pos,labels,.Power)}
+
+priv fn return_op(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>,name:Vec<u16>,normalize:bool)->Option<Capture>{
+    if labels.len()!=1u64||labels[0].name!=name{return .None}
+    let popped:Option<NamedCapture> =try labels.pop()
+    let .Some(label)=popped else{return .None}
+    let .Text{units}=label.value else{return .None}
+    if start>=end||end>input.len()||units.len()!=end-start||units.len()>63u64{return .None}
+    for i in 0u64..units.len(){if units[i]!=input[start+i]{return .None}}
+    if normalize{
+        if !comparison_op(units){return .None}
+        if units==[33u16,61u16]{return .Some(.Text{units:[60u16,62u16]})}
+    }
+    .Some(.Text{units:move units})
+}
+priv fn hook_op_value(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{return_op(input,start,end,move labels,[118u16,97u16,108u16,117u16,101u16],false)}
+priv fn hook_op_return(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{return_op(input,start,end,move labels,[111u16,112u16],false)}
+priv fn hook_op_comparison_value(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{return_op(input,start,end,move labels,[111u16,112u16],true)}
+
+/// Internal generated adapter; the typed public facade retains raw and
+/// decoded lexemes independently of the generated capture representation.
+pub fn decode_operator(input:Vec<u16>,start:str,limits:wood.lang.postgres.lex.Limits)->Option<Vec<u16>> fails {wood.lang.postgres.lex.Error}{
+    let result=parse_capture_with(input,.Some(std.utf16.utf8_to_utf16(start)),
+        RecognitionLimits{max_steps:limits.max_steps,max_depth:limits.max_depth,max_input_units:limits.max_input_units},
+    ) catch {
+        RecognitionError.StepLimit=>fail .StepLimit,
+        RecognitionError.DepthLimit=>fail .DepthLimit,
+        RecognitionError.InputLimit=>fail .InputLimit,
+        RecognitionError.InvalidLimits=>fail .InvalidLimits,
+        _=>fail .Invariant,
+    }
+    let .Some(capture)=result else{return .None}
+    let .Text{units}=capture else{fail .Invariant}
+    .Some(move units)
+}

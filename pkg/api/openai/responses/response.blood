@@ -22,7 +22,7 @@ pub struct Response{
     pub background:std.FieldPatch<bool> = .Unchanged
     pub completed_at:std.FieldPatch<std.json.Number> = .Unchanged
     pub conversation:std.FieldPatch<ConversationReference> = .Unchanged
-    pub image:std.FieldPatch<std.json.Value> = .Unchanged
+    pub image:std.FieldPatch<EffectiveImageOptions> = .Unchanged
     pub input_transformations:std.FieldPatch<std.json.Value> = .Unchanged
     pub max_output_tokens:std.FieldPatch<u64> = .Unchanged
     pub max_tool_calls:std.FieldPatch<u64> = .Unchanged
@@ -79,7 +79,7 @@ pub fn Response.from_value(v:std.json.Value)->Response fails {wood.api.wire.Wire
         conversation:match read_shape(v,"conversation",.Object)?{
             .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ConversationReference.from_value(value)?},
         },
-        image:read_shape(v,"image",.Object)?,
+        image:read_effective_image(v)?,
         input_transformations:read_shape(v,"input_transformations",.Array)?,
         max_output_tokens:wood.api.wire.field_u64(v,"max_output_tokens")?,
         max_tool_calls:wood.api.wire.field_u64(v,"max_tool_calls")?,
@@ -130,7 +130,7 @@ pub fn Response.to_value(x:Response)->std.json.Value fails {wood.api.wire.WireEr
     match x.conversation{
         .Unchanged=>{},.Clear=>{b.push("conversation",.Null)},.Set{value}=>{b.push("conversation",value.to_value()?)},
     }
-    emit_shape(mut b,"image",x.image,.Object)?
+    emit_effective_image(mut b,x.image)?
     emit_shape(mut b,"input_transformations",x.input_transformations,.Array)?
     emit_count(mut b,"max_output_tokens",x.max_output_tokens)
     emit_count(mut b,"max_tool_calls",x.max_tool_calls)

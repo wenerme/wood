@@ -1,0 +1,18 @@
+namespace wood.examples.postgres_operator
+priv fn smoke()->bool fails {wood.lang.postgres.lex.Error}{
+    let .Some(comparison)=wood.lang.postgres.lex.parse_operator("!=",.Comparison)? else{return false}
+    if comparison.rule!=.Comparison||comparison.raw_utf16()!=[33u16,61u16]||comparison.utf16()!=[60u16,62u16]{return false}
+    let .Some(raw)=wood.lang.postgres.lex.parse_operator("!=",.Token)? else{return false}
+    if raw.utf16()!=[33u16,61u16]{return false}
+    if wood.lang.postgres.lex.parse_operator("=>",.Other)?.is_some(){return false}
+    if !wood.lang.postgres.lex.parse_operator("!+-",.Other)?.is_some(){return false}
+    if wood.lang.postgres.lex.parse_operator("*-",.Token)?.is_some(){return false}
+    if wood.lang.postgres.lex.parse_operator("--",.Token)?.is_some(){return false}
+    let low=wood.lang.postgres.lex.Limits{max_steps:0,max_depth:256,max_input_units:1048576}
+    let refused:Result<Option<wood.lang.postgres.lex.OperatorValue>,wood.lang.postgres.lex.Error> =try wood.lang.postgres.lex.parse_operator_units_with([43u16],.Sum,low)
+    refused is .Err(.StepLimit)
+}
+@export("wood_postgres_operator_smoke")
+pub fn wood_postgres_operator_smoke()->u32{let result:Option<bool> =try smoke();if result==.Some(true){1u32}else{0u32}}
+pub fn main()->u8{let result:Option<bool> =try smoke();if result==.Some(true){0u8}else{1u8}}
+test "independent PostgreSQL lexical operator consumer"{assert smoke()?}

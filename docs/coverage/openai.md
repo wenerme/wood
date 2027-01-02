@@ -370,3 +370,10 @@ native types: an ordered signed-integer map with optional documented range
 checking, and an open enum admitting current and unknown future modalities.
 Missing, null and empty values remain distinct. These are wire definitions
 only and do not invoke model, media or tokenizer behavior.
+
+Responses image context options share native request and effective-result
+contracts across Create/Compact and Response/CompactedResponse. The request
+mode admits auto/enabled/disabled while effective results have enabled or
+disabled known modes; unknown future modes and extension fields are
+preserved. Existing compact-only source names have moved to the canonical
+domain. This represents metadata and never reads, edits or generates media.

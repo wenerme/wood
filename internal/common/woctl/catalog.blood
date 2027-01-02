@@ -160,3 +160,28 @@ priv fn list_registered_types(catalog:wood.service.Catalog,selected:wood.config.
     line(document.encode())?
     0u8
 }
+
+/// Exact public configured-instance metadata inspection, separate from
+/// registered type inspection and discovered service schema. No configured
+/// endpoint or authorization data is needed to select an entry.
+priv fn get_configured_instance(catalog:wood.service.Catalog,selected:wood.config.SelectedContext,environment:std.sys.EnvMap,
+    backend:str,selector:str,key:bool)->u8 needs {wood.cli.io.Stdio} fails {wood.cli.io.Error,wood.config.Error} {
+    if selector.is_empty(){return usage_error("invalid service catalog selection")?}
+    let .Some(kind)=selected_catalog_backend(selected,environment,backend)? else {
+        return usage_error("selected service backend is not available in this host")?
+    }
+    if kind==.Remote {
+        return emit_catalog_instance(configured_remote_catalog(selected)?,selector,key)?
+    }
+    emit_catalog_instance(catalog,selector,key)?
+}
+
+priv fn emit_catalog_instance(catalog:wood.service.Catalog,selector:str,key:bool)->u8
+    needs {wood.cli.io.Stdio} fails {wood.cli.io.Error} {
+    let found=if key{catalog.find_instance_by_key(selector)}else{catalog.find_instance(selector)}
+    let .Some(instance)=found else {return usage_error("unknown or ambiguous service catalog entry")?}
+    // Even an unambiguous short key must not select an ambiguous instance ID.
+    if catalog.find_instance(instance.id).is_none(){return usage_error("unknown or ambiguous service catalog entry")?}
+    line(instance.to_value().encode())?
+    0u8
+}

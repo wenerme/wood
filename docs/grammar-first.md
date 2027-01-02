@@ -483,3 +483,11 @@ name-path WASM smoke grows from 70,613 to 96,496 bytes after adding the
 shared TypeName dispatch; the separate Identifier smoke is unchanged
 within one byte. This is a specific binary-size regression to investigate,
 not a general compiler or application performance claim.
+
+[PostgreSQL lexical operators](../tools/peg-wode-pg-operator/README.md)
+preserve nine original Wode rules and six typed starts with narrowly
+reviewed constant/predicate/action bindings. The 3,756 independent Peggy
+cases cover comment breaks, sign endings, the 63-unit limit and comparison
+normalization, with all earlier lexical references unchanged. Standalone
+Native/WASM consumers use no PEG runtime dependency. This is not SQL
+expression parsing or a precedence model.

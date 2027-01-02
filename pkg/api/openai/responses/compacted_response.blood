@@ -33,7 +33,7 @@ pub struct CompactedResponse {
     pub output:Vec<CompactionOutputItem>
     pub usage:Usage
     pub safety_identifier:std.FieldPatch<str> = .Unchanged
-    pub image:std.FieldPatch<CompactEffectiveImage> = .Unchanged
+    pub image:std.FieldPatch<EffectiveImageOptions> = .Unchanged
     pub service_tier:std.FieldPatch<str> = .Unchanged
     pub extensions:wood.api.wire.Extensions
 }
@@ -47,12 +47,12 @@ pub fn decode_compacted_response_value(v:std.json.Value)->CompactedResponse fail
     for i in 0u64..raw.len(){let .Some(item)=raw.at_view(i) else {fail .OutOfRange{field:"output"}};output.push(CompactionOutputItem.from_value(item.to_owned())?)}
     CompactedResponse{id:wood.api.wire.required_string(v,"id")?,created_at:wood.api.wire.required_u64(v,"created_at")?,output:move output,
         usage:decode_usage_value(wood.api.wire.required_kind(v,"usage",.Object)?)?,safety_identifier:wood.api.wire.field_string(v,"safety_identifier")?,
-        image:match wood.api.wire.wire_field(v,"image")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CompactEffectiveImage.from_value(value)?}},service_tier:wood.api.wire.field_string(v,"service_tier")?,extensions:wood.api.wire.Extensions.from_object(v,compacted_response_keys().view_of())?}
+        image:read_effective_image(v)?,service_tier:wood.api.wire.field_string(v,"service_tier")?,extensions:wood.api.wire.Extensions.from_object(v,compacted_response_keys().view_of())?}
 }
 pub fn decode_compacted_response(text:str)->CompactedResponse fails {std.json.Bad,wood.api.wire.WireError}{decode_compacted_response_value(wood.api.wire.parse_object(text)?)?}
 pub fn CompactedResponse.wire(v:CompactedResponse)->std.json.Value fails {wood.api.wire.WireError}{
     let b=std.json.object();b.push("id",.Str{value:v.id.clone()});b.push("created_at",count_json(v.created_at));b.push("object",.Str{value:"response.compaction"})
     let output=std.buf.new<std.json.Value>();for item in v.output{output.push(item.wire()?)};b.push("output",.List{items:move output});b.push("usage",v.usage.wire()?)
-    emit_str(mut b,"safety_identifier",v.safety_identifier);match v.image{.Unchanged=>{},.Clear=>{b.push("image",.Null)},.Set{value}=>{b.push("image",value.wire()?)}};emit_str(mut b,"service_tier",v.service_tier);v.extensions.merge(b.finish(),compacted_response_keys().view_of())?
+    emit_str(mut b,"safety_identifier",v.safety_identifier);emit_effective_image(mut b,v.image)?;emit_str(mut b,"service_tier",v.service_tier);v.extensions.merge(b.finish(),compacted_response_keys().view_of())?
 }
 pub fn CompactedResponse.encode(v:CompactedResponse)->str fails {wood.api.wire.WireError}{v.wire()?.encode()}
