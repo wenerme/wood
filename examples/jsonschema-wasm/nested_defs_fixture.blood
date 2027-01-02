@@ -1,0 +1,18 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn nested_defs_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"$defs":{"":{"$defs":{"":{"type":"number"}}}},"allOf":[{"$ref":"\u0023/$defs//$defs/"}]}"#)?
+    wood.jsonschema.check_schema(schema,100000u64)?
+    let prepared=wood.jsonschema.prepare_schema(move schema,100000u64)?
+    wood.jsonschema.validate_prepared(prepared,std.json.Value.from_u64(1u64),100000u64)?
+    let failed=try {wood.jsonschema.validate_prepared(prepared,.Null,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path==""&&schema_path=="/$$defs//$$defs//type"&&keyword=="type",_=>?,
+    }
+    let resource=wood.jsonschema.Schema.parse(r#"{"$defs":{"outer":{"$defs":{"inner":{"$id":"other"}}}}}"#)?
+    let unsupported=try {wood.jsonschema.check_schema(resource,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Unsupported{schema_path}=>schema_path=="/$$defs/outer/$$defs/inner/$$id",_=>?,
+    }
+    failed&&unsupported
+}
+
+test "portable nested definitions preserve root pointer paths and reject resources" {assert nested_defs_fixture()?}

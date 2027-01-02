@@ -1,6 +1,6 @@
 namespace wood.examples.jsonschema_wasm
 
-priv fn decimal_fixture()->bool fails {wood.json.DecimalError,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+priv fn decimal_fixture()->bool fails {wood.json.DecimalError,wood.json.DivisibilityError,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
     let a=std.json.Number{text:"184467440737095516160000"}
     let b=std.json.Number{text:"184467440737095516160001"}
     let equal=wood.json.compare_numbers(std.json.Number{text:"0.00e+9"},std.json.Number{text:"-0"})?==0i64
@@ -11,7 +11,14 @@ priv fn decimal_fixture()->bool fails {wood.json.DecimalError,wood.jsonschema.Er
     let invalid=try {let _=wood.json.Decimal.parse("1e")?;false} catch {
         wood.json.DecimalError.InvalidNumber=>true,_=>?,
     }
-    equal&&less&&invalid&&normalized.power()== -3i64&&normalized.coefficient().len()==3u64&&a.text=="184467440737095516160000"
+    let divisor=wood.json.Decimal.parse("0.05")?
+    let exact=wood.json.Decimal.parse("1.05")?
+    let other=wood.json.Decimal.parse("1.051")?
+    let budget=100000u64
+    let divides=exact.is_multiple_of(divisor,mut budget)?
+    let remaining=budget
+    let nonmatch=!other.is_multiple_of(divisor,mut budget)?
+    equal&&less&&invalid&&divides&&nonmatch&&budget<remaining&&normalized.power()== -3i64&&normalized.coefficient().len()==3u64&&a.text=="184467440737095516160000"
 }
 
 test "portable exact decimal comparison and shared schema bounds" {assert decimal_fixture()?}

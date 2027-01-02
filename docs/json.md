@@ -143,3 +143,45 @@ mathematical order without floating-point rounding. A provider consumer
 test compares the actual OpenAI Chat sampling DTOs and asserts unchanged
 wire spelling. The portable example exercises exact values beyond u64
 through schema bounds and direct comparison.
+
+
+### Exact bounded divisibility
+
+The normalized `Decimal.is_multiple_of(divisor, mut budget)` method tests
+whether the exact quotient is an integer. A positive divisor is required;
+zero (including signed zero) or negative divisors return
+`DivisibilityError.InvalidDivisor`. Normal non-multiples return false,
+whereas exhausting the coefficient-work budget returns `Limit`.
+For example:
+
+```blood
+let amount = wood.json.Decimal.parse("1.05")?
+let step = wood.json.Decimal.parse("0.05")?
+let budget = 100000u64
+assert amount.is_multiple_of(step, mut budget)?
+```
+
+This is the same bounded coefficient divisibility used by JSON Schema
+`multipleOf`. It cancels powers of two and five from the divisor as
+appropriate and performs long division of bounded ASCII coefficients
+without expanding arbitrarily large decimal exponents or computing a
+quotient. Negative numerators and mathematical zero follow exact
+integer-quotient semantics. The mutable budget is shared across
+successful calls and normal false results, and charges comparisons,
+coefficient scans/cancellation and remainder work. A Limit must abort
+the aggregate operation, not be handled as ordinary false; parsing
+has the independent existing Decimal input limits.
+JSON Schema delegates to this portable method with its existing
+aggregate work charges and typed failure mapping intact. No general
+arithmetic, arbitrary precision quotient or performance claim is made.
+
+Wode's
+[ListQuery integer-like contract](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/resource/ListQuery.ts)
+and [OpenAI Files bounds](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-client/src/api/openai-files/schema/OpenAIFileSchema.ts)
+use `multipleOf(1)`; `Decimal.is_integer()` is equivalent for that
+specific positive divisor. Noninteger divisors are useful for explicit
+config or application step constraints, not assumed provider restrictions.
+This is exact mathematical semantics, not a reproduction of Wode's
+binary-number coercion policy. Independent Python `Fraction(Decimal)`
+fixtures cover 28 comparisons without a rounded quotient; separately
+test huge admitted exponents and work exhaustion in Native/WASM.

@@ -1,0 +1,118 @@
+namespace wood.json
+
+priv fn division_case(a:str,b:str,expected:bool) fails {DecimalError,DivisibilityError} {
+    let value=Decimal.parse(a)?
+    let divisor=Decimal.parse(b)?
+    let budget=1000000u64
+    assert value.is_multiple_of(divisor,mut budget)?==expected
+    assert budget<1000000u64
+}
+
+test "bounded exact divisibility independent rational controls" {
+    division_case("0","0.01",true)?
+    division_case("-0.000","0.01",true)?
+    division_case("1.05","0.05",true)?
+    division_case("1.051","0.05",false)?
+    division_case("-1.05","0.05",true)?
+    division_case("-1.051","0.05",false)?
+    division_case("0.3","0.1",true)?
+    division_case("0.3000000000000000000001","0.1",false)?
+    division_case("1e-100","1e-101",true)?
+    division_case("1e-101","1e-100",false)?
+    division_case("1e1000","0.125",true)?
+    division_case("1e1000","3",false)?
+    division_case("3e1000","3",true)?
+    division_case("18446744073709551616","2",true)?
+    division_case("18446744073709551617","2",false)?
+    division_case("0.125","0.025",true)?
+    division_case("0.125","0.03",false)?
+    division_case("0.00025","2.5e-4",true)?
+    division_case("0.00025","2.5e-5",true)?
+    division_case("1000","16",false)?
+    division_case("10000","16",true)?
+    division_case("10000","625",true)?
+    division_case("123456789012345678901234567890","3",true)?
+    division_case("123456789012345678901234567891","3",false)?
+    division_case("123456789012345678901234567892","3",false)?
+    division_case("0.01","0.020",false)?
+    division_case("3.000e+2","1",true)?
+    division_case("3.000e-2","1",false)?
+}
+
+test "public divisibility rejects nonpositive divisor without panic or ambiguity" {
+    let value=Decimal.parse("1")?
+    for raw in ["0","-0","-0.000e+5","-1","-0.125"] {
+        let divisor=Decimal.parse(raw)?
+        let budget=100000u64
+        let invalid=try {let _=value.is_multiple_of(divisor,mut budget)?;false} catch {
+            DivisibilityError.InvalidDivisor=>true,_=>?,
+        }
+        assert invalid
+    }
+    let zero=Decimal.parse("0")?
+    let divisor=Decimal.parse("1")?
+    let budget=0u64
+    assert (try {let _=zero.is_multiple_of(divisor,mut budget)?;false} catch {
+        DivisibilityError.Limit=>true,_=>?,
+    })
+}
+
+test "public divisibility shares budget through normal nonmatches" {
+    let value=Decimal.parse("1e1000")?
+    let factor=Decimal.parse("115792089237316195423570985008687907853269984665640564039457584007913129639936")?
+    let budget=1000u64
+    let limited=try {let _=value.is_multiple_of(factor,mut budget)?;false} catch {
+        DivisibilityError.Limit=>true,_=>?,
+    }
+    assert limited
+    let budget=1000000u64
+    assert value.is_multiple_of(factor,mut budget)?
+    let after_factor=budget
+    assert after_factor<1000000u64
+    let three=Decimal.parse("3")?
+    assert !value.is_multiple_of(three,mut budget)?
+    assert budget<after_factor
+    // Normal false consumed work; a caller cannot reclaim that budget.
+    let available=budget
+    let one=Decimal.parse("1")?
+    assert value.is_multiple_of(one,mut budget)?
+    assert budget<available
+    let large=Decimal.parse("1e1000000")?
+    let small=Decimal.parse("1e-1000000")?
+    assert large.is_multiple_of(small,mut budget)?
+    assert !small.is_multiple_of(large,mut budget)?
+}
+
+test "integer semantics from Wode multipleOf one remain coherent" {
+    let one=Decimal.parse("1")?
+    let budget=100000u64
+    for raw in ["0","-0.0","5e2","1.000","184467440737095516160000","0.01","-1.25","1e-100"] {
+        let value=Decimal.parse(raw)?
+        assert value.is_multiple_of(one,mut budget)?==value.is_integer()
+    }
+}
+
+test "public divisibility preserves exact logical work charges" {
+    // Independent small traces of the previous schema algorithm: entry,
+    // divisor copy, per-factor tests, division, coefficient comparisons
+    // and subtraction. Test both exact admission and one-unit exhaustion.
+    for fixture in [
+        ("0","1",true,1u64),
+        ("0.01","1",false,1u64),
+        ("1","1",true,2u64),
+        ("10","2",true,6u64),
+        ("3","2",false,10u64),
+        ("6","3",true,14u64),
+    ] {
+        let (raw_a,raw_b,expected,cost)=fixture
+        let a=Decimal.parse(raw_a)?
+        let b=Decimal.parse(raw_b)?
+        let budget=cost
+        assert a.is_multiple_of(b,mut budget)?==expected
+        assert budget==0u64
+        let budget=cost-1u64
+        assert (try {let _=a.is_multiple_of(b,mut budget)?;false} catch {
+            DivisibilityError.Limit=>true,_=>?,
+        })
+    }
+}

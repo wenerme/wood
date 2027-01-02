@@ -1,0 +1,100 @@
+namespace wood.jsonschema
+
+priv fn nested_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+test "pinned official nested empty definition pointer tokens" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/ref.json
+    // "empty tokens in $ref json-pointer", exactly two modern raw vectors.
+    // MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE.
+    nested_case(r#"{"$defs":{"":{"$defs":{"":{"type":"number"}}}},"allOf":[{"$ref":"\u0023/$defs//$defs/"}]}"#,r#"1"#,true)?
+    nested_case(r#"{"$defs":{"":{"$defs":{"":{"type":"number"}}}},"allOf":[{"$ref":"\u0023/$defs//$defs/"}]}"#,r#""a""#,false)?
+}
+
+test "nested definitions remain inert unless explicitly referenced" {
+    nested_case(r#"{"properties":{"holder":{"$defs":{"denied":false}}}}"#,r#"{"holder":1}"#,true)?
+    nested_case(r#"{"properties":{"holder":{"$defs":{"name":{"type":"string"}}},"value":{"$ref":"\u0023/properties/holder/$defs/name"}}}"#,r#"{"value":"x"}"#,true)?
+    nested_case(r#"{"properties":{"holder":{"$defs":{"name":{"type":"string"}}},"value":{"$ref":"\u0023/properties/holder/$defs/name"}}}"#,r#"{"value":false}"#,false)?
+    nested_case(r#"{"allOf":[{"$defs":{"amount":{"minimum":1}}},{"$ref":"\u0023/allOf/0/$defs/amount"}]}"#,r#"1"#,true)?
+    nested_case(r#"{"allOf":[{"$defs":{"amount":{"minimum":1}}},{"$ref":"\u0023/allOf/0/$defs/amount"}]}"#,r#"0"#,false)?
+    nested_case(r#"{"prefixItems":[{"$defs":{"number":{"type":"integer"}}},{"$ref":"\u0023/prefixItems/0/$defs/number"}]}"#,r#"[null,1]"#,true)?
+    nested_case(r#"{"prefixItems":[{"$defs":{"number":{"type":"integer"}}},{"$ref":"\u0023/prefixItems/0/$defs/number"}]}"#,r#"[null,"1"]"#,false)?
+    nested_case(r#"{"contentSchema":{"$defs":{"amount":{"const":1}}}}"#,r#"false"#,true)?
+    nested_case(r#"{"contentSchema":{"$defs":{"amount":{"const":1}}},"$ref":"\u0023/contentSchema/$defs/amount"}"#,r#"1"#,true)?
+    nested_case(r#"{"contentSchema":{"$defs":{"amount":{"const":1}}},"$ref":"\u0023/contentSchema/$defs/amount"}"#,r#"0"#,false)?
+    nested_case(r#"{"$defs":{"a/b":{"$defs":{"雪~":{"const":184467440737095516160000}}}},"$ref":"\u0023/$defs/a~1b/$defs/%E9%9B%AA~0"}"#,r#"184467440737095516160000"#,true)?
+    nested_case(r#"{"$defs":{"a/b":{"$defs":{"雪~":{"const":184467440737095516160000}}}},"$ref":"\u0023/$defs/a~1b/$defs/%E9%9B%AA~0"}"#,r#"184467440737095516159999"#,false)?
+}
+
+test "nested definition names do not create implicit root or lexical scope" {
+    nested_case(r#"{"$defs":{"A":{"const":"root"},"holder":{"$defs":{"A":{"const":"inner"}},"$ref":"\u0023/$defs/A"}},"$ref":"\u0023/$defs/holder"}"#,r#""root""#,true)?
+    nested_case(r#"{"$defs":{"A":{"const":"root"},"holder":{"$defs":{"A":{"const":"inner"}},"$ref":"\u0023/$defs/A"}},"$ref":"\u0023/$defs/holder"}"#,r#""inner""#,false)?
+    nested_case(r#"{"$defs":{"A":{"const":"root"},"holder":{"$defs":{"A":{"const":"inner"}}}},"$ref":"\u0023/$defs/holder/$defs/A"}"#,r#""inner""#,true)?
+    nested_case(r#"{"$defs":{"A":{"const":"root"},"holder":{"$defs":{"A":{"const":"inner"}}}},"$ref":"\u0023/$defs/holder/$defs/A"}"#,r#""root""#,false)?
+    nested_case(r#"{"$defs":{"holder":{"$defs":{"A":{"type":"integer"},"B":{"$ref":"\u0023/$defs/holder/$defs/A"}}}},"$ref":"\u0023/$defs/holder/$defs/B"}"#,r#"0"#,true)?
+    nested_case(r#"{"$defs":{"holder":{"$defs":{"A":{"type":"integer"},"B":{"$ref":"\u0023/$defs/holder/$defs/A"}}}},"$ref":"\u0023/$defs/holder/$defs/B"}"#,r#"null"#,false)?
+    nested_case(r#"{"$defs":{"holder":{"$defs":{"node":{"properties":{"next":{"$ref":"\u0023/$defs/holder/$defs/node"}},"additionalProperties":false}}}},"$ref":"\u0023/$defs/holder/$defs/node"}"#,r#"{"next":{"next":{}}}"#,true)?
+    nested_case(r#"{"$defs":{"holder":{"$defs":{"node":{"properties":{"next":{"$ref":"\u0023/$defs/holder/$defs/node"}},"additionalProperties":false}}}},"$ref":"\u0023/$defs/holder/$defs/node"}"#,r#"{"next":{"other":1}}"#,false)?
+}
+
+test "nested definition authoring composes explicit absolute local references" {
+    let child=Schema.with_definition(Schema.any(),"a/b",Schema.typed(.String))?
+    let root=Schema.with_property(Schema.typed(.Object),"holder",move child)?
+    let reference=Schema.with_ref(Schema.any(),"#/properties/holder/$$defs/a~1b")?
+    let root=Schema.with_property(move root,"value",move reference)?
+    assert root.encode()=="{\"type\":\"object\",\"properties\":{\"holder\":{\"$$defs\":{\"a/b\":{\"type\":\"string\"}}},\"value\":{\"$$ref\":\"#/properties/holder/$$defs/a~1b\"}}}"
+    validate(root,wood.json.parse(r#"{"value":"ok"}"#)?,100000u64)?
+    let mismatch=try {validate(root,wood.json.parse(r#"{"value":false}"#)?,100000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/value"&&schema_path=="/properties/holder/$$defs/a~1b/type"&&keyword=="type",_=>?,
+    }
+    assert mismatch
+}
+
+test "nested definition malformed and unsupported scopes still fail preflight" {
+    for pair in [
+        (r#"{"properties":{"x":{"$defs":false}}}"#,"/properties/x/$$defs"),
+        (r#"{"properties":{"x":{"$defs":{"a/b":null}}}}"#,"/properties/x/$$defs/a~1b"),
+        (r#"{"$defs":{"holder":{"$defs":{"A":true},"$ref":"\u0023/$defs/A"}}}"#,"/$$defs/holder/$$ref"),
+        (r#"{"$defs":{"holder":{"$defs":{"A":true}}},"$ref":"\u0023/$defs/holder/$defs/missing"}"#,"/$$ref"),
+    ] {
+        let (source,path)=pair
+        let invalid=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path==path,_=>?,
+        }
+        assert invalid
+    }
+    for pair in [
+        (r#"{"properties":{"x":{"$defs":{"hidden":{"$id":"resource"}}}}}"#,"/properties/x/$$defs/hidden/$$id"),
+        (r#"{"properties":{"x":{"$defs":{"hidden":{"$anchor":"name"}}}}}"#,"/properties/x/$$defs/hidden/$$anchor"),
+        (r#"{"properties":{"x":{"$defs":{"hidden":{"$schema":"https://json-schema.org/draft/2020-12/schema"}}}}}"#,"/properties/x/$$defs/hidden/$$schema"),
+        (r#"{"properties":{"x":{"$defs":{"hidden":{"$ref":"https://example.invalid/remote"}}}}}"#,"/properties/x/$$defs/hidden/$$ref"),
+        (r#"{"properties":{"x":{"$defs":{"hidden":{"$ref":"\u0023anchor"}}}}}"#,"/properties/x/$$defs/hidden/$$ref"),
+        (r#"{"default":{"$defs":{"hidden":true}},"$ref":"\u0023/default/$defs/hidden"}"#,"/$$ref"),
+        (r#"{"$defs":{"holder":{"$defs":{"hidden":true}}},"$ref":"\u0023/$defs/holder/$defs"}"#,"/$$ref"),
+    ] {
+        let (source,path)=pair
+        let unsupported=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {
+            ValidationError.Unsupported{schema_path}=>schema_path==path,_=>?,
+        }
+        assert unsupported
+    }
+}
+
+test "nested definition references retain bounded combined depth and shared work" {
+    let schema=Schema.parse(r#"{"$defs":{"holder":{"$defs":{"A":{"$ref":"\u0023/$defs/holder/$defs/A"}}}},"not":{"$ref":"\u0023/$defs/holder/$defs/A"}}"#)?
+    check_schema(schema,100000u64)?
+    let limited=try {validate(schema,.Null,1000000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limited
+    let prepared=prepare_schema(schema,100000u64)?
+    let capped=try {validate_prepared(prepared,.Null,1000000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert capped
+    let finite=Schema.parse(r#"{"$defs":{"holder":{"$defs":{"A":{"type":"integer"}}}},"$ref":"\u0023/$defs/holder/$defs/A"}"#)?
+    assert (try {validate(finite,.Null,5u64)?;false} catch {ValidationError.Limit=>true,_=>?})
+    validate(finite,std.json.Value.from_u64(1u64),100000u64)?
+}

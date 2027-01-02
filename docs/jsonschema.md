@@ -155,7 +155,7 @@ All schema positions are preflighted **before** instance evaluation; even an
 unsupported keyword inside an absent property fails with `Unsupported`. This
 is deliberately stricter than a general dialect implementation that can treat
 unknown vocabulary as annotations. External and non-schema-location references,
-resource IDs/anchors, nested `$defs`, legacy dependencies, format assertions,
+resource IDs/anchors, legacy dependencies, format assertions,
 regex/patterns, legacy array-form items, additionalItems, unevaluatedItems
 and any other keyword are currently
 unsupported. Representation remains able to carry these keywords. Invalid
@@ -196,7 +196,8 @@ precedes pointer path splitting and token unescaping (~0/~1); an encoded
 slash used as a name requires ~1. Empty member names, Unicode and escaped
 names retain their identity. At each step from a schema object:
 
-- `properties`, `dependentSchemas` and root `$defs` consume a member name.
+- `properties`, `dependentSchemas` and `$defs` at any admitted schema location
+  consume a member name.
 - `allOf`, `anyOf`, `oneOf` and `prefixItems` consume a canonical
   zero-based array index. Empty, hyphen, leading-zero, overflowing and
   out-of-bounds index tokens are invalid.
@@ -205,14 +206,14 @@ names retain their identity. At each step from a schema object:
 
 The target must be a schema, not a map/array of schemas or arbitrary
 JSON data under annotations, enum or const. No network, resource loading,
-ID/anchor scopes, dynamic references or nested definitions are supported.
+ID/anchor scopes, dynamic references or nested dialect declarations are supported.
 An optional **root-only** dialect marker must be exactly
 `https://json-schema.org/draft/2020-12/schema`. URIs over 4096 bytes or
 pointers exceeding 64 tokens are resource limits. Malformed or missing
 local targets are invalid schema; references going outside known
 schema-location steps fail closed as Unsupported.
 
-Every root definition and reference is checked during preflight, even if
+Every nested or root definition and reference is checked during preflight, even if
 not evaluated. The same bounded resolver follows known schema steps
 when validating the instance; preflight does not expand recursive ref
 graphs. Each path step, canonical path copy, member lookup and array-index
@@ -784,3 +785,40 @@ Exact normalization and comparison now use the shared bounded
 This does not change the validator's existing logical work charges,
 number syntax admission or diagnostic policy. The decimal parser also
 checks syntax independently for direct public consumers.
+
+
+The exact bounded `multipleOf` coefficient algorithm is now reused from
+`wood.json.Decimal.is_multiple_of`, with the same mutable aggregate
+validation work budget and positive divisor preflight. A numeric
+non-match and a resource-limit failure remain distinct. This is an
+implementation boundary extraction, not additional dialect semantics.
+
+### Nested definitions, single document root
+
+`$defs` is an inert map of schemas and may now occur at any already
+supported schema location, including inside a property, applicator branch,
+`contentSchema`, or another definition. This enables composition of
+nested schema documents authored with `Schema.with_definition`.
+An explicit reference such as `#/$defs/outer/$defs/inner` selects the
+nested definition. Empty, escaped and Unicode definition names follow the
+same existing JSON Pointer decoding policy.
+
+This does **not** introduce resource loading, lexical definition-name
+lookup, local resource scopes or URI base resolution. In the absence of
+supported resource identifiers, each fragment pointer starts from the
+same document root: a reference to `#/$defs/A` always selects the root's
+definition A, even when a nearer nested definition shares that name.
+References needing the nested definition must use its full root-relative
+path. Nested `$schema`, `$id`, anchors, dynamic/external references and
+pointers into arbitrary literal data remain unsupported.
+
+The same schema preflight, root-relative resolver, combined recursion
+depth and aggregate work limits apply; no index, new scope or separate
+resolver is introduced. This covers the pinned JSON Schema Test Suite
+[ref.json revision 8f7e745](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/ref.json)
+“empty tokens in $ref json-pointer” pair with nested empty definition
+names. Independent jsonschema 4.26.0 reference tests check those two
+official vectors and 20 Wood controls, including inert definitions,
+shadowed names, root-only reference semantics, recursion, exact numbers
+and escaped paths. Unsupported resources, missing targets, malformed
+nested maps and shared depth/work failures are separate Wood tests.

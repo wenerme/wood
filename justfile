@@ -154,6 +154,7 @@ jsonschema-reference:
     python3 scripts/check-jsonschema-annotations.py
     python3 scripts/check-jsonschema-constraints.py
     python3 scripts/check-jsonschema-schema-admission.py
+    python3 scripts/check-jsonschema-nested-defs.py
     python3 scripts/check-jsonschema-prepared.py
     node scripts/check-jsonschema-regex-reference.mjs
 
@@ -216,3 +217,6 @@ miniquery-shared-value-reference wode:
 
 miniquery-resource-boundary-reference wode:
     node tools/miniquery-resource-boundary/oracle.mjs "{{wode}}"
+
+json-divisibility-reference:
+    python3 scripts/check-json-divisibility.py

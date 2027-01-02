@@ -174,3 +174,27 @@ test "large exponents need no expanded coefficient and work bounds fail closed" 
     let limited=try {validate(s,wood.json.parse("1e1000")?,1000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
     assert limited
 }
+
+test "shared exact multipleOf preserves the validator's logical charge boundary" {
+    // Exact costs from independent hand traces of the pre-extraction
+    // implementation. Valid and nonmatching cases both spend all work.
+    for fixture in [
+        ("0","1",true,1u64),
+        ("0.01","1",false,1u64),
+        ("1","1",true,2u64),
+        ("10","2",true,6u64),
+        ("3","2",false,10u64),
+        ("6","3",true,14u64),
+    ] {
+        let (raw_a,raw_b,expected,cost)=fixture
+        let a=decimal(raw_a)?
+        let b=decimal(raw_b)?
+        let budget=cost
+        assert decimal_multiple(a,b,mut budget)?==expected
+        assert budget==0u64
+        let budget=cost-1u64
+        assert (try {let _=decimal_multiple(a,b,mut budget)?;false} catch {
+            ValidationError.Limit=>true,_=>?,
+        })
+    }
+}
