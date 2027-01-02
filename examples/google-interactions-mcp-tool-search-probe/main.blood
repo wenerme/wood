@@ -1,0 +1,22 @@
+namespace wood.examples.google_interactions_mcp_tool_search_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let result=wood.api.google.interactions.Step.McpToolResult{value:wood.api.google.interactions.McpToolResult.new("offline",.Text{value:"fixture"})}
+    if result.encode()?!=r#"{"call_id":"offline","result":"fixture","type":"mcp_server_tool_result"}"#{return false}
+    let declaration=wood.api.google.interactions.FunctionDefinition.new("fixture_tool")
+    let delta=wood.api.google.interactions.Delta.ToolSearchResult{
+        value:wood.api.google.interactions.ToolSearchResultDelta{result:.Set{value:[declaration]}}
+    }
+    let expected=r#"{"result":[{"name":"fixture_tool","type":"function"}],"type":"tool_search_result"}"#
+    if delta.encode()?!=expected{return false}
+    let parsed=wood.api.google.interactions.Delta.decode(expected)?
+    let .ToolSearchResult{value:typed}=parsed else {return false}
+    let .Set{value:defs}=typed.result else {return false}
+    defs[0].name==.Set{value:"fixture_tool"}
+}
+@export("wood_google_interactions_mcp_tool_search_probe")
+pub fn wood_google_interactions_mcp_tool_search_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external inert MCP and tool-search observation DTOs" {assert probe()?}

@@ -1,0 +1,34 @@
+namespace wood.api.google.interactions
+
+/// Native MCP server tool call observation; no invocation or discovery.
+pub struct McpToolCall {
+    /// Opaque native arbitrary JSON object; not executed or interpreted.
+    pub arguments:std.json.Value
+    pub id:str
+    pub name:str
+    pub server_name:str
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn McpToolCall.new(arguments:std.json.Value,id:str,name:str,server_name:str)->McpToolCall fails {wood.api.wire.WireError}{if !arguments.is_object(){fail .WrongType{field:"arguments",expected:"object"}};McpToolCall{arguments:arguments.clone(),id:id.clone(),name:name.clone(),server_name:server_name.clone()}}
+priv fn mcp_tool_call_fields()->Vec<str>{["arguments","id","name","server_name","type"]}
+pub fn McpToolCall.from_value(v:std.json.Value)->McpToolCall fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="mcp_server_tool_call"{fail .WrongProtocol{expected:"mcp_server_tool_call"}}
+    McpToolCall{
+        arguments:wood.api.wire.required_kind(v,"arguments",.Object)?,
+        id:wood.api.wire.required_string(v,"id")?,
+        name:wood.api.wire.required_string(v,"name")?,
+        server_name:wood.api.wire.required_string(v,"server_name")?,
+        extensions:wood.api.wire.Extensions.from_object(v,mcp_tool_call_fields())?
+    }
+}
+pub fn McpToolCall.to_value(v:McpToolCall)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    if !v.arguments.is_object(){fail .WrongType{field:"arguments",expected:"object"}};b.push("arguments",v.arguments)
+    b.push("id",.Str{value:v.id.clone()})
+    b.push("name",.Str{value:v.name.clone()})
+    b.push("server_name",.Str{value:v.server_name.clone()})
+    b.push("type",.Str{value:"mcp_server_tool_call"})
+    v.extensions.merge(b.finish(),mcp_tool_call_fields())?
+}
+pub fn McpToolCall.decode(text:str)->McpToolCall fails {std.json.Bad,wood.api.wire.WireError}{McpToolCall.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn McpToolCall.encode(v:McpToolCall)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

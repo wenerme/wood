@@ -723,3 +723,17 @@ the same decoder used for incoming discovery. The metadata argument is an
 explicit provider declaration, not proof of authorization or enforcement;
 the host is responsible for any actual claims it publishes. The construction
 does not perform discovery, connect to a service, or invoke anything.
+
+### Independent Wode response admission
+
+A host with its own transport can compose `schema_request` or
+`call_request`, then admit its independently obtained response with
+`Discovery.from_response(response)` or `decode_call_response(response)`.
+These effect-free codecs are also used by the direct client and stepped
+host. The pinned Wode HTTP implementation checks success status before
+JSON, maps 204 to null, and returns arbitrary JSON for call responses;
+Wood additionally refuses ambiguous object keys in owned service results.
+Invalid HTTP status, UTF-8, JSON, native discovery schema and common result
+shape remain separate failures. No error body or response header is returned
+with an HTTP-status diagnostic, and no retry, discovery, invocation or
+permission inference is performed by either codec.

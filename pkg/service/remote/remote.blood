@@ -154,16 +154,31 @@ priv fn response_value(r: wood.req.Response) -> std.json.Value fails { wood.req.
     if r.status == 204u16 { return .Null }
     wood.req.decode_json(r)?
 }
+/// Decode a supplied Wode discovery HTTP response independently of
+/// transport or configuration. HTTP failures are reported before body
+/// decoding; no error body or response headers enter the diagnostic.
+pub fn Discovery.from_response(response:wood.req.Response)->Discovery fails {Error,wood.req.ResponseError,wood.api.wire.WireError} {
+    Discovery.from_value(response_value(response)?)?
+}
+
+/// Decode a supplied invocation response (including HTTP 204 as null).
+/// Wode returns arbitrary JSON; do not require an invented object envelope.
+/// The owned service result contract additionally refuses duplicate keys.
+/// This is admission only, not evidence that any call actually executed.
+pub fn decode_call_response(response:wood.req.Response)->std.json.Value fails {wood.req.ResponseError,wood.service.Error} {
+    let value=response_value(response)?
+    wood.service.validate_result(value)?
+    value
+}
+
 pub fn describe(c: Config, name: str) -> Discovery needs { wood.req.Transport } fails { Error, wood.req.RequestError, wood.req.TransportError, wood.req.ResponseError, wood.api.wire.WireError } {
     let raw = wood.req.execute(schema_request(c,name)?)?
-    Discovery.from_value(response_value(raw)?)?
+    Discovery.from_response(raw)?
 }
 pub fn call(c: Config, body: wood.service.Call, ctx: Context) -> std.json.Value needs { wood.req.Transport } fails { Error, wood.req.RequestError, wood.req.TransportError, wood.req.ResponseError, wood.api.wire.WireError, wood.service.Error } {
     admit_call(body)?
     let discovery: Option<Discovery> = if needs_preflight(body,ctx)? { .Some(describe(c,body.service)?) } else { .None }
-    let value = response_value(wood.req.execute(admitted_call_request(c,body,ctx,discovery)?)?)?
-    wood.service.validate_result(value)?
-    value
+    decode_call_response(wood.req.execute(admitted_call_request(c,body,ctx,discovery)?)?)?
 }
 
 // Common projection, not a lossless replacement for the native wire model.

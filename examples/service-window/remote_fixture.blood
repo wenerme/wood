@@ -189,3 +189,18 @@ pub fn declared_discovery_fixture()->bool fails {std.json.Bad,wood.service.Error
 test "provider-native typed declaration publication preserves operations and separately authored metadata" {
     assert declared_discovery_fixture()?
 }
+
+/// Independently supplied synthetic response fixtures demonstrate the public
+/// operation response decoders without selecting a Runtime or Transport.
+pub fn supplied_response_fixture()->bool fails {wood.service.Error} {
+    let discovery=wood.service.remote.Discovery.from_response(response(wire_discovery())) catch {_=>fail .InvalidDefinition}
+    let schema=discovery.to_service_schema("configured-page") catch {_=>fail .InvalidDefinition}
+    if schema.name!="configured-page" || schema.operations.len()!=1u64{return false}
+    let raw=wood.service.remote.decode_call_response(response(r#"{"start":2,"end_exclusive":5,"has_more":true}"#)) catch {_=>fail .InvalidOutput}
+    let typed=wood.service.decode_output<Output>(raw)?
+    typed.start==2u64 && typed.end_exclusive==5u64 && typed.has_more
+}
+
+test "operation response codecs are independently usable without selecting transport or Runtime" {
+    assert supplied_response_fixture()?
+}

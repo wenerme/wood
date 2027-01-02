@@ -3,7 +3,7 @@
 This initial native SQL language slice handles only the actual pinned Wode
 SQLite `parameter_token` rule. It is **not** a complete lexer/parser,
 SQLite-engine grammar conformance claim, parameter slot validator, query
-AST, SQL execution, or generated-parser admission result yet. The facade
+AST or SQL execution. The facade
 `wood.lang.sqlite.lex.parse_parameter` and `parse_parameter_units` expose a
 literal token marker (`?`, `:`, `@`, `$`) and exact original UTF-16 lexeme.
 Ordinary failure is None, generated resource errors are typed; strict UTF-8
@@ -34,12 +34,16 @@ node tools/peg-wode-sqlite-parameter/oracle.mjs /path/to/pinned/wode /path/to/pe
 tools/peg-wode-sqlite-parameter/generate.sh /path/to/woody
 ```
 
-Woody generates the standalone private capture implementation with an empty
-version-2 binding manifest; no opaque semantics are removed or added. The
-package facade, source test matrix, separate importing example and fixture
-are prepared. The generated Blood file is intentionally not fabricated in
-this source-only candidate: the actual pinned generator, check/lint,
-Native/WASM and exact regeneration must succeed before source integration.
+The unchanged action-free capture backend generates an independent parser
+under the child namespace `wood.lang.sqlite.lex.generated`. The generated
+public recognition/capture symbols are implementation details rather than
+the typed lexical facade. The scoped-private backend correctly rejects an
+empty version-2 binding manifest (`scoped parser requires a semantic site`);
+we use the existing public capture path rather than alter the guard or
+introduce a synthetic semantic action. Two actual pinned Woody generations
+produce identical 23,889-byte Blood source, SHA-256
+`3969e09dad7569558c7a6a0907163388964a1b3bff040dfb26f055692283c0f2`.
+No opaque semantics are removed or added.
 The direct lexeme API should be documented as Wode grammar compatibility;
 other SQLite grammar tokens still need their own independent validation.
 

@@ -1,0 +1,53 @@
+namespace wood.api.google.interactions
+
+test "native MCP call and call delta are structured metadata with distinct linkage" {
+    let args=wood.api.wire.parse_object(r#"{"fixture":1.00e99}"#)?
+    let call=Step.McpToolCall{value:McpToolCall.new(args,"call1","fixture_tool","offline_server")?}
+    assert call.encode()?==r#"{"arguments":{"fixture":1.00e99},"id":"call1","name":"fixture_tool","server_name":"offline_server","type":"mcp_server_tool_call"}"#
+    let delta_raw=r#"{"arguments":{"fixture":false},"name":"fixture_tool","server_name":"offline_server","type":"mcp_server_tool_call","id":"extension-not-linkage"}"#
+    let decoded=Delta.decode(delta_raw)?
+    let .McpToolCall{value:fragment}=decoded else {assert false;return}
+    assert fragment.name=="fixture_tool" && fragment.server_name=="offline_server"
+    assert fragment.arguments.encode()==r#"{"fixture":false}"# && decoded.encode()?==delta_raw
+}
+test "native MCP result reuses exact object text and content-list union" {
+    let raw=r#"{"call_id":"call1","name":"fixture_tool","result":[{"text":"offline","type":"text"},{"type":"future","value":1.00e99}],"server_name":null,"type":"mcp_server_tool_result","is_error":false}"#
+    let step=Step.decode(raw)?
+    let .McpToolResult{value:result}=step else {assert false;return}
+    let .Items{value:items}=result.result else {assert false;return}
+    let .Content{value:content}=items[0] else {assert false;return}
+    let .Text{value:text}=content else {assert false;return}
+    assert text.text=="offline" && result.server_name is .Clear && step.encode()?==raw
+    let delta=Delta.McpToolResult{value:McpToolResultDelta.new(.Text{value:""})}
+    assert delta.encode()?==r#"{"result":"","type":"mcp_server_tool_result"}"#
+    let raw_delta=r#"{"name":null,"result":{"vendor":false,"vendor":1.00e9},"server_name":"","type":"mcp_server_tool_result"}"#
+    assert Delta.decode(raw_delta)?.encode()?==raw_delta
+}
+test "tool search metadata retains function declarations without registration" {
+    let call=Step.ToolSearchCall{value:ToolSearchCall.new(ToolSearchArguments{function_names:.Set{value:["fixture_tool",""]}},"call2")}
+    assert call.encode()?==r#"{"arguments":{"function_names":["fixture_tool",""]},"id":"call2","type":"tool_search_call"}"#
+    let raw=r#"{"call_id":"call2","result":[{"defer_loading":true,"name":"fixture_tool","parameters":{"type":"object","future":1.00e99},"type":"function","vendor":false}],"signature":"opaque","type":"tool_search_result"}"#
+    let parsed=Step.decode(raw)?
+    let .ToolSearchResult{value:result}=parsed else {assert false;return}
+    let .Set{value:defs}=result.result else {assert false;return}
+    assert defs[0].name==.Set{value:"fixture_tool"} && defs[0].defer_loading==.Set{value:true}
+    assert parsed.encode()?==raw
+    assert ToolSearchCallDelta.new().encode()?==r#"{"type":"tool_search_call"}"#
+    assert ToolSearchResultDelta.new().encode()?==r#"{"type":"tool_search_result"}"#
+    assert Delta.decode(r#"{"result":null,"type":"tool_search_result"}"#)?.encode()?==r#"{"result":null,"type":"tool_search_result"}"#
+    assert Delta.decode(r#"{"result":[],"type":"tool_search_result"}"#)?.encode()?==r#"{"result":[],"type":"tool_search_result"}"#
+}
+test "known observer schemas reject malformed declared fields and opaque impersonation" {
+    for raw in [r#"{"type":"mcp_server_tool_call","id":"x","name":"fixture","server_name":"offline","arguments":[]}"#,r#"{"type":"mcp_server_tool_call","id":"x","name":"fixture","arguments":{}}"#,r#"{"type":"mcp_server_tool_result","call_id":"x","result":false}"#,r#"{"type":"tool_search_call","id":"x"}"#,r#"{"type":"tool_search_call","id":"x","arguments":{"function_names":[false]}}"#,r#"{"type":"tool_search_result","call_id":"x","result":[{"type":"unexpected"}]}"#]{
+        let bad:Option<Step> = try Step.decode(raw)
+        assert bad is .None
+    }
+    for raw in [r#"{"type":"mcp_server_tool_call","arguments":{},"name":"fixture"}"#,r#"{"type":"mcp_server_tool_result","result":null}"#,r#"{"type":"tool_search_call","arguments":0}"#,r#"{"type":"tool_search_result","result":false}"#]{
+        let bad:Option<Delta> = try Delta.decode(raw)
+        assert bad is .None
+    }
+    let forged=Step.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"mcp_server_tool_call"}"#)?}
+    assert (try forged.to_value()).is_err()
+    let fake=Delta.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"tool_search_result"}"#)?}
+    assert (try fake.to_value()).is_err()
+}

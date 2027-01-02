@@ -87,21 +87,27 @@ priv fn failed(mut s:Session) {
     terminal(mut s,.Failed{describe})
 }
 priv fn consume(mut s:Session,response:wood.req.Response) fails { Error,wood.req.RequestError,wood.api.wire.WireError,wood.service.Error } {
-    let value=response_value(response) catch {
-        wood.req.ResponseError.HttpStatus{status}=>{record_response_failure(mut s,.HttpStatus{status});return},
-        wood.req.ResponseError.InvalidUtf8=>{record_response_failure(mut s,.InvalidUtf8);return},
-        wood.req.ResponseError.InvalidJson=>{record_response_failure(mut s,.InvalidJson);return},
+    consume_response(mut s,response) catch {
+        wood.req.ResponseError.HttpStatus{status}=>record_response_failure(mut s,.HttpStatus{status}),
+        wood.req.ResponseError.InvalidUtf8=>record_response_failure(mut s,.InvalidUtf8),
+        wood.req.ResponseError.InvalidJson=>record_response_failure(mut s,.InvalidJson),
+        _=>?,
     }
+}
+
+/// The stepped host uses the same public, effect-free protocol decoders as
+/// the direct client; only its explicit state transitions differ.
+priv fn consume_response(mut s:Session,response:wood.req.Response) fails { Error,wood.req.RequestError,wood.req.ResponseError,wood.api.wire.WireError,wood.service.Error } {
     let goal=s.goal.clone()
     match (s.phase,goal) {
         (.Describe,.Describe{name}) => {
-            let discovery=Discovery.from_value(value)?
+            let discovery=Discovery.from_response(response)?
             let projected:Option<wood.service.Schema> = try discovery.to_service_schema(name)
             let .Some(schema)=projected else {terminal(mut s,.InvalidDefinition);return}
             terminal(mut s,.Described{schema})
         },
         (.Preflight,.Call{body,context}) => {
-            let discovery=Discovery.from_value(value)?
+            let discovery=Discovery.from_response(response)?
             let request=admitted_call_request(s.config,body,context,.Some(discovery))?
             s.id=2u64
             s.phase=.Call
@@ -109,7 +115,7 @@ priv fn consume(mut s:Session,response:wood.req.Response) fails { Error,wood.req
             s.request=.Some(request)
         },
         (.Call,.Call{..}) => {
-            wood.service.validate_result(value) catch {
+            let value=decode_call_response(response) catch {
                 wood.service.Error.InvalidOutput => {terminal(mut s,.InvalidOutput);return},
                 _ => ?,
             }

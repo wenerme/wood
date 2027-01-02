@@ -1,0 +1,49 @@
+namespace wood.service.remote
+
+priv fn supplied_response(status:u16,wire:str)->wood.req.Response {
+    wood.req.Response{status,headers:[],body:std.bytes.of_str(wire)}
+}
+
+test "declarative invocation response decoder admits arbitrary JSON and HTTP 204" {
+    for raw in [
+        "null",
+        "false",
+        "0",
+        r#""text""#,
+        "[]",
+        r#"{"n":9007199254740993,"decimal":1.00e+2,"empty":[],"value":null}"#,
+    ] {
+        let value=decode_call_response(supplied_response(200u16,raw))?
+        assert value.encode()==raw
+    }
+    // HTTP 204 maps to null without inspecting the response body, matching Wode.
+    let null_response=wood.req.Response{status:204u16,headers:[],body:[255u8]}
+    assert decode_call_response(null_response)?.is_null()
+    let duplicate=supplied_response(200u16,r#"{"nested":{"x":0,"x":1}}"#)
+    assert (try {let _=decode_call_response(duplicate)?;false} catch {wood.service.Error.InvalidOutput=>true,_=>?})
+}
+
+test "response decoders distinguish HTTP status and structural admission without examining error bodies" {
+    let non_json=wood.req.Response{status:429u16,headers:[wood.req.Field{name:"x-fixture-header",value:"private"}],body:[255u8]}
+    assert (try {let _=decode_call_response(non_json)?;false} catch {wood.req.ResponseError.HttpStatus{status}=>status==429u16,_=>?})
+    assert (try {let _=Discovery.from_response(non_json)?;false} catch {wood.req.ResponseError.HttpStatus{status}=>status==429u16,_=>?})
+    let invalid_utf8=wood.req.Response{status:200u16,headers:[],body:[255u8]}
+    assert (try {let _=decode_call_response(invalid_utf8)?;false} catch {wood.req.ResponseError.InvalidUtf8=>true,_=>?})
+    assert (try {let _=Discovery.from_response(invalid_utf8)?;false} catch {wood.req.ResponseError.InvalidUtf8=>true,_=>?})
+    let invalid_json=supplied_response(200u16,"{")
+    assert (try {let _=decode_call_response(invalid_json)?;false} catch {wood.req.ResponseError.InvalidJson=>true,_=>?})
+    assert (try {let _=Discovery.from_response(invalid_json)?;false} catch {wood.req.ResponseError.InvalidJson=>true,_=>?})
+    // A successful response with invalid discovery shape remains a native
+    // schema admission failure, not an inferred transport or HTTP failure.
+    assert (try {let _=Discovery.from_response(supplied_response(204u16,""))?;false} catch {wood.api.wire.WireError.ExpectedObject=>true,_=>?})
+}
+
+test "discovery response decoder retains admitted raw native metadata and schema extensions" {
+    let wire=r#"{"tools":{"echo":{"inputSchema":{"type":"object","x-number":1.00e+2}}},"service":{"readOnly":false},"identities":[],"extension":{"n":9007199254740993}}"#
+    let discovery=Discovery.from_response(supplied_response(200u16,wire))?
+    assert discovery.wire().encode()==wire
+    let .Some(meta)=discovery.metadata() else {assert false;return}
+    assert meta.to_value().encode()==r#"{"service":{"readOnly":false},"identities":[]}"#
+    let projected=discovery.to_service_schema("configured")?
+    assert projected.name=="configured" && projected.operations.len()==1u64
+}
