@@ -1,0 +1,89 @@
+namespace wood.json
+
+priv fn unique_case(source:str,expected:bool,path:str) fails {std.json.Bad,UniqueDomError,DomError} {
+    let value=parse(source)?
+    // The original wire path remains tolerant and the input intact.
+    validate_dom(value)?
+    assert value.encode().len()>0u64
+    let actual=try {validate_unique_dom(value)?;true} catch {
+        UniqueDomError.Duplicate{path:actual_path}=>{
+            assert actual_path==path
+            false
+        },
+        _=>?,
+    }
+    assert actual==expected
+}
+
+test "strict DOM admission detects duplicate members without deleting or normalizing them" {
+    unique_case(r#"null"#,true,"")?
+    unique_case(r#"{}"#,true,"")?
+    unique_case(r#"{"x":1,"y":1}"#,true,"")?
+    unique_case(r#"[{"x":1},{"x":2}]"#,true,"")?
+    unique_case(r#"{"x":1,"nested":{"x":2}}"#,true,"")?
+    unique_case(r#"{"x":1,"x":2}"#,false,"/x")?
+    unique_case(r#"{"a":{"b":1,"b":1}}"#,false,"/a/b")?
+    unique_case(r#"{"a":[{},{"b":false,"b":null}]}"#,false,"/a/1/b")?
+    unique_case(r#"{"":null,"":true}"#,false,"/")?
+    unique_case(r#"{"~/":{"a/b":1,"a/b":2}}"#,false,"/~0~1/a~1b")?
+    unique_case(r#"{"雪":{"é":1,"é":2}}"#,false,"/雪/é")?
+    unique_case(r#"{"a":{"x":1,"\u0078":2}}"#,false,"/a/x")?
+    unique_case(r#"{"\u0000":true,"\u0000":false}"#,false,"/\u{0}")?
+    unique_case(r#"{"a":[{"x":1,"x":2}],"a":4}"#,false,"/a/0/x")?
+    unique_case(r#"{"x":1.00e+2,"y":184467440737095516160000}"#,true,"")?
+    unique_case(r#"{"a":{"x":1},"b":{"x":1}}"#,true,"")?
+    unique_case(r#"{"01":{"0":5,"0":6}}"#,false,"/01/0")?
+    unique_case(r#"{"é":1,"é":2}"#,true,"")?
+    let duplicate=parse(r#"{"x":1.00e+2,"x":184467440737095516160000}"#)?
+    let failed=try {validate_unique_dom(duplicate)?;false} catch {
+        UniqueDomError.Duplicate{path}=>path=="/x",_=>?,
+    }
+    assert failed
+    assert duplicate.encode()==r#"{"x":1.00e+2,"x":184467440737095516160000}"#
+}
+
+test "strict DOM admission reports malformed nested buffers and exact number location" {
+    let keys=std.buf.new<str>()
+    keys.push("orphan")
+    let values=std.buf.new<std.json.Value>()
+    let nested=std.json.object()
+    nested.push("a/b",.Object{keys:move keys,values:move values})
+    let raw=nested.finish()
+    let failed=try {validate_unique_dom(raw)?;false} catch {
+        UniqueDomError.MalformedObject{path}=>path=="/a~1b",_=>?,
+    }
+    assert failed
+    assert (try validate_dom(raw)).is_err()
+    let items=std.buf.new<std.json.Value>()
+    items.push(.Null)
+    items.push(.Number{value:std.json.Number{text:"1e"}})
+    let nested=std.json.object()
+    nested.push("~",.List{items:move items})
+    let raw=nested.finish()
+    let failed=try {validate_unique_dom(raw)?;false} catch {
+        UniqueDomError.InvalidNumber{path}=>path=="/~0/1",_=>?,
+    }
+    assert failed
+    assert (try validate_dom(raw)).is_err()
+    let current=std.json.Value.Null
+    let path=""
+    for _ in 0u64..std.json.MAX_DEPTH+1u64 {
+        let items=std.buf.new<std.json.Value>()
+        items.push(move current)
+        current=.List{items:move items}
+        path.push("/0")
+    }
+    let failed=try {validate_unique_dom(current)?;false} catch {
+        UniqueDomError.TooDeep{path:actual}=>actual==path,_=>?,
+    }
+    assert failed
+    assert (try validate_dom(current)).is_err()
+}
+
+test "RFC6901 pointer member escaping preserves decoded names" {
+    assert pointer_member("","")=="/"
+    assert pointer_member("/a","~1/~0") == "/a/~01~1~00"
+    assert pointer_member("/雪","a/b~") == "/雪/a~1b~0"
+    assert pointer_member("","01")=="/01"
+    assert pointer_member("","%2F")=="/%2F"
+}

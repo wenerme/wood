@@ -1,0 +1,14 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn unique_dom_fixture()->bool fails {std.json.Bad,wood.json.DomError,wood.json.UniqueDomError} {
+    let value=wood.json.parse(r#"{"a":[{"~/":1.00e+2,"~/":0}]}"#)?
+    wood.json.validate_dom(value)?
+    let rejected=try {wood.json.validate_unique_dom(value)?;false} catch {
+        wood.json.UniqueDomError.Duplicate{path}=>path=="/a/0/~0~1",_=>?,
+    }
+    let valid=wood.json.parse(r#"{"a":[{"x":0},{"x":1}],"b":184467440737095516160000}"#)?
+    wood.json.validate_unique_dom(valid)?
+    rejected&&value.encode()==r#"{"a":[{"~/":1.00e+2,"~/":0}]}"#&&valid.encode()==r#"{"a":[{"x":0},{"x":1}],"b":184467440737095516160000}"#
+}
+
+test "portable strict JSON DOM policy and wire preservation" {assert unique_dom_fixture()?}

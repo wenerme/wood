@@ -162,3 +162,19 @@ test "typed invocation does not remap runtime failures to codec errors" {
         assert (try { let _=invoke_typed<ClientInput,ClientOutput>("fixture","page",typed_input())?; false } catch { Error.Cancelled=>true,_=>? })
     }
 }
+
+test "strict service DOM admission preserves separate input and output errors" {
+    let duplicate=wood.json.parse(r#"{"array":[{"a/b":0,"a/b":1}]}"#)?
+    // A raw external wire document can still preserve both members.
+    wood.json.validate_dom(duplicate)?
+    let input=try {
+        validate_call(Call{service:"fixture",operation:"echo",input:duplicate.clone()})?
+        false
+    } catch {Error.InvalidInput=>true,_=>?}
+    let output=try {validate_result(duplicate)?;false} catch {Error.InvalidOutput=>true,_=>?}
+    assert input&&output
+    let valid=wood.json.parse(r#"{"array":[{"x":0},{"x":1}],"num":184467440737095516160000}"#)?
+    validate_call(Call{service:"fixture",operation:"echo",input:valid.clone()})?
+    validate_result(valid)?
+    assert valid.encode()==r#"{"array":[{"x":0},{"x":1}],"num":184467440737095516160000}"#
+}

@@ -195,3 +195,6 @@ miniquery-main-reference wode peggy:
 
 miniquery-full-reference wode peggy:
     node tools/peg-wode-miniquery-full/oracle.cjs "{{wode}}" "{{peggy}}" --check full
+
+json-unique-reference:
+    python3 scripts/check-json-unique.py

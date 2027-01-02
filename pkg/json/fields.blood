@@ -81,28 +81,3 @@ pub fn patch(v: std.json.Value, key: str, change: std.FieldPatch<std.json.Value>
         .Set { value } => edit(v, key, .Put { value: value.clone() })?,
     }
 }
-
-// Preflight for manually assembled DOM before encoding. Native Value writer
-// can otherwise normalize malformed Number text to null or truncate skewed
-// key/value buffers. Duplicate names are retained (wire may need them).
-@derive(Copy, std.Eq)
-pub enum DomError {
-    MalformedObject
-    InvalidNumber
-    TooDeep
-}
-
-priv fn check_dom(v: std.json.Value, depth: u64) fails { DomError } {
-    if depth > std.json.MAX_DEPTH { fail .TooDeep }
-    match v {
-        .Object { keys, values } => {
-            if keys.len() != values.len() { fail .MalformedObject }
-            for i in 0u64..values.len() { check_dom(values.get(i), depth+1)? }
-        },
-        .List { items } => { for i in 0u64..items.len() { check_dom(items.get(i), depth+1)? } },
-        .Number { value } => { if !valid_number_lexeme(value.text) { fail .InvalidNumber } },
-        _ => {},
-    }
-}
-
-pub fn validate_dom(v: std.json.Value) fails { DomError } { check_dom(v, 0)? }

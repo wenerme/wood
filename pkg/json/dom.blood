@@ -1,0 +1,100 @@
+namespace wood.json
+
+// Preflight for manually assembled DOM before encoding. Native Value writer
+// can otherwise normalize malformed Number text to null or truncate skewed
+// key/value buffers. Duplicate names are retained (wire may need them).
+@derive(Copy, std.Eq)
+pub enum DomError {
+    MalformedObject
+    InvalidNumber
+    TooDeep
+}
+
+/// Strict admission diagnostic. Paths identify the offending DOM location
+/// using decoded RFC 6901 member tokens; repeated object names identify the
+/// ambiguous member, not which occurrence to select. Empty path is root.
+@derive(std.Show)
+pub enum UniqueDomError {
+    MalformedObject { path: str }
+    InvalidNumber { path: str }
+    TooDeep { path: str }
+    Duplicate { path: str }
+}
+
+// Prefix only while propagating a failure. Successful validation does not
+// build paths or clone full path prefixes at every node.
+priv fn parent_path(member: str, child: str) -> str {
+    let path=pointer_member("",member)
+    path.push(child)
+    path
+}
+
+priv fn parent_issue(error: UniqueDomError, member: str) -> UniqueDomError {
+    match error {
+        .MalformedObject{path} => .MalformedObject{path:parent_path(member,path)},
+        .InvalidNumber{path} => .InvalidNumber{path:parent_path(member,path)},
+        .TooDeep{path} => .TooDeep{path:parent_path(member,path)},
+        .Duplicate{path} => .Duplicate{path:parent_path(member,path)},
+    }
+}
+
+priv fn check_dom(v: std.json.Value, depth: u64, unique: bool) fails { UniqueDomError } {
+    if depth > std.json.MAX_DEPTH { fail .TooDeep{path:""} }
+    match v {
+        .Object { keys, values } => {
+            if keys.len() != values.len() { fail .MalformedObject{path:""} }
+            if unique {
+                let seen = std.Map.new<str, bool>()
+                for i in 0u64..keys.len() {
+                    let name=keys.get(i)
+                    if seen.contains_str(name) { fail .Duplicate{path:pointer_member("",name)} }
+                    seen.insert(name.clone(),true)
+                    check_dom(values.get(i),depth+1u64,true) catch {
+                        error=>fail parent_issue(error,name),
+                    }
+                }
+            } else {
+                // Preserve duplicate-tolerant wire admission without a map
+                // allocation or path construction on successful nodes.
+                for i in 0u64..values.len() { check_dom(values.get(i),depth+1u64,false)? }
+            }
+        },
+        .List { items } => {
+            for i in 0u64..items.len() {
+                if unique {
+                    check_dom(items.get(i),depth+1u64,true) catch {
+                        error=>fail parent_issue(error,std.text.show(i)),
+                    }
+                } else {
+                    check_dom(items.get(i),depth+1u64,false)?
+                }
+            }
+        },
+        .Number { value } => {
+            if !valid_number_lexeme(value.text) { fail .InvalidNumber{path:""} }
+        },
+        _ => {},
+    }
+}
+
+/// Validate a DOM's structural encodability while allowing duplicate object
+/// pairs. This intentionally retains the legacy wire admission policy.
+pub fn validate_dom(v: std.json.Value) fails { DomError } {
+    check_dom(v,0u64,false) catch {
+        UniqueDomError.MalformedObject{..}=>fail .MalformedObject,
+        UniqueDomError.InvalidNumber{..}=>fail .InvalidNumber,
+        UniqueDomError.TooDeep{..}=>fail .TooDeep,
+        // Unreachable in duplicate-tolerant admission.
+        UniqueDomError.Duplicate{..}=>fail .MalformedObject,
+    }
+}
+
+/// Validate a DOM's structural encodability and reject duplicate object names
+/// at every nesting level, with an exact first-failure path. This is an
+/// explicit policy for typed boundaries (services, config), not a replacement
+/// for parsing, lossless wire forwarding or a budgeted schema validator.
+/// Separate objects may contain the same key. Key order, number lexemes and
+/// values are unchanged; no duplicate is silently removed or selected.
+pub fn validate_unique_dom(v: std.json.Value) fails { UniqueDomError } {
+    check_dom(v,0u64,true)?
+}
