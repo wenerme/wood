@@ -369,3 +369,9 @@ guard. It now generates and executes 753 independent Peggy recognition
 and capture cases; ten unsafe/unknown optimizer controls remain refused.
 Native and freestanding WASM run the standalone generated source. This
 is not a complete SQL lexer or parser.
+
+[SQLite string values](../tools/peg-wode-sqlite-string/README.md) preserve the
+original Wode single-quote rule and its audited quote-doubling semantic
+action through an explicitly bound scoped Blood hook, without executing
+JavaScript. 822 independent Peggy cases include exact decoded UTF-16,
+malformed strings and resource refusal. This is a lexical value component.

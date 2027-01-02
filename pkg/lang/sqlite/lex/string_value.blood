@@ -1,0 +1,51 @@
+namespace wood.lang.sqlite.lex
+
+/// Wode SQLite string_value decoded text (single-quoted literal only).
+/// The original UTF-16 domain preserves lone surrogates without replacement.
+pub struct StringValue { priv units:Vec<u16> }
+pub fn StringValue.utf16(value:StringValue)->Vec<u16>{value.units.clone()}
+pub fn StringValue.to_utf8(value:StringValue)->str fails {std.Malformed}{std.utf16.utf16_to_utf8_strict(value.units)?}
+
+@derive(Copy,Eq,Show)
+pub enum StringError { StepLimit, DepthLimit, InputLimit, Invariant }
+
+/// The single reviewed Wode action: body.replaceAll("''", "'").
+/// Generated recognition has already guaranteed that every quote in body
+/// is paired; guard that invariant explicitly rather than accept new syntax.
+priv fn hook_sqlite_string(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=1u64||labels[0].name!=[98u16,111u16,100u16,121u16]{return .None}
+    let popped:Option<NamedCapture> = try labels.pop()
+    let .Some(label)=popped else{return .None}
+    let .Text{units}=label.value else{return .None}
+    if start+2u64>end||end>input.len()||units.len()!=end-start-2u64{return .None}
+    let decoded=Vec.new<u16>()
+    let i=0u64
+    while i<units.len(){
+        let unit=units[i]
+        if unit==39u16{
+            if i+1u64>=units.len()||units[i+1u64]!=39u16{return .None}
+            i=i+1u64
+        }
+        decoded.push(unit)
+        i=i+1u64
+    }
+    .Some(.Text{units:move decoded})
+}
+
+/// Recognize exactly one raw SQLite string_value and return its decoded text.
+/// Ordinary mismatches return None. No implicit identifier/string coercion,
+/// SQL escaping outside the source rule, or token scanning is performed.
+pub fn parse_string_value_units(input:Vec<u16>)->Option<StringValue> fails {StringError}{
+    let result=parse_capture_with(input,.None,peg_limits_defaults()) catch {
+        RecognitionError.StepLimit=>fail .StepLimit,
+        RecognitionError.DepthLimit=>fail .DepthLimit,
+        RecognitionError.InputLimit=>fail .InputLimit,
+        _=>fail .Invariant,
+    }
+    let .Some(capture)=result else{return .None}
+    let .Text{units}=capture else{fail .Invariant}
+    .Some(StringValue{units:move units})
+}
+pub fn parse_string_value(input:str)->Option<StringValue> fails {StringError}{
+    parse_string_value_units(std.utf16.utf8_to_utf16(input))?
+}
