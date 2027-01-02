@@ -1,0 +1,25 @@
+namespace wood.examples.google_interactions_final_wire_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let observation=wood.api.google.interactions.Step.CodeResult{
+        value:wood.api.google.interactions.CodeResult.new("offline",.Text{value:"fixture metadata"})
+    }
+    if observation.encode()?!=r#"{"call_id":"offline","result":"fixture metadata","type":"code_execution_result"}"#{return false}
+    let annotation=wood.api.google.interactions.Annotation.UrlCitation{
+        value:wood.api.google.interactions.UrlCitation{start_index:.Set{value:0},url:.Set{value:"fixture:url"}}
+    }
+    let delta=wood.api.google.interactions.Delta.TextAnnotations{value:wood.api.google.interactions.TextAnnotationDelta{annotations:.Set{value:[annotation]}}}
+    let expected=r#"{"annotations":[{"start_index":0,"type":"url_citation","url":"fixture:url"}],"type":"text_annotation_delta"}"#
+    if delta.encode()?!=expected{return false}
+    let parsed=wood.api.google.interactions.Delta.decode(expected)?
+    let .TextAnnotations{value:typed}=parsed else {return false}
+    let .Set{value:entries}=typed.annotations else {return false}
+    let .UrlCitation{value:citation}=entries[0] else {return false}
+    citation.start_index==.Set{value:0} && citation.url==.Set{value:"fixture:url"}
+}
+@export("wood_google_interactions_final_wire_probe")
+pub fn wood_google_interactions_final_wire_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external inert final Interactions wire variant DTOs" {assert probe()?}

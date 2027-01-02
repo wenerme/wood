@@ -1,0 +1,30 @@
+namespace wood.api.google.interactions
+
+/// Native provider call observation only.
+pub struct CodeCall {
+    pub arguments:CodeArguments
+    pub id:str
+    pub signature:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CodeCall.new(arguments:CodeArguments,id:str)->CodeCall{CodeCall{arguments:arguments.clone(),id:id.clone()}}
+priv fn code_call_fields()->Vec<str>{["arguments","id","signature","type"]}
+pub fn CodeCall.from_value(v:std.json.Value)->CodeCall fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="code_execution_call"{fail .WrongProtocol{expected:"code_execution_call"}}
+    CodeCall{
+        arguments:CodeArguments.from_value(wood.api.wire.required(v,"arguments")?)?,
+        id:wood.api.wire.required_string(v,"id")?,
+        signature:wood.api.wire.field_string(v,"signature")?,
+        extensions:wood.api.wire.Extensions.from_object(v,code_call_fields())?
+    }
+}
+pub fn CodeCall.to_value(v:CodeCall)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("arguments",v.arguments.to_value()?)
+    b.push("id",.Str{value:v.id.clone()})
+    emit_string(mut b,"signature",v.signature)
+    b.push("type",.Str{value:"code_execution_call"})
+    v.extensions.merge(b.finish(),code_call_fields())?
+}
+pub fn CodeCall.decode(text:str)->CodeCall fails {std.json.Bad,wood.api.wire.WireError}{CodeCall.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CodeCall.encode(v:CodeCall)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

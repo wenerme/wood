@@ -1,0 +1,34 @@
+namespace wood.api.google.interactions
+
+/// Native completed output observation; no execution or action.
+pub struct CodeResult {
+    pub call_id:str
+    pub result:CodeResultValue
+    /// Provider-reported observation.
+    pub is_error:std.FieldPatch<bool> = .Unchanged
+    pub signature:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CodeResult.new(call_id:str,result:CodeResultValue)->CodeResult{CodeResult{call_id:call_id.clone(),result:result.clone()}}
+priv fn code_result_fields()->Vec<str>{["call_id","is_error","result","signature","type"]}
+pub fn CodeResult.from_value(v:std.json.Value)->CodeResult fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="code_execution_result"{fail .WrongProtocol{expected:"code_execution_result"}}
+    CodeResult{
+        call_id:wood.api.wire.required_string(v,"call_id")?,
+        result:CodeResultValue.from_value(wood.api.wire.required(v,"result")?)?,
+        is_error:wood.api.wire.field_bool(v,"is_error")?,
+        signature:wood.api.wire.field_string(v,"signature")?,
+        extensions:wood.api.wire.Extensions.from_object(v,code_result_fields())?
+    }
+}
+pub fn CodeResult.to_value(v:CodeResult)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("call_id",.Str{value:v.call_id.clone()})
+    emit_function_bool(mut b,"is_error",v.is_error)
+    b.push("result",v.result.to_value()?)
+    emit_string(mut b,"signature",v.signature)
+    b.push("type",.Str{value:"code_execution_result"})
+    v.extensions.merge(b.finish(),code_result_fields())?
+}
+pub fn CodeResult.decode(text:str)->CodeResult fails {std.json.Bad,wood.api.wire.WireError}{CodeResult.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CodeResult.encode(v:CodeResult)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

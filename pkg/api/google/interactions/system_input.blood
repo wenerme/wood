@@ -1,0 +1,33 @@
+namespace wood.api.google.interactions
+
+/// Native mid-conversation system-input metadata.
+pub struct SystemInput {
+    /// Inert declarations, not loaded or registered.
+    pub added_tools:std.FieldPatch<Vec<ToolDefinition>> = .Unchanged
+    /// Native developer-input data, not interpreted.
+    pub content:std.FieldPatch<Vec<Content>> = .Unchanged
+    /// Inert declarations, not loaded or registered.
+    pub removed_tools:std.FieldPatch<Vec<ToolDefinition>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn SystemInput.new()->SystemInput{SystemInput{}}
+priv fn system_input_fields()->Vec<str>{["added_tools","content","removed_tools","type"]}
+pub fn SystemInput.from_value(v:std.json.Value)->SystemInput fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="system_input"{fail .WrongProtocol{expected:"system_input"}}
+    SystemInput{
+        added_tools:read_tool_definitions(v,"added_tools")?,
+        content:read_content(v,"content")?,
+        removed_tools:read_tool_definitions(v,"removed_tools")?,
+        extensions:wood.api.wire.Extensions.from_object(v,system_input_fields())?
+    }
+}
+pub fn SystemInput.to_value(v:SystemInput)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_tool_definitions(mut b,"added_tools",v.added_tools)?
+    emit_content(mut b,"content",v.content)?
+    emit_tool_definitions(mut b,"removed_tools",v.removed_tools)?
+    b.push("type",.Str{value:"system_input"})
+    v.extensions.merge(b.finish(),system_input_fields())?
+}
+pub fn SystemInput.decode(text:str)->SystemInput fails {std.json.Bad,wood.api.wire.WireError}{SystemInput.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn SystemInput.encode(v:SystemInput)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

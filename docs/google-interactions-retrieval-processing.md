@@ -27,8 +27,7 @@ or success/error state; future extension fields are retained.
 Inventory correction: prior manual count missed one discriminant. The exact
 pinned SDK `_STEP_VARIANTS` dictionary has 24 distinct keys, not 23
 (blob 55db818e61708c0375eff59b84ce9bd8a02d716a); delta has 29
-(blob c8107155ffbed996466ce86eb53b09477e82ecc3). Now 21/24 Step variants,
-26/29 Delta variants, 7/7 SSE event envelopes, 5/5 common Content variants,
-6/6 function-result subcontent variants; remaining code_execution call/result,
-system_input and text_annotation_delta are explicitly untyped. These counts
+(blob c8107155ffbed996466ce86eb53b09477e82ecc3). Now 24/24 Step variants,
+29/29 Delta variants, 7/7 SSE event envelopes, 5/5 common Content variants,
+6/6 function-result subcontent variants; remaining discriminators were completed by the final native wire slice. Nested tool declarations are not fully typed. These counts
 are envelope/variant coverage, not overall API completeness.

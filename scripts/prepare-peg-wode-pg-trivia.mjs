@@ -21,7 +21,7 @@ const starts=['string_continuation','_','line_comment','block_comment','EOF'];
 const parsed=peggy.parser.parse(source);
 const rules=parsed.rules.filter(r=>starts.includes(r.name)).map(r=>{const start=r.location.start.offset,end=r.location.end.offset;const text=source.slice(start,end);return {name:r.name,start,end,unit:'utf16',sha256:sha(text),source:text};});
 assert.equal(rules.length,5);
-const exact=rules.map(r=>r.source).join('\n')+'\n';
+const exact=rules.map(r=>r.source).join('\n'); // spans already end in LF
 const origin={revision:'52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d',peggyVersion:peggy.VERSION,path,blob:gitBlob,starts,rules,closureSha256:sha(exact)};
 function record(file,content){const location=resolve(here,file);if(mode==='--write')writeFileSync(location,content);else assert.equal(readFileSync(location,'utf8'),content,file);}
 record('origin.json',JSON.stringify(origin,null,2)+'\n');record('capture.peggy',exact);
@@ -43,5 +43,5 @@ const json=JSON.stringify(cases,null,2)+'\n';record('golden.json',json);
 const ns='wood.examples.peg_wode_pg_trivia_generated';const units=s=>Array.from({length:s.length},(_,i)=>s.charCodeAt(i)+'u16').join(',');
 function capture([kind,v]){switch(kind){case'undefined':return '.Undefined';case'null':return '.Null';case'text':return `.Text{units:[${units(v)}]}`;case'list':return `.List{items:[${v.map(capture).join(',')}]}`;default:throw Error(kind);}}
 const blood=`namespace ${ns}\npriv struct ExpectedCase{start:u8,input:Vec<u16>,value:Option<Capture>}\npriv fn expected_cases()->Vec<ExpectedCase>{[\n`+cases.map(c=>`    ExpectedCase{start:${starts.indexOf(c.start)}u8,input:[${units(c.input)}],value:${c.accepted?`.Some(${capture(c.value)})`:'.None'}},`).join('\n')+'\n]}\n';
-record('standalone/expected.blood',blood);
+record('../../examples/peg-wode-pg-trivia-generated/expected.blood',blood);
 console.log(JSON.stringify({peggy:peggy.VERSION,closure:sha(exact),cases:cases.length,accepted:cases.filter(c=>c.accepted).length,rejected:cases.filter(c=>!c.accepted).length,golden:sha(json),byStart:Object.fromEntries(starts.map(s=>[s,cases.filter(c=>c.start===s).length]))}));

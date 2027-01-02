@@ -25,13 +25,18 @@ Exact captures distinguish undefined/null/list/text and retain UTF16 code
 units across nested comments, non-BMP, lone surrogates, control characters,
 NUL and malformed comments. The upstream source is structurally parsed and
 its exact blob/hash/rule spans verified; only the five inspected action-free
-rules are generated and executed by the reference Peggy5.1.1.
+rules are generated and executed by the reference Peggy5.1.1. Original rule
+spans each retain their LF terminators; the assembled closure inserts one
+inter-rule LF and no redundant final LF. The independent golden remained
+byte-identical when the final delimiter was canonicalized.
 
 ```
 node scripts/prepare-peg-wode-pg-trivia.mjs /path/to/wode /path/to/peggy --check
 woody peg generate --capture --namespace-name wood.examples.peg_wode_pg_trivia_generated --start-rule string_continuation --start-rule _ --start-rule line_comment --start-rule block_comment --start-rule EOF tools/peg-wode-pg-trivia/capture.peggy
 ```
 
-Embedded upstream host-language code never executes. The standalone template
-is outside the workspace until actual candidate Blood generation/testing.
-No Blood result is claimed yet by the reference receipt.
+Embedded upstream host-language code never executes. The standalone
+`examples/peg-wode-pg-trivia-generated` package has no dependencies; its
+actual generated source regenerates byte-identically. Its native and WASM
+smoke checks all 300 cases, default start and a low resource limit control.
+See `receipts/verified.json`.

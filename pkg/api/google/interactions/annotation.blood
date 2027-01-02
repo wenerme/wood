@@ -1,0 +1,60 @@
+namespace wood.api.google.interactions
+
+/// All six pinned text annotation variants; unknowns remain explicit.
+pub enum Annotation {
+    AudioTiming{value:AudioTiming}
+    FileCitation{value:FileCitation}
+    PlaceCitation{value:PlaceCitation}
+    SpeechAnnotation{value:SpeechAnnotation}
+    UrlCitation{value:UrlCitation}
+    WordInfo{value:WordInfo}
+    Opaque{wire:std.json.Value}
+}
+priv fn known_annotation(kind:str)->bool{kind=="audio_timing" || kind=="file_citation" || kind=="place_citation" || kind=="speech_metadata" || kind=="url_citation" || kind=="word_info"}
+pub fn Annotation.from_value(v:std.json.Value)->Annotation fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    match kind{
+        "audio_timing"=>.AudioTiming{value:AudioTiming.from_value(v)?},
+        "file_citation"=>.FileCitation{value:FileCitation.from_value(v)?},
+        "place_citation"=>.PlaceCitation{value:PlaceCitation.from_value(v)?},
+        "speech_metadata"=>.SpeechAnnotation{value:SpeechAnnotation.from_value(v)?},
+        "url_citation"=>.UrlCitation{value:UrlCitation.from_value(v)?},
+        "word_info"=>.WordInfo{value:WordInfo.from_value(v)?},
+        _=>.Opaque{wire:v.clone()}
+    }
+}
+pub fn Annotation.to_value(v:Annotation)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .AudioTiming{value}=>value.to_value()?,
+        .FileCitation{value}=>value.to_value()?,
+        .PlaceCitation{value}=>value.to_value()?,
+        .SpeechAnnotation{value}=>value.to_value()?,
+        .UrlCitation{value}=>value.to_value()?,
+        .WordInfo{value}=>value.to_value()?,
+        .Opaque{wire}=>{if known_annotation(wood.api.wire.required_string(wire,"type")?){fail .WrongProtocol{expected:"unknown text annotation"}};wire.clone()}
+    }
+}
+pub fn Annotation.decode(text:str)->Annotation fails {std.json.Bad,wood.api.wire.WireError}{Annotation.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Annotation.encode(v:Annotation)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+priv fn read_annotations(v:std.json.Value)->std.FieldPatch<Vec<Annotation>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"annotations")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:"annotations",expected:"array"}}
+            let entries=Vec.new<Annotation>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"annotations"}}
+                entries.push(Annotation.from_value(entry.to_owned())?)
+            }
+            .Set{value:move entries}
+        }
+    }
+}
+priv fn emit_annotations(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<Annotation>>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("annotations",.Null)},.Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for entry in value{items.push(entry.to_value()?)}
+            b.push("annotations",.List{items:move items})
+        }
+    }
+}

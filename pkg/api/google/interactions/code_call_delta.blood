@@ -1,0 +1,27 @@
+namespace wood.api.google.interactions
+
+/// Native provider argument observation delta only.
+pub struct CodeCallDelta {
+    pub arguments:CodeArguments
+    pub signature:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CodeCallDelta.new(arguments:CodeArguments)->CodeCallDelta{CodeCallDelta{arguments:arguments.clone()}}
+priv fn code_call_delta_fields()->Vec<str>{["arguments","signature","type"]}
+pub fn CodeCallDelta.from_value(v:std.json.Value)->CodeCallDelta fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="code_execution_call"{fail .WrongProtocol{expected:"code_execution_call"}}
+    CodeCallDelta{
+        arguments:CodeArguments.from_value(wood.api.wire.required(v,"arguments")?)?,
+        signature:wood.api.wire.field_string(v,"signature")?,
+        extensions:wood.api.wire.Extensions.from_object(v,code_call_delta_fields())?
+    }
+}
+pub fn CodeCallDelta.to_value(v:CodeCallDelta)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("arguments",v.arguments.to_value()?)
+    emit_string(mut b,"signature",v.signature)
+    b.push("type",.Str{value:"code_execution_call"})
+    v.extensions.merge(b.finish(),code_call_delta_fields())?
+}
+pub fn CodeCallDelta.decode(text:str)->CodeCallDelta fails {std.json.Bad,wood.api.wire.WireError}{CodeCallDelta.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CodeCallDelta.encode(v:CodeCallDelta)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

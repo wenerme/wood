@@ -30,12 +30,15 @@ pub enum Delta {
     RetrievalResult{value:RetrievalResultDelta}
     ProcessingCall{value:ProcessingCallDelta}
     ProcessingResult{value:ProcessingResultDelta}
+    CodeCall{value:CodeCallDelta}
+    CodeResult{value:CodeResultDelta}
+    TextAnnotations{value:TextAnnotationDelta}
     Opaque{wire:std.json.Value}
 }
 pub fn Delta.text(text:str)->Delta{.Text{text:text.clone(),extensions:wood.api.wire.Extensions.empty()}}
 pub fn Delta.arguments(fragment:str)->Delta{.Arguments{arguments:.Set{value:fragment.clone()},extensions:wood.api.wire.Extensions.empty()}}
 priv fn typed_delta(kind:str)->bool{
-    kind=="text" || kind=="arguments_delta" || kind=="thought_signature" || kind=="thought_summary" || kind=="function_result" || kind=="image" || kind=="image_annotation_delta" || kind=="document" || kind=="video" || kind=="audio" || kind=="processing_result" || kind=="processing_call" || kind=="retrieval_result" || kind=="retrieval_call" || kind=="tool_search_result" || kind=="tool_search_call" || kind=="mcp_server_tool_result" || kind=="mcp_server_tool_call" || kind=="google_maps_result" || kind=="google_maps_call" || kind=="file_search_result" || kind=="file_search_call" || kind=="url_context_result" || kind=="url_context_call" || kind=="google_search_result" || kind=="google_search_call"
+    kind=="text" || kind=="arguments_delta" || kind=="thought_signature" || kind=="thought_summary" || kind=="function_result" || kind=="image" || kind=="image_annotation_delta" || kind=="document" || kind=="video" || kind=="audio" || kind=="text_annotation_delta" || kind=="code_execution_result" || kind=="code_execution_call" || kind=="processing_result" || kind=="processing_call" || kind=="retrieval_result" || kind=="retrieval_call" || kind=="tool_search_result" || kind=="tool_search_call" || kind=="mcp_server_tool_result" || kind=="mcp_server_tool_call" || kind=="google_maps_result" || kind=="google_maps_call" || kind=="file_search_result" || kind=="file_search_call" || kind=="url_context_result" || kind=="url_context_call" || kind=="google_search_result" || kind=="google_search_call"
 }
 pub fn Delta.from_value(v:std.json.Value)->Delta fails {wood.api.wire.WireError}{
     let kind=wood.api.wire.required_string(v,"type")?
@@ -71,6 +74,9 @@ pub fn Delta.from_value(v:std.json.Value)->Delta fails {wood.api.wire.WireError}
         "retrieval_result"=>.RetrievalResult{value:RetrievalResultDelta.from_value(v)?},
         "processing_call"=>.ProcessingCall{value:ProcessingCallDelta.from_value(v)?},
         "processing_result"=>.ProcessingResult{value:ProcessingResultDelta.from_value(v)?},
+        "code_execution_call"=>.CodeCall{value:CodeCallDelta.from_value(v)?},
+        "code_execution_result"=>.CodeResult{value:CodeResultDelta.from_value(v)?},
+        "text_annotation_delta"=>.TextAnnotations{value:TextAnnotationDelta.from_value(v)?},
         _=>.Opaque{wire:v.clone()}
     }
 }
@@ -121,6 +127,9 @@ pub fn Delta.to_value(v:Delta)->std.json.Value fails {wood.api.wire.WireError}{
         .RetrievalResult{value}=>value.to_value()?,
         .ProcessingCall{value}=>value.to_value()?,
         .ProcessingResult{value}=>value.to_value()?,
+        .CodeCall{value}=>value.to_value()?,
+        .CodeResult{value}=>value.to_value()?,
+        .TextAnnotations{value}=>value.to_value()?,
         .Opaque{wire}=>{
             if typed_delta(wood.api.wire.required_string(wire,"type")?){fail .WrongProtocol{expected:"unimplemented step delta type"}}
             wire.clone()

@@ -15,8 +15,7 @@ pub struct ModelOutput {
 }
 pub fn ModelOutput.new()->ModelOutput{ModelOutput{}}
 
-/// Twenty-one of the 24 pinned full step variants are typed. Others remain opaque
-/// because their tool/summary contracts are not equivalent to content steps.
+/// All 24 pinned full step discriminators are typed; unknown variants remain opaque.
 pub enum Step {
     UserInput{value:UserInput}
     ModelOutput{value:ModelOutput}
@@ -39,6 +38,9 @@ pub enum Step {
     RetrievalResult{value:RetrievalResult}
     ProcessingCall{value:ProcessingCall}
     ProcessingResult{value:ProcessingResult}
+    CodeCall{value:CodeCall}
+    CodeResult{value:CodeResult}
+    SystemInput{value:SystemInput}
     Opaque{wire:std.json.Value}
 }
 priv fn read_output_error(v:std.json.Value)->std.FieldPatch<std.json.Value> fails {wood.api.wire.WireError}{
@@ -76,6 +78,9 @@ pub fn Step.from_value(v:std.json.Value)->Step fails {wood.api.wire.WireError}{
         "retrieval_result"=>.RetrievalResult{value:RetrievalResult.from_value(v)?},
         "processing_call"=>.ProcessingCall{value:ProcessingCall.from_value(v)?},
         "processing_result"=>.ProcessingResult{value:ProcessingResult.from_value(v)?},
+        "code_execution_call"=>.CodeCall{value:CodeCall.from_value(v)?},
+        "code_execution_result"=>.CodeResult{value:CodeResult.from_value(v)?},
+        "system_input"=>.SystemInput{value:SystemInput.from_value(v)?},
         _=>.Opaque{wire:v.clone()}
     }
 }
@@ -118,9 +123,12 @@ pub fn Step.to_value(v:Step)->std.json.Value fails {wood.api.wire.WireError}{
         .RetrievalResult{value}=>value.to_value()?,
         .ProcessingCall{value}=>value.to_value()?,
         .ProcessingResult{value}=>value.to_value()?,
+        .CodeCall{value}=>value.to_value()?,
+        .CodeResult{value}=>value.to_value()?,
+        .SystemInput{value}=>value.to_value()?,
         .Opaque{wire}=>{
             let kind=wood.api.wire.required_string(wire,"type")?
-            if kind=="user_input" || kind=="model_output" || kind=="function_call" || kind=="function_result" || kind=="thought" || kind=="processing_result" || kind=="processing_call" || kind=="retrieval_result" || kind=="retrieval_call" || kind=="tool_search_result" || kind=="tool_search_call" || kind=="mcp_server_tool_result" || kind=="mcp_server_tool_call" || kind=="google_maps_result" || kind=="google_maps_call" || kind=="file_search_result" || kind=="file_search_call" || kind=="url_context_result" || kind=="url_context_call" || kind=="google_search_result" || kind=="google_search_call"{fail .WrongProtocol{expected:"unimplemented step type"}}
+            if kind=="user_input" || kind=="model_output" || kind=="function_call" || kind=="function_result" || kind=="thought" || kind=="system_input" || kind=="code_execution_result" || kind=="code_execution_call" || kind=="processing_result" || kind=="processing_call" || kind=="retrieval_result" || kind=="retrieval_call" || kind=="tool_search_result" || kind=="tool_search_call" || kind=="mcp_server_tool_result" || kind=="mcp_server_tool_call" || kind=="google_maps_result" || kind=="google_maps_call" || kind=="file_search_result" || kind=="file_search_call" || kind=="url_context_result" || kind=="url_context_call" || kind=="google_search_result" || kind=="google_search_call"{fail .WrongProtocol{expected:"unimplemented step type"}}
             wire.clone()
         }
     }

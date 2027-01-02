@@ -1,0 +1,42 @@
+namespace wood.api.google.interactions
+
+/// Place attribution and review metadata.
+pub struct PlaceCitation {
+    /// Exclusive end of attributed segment, byte index.
+    pub end_index:std.FieldPatch<u64> = .Unchanged
+    pub name:std.FieldPatch<str> = .Unchanged
+    pub place_id:std.FieldPatch<str> = .Unchanged
+    /// Provider-reported review metadata.
+    pub review_snippets:std.FieldPatch<Vec<ReviewSnippet>> = .Unchanged
+    /// Start of attributed segment, byte index.
+    pub start_index:std.FieldPatch<u64> = .Unchanged
+    pub url:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn PlaceCitation.new()->PlaceCitation{PlaceCitation{}}
+priv fn place_citation_fields()->Vec<str>{["end_index","name","place_id","review_snippets","start_index","type","url"]}
+pub fn PlaceCitation.from_value(v:std.json.Value)->PlaceCitation fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="place_citation"{fail .WrongProtocol{expected:"place_citation"}}
+    PlaceCitation{
+        end_index:wood.api.wire.field_u64(v,"end_index")?,
+        name:wood.api.wire.field_string(v,"name")?,
+        place_id:wood.api.wire.field_string(v,"place_id")?,
+        review_snippets:match wood.api.wire.wire_field(v,"review_snippets")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:read_review_snippet_items(value)?}},
+        start_index:wood.api.wire.field_u64(v,"start_index")?,
+        url:wood.api.wire.field_string(v,"url")?,
+        extensions:wood.api.wire.Extensions.from_object(v,place_citation_fields())?
+    }
+}
+pub fn PlaceCitation.to_value(v:PlaceCitation)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_count(mut b,"end_index",v.end_index)
+    emit_string(mut b,"name",v.name)
+    emit_string(mut b,"place_id",v.place_id)
+    match v.review_snippets{.Unchanged=>{},.Clear=>{b.push("review_snippets",.Null)},.Set{value}=>{emit_review_snippet_items(mut b,"review_snippets",value)?}}
+    emit_count(mut b,"start_index",v.start_index)
+    b.push("type",.Str{value:"place_citation"})
+    emit_string(mut b,"url",v.url)
+    v.extensions.merge(b.finish(),place_citation_fields())?
+}
+pub fn PlaceCitation.decode(text:str)->PlaceCitation fails {std.json.Bad,wood.api.wire.WireError}{PlaceCitation.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn PlaceCitation.encode(v:PlaceCitation)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

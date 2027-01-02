@@ -7,4 +7,3 @@ line_comment = "--" [^\r\n\0]*
 block_comment = "/*" (block_comment / !("/*" / "*/") [^\0])* "*/"
 
 EOF = !.
-

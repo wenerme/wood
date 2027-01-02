@@ -1,0 +1,31 @@
+namespace wood.api.google.interactions
+
+/// Native result delta strictly string, unlike complete result union.
+pub struct CodeResultDelta {
+    pub result:str
+    /// Provider-reported observation.
+    pub is_error:std.FieldPatch<bool> = .Unchanged
+    pub signature:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CodeResultDelta.new(result:str)->CodeResultDelta{CodeResultDelta{result:result.clone()}}
+priv fn code_result_delta_fields()->Vec<str>{["is_error","result","signature","type"]}
+pub fn CodeResultDelta.from_value(v:std.json.Value)->CodeResultDelta fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="code_execution_result"{fail .WrongProtocol{expected:"code_execution_result"}}
+    CodeResultDelta{
+        result:wood.api.wire.required_string(v,"result")?,
+        is_error:wood.api.wire.field_bool(v,"is_error")?,
+        signature:wood.api.wire.field_string(v,"signature")?,
+        extensions:wood.api.wire.Extensions.from_object(v,code_result_delta_fields())?
+    }
+}
+pub fn CodeResultDelta.to_value(v:CodeResultDelta)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_function_bool(mut b,"is_error",v.is_error)
+    b.push("result",.Str{value:v.result.clone()})
+    emit_string(mut b,"signature",v.signature)
+    b.push("type",.Str{value:"code_execution_result"})
+    v.extensions.merge(b.finish(),code_result_delta_fields())?
+}
+pub fn CodeResultDelta.decode(text:str)->CodeResultDelta fails {std.json.Bad,wood.api.wire.WireError}{CodeResultDelta.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CodeResultDelta.encode(v:CodeResultDelta)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
