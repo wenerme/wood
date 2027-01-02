@@ -297,3 +297,13 @@ exact coordinates, sequence and unknown extensions. The native dispatcher
 routes 54 of 59 pinned tags and retains the remaining five as opaque. The
 58 additional reviewed SDK sites describe inert provider wire metadata;
 they do not execute MCP operations or establish a tool runtime.
+
+The five pinned shell-output and command notification tags now have native
+inert metadata DTOs, with distinct coordinates, per-channel stream fragments,
+nullable obfuscation and typed outcome metadata. No command execution or
+process integration is involved. The dispatcher recognizes all 59 pinned
+stream tags as typed variants; future event tags still remain opaque.
+Independent aggregate variant construction is verified for 24/59, not all
+59. This is event dispatch coverage, not complete provider schema or
+collector coverage. The 61 newly reviewed SDK sites have independent typed
+codec and fixture evidence.

@@ -1,0 +1,52 @@
+namespace wood.api.openai.responses
+
+/// Provider-reported text metadata only. These strings are not executable.
+pub enum ShellCommandPayload {
+    Added{command:str}
+    Delta{delta:str,obfuscation:std.FieldPatch<str>}
+    Done{command:str}
+}
+pub fn ShellCommandPayload.wire(v:ShellCommandPayload)->str{
+    match v{.Added{..}=>"response.shell_call_command.added",.Delta{..}=>"response.shell_call_command.delta",.Done{..}=>"response.shell_call_command.done"}
+}
+pub struct ShellCommandEvent {
+    pub command_index:u64
+    pub output_index:u64
+    pub sequence_number:u64
+    pub payload:ShellCommandPayload
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ShellCommandEvent.new(command_index:u64,output_index:u64,sequence_number:u64,payload:ShellCommandPayload)->ShellCommandEvent{
+    ShellCommandEvent{command_index,output_index,sequence_number,payload:payload.clone()}
+}
+priv fn shell_command_fields(v:ShellCommandPayload)->Vec<str>{
+    match v{
+        .Added{..}|.Done{..}=>["type","command_index","output_index","sequence_number","command"],
+        .Delta{..}=>["type","command_index","output_index","sequence_number","delta","obfuscation"],
+    }
+}
+pub fn ShellCommandEvent.from_value(v:std.json.Value)->ShellCommandEvent fails {wood.api.wire.WireError}{
+    let payload:ShellCommandPayload=match wood.api.wire.required_string(v,"type")?{
+        "response.shell_call_command.added"=>.Added{command:wood.api.wire.required_string(v,"command")?},
+        "response.shell_call_command.delta"=>.Delta{delta:wood.api.wire.required_string(v,"delta")?,obfuscation:wood.api.wire.field_string(v,"obfuscation")?},
+        "response.shell_call_command.done"=>.Done{command:wood.api.wire.required_string(v,"command")?},
+        _=>fail .WrongProtocol{expected:"shell command notification"},
+    }
+    let extensions=wood.api.wire.Extensions.from_object(v,shell_command_fields(payload))?
+    ShellCommandEvent{command_index:wood.api.wire.required_u64(v,"command_index")?,output_index:wood.api.wire.required_u64(v,"output_index")?,sequence_number:wood.api.wire.required_u64(v,"sequence_number")?,payload:move payload,extensions:move extensions}
+}
+pub fn ShellCommandEvent.to_value(v:ShellCommandEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:v.payload.wire()})
+    b.push("command_index",count_json(v.command_index))
+    b.push("output_index",count_json(v.output_index))
+    b.push("sequence_number",count_json(v.sequence_number))
+    match v.payload{
+        .Added{command}=>b.push("command",.Str{value:command.clone()}),
+        .Done{command}=>b.push("command",.Str{value:command.clone()}),
+        .Delta{delta,obfuscation}=>{b.push("delta",.Str{value:delta.clone()});emit_str(mut b,"obfuscation",obfuscation)},
+    }
+    v.extensions.merge(b.finish(),shell_command_fields(v.payload))?
+}
+pub fn ShellCommandEvent.decode(v:str)->ShellCommandEvent fails {std.json.Bad,wood.api.wire.WireError}{ShellCommandEvent.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn ShellCommandEvent.encode(v:ShellCommandEvent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

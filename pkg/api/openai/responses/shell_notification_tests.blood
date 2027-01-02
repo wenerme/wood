@@ -1,0 +1,101 @@
+namespace wood.api.openai.responses
+
+test "typed shell command notifications preserve distinct direction and indexes" {
+    let a=ShellCommandEvent.new(9007199254740993,0,0,.Added{command:"inert fixture"})
+    let b=ShellCommandEvent.new(9007199254740993,0,1,.Delta{delta:"",obfuscation:.Clear})
+    let c=ShellCommandEvent.new(9007199254740993,0,2,.Done{command:"inert final fixture"})
+    let ra=r#"{"type":"response.shell_call_command.added","command_index":9007199254740993,"output_index":0,"sequence_number":0,"command":"inert fixture"}"#
+    let rb=r#"{"type":"response.shell_call_command.delta","command_index":9007199254740993,"output_index":0,"sequence_number":1,"delta":"","obfuscation":null}"#
+    let rc=r#"{"type":"response.shell_call_command.done","command_index":9007199254740993,"output_index":0,"sequence_number":2,"command":"inert final fixture"}"#
+    let wa:ResponseStreamEvent=.ShellCommand{value:a}
+    let wb:ResponseStreamEvent=.ShellCommand{value:b}
+    let wc:ResponseStreamEvent=.ShellCommand{value:c}
+    assert wa.encode()?==ra&&wb.encode()?==rb&&wc.encode()?==rc
+    let da=ShellCommandEvent.decode(ra)?
+    let db=ShellCommandEvent.decode(rb)?
+    let dc=ShellCommandEvent.decode(rc)?
+    let .Added{command:start}=da.payload else{assert false;return}
+    let .Delta{delta:fragment,obfuscation}=db.payload else{assert false;return}
+    let .Done{command:final_text}=dc.payload else{assert false;return}
+    assert start=="inert fixture"&&fragment==""&&obfuscation is .Clear&&final_text=="inert final fixture"
+    assert da.sequence_number==0u64&&db.sequence_number==1u64&&dc.sequence_number==2u64
+    for raw in [ra,rb,rc]{
+        let event=ResponseStreamEvent.decode(raw)?
+        let .ShellCommand{value:observed}=event else{assert false;return}
+        assert observed.command_index==9007199254740993u64&&observed.output_index==0u64
+        assert event.sequence()?==.Some(observed.sequence_number)&&event.encode()?==raw
+        assert FunctionStreamEvent.decode(raw)? is .Opaque{..}
+    }
+    let omitted=r#"{"type":"response.shell_call_command.delta","command_index":0,"output_index":0,"sequence_number":0,"delta":""}"#
+    let empty=r#"{"type":"response.shell_call_command.delta","command_index":0,"output_index":0,"sequence_number":0,"delta":"","obfuscation":""}"#
+    let explicit=ShellCommandEvent.new(0,0,0,.Delta{delta:"",obfuscation:.Set{value:""}})
+    assert explicit.encode()?==empty
+    let read_omitted=ShellCommandEvent.decode(omitted)?
+    let read_empty=ShellCommandEvent.decode(empty)?
+    let .Delta{obfuscation:missing,..}=read_omitted.payload else{assert false;return}
+    let .Delta{obfuscation:present,..}=read_empty.payload else{assert false;return}
+    let .Set{value:present_value}=present else{assert false;return}
+    assert missing is .Unchanged&&present_value==""
+}
+test "typed shell output notifications preserve channel patch and full observed outcomes" {
+    let fragment=ShellOutputDelta{stderr:.Clear,stdout:.Set{value:""}}
+    let a=ShellOutputEvent.new(0,"fixture",9007199254740993,0,.Delta{delta:fragment})
+    let out:Vec<ShellOutputContent>=[ShellOutputContent.new(ShellOutputOutcome.timeout(),"","observed"),ShellOutputContent{
+        outcome:ShellOutputOutcome.exit(-9007199254740993i64),stderr:"fixture",stdout:"",created_by:.Set{value:"actor"},
+    }]
+    let b=ShellOutputEvent.new(0,"fixture",9007199254740993,1,.Done{output:out})
+    let ra=r#"{"type":"response.shell_call_output_content.delta","command_index":0,"item_id":"fixture","output_index":9007199254740993,"sequence_number":0,"delta":{"stderr":null,"stdout":""}}"#
+    let rb=r#"{"type":"response.shell_call_output_content.done","command_index":0,"item_id":"fixture","output_index":9007199254740993,"sequence_number":1,"output":[{"outcome":{"type":"timeout"},"stderr":"","stdout":"observed"},{"outcome":{"type":"exit","exit_code":-9007199254740993},"stderr":"fixture","stdout":"","created_by":"actor"}]}"#
+    let wa:ResponseStreamEvent=.ShellOutput{value:a}
+    let wb:ResponseStreamEvent=.ShellOutput{value:b}
+    assert wa.encode()?==ra&&wb.encode()?==rb
+    let da=ShellOutputEvent.decode(ra)?
+    let db=ShellOutputEvent.decode(rb)?
+    let .Delta{delta}=da.payload else{assert false;return}
+    let .Done{output}=db.payload else{assert false;return}
+    let .Set{value:stdout}=delta.stdout else{assert false;return}
+    assert delta.stderr is .Clear&&stdout==""
+    assert output.len()==2u64
+    assert output[0].outcome is .Timeout{..}&&output[0].stderr==""&&output[0].stdout=="observed"&&output[0].created_by is .Unchanged
+    let .Exit{exit_code,..}=output[1].outcome else{assert false;return}
+    let .Set{value:actor}=output[1].created_by else{assert false;return}
+    assert exit_code== -9007199254740993i64&&output[1].stderr=="fixture"&&output[1].stdout==""&&actor=="actor"
+    for raw in [ra,rb]{
+        let event=ResponseStreamEvent.decode(raw)?
+        let .ShellOutput{value:observed}=event else{assert false;return}
+        assert observed.command_index==0u64&&observed.item_id=="fixture"&&observed.output_index==9007199254740993u64
+        assert event.sequence()?==.Some(observed.sequence_number)&&event.encode()?==raw
+        assert FunctionStreamEvent.decode(raw)? is .Opaque{..}
+    }
+    let opposite=ShellOutputEvent.new(0,"fixture",0,0,.Delta{delta:ShellOutputDelta{stderr:.Set{value:"fixture"},stdout:.Clear}})
+    assert opposite.encode()?==r#"{"type":"response.shell_call_output_content.delta","command_index":0,"item_id":"fixture","output_index":0,"sequence_number":0,"delta":{"stderr":"fixture","stdout":null}}"#
+    let sparse=r#"{"type":"response.shell_call_output_content.delta","command_index":0,"item_id":"fixture","output_index":0,"sequence_number":0,"delta":{}}"#
+    let ds=ShellOutputEvent.decode(sparse)?
+    let .Delta{delta:empty}=ds.payload else{assert false;return}
+    assert empty.stderr is .Unchanged&&empty.stdout is .Unchanged
+}
+test "shell notifications preserve nested unknown fields and reject malformed documented payloads" {
+    let a=r#"{"type":"response.shell_call_command.done","command_index":0,"output_index":0,"sequence_number":0,"command":"fixture","obfuscation":false,"item_id":null}"#
+    let b=r#"{"type":"response.shell_call_output_content.delta","command_index":0,"item_id":"fixture","output_index":0,"sequence_number":0,"delta":{"stderr":"","stdout":null,"future":{"n":1.00e50,"n":0}}}"#
+    let c=r#"{"type":"response.shell_call_output_content.done","command_index":0,"item_id":"fixture","output_index":0,"sequence_number":0,"output":[{"outcome":{"type":"future","vendor":null},"stderr":"","stdout":"","created_by":null,"vendor":{"n":1.00e50,"n":0}},{"outcome":{"type":"timeout","extra":true},"stderr":"","stdout":""}]}"#
+    assert ShellCommandEvent.decode(a)?.encode()?==a
+    assert ShellOutputEvent.decode(b)?.encode()?==b
+    let d=ShellOutputEvent.decode(c)?
+    let .Done{output}=d.payload else{assert false;return}
+    assert output[0].outcome is .Opaque{..}&&output[0].created_by is .Clear&&d.encode()?==c
+    for raw in [
+        r#"{"type":"response.shell_call_command.delta","command_index":0,"output_index":0,"sequence_number":0,"delta":null}"#,
+        r#"{"type":"response.shell_call_command.added","command_index":0,"output_index":0,"sequence_number":0,"delta":""}"#,
+        r#"{"type":"response.shell_call_command.delta","command_index":0,"output_index":0,"sequence_number":0,"delta":"","obfuscation":false}"#,
+        r#"{"type":"response.shell_call_output_content.delta","command_index":0,"output_index":0,"sequence_number":0,"delta":{}}"#,
+        r#"{"type":"response.shell_call_output_content.delta","command_index":0,"item_id":"fixture","output_index":0,"sequence_number":0,"delta":{"stdout":0}}"#,
+        r#"{"type":"response.shell_call_output_content.done","command_index":0,"item_id":"fixture","output_index":0,"sequence_number":0,"output":[{"outcome":{"type":"exit"},"stderr":"","stdout":""}]}"#,
+        r#"{"type":"response.shell_call_output_content.done","command_index":0,"item_id":"fixture","output_index":0,"sequence_number":0,"output":[{"outcome":{"type":"exit","exit_code":1.5},"stderr":"","stdout":""}]}"#,
+        r#"{"type":"response.shell_call_output_content.done","command_index":0,"item_id":"fixture","output_index":0,"sequence_number":0,"output":[{"outcome":{"type":"timeout"},"stderr":null,"stdout":""}]}"#,
+    ]{
+        let rejected:Option<ResponseStreamEvent> = try ResponseStreamEvent.decode(raw)
+        assert rejected.is_none()
+    }
+    let forged:ShellOutputOutcome=.Opaque{value:wood.api.wire.parse_object(r#"{"type":"exit"}"#)?}
+    assert (try forged.to_value()).is_err()
+}

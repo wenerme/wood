@@ -1,0 +1,28 @@
+namespace wood.api.openai.responses
+
+/// Reported output content, independent of a process or host.
+pub struct ShellOutputContent {
+    pub outcome:ShellOutputOutcome
+    pub stderr:str
+    pub stdout:str
+    pub created_by:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ShellOutputContent.new(outcome:ShellOutputOutcome,stderr:str,stdout:str)->ShellOutputContent{
+    ShellOutputContent{outcome:outcome.clone(),stderr:stderr.clone(),stdout:stdout.clone()}
+}
+pub fn ShellOutputContent.from_value(v:std.json.Value)->ShellOutputContent fails {wood.api.wire.WireError}{
+    ShellOutputContent{
+        outcome:ShellOutputOutcome.from_value(wood.api.wire.required_kind(v,"outcome",.Object)?)?,
+        stderr:wood.api.wire.required_string(v,"stderr")?,stdout:wood.api.wire.required_string(v,"stdout")?,
+        created_by:wood.api.wire.field_string(v,"created_by")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["outcome","stderr","stdout","created_by"])?,
+    }
+}
+pub fn ShellOutputContent.to_value(v:ShellOutputContent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("outcome",v.outcome.to_value()?)
+    b.push("stderr",.Str{value:v.stderr.clone()});b.push("stdout",.Str{value:v.stdout.clone()})
+    emit_str(mut b,"created_by",v.created_by)
+    v.extensions.merge(b.finish(),["outcome","stderr","stdout","created_by"])?
+}

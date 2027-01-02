@@ -4,6 +4,8 @@ namespace wood.api.openai.responses
 /// typed; unimplemented provider tags and future events remain opaque.
 /// This dispatch performs no transport, collection, tool invocation, or interpretation.
 pub enum ResponseStreamEvent {
+    ShellCommand{value:ShellCommandEvent}
+    ShellOutput{value:ShellOutputEvent}
     Mcp{value:McpEvent}
     CustomToolInput{value:CustomToolInputEvent}
     Audio{value:AudioEvent}
@@ -26,13 +28,15 @@ pub enum ResponseStreamEvent {
 }
 @derive(Copy)
 priv enum ResponseStreamFamily {
-    Mcp, CustomToolInput, Audio, Compaction, Lifecycle, OutputItem, ContentPart, OutputText, Refusal,
+    ShellCommand, ShellOutput, Mcp, CustomToolInput, Audio, Compaction, Lifecycle, OutputItem, ContentPart, OutputText, Refusal,
     ReasoningSummaryPart, ReasoningSummaryText, ReasoningText, FunctionArguments,
     FileSearch, WebSearch, CodeInterpreter, ImageGeneration, Error
 }
 /// Single dispatch inventory, also used to disallow known-tag opaque construction.
 priv fn response_stream_family(tag:str)->Option<ResponseStreamFamily>{
     match tag{
+        "response.shell_call_command.added"|"response.shell_call_command.delta"|"response.shell_call_command.done"=>.Some(.ShellCommand),
+        "response.shell_call_output_content.delta"|"response.shell_call_output_content.done"=>.Some(.ShellOutput),
         "response.mcp_call.in_progress"|"response.mcp_call.completed"|"response.mcp_call.failed"|"response.mcp_list_tools.in_progress"|"response.mcp_list_tools.completed"|"response.mcp_list_tools.failed"|"response.mcp_call_arguments.delta"|"response.mcp_call_arguments.done"=>.Some(.Mcp),
         "response.custom_tool_call_input.delta"|"response.custom_tool_call_input.done"=>.Some(.CustomToolInput),
         "response.audio.delta"|"response.audio.done"|"response.audio.transcript.delta"|"response.audio.transcript.done"=>.Some(.Audio),
@@ -57,6 +61,8 @@ priv fn response_stream_family(tag:str)->Option<ResponseStreamFamily>{
 pub fn ResponseStreamEvent.from_value(v:std.json.Value)->ResponseStreamEvent fails {wood.api.wire.WireError}{
     let tag=wood.api.wire.required_string(v,"type")?
     match response_stream_family(tag){
+        .Some(.ShellCommand)=>.ShellCommand{value:ShellCommandEvent.from_value(v)?},
+        .Some(.ShellOutput)=>.ShellOutput{value:ShellOutputEvent.from_value(v)?},
         .Some(.Mcp)=>.Mcp{value:McpEvent.from_value(v)?},
         .Some(.CustomToolInput)=>.CustomToolInput{value:CustomToolInputEvent.from_value(v)?},
         .Some(.Audio)=>.Audio{value:AudioEvent.from_value(v)?},
@@ -80,6 +86,8 @@ pub fn ResponseStreamEvent.from_value(v:std.json.Value)->ResponseStreamEvent fai
 }
 pub fn ResponseStreamEvent.to_value(v:ResponseStreamEvent)->std.json.Value fails {wood.api.wire.WireError}{
     match v{
+        .ShellCommand{value}=>value.to_value()?,
+        .ShellOutput{value}=>value.to_value()?,
         .Mcp{value}=>value.to_value()?,
         .CustomToolInput{value}=>value.to_value()?,
         .Audio{value}=>value.to_value()?,
@@ -110,6 +118,8 @@ pub fn ResponseStreamEvent.encode(v:ResponseStreamEvent)->str fails {wood.api.wi
 /// Exact sequence number; unknown tags may omit it.
 pub fn ResponseStreamEvent.sequence(v:ResponseStreamEvent)->Option<u64> fails {wood.api.wire.WireError}{
     match v{
+        .ShellCommand{value}=>.Some(value.sequence_number),
+        .ShellOutput{value}=>.Some(value.sequence_number),
         .Mcp{value}=>.Some(value.sequence_number),
         .CustomToolInput{value}=>.Some(value.sequence_number),
         .Audio{value}=>.Some(value.sequence_number),

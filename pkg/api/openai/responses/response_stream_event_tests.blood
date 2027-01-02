@@ -113,18 +113,10 @@ test "native Responses dispatcher recognizes all 39 modeled tags against indepen
 }
 
 test "native Responses dispatcher keeps unsupported and future event documents opaque" {
-    // Opaque acceptance is tested independently for every unresolved pinned
-    // SDK tag; these are extension/fidelity probes, not schema validation.
-    for unresolved in [
-        r#"{"type":"response.shell_call_command.added","sequence_number":9007199254740993,"future":{"n":1.00e50,"n":0}}"#,
-        r#"{"type":"response.shell_call_command.delta","sequence_number":9007199254740993,"future":{"n":1.00e50,"n":0}}"#,
-        r#"{"type":"response.shell_call_command.done","sequence_number":9007199254740993,"future":{"n":1.00e50,"n":0}}"#,
-        r#"{"type":"response.shell_call_output_content.delta","sequence_number":9007199254740993,"future":{"n":1.00e50,"n":0}}"#,
-        r#"{"type":"response.shell_call_output_content.done","sequence_number":9007199254740993,"future":{"n":1.00e50,"n":0}}"#,
-    ]{
-        let opaque=ResponseStreamEvent.decode(unresolved)?
-        assert opaque is .Opaque{..}&&opaque.sequence()?==.Some(9007199254740993u64)&&opaque.encode()?==unresolved
-    }
+    // Every pinned tag now routes to typed metadata. Future tags remain opaque.
+    let unresolved=r#"{"type":"response.shell_call_future","sequence_number":9007199254740993,"future":{"n":1.00e50,"n":0}}"#
+    let opaque=ResponseStreamEvent.decode(unresolved)?
+    assert opaque is .Opaque{..}&&opaque.sequence()?==.Some(9007199254740993u64)&&opaque.encode()?==unresolved
     let future=ResponseStreamEvent.decode(r#"{"type":"response.future","vendor":false}"#)?
     assert future is .Opaque{..}&&future.sequence()?.is_none()
     let forged:ResponseStreamEvent=.Opaque{value:wood.api.wire.parse_object(r#"{"type":"response.output_text.done"}"#)?}
