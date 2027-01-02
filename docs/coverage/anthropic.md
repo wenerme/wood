@@ -283,3 +283,10 @@ replayed request blocks from returned blocks while retaining the tolerant
 legacy wire path for partial/provider-specific documents. Twenty-five
 additional SDK sites have independent typed consumer fixtures; tool input
 is data only and no tool execution is implied.
+
+The system text array has an additive typed representation using native
+TextBlock/cache-control DTOs, with explicit strict role/shape checks.
+Existing broad Content.Blocks construction and tolerant forwarding remain
+supported; documented all-text arrays decode to the typed alternative.
+Twenty new reviewed SDK sites and two previous partial sites have native
+and portable fixture evidence; raw legacy variants are not credited.

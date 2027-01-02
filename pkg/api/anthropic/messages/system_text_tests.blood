@@ -1,0 +1,94 @@
+namespace wood.api.anthropic.messages
+
+test "typed system text blocks in Messages and CountTokens requests" {
+    let first=TextBlock{text:"雪",cache_control:.Set{value:CacheControl.ephemeral_ttl(.FiveMinutes)},citations:.Set{value:[]}}
+    let message=MessageParam.system_blocks([first.clone()])
+    let user=MessageParam.user(.Text{value:"question"})
+    let assistant=MessageParam.assistant(.Text{value:"answer"})
+    let req=Request.new("fixture",16,[message.clone(),user.clone(),assistant.clone()])
+    req.system=.Set{value:.TextBlocks{items:[first.clone()]}}
+    req.validate_system_shape()?
+    let block=r#"{"type":"text","text":"雪","cache_control":{"type":"ephemeral","ttl":"5m"},"citations":[]}"#
+    let messages="[{\"role\":\"system\",\"content\":[${block}]},{\"role\":\"user\",\"content\":\"question\"},{\"role\":\"assistant\",\"content\":\"answer\"}]"
+    let golden="{\"model\":\"fixture\",\"max_tokens\":16,\"messages\":${messages},\"system\":[${block}]}"
+    assert req.encode()?==golden
+    let decoded=Request.decode(golden)?
+    decoded.validate_system_shape()?
+    let .Set{value:.TextBlocks{items}}=decoded.system else {assert false;return}
+    assert items[0].text=="雪"&&items[0].cache_control is .Set{value:.Ephemeral{ttl:.Set{value:.FiveMinutes},..}}
+    let .Set{value:citations}=items[0].citations else {assert false;return}
+    assert citations.len()==0
+    assert decoded.messages[0].role is .System
+    let .Blocks{items:body}=decoded.messages[0].content else {assert false;return}
+    let .Text{value:inside}=body[0] else {assert false;return}
+    assert inside.encode()?==block
+    assert decoded.messages[1].role is .User&&decoded.messages[2].role is .Assistant
+    assert decoded.encode()?==golden
+    let count=CountTokensRequest.new("fixture",[message,user,assistant])
+    count.system=.Set{value:.TextBlocks{items:[first]}}
+    count.validate_system_shape()?
+    let count_gold="{\"model\":\"fixture\",\"messages\":${messages},\"system\":[${block}]}"
+    assert count.encode()?==count_gold
+    let observed=CountTokensRequest.decode(count_gold)?
+    observed.validate_system_shape()?
+    assert observed.system is .Set{value:.TextBlocks{..}}&&observed.encode()?==count_gold
+}
+test "typed text response and replay preserve nested metadata and direction" {
+    let raw=r#"{"type":"text","text":"","cache_control":{"type":"ephemeral","ttl":"future","vendor":9007199254740993},"citations":null,"future":false}"#
+    let replay=TextBlock.decode(raw)?
+    assert replay.text==""&&replay.citations is .Clear
+    assert replay.cache_control is .Set{value:.Ephemeral{ttl:.Set{value:.Unknown{..}},..}}&&replay.encode()?==raw
+    replay.validate_param_shape()?
+    assert (try replay.validate_response_shape()).is_err()
+    replay.text="modified"
+    assert replay.encode()?==r#"{"type":"text","text":"modified","cache_control":{"type":"ephemeral","ttl":"future","vendor":9007199254740993},"citations":null,"future":false}"#
+    let response=TextBlock{text:"final",citations:.Clear}
+    response.validate_response_shape()?
+    assert response.encode()?==r#"{"type":"text","text":"final","citations":null}"#
+    let final_read=TextBlock.decode(r#"{"type":"text","text":"final","citations":null}"#)?
+    assert final_read.cache_control is .Unchanged&&final_read.text=="final"&&final_read.citations is .Clear
+    let clear=TextBlock.decode(r#"{"type":"text","text":"fixture","cache_control":null}"#)?
+    assert clear.cache_control is .Clear
+    clear.validate_param_shape()?
+    assert (try clear.validate_response_shape()).is_err()
+    let wrong=TextBlock.decode(r#"{"type":"text","text":"fixture","cache_control":{"type":"ephemeral","ttl":null}}"#)?
+    assert (try wrong.validate_param_shape()).is_err()
+}
+test "system shape validation is opt-in and legacy broad arrays preserve old construction" {
+    let legacy=Request.new("fixture",1,[])
+    legacy.system=.Set{value:.Blocks{items:[.Text{value:TextBlock.new("old construction")}]}}
+    legacy.validate_system_shape()?
+    assert legacy.encode()?==r#"{"model":"fixture","max_tokens":1,"messages":[],"system":[{"type":"text","text":"old construction"}]}"#
+    for raw in [
+        r#"{"model":"fixture","max_tokens":1,"messages":[],"system":[{"type":"future","n":9007199254740993}]}"#,
+        r#"{"model":"fixture","max_tokens":1,"messages":[{"role":"system","content":[{"type":"future","n":9007199254740993}]}]}"#,
+        r#"{"model":"fixture","max_tokens":1,"messages":[],"system":null}"#,
+    ] {
+        let read=Request.decode(raw)?
+        assert read.encode()?==raw
+        assert (try read.validate_system_shape()).is_err()
+    }
+    let unknown=MessageParam.decode(r#"{"role":"future","content":"fixture","vendor":0}"#)?
+    assert unknown.role is .Unknown{..}&&unknown.encode()?==r#"{"role":"future","content":"fixture","vendor":0}"#
+    let system=MessageParam.system_text("fixture")
+    system.validate_system_shape()?
+    assert system.encode()?==r#"{"role":"system","content":"fixture"}"#
+    let plain=Request.new("fixture",1,[])
+    plain.system=.Set{value:.Text{value:"plain"}}
+    let plain_gold=r#"{"model":"fixture","max_tokens":1,"messages":[],"system":"plain"}"#
+    assert plain.encode()?==plain_gold
+    let plain_read=Request.decode(plain_gold)?
+    let .Set{value:.Text{value:plain_text}}=plain_read.system else {assert false;return}
+    assert plain_text=="plain"
+    plain_read.validate_system_shape()?
+    let bad_count=CountTokensRequest.decode(r#"{"model":"fixture","messages":[],"system":null}"#)?
+    assert (try bad_count.validate_system_shape()).is_err()
+    for raw in [
+        r#"{"type":"text","text":"fixture","cache_control":{"type":"ephemeral","ttl":0}}"#,
+        r#"{"type":"text","text":"fixture","cache_control":{}}"#,
+        r#"{"type":"text","text":false}"#,
+    ] {let rejected:Option<TextBlock> = try TextBlock.decode(raw);assert rejected.is_none()}
+    let empty=Request.decode(r#"{"model":"fixture","max_tokens":1,"messages":[],"system":[]}"#)?
+    empty.validate_system_shape()?
+    assert empty.system is .Set{value:.TextBlocks{..}}
+}

@@ -1,0 +1,21 @@
+namespace wood.examples.anthropic_system_text_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let text=wood.api.anthropic.messages.TextBlock{text:"雪",cache_control:.Set{value:wood.api.anthropic.messages.CacheControl.ephemeral()}}
+    let request=wood.api.anthropic.messages.Request.new("fixture",16,[wood.api.anthropic.messages.MessageParam.system_blocks([text.clone()])])
+    request.system=.Set{value:.TextBlocks{items:[text]}}
+    request.validate_system_shape()?
+    let golden=r#"{"model":"fixture","max_tokens":16,"messages":[{"role":"system","content":[{"type":"text","text":"雪","cache_control":{"type":"ephemeral"}}]}],"system":[{"type":"text","text":"雪","cache_control":{"type":"ephemeral"}}]}"#
+    if request.encode()?!=golden{return false}
+    let observed=wood.api.anthropic.messages.Request.decode(golden)?
+    observed.validate_system_shape()?
+    let .Set{value:.TextBlocks{items}}=observed.system else{return false}
+    let .Set{value:.Ephemeral{ttl,..}}=items[0].cache_control else{return false}
+    items[0].text=="雪"&&ttl is .Unchanged&&observed.encode()?==golden
+}
+@export("wood_anthropic_system_text_probe")
+pub fn wood_anthropic_system_text_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Anthropic system text probe" {assert probe()?}

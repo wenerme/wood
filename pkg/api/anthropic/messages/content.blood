@@ -1,15 +1,58 @@
 namespace wood.api.anthropic.messages
-// Legacy system-content projection; MessageParam uses InputContent.
-pub enum Content { Text {value:str}, Blocks {items:Vec<Block>} }
+
+/// Top-level system instructions: pinned wire contract is string or text
+/// block array. Legacy non-text arrays remain explicitly forwardable; they
+/// are never mistaken for strictly valid system instructions.
+pub enum Content {
+    Text {value:str}
+    TextBlocks {items:Vec<TextBlock>}
+    Blocks {items:Vec<Block>}
+}
 pub fn Content.from_value(v:std.json.Value)->Content fails {wood.api.wire.WireError} {
     if v.as_str() is .Some(s) {return .Text{value:s.clone()}}
-    if !v.is_array() {fail .WrongType{field:"content",expected:"string or array"}}
+    if !v.is_array() {fail .WrongType{field:"system",expected:"string or array"}}
     let items=Vec.new<Block>()
-    for i in 0u64..v.len(){let .Some(item)=v.at_view(i) else {fail .OutOfRange{field:"content"}};items.push(Block.from_value(item.to_owned())?)}
+    let all_text=true
+    for i in 0u64..v.len(){
+        let .Some(item)=v.at_view(i) else {fail .OutOfRange{field:"system"}}
+        let block=Block.from_value(item.to_owned())?
+        if !(block is .Text{..}){all_text=false}
+        items.push(move block)
+    }
+    if all_text{
+        let texts=Vec.new<TextBlock>()
+        for item in items{
+            let .Text{value}=item else {fail .WrongProtocol{expected:"system text block"}}
+            texts.push(value.clone())
+        }
+        return .TextBlocks{items:move texts}
+    }
     .Blocks{items:move items}
 }
 pub fn Content.to_value(v:Content)->std.json.Value fails {wood.api.wire.WireError} {
-    match v {.Text{value}=>.Str{value:value.clone()},.Blocks{items}=>{
-        let b=std.buf.new<std.json.Value>();for item in items {b.push(item.to_value()?)};.List{items:move b}
-    }}
+    match v {
+        .Text{value}=>.Str{value:value.clone()},
+        .TextBlocks{items}=>{
+            let b=std.buf.new<std.json.Value>()
+            for item in items {b.push(item.to_value()?)}
+            .List{items:move b}
+        },
+        .Blocks{items}=>{
+            let b=std.buf.new<std.json.Value>()
+            for item in items {b.push(item.to_value()?)}
+            .List{items:move b}
+        },
+    }
+}
+pub fn Content.validate_param_shape(v:Content) fails {wood.api.wire.WireError}{
+    match v {
+        .Text{..}=>{},
+        .TextBlocks{items}=>{for item in items{item.validate_param_shape()?}},
+        .Blocks{items}=>{
+            for item in items{
+                let .Text{value}=item else {fail .WrongProtocol{expected:"system text or text block array"}}
+                value.validate_param_shape()?
+            }
+        },
+    }
 }
