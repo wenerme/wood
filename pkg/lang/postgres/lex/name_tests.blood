@@ -1,0 +1,56 @@
+namespace wood.lang.postgres.lex
+
+test "public PostgreSQL lexical names preserve pinned Peggy decoded UTF16" {
+    let total=0u64
+    let accepted=0u64
+    for group in 0u64..name_case_groups(){
+        for c in name_cases(group){
+            let rule:NameRule=match c.start{0u8=>.BareIdentifier,1u8=>.QuotedIdentifier,_=>.Label}
+            let result=parse_name_units(c.input,rule)?
+            match c.value{
+                .None=>assert result.is_none(),
+                .Some(expected)=>{
+                    let .Some(value)=result else{assert false;return}
+                    let expected_kind:NameKind=if c.input[0]==34u16{.Quoted}else{.Bare}
+                    assert value.kind==expected_kind&&value.utf16()==expected
+                    accepted=accepted+1u64
+                },
+            }
+            total=total+1u64
+        }
+    }
+    assert total==2112u64&&accepted==688u64
+}
+
+test "lexical names retain Wode ASCII folding quoted behavior and keyword distinction" {
+    let .Some(bare)=parse_name("SELECT",.Label)? else{assert false;return}
+    assert bare.kind==.Bare&&bare.to_utf8()?=="select"
+    let .Some(mixed)=parse_name("AÉK雪Z",.BareIdentifier)? else{assert false;return}
+    assert mixed.to_utf8()?=="aÉK雪z"
+    let .Some(quoted)=parse_name("\"A\"\"B\"",.QuotedIdentifier)? else{assert false;return}
+    assert quoted.kind==.Quoted&&quoted.to_utf8()?=="A\"B"
+    assert parse_name("\"\"",.QuotedIdentifier)?.is_none()
+    assert parse_name("\"A\"",.BareIdentifier)?.is_none()
+    assert parse_name("A",.QuotedIdentifier)?.is_none()
+    assert parse_name("A B",.Label)?.is_none()
+    let .Some(raw)=parse_name_units([34u16,55296u16,34u16],.Label)? else{assert false;return}
+    assert raw.kind==.Quoted&&raw.utf16()==[55296u16]&&(try raw.to_utf8()).is_err()
+    let .Some(raw_bare)=parse_name_units([65u16,55296u16,90u16],.BareIdentifier)? else{assert false;return}
+    assert raw_bare.utf16()==[97u16,55296u16,122u16]&&(try raw_bare.to_utf8()).is_err()
+}
+
+test "public PostgreSQL lexical name resource refusal is distinct from invalid syntax" {
+    let low=Limits{max_steps:0,max_depth:256,max_input_units:1048576}
+    let stepped:Result<Option<NameValue>,Error> =try parse_name_units_with([65u16],.BareIdentifier,low)
+    assert stepped is .Err(.StepLimit)
+    let depth=Limits{max_steps:1000000,max_depth:0,max_input_units:1048576}
+    let deep:Result<Option<NameValue>,Error> =try parse_name_units_with([65u16],.BareIdentifier,depth)
+    assert deep is .Err(.DepthLimit)
+    let short=Limits{max_steps:1000000,max_depth:256,max_input_units:1}
+    let large:Result<Option<NameValue>,Error> =try parse_name_units_with([65u16,66u16],.BareIdentifier,short)
+    assert large is .Err(.InputLimit)
+    let invalid=Limits{max_steps:1000001,max_depth:256,max_input_units:1048576}
+    let bad:Result<Option<NameValue>,Error> =try parse_name_units_with([65u16],.BareIdentifier,invalid)
+    assert bad is .Err(.InvalidLimits)
+    assert parse_name("",.Label)?.is_none()
+}

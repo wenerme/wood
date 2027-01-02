@@ -290,3 +290,12 @@ Existing broad Content.Blocks construction and tolerant forwarding remain
 supported; documented all-text arrays decode to the typed alternative.
 Twenty new reviewed SDK sites and two previous partial sites have native
 and portable fixture evidence; raw legacy variants are not credited.
+
+Native response continuation uses `Response.to_param()` and
+`Block.to_param()`, covering all twelve pinned ContentBlock variants while
+retaining ordered content and preserving unknown future output blocks.
+Input-only opaque tags fail rather than being silently reclassified.
+Envelope usage, identifiers and extensions remain on the original response.
+The independent consumer, complete typed replay golden and WASM probe
+verify this projection; it does not imply complete nested schema coverage
+or automatic tool execution.

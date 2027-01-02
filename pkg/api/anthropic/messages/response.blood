@@ -35,3 +35,17 @@ pub fn Response.to_value(v:Response)->std.json.Value fails {wood.api.wire.WireEr
     let keys=response_keys();v.extensions.merge(b.finish(),keys)?
 }
 pub fn Response.encode(v:Response)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}
+
+/// Native Message.to_param projection: only assistant role and ordered content
+/// belong to the request message. Response ID/model/usage/stop diagnostics and
+/// response-envelope extensions remain on the original response.
+/// This is a wire-preserving content projection, not strict request validation,
+/// a retry policy, or permission to act on any returned tool call.
+pub fn Response.to_param(v:Response)->MessageParam fails {wood.api.wire.WireError}{
+    if !(v.role is .Assistant){fail .WrongProtocol{expected:"assistant response role"}}
+    let items=Vec.new<InputBlock>()
+    for block in v.content {
+        items.push(block.to_param()?)
+    }
+    MessageParam.assistant(.Blocks{items:move items})
+}

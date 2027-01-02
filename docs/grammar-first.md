@@ -395,3 +395,17 @@ verified starts for numeric tokens, dollar tags, whitespace and continuation
 trivia through a capability-free standalone package. Its independently
 generated reference includes 1,053 outcomes; there is no runtime dependency
 on the PEG compiler and no claim of full SQL recognition.
+
+[PostgreSQL lexical names](../tools/peg-wode-pg-identifier/README.md) extend
+the public standalone facade with bare and quoted identifiers and labels.
+Six original rules and three explicitly reviewed semantic bindings preserve
+decoded source semantics through 2,112 independent Peggy cases; Native and
+freestanding WASM consumers execute the generated core. This slice does
+not decide SQL reserved-word context or implement the full dialect.
+
+[SQLite numeric tokens](../tools/peg-wode-sqlite-number/README.md) use
+five original rules and a reviewed numeric validation action. All 963
+independent cases match Peggy, including 228 accepted raw decimal/hex
+lexemes, 631 syntax rejections and 104 semantic errors (with original
+error precedence). Native and WASM consumers preserve source spelling
+without floating-point conversion. This is not SignedNumber or a SQL parser.

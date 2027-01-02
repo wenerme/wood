@@ -1,0 +1,61 @@
+namespace wood.api.anthropic.messages
+
+test "native response replay preserves all twelve pinned block variants and order" {
+    let content:Vec<Block> = [
+        .Text{value:TextBlock.new("雪")},
+        .Thinking{value:ThinkingBlock.new("fixture","opaque-signature")},
+        .RedactedThinking{value:RedactedThinkingBlock.new("opaque-redacted")},
+        .ToolUse{value:ToolUseBlock.new("client","lookup",wood.api.wire.parse_object(r#"{"n":9007199254740993}"#)?)},
+        .ServerToolUse{value:ServerToolUseBlock{id:"server",name:.WebSearch,input:std.json.object().finish()}},
+        .WebSearchToolResult{value:WebSearchToolResult{tool_use_id:"server",content:.Error{value:WebSearchError{error_code:.Unavailable}}}},
+        .WebFetchToolResult{value:WebFetchToolResult{tool_use_id:"fetch",content:.Error{value:WebFetchError{error_code:.Unavailable}}}},
+        .ToolSearchToolResult{value:ToolSearchToolResult{tool_use_id:"search",content:.Error{value:ToolSearchError{error_code:.Unavailable}}}},
+        .CodeExecutionToolResult{value:CodeExecutionToolResult{tool_use_id:"code",content:.Error{value:CodeExecutionError{error_code:.Unavailable}}}},
+        .BashCodeToolResult{value:BashCodeToolResult{tool_use_id:"bash",content:.Error{value:BashCodeError{error_code:.Unavailable}}}},
+        .TextEditorToolResult{value:TextEditorToolResult{tool_use_id:"editor",content:.Error{value:TextEditorError{error_code:.Unavailable}}}},
+        .ContainerUpload{value:ContainerUploadBlock{file_id:"fixture_file"}},
+        .Opaque{kind:"future_block",extensions:wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"n":1.00e99,"n":false}"#)?,[])?},
+    ]
+    let response=Response.new("fixture","fixture-model",content,Usage.new(0,1))
+    response.stop_reason=.Set{value:.PauseTurn}
+    response.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"response_only":false}"#)?,[])?
+    let blocks=r#"[{"type":"text","text":"雪"},{"type":"thinking","thinking":"fixture","signature":"opaque-signature"},{"type":"redacted_thinking","data":"opaque-redacted"},{"type":"tool_use","id":"client","name":"lookup","input":{"n":9007199254740993}},{"type":"server_tool_use","id":"server","name":"web_search","input":{}},{"type":"web_search_tool_result","tool_use_id":"server","content":{"type":"web_search_tool_result_error","error_code":"unavailable"}},{"type":"web_fetch_tool_result","tool_use_id":"fetch","content":{"type":"web_fetch_tool_result_error","error_code":"unavailable"}},{"type":"tool_search_tool_result","tool_use_id":"search","content":{"type":"tool_search_tool_result_error","error_code":"unavailable"}},{"type":"code_execution_tool_result","tool_use_id":"code","content":{"type":"code_execution_tool_result_error","error_code":"unavailable"}},{"type":"bash_code_execution_tool_result","tool_use_id":"bash","content":{"type":"bash_code_execution_tool_result_error","error_code":"unavailable"}},{"type":"text_editor_code_execution_tool_result","tool_use_id":"editor","content":{"type":"text_editor_code_execution_tool_result_error","error_code":"unavailable"}},{"type":"container_upload","file_id":"fixture_file"},{"type":"future_block","n":1.00e99,"n":false}]"#
+    let golden="{\"type\":\"message\",\"id\":\"fixture\",\"model\":\"fixture-model\",\"role\":\"assistant\",\"content\":${blocks},\"usage\":{\"input_tokens\":0,\"output_tokens\":1},\"stop_reason\":\"pause_turn\",\"response_only\":false}"
+    assert response.encode()?==golden
+    let decoded=Response.decode(golden)?
+    assert decoded.role is .Assistant&&decoded.id=="fixture"&&decoded.model=="fixture-model"
+    assert decoded.usage.input_tokens==0u64&&decoded.usage.output_tokens==1u64
+    assert decoded.stop_reason is .Set{value:.PauseTurn}
+    assert decoded.content[0] is .Text{..}&&decoded.content[1] is .Thinking{..}&&decoded.content[2] is .RedactedThinking{..}
+    assert decoded.content[3] is .ToolUse{..}&&decoded.content[4] is .ServerToolUse{..}&&decoded.content[5] is .WebSearchToolResult{..}
+    assert decoded.content[6] is .WebFetchToolResult{..}&&decoded.content[7] is .ToolSearchToolResult{..}&&decoded.content[8] is .CodeExecutionToolResult{..}
+    assert decoded.content[9] is .BashCodeToolResult{..}&&decoded.content[10] is .TextEditorToolResult{..}&&decoded.content[11] is .ContainerUpload{..}
+    assert decoded.content[12] is .Opaque{..}
+    let message_golden="{\"role\":\"assistant\",\"content\":${blocks}}"
+    let message=decoded.to_param()?
+    assert message.encode()?==message_golden&&response.to_param()?.encode()?==message_golden
+    assert decoded.encode()?==golden
+    let .Blocks{items}=message.content else {assert false;return}
+    assert items[0] is .Text{..}&&items[1] is .Thinking{..}&&items[2] is .RedactedThinking{..}
+    assert items[3] is .ToolUse{..}&&items[4] is .ServerToolUse{..}&&items[5] is .WebSearchToolResult{..}
+    assert items[6] is .WebFetchToolResult{..}&&items[7] is .ToolSearchToolResult{..}&&items[8] is .CodeExecutionToolResult{..}
+    assert items[9] is .BashCodeToolResult{..}&&items[10] is .TextEditorToolResult{..}&&items[11] is .ContainerUpload{..}
+    assert items[12] is .Opaque{..}
+    let continuation=Request.new("fixture-model",16,[MessageParam.user(.Text{value:"fixture"}),message])
+    let request_golden="{\"model\":\"fixture-model\",\"max_tokens\":16,\"messages\":[{\"role\":\"user\",\"content\":\"fixture\"},${message_golden}]}"
+    assert continuation.encode()?==request_golden
+    assert Request.decode(request_golden)?.messages[1].encode()?==message_golden
+}
+test "response replay rejects role and direction collisions without dropping data" {
+    let bad=Response.new("fixture","m",[],Usage.new(0,0))
+    bad.role=.User
+    assert (try bad.to_param()).is_err()
+    let raw=r#"{"type":"container_upload","file_id":"fixture","cache_control":null}"#
+    let output=Block.from_value(wood.api.wire.parse_object(raw)?)?
+    assert output.to_value()?.encode()==raw
+    assert (try output.to_param()).is_err()
+    let opaque=Block.from_value(wood.api.wire.parse_object(r#"{"type":"tool_result","tool_use_id":"fixture"}"#)?)?
+    assert opaque is .Opaque{..}&&(try opaque.to_param()).is_err()
+    let response=Response.new("fixture","m",[],Usage.new(0,0))
+    assert response.to_param()?.encode()?==r#"{"role":"assistant","content":[]}"#
+}

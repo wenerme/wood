@@ -1,0 +1,31 @@
+namespace wood.lang.postgres.lex
+
+/// Exact lexical request, deliberately excluding Wode's reserved-aware
+/// identifier rule. Label permits bare or quoted names including keywords.
+@derive(Copy,Eq,Show)
+pub enum NameRule { BareIdentifier, QuotedIdentifier, Label }
+@derive(Copy,Eq,Show)
+pub enum NameKind { Bare, Quoted }
+
+/// Decoded Wode lexical name, distinguished from its original source spelling.
+/// Bare names fold ASCII A-Z only; quoted names collapse paired double quotes.
+pub struct NameValue { pub kind:NameKind, priv units:Vec<u16> }
+pub fn NameValue.utf16(value:NameValue)->Vec<u16>{value.units.clone()}
+pub fn NameValue.to_utf8(value:NameValue)->str fails {std.Malformed}{std.utf16.utf16_to_utf8_strict(value.units)?}
+
+/// Whole-input exact Wode name rule. No keyword exclusion, SQL parsing,
+/// identifier byte-length limit, unescaping beyond doubled quotes, or scan.
+pub fn parse_name_units_with(input:Vec<u16>,rule:NameRule,limits:Limits)->Option<NameValue> fails {Error}{
+    let start=match rule{.BareIdentifier=>"bare_identifier",.QuotedIdentifier=>"quoted_identifier",.Label=>"label"}
+    let result=wood.lang.postgres.lex.identifier_generated.decode_name(input,start,limits)?
+    let .Some(decoded)=result else{return .None}
+    if input.is_empty()||decoded.is_empty(){fail .Invariant}
+    let kind:NameKind=if input[0]==34u16{.Quoted}else{.Bare}
+    .Some(NameValue{kind,units:move decoded})
+}
+pub fn parse_name_units(input:Vec<u16>,rule:NameRule)->Option<NameValue> fails {Error}{
+    parse_name_units_with(input,rule,Limits.defaults())?
+}
+pub fn parse_name(input:str,rule:NameRule)->Option<NameValue> fails {Error}{
+    parse_name_units(std.utf16.utf8_to_utf16(input),rule)?
+}
