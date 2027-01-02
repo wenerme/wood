@@ -32,7 +32,7 @@ priv fn pp_same_capture(a:Capture,b:Capture)->bool{
     }
 }
 priv fn pp_raw(units:Vec<u16>)->Option<Capture> fails {AstParseError}{
-    let limits=RecognitionLimits.defaults()
+    let limits=peg_limits_defaults()
     parse_capture_with(units,.None,limits) catch{
         RecognitionError.StepLimit=>fail .StepLimit,
         RecognitionError.DepthLimit=>fail .DepthLimit,
@@ -42,7 +42,7 @@ priv fn pp_raw(units:Vec<u16>)->Option<Capture> fails {AstParseError}{
     }
 }
 pub fn public_profile_recognize(units:Vec<u16>)->bool fails {AstParseError}{
-    recognize_with(units,.None,RecognitionLimits.defaults()) catch{
+    recognize_with(units,.None,peg_limits_defaults()) catch{
         RecognitionError.StepLimit=>fail .StepLimit,
         RecognitionError.DepthLimit=>fail .DepthLimit,
         RecognitionError.InputLimit=>fail .InputLimit,
@@ -59,8 +59,8 @@ pub fn public_profile_capture_checksum(units:Vec<u16>)->u64 fails {AstParseError
 
 // This direct typed traversal computes the exact same structural checksum
 // as Capture without building a second tagged tree or encoding JSON.
-priv fn pp_literal(value:wood.lang.miniquery.ast.Literal)->u64{
-    match value{
+priv fn pp_literal(input:wood.lang.miniquery.ast.Literal)->u64{
+    match input{
         .Null=>23u64,
         .Bool{value}=>19u64+pp_string("bool")+37u64+(if value{1u64}else{0u64}),
         .Number{value}=>{
@@ -70,8 +70,8 @@ priv fn pp_literal(value:wood.lang.miniquery.ast.Literal)->u64{
         .Text{value}=>pp_text(value.utf16()),
     }
 }
-priv fn pp_value(value:wood.lang.miniquery.ast.Value)->u64{
-    match value{
+priv fn pp_value(input:wood.lang.miniquery.ast.Value)->u64{
+    match input{
         .Literal{value}=>19u64+pp_string("literal")+pp_literal(value),
         .Ref{segments}=>{
             let sum=19u64+pp_string("ref")+17u64+segments.len()
@@ -117,16 +117,16 @@ pub fn public_profile_typed_checksum(expr:wood.lang.miniquery.ast.Expr)->u64{
 }
 // Shared predicate IR has different semantics and checksum domain. Its
 // checksum is an observed result, not equivalent to the native AST hash.
-priv fn pp_scalar(value:wood.query.expr.Scalar)->u64{
-    match value{
+priv fn pp_scalar(input:wood.query.expr.Scalar)->u64{
+    match input{
         .Null=>23u64,
         .Bool{value}=>if value{101u64}else{103u64},
         .Number{value}=>{let bits=value.to_bits();109u64+((bits>>48u64)&65535u64)+((bits>>32u64)&65535u64)+((bits>>16u64)&65535u64)+(bits&65535u64)},
         .Text{value}=>113u64+pp_string(value),
     }
 }
-priv fn pp_operand(value:wood.query.expr.Operand)->u64{
-    match value{
+priv fn pp_operand(input:wood.query.expr.Operand)->u64{
+    match input{
         .Literal{value}=>127u64+pp_scalar(value),
         .Field{path}=>{let sum=131u64+path.segments.len();for x in path.segments{sum=sum+pp_string(x)};sum},
     }

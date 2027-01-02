@@ -1,14 +1,17 @@
-# Public MiniQuery phase profile (source-only)
+# Public MiniQuery phase profile (native preflight verified)
 
-This is a scratch-only engineering benchmark design, not a measured result.
-It uses exact current native formatter and ownership-first parser sources
-at Wood `cd78a4d` and independently pinned Wode fixtures. No normal
+This is a scratch-only, compiler-verified engineering benchmark harness.
+No throughput measurements have been collected yet. It uses the native
+formatter and ownership-first parser at exact Wood baseline `cd78a4d` and independently pinned Wode fixtures. No normal
 library API, generated parser, resource limits, fixture or runtime
 capabilities are changed. The source renderer creates a fresh isolated
 workspace, appends a scratch diagnostic module in the copied
 `wood.lang.miniquery` package (so private Capture remains private), and
-uses a separately importing native consumer. Compiler checking, native
-execution, and timings are intentionally not yet claimed.
+uses a separately importing native consumer. Compiler checking, lint, native release compilation and exact preflight
+have succeeded. This baseline predates subsequent shared scalar/value
+extensions; the predicate cohort describes only the 89 legacy supported
+reference cases, not every expression that a newer implementation might
+lower.
 
 ## Distinct independent cohorts
 
@@ -135,9 +138,11 @@ FFI or production app dependency is added.
 After a compiler slot is granted, use the pinned Blood 0.0.30 and Clang19/
 LLD19, isolated cache and TMPDIR. First compile check/lint and existing
 correctness tests (including resource controls); compiler diagnostics
-are authoritative. The generated scratch benchmark source has not yet
-been compiled and may require syntax or ownership corrections. Do not
-modify semantic expectations to get a passing benchmark.
+are authoritative. The actual compiler identified three ownership/name diagnostics in the
+initial draft: call the generated private `peg_limits_defaults()` and
+clone the borrowed canonical string for the optional comparison. Those
+source-only fixes are incorporated; four match-parameter renames also
+remove all lint advisories. No semantic expectations were changed.
 
     cd /tmp/miniquery-public-profile-work
     blood --frozen check --all-errors
@@ -151,7 +156,31 @@ formatter category counts. Require 89 successful lowerings, six explicit
 lower refusals, all 13 NoMatch syntax checks, all 301 Main capture/typed
 controls, and 253 formatter rows across reported statuses. Any actual
 resource refusal outside known classifications requires a separate
-review and explicit group updates, not silently dropping it. A future
+review and explicit group updates, not silently dropping it.
+
+### Verified native baseline
+
+Pinned Blood 0.0.30, Linux x86_64 native release, 46 copied/generated
+Blood sources. The actual isolated run passed `check --all-errors`,
+`lint` (zero findings), release build and no-argument preflight, all exit
+0. The exact 301 Main capture/typed controls, all 89 × 38 predicate
+behavior checks, six explicit lower refusals, 13 syntax NoMatch checks,
+and 253 formatter rows passed. Formatter outcome counts: 252 exact,
+one expected nonfinite-number refusal, zero verification-limit refusals.
+The final lint-only rename produced a byte-identical release executable:
+1,071,976 bytes, SHA256
+`39ca15c8108b2ecc2d03721fe3ea1abe8b59ea59491fd8c3af84e90e69395711`.
+The full source/command/artifact receipt is
+[`verified-profile-manifest.json`](verified-profile-manifest.json) and
+raw executable output is [`native-preflight.json`](native-preflight.json).
+No timed samples, additional native unit-test run, or guest WASM build
+are claimed by this receipt. The existing correctness tests remain a
+separate regression gate. Re-render this baseline from its exact commit
+and compare full source hashes against the receipt before interpreting
+repeated measurements; the source renderer's shorter file pins alone
+do not establish identical transitive dependencies.
+
+A future
 WASM kernel can expose the same cohorts/inputs with zero host imports;
 this first benchmark driver uses native Clock/Stdio/Env and is not a
 browser measurement.
