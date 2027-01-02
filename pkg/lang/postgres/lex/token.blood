@@ -1,0 +1,36 @@
+namespace wood.lang.postgres.lex
+
+/// A requested Wode lexical rule, not a disjoint token classification. An
+/// unsigned integer lexeme may also satisfy Numeric. DollarTag recognizes
+/// delimiters such as $$ or $tag$, not the enclosed dollar-quoted string.
+@derive(Copy,Eq,Show)
+pub enum TokenKind { Numeric, Integer, DollarTag }
+
+/// Exact original lexeme, with no numeric conversion or identifier folding.
+pub struct Token { pub kind:TokenKind, priv units:Vec<u16> }
+
+pub fn Token.utf16(token:Token)->Vec<u16>{token.units.clone()}
+/// Strict conversion refuses unpaired surrogates rather than replacing them.
+pub fn Token.to_utf8(token:Token)->str fails {std.Malformed}{std.utf16.utf16_to_utf8_strict(token.units)?}
+
+/// Whole input only: no whitespace skipping, partial token scan, SQL parsing,
+/// database range validation or automatic choice between token kinds. The
+/// independent capture fixtures establish that these three exact rules
+/// return their original lexemes, so recognition suffices for this facade.
+pub fn parse_token_units_with(input:Vec<u16>,kind:TokenKind,limits:Limits)->Option<Token> fails {Error} {
+    let rule=match kind {
+        .Numeric=>"numeric_token",
+        .Integer=>"integer_token",
+        .DollarTag=>"dollar_tag",
+    }
+    if !recognize_rule(input,rule,limits)? {return .None}
+    .Some(Token{kind,units:move input})
+}
+
+pub fn parse_token_units(input:Vec<u16>,kind:TokenKind)->Option<Token> fails {Error} {
+    parse_token_units_with(input,kind,Limits.defaults())?
+}
+
+pub fn parse_token(input:str,kind:TokenKind)->Option<Token> fails {Error} {
+    parse_token_units(std.utf16.utf8_to_utf16(input),kind)?
+}

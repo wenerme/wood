@@ -1,0 +1,29 @@
+namespace wood.lang.postgres.lex
+
+/// The bounded parser refused resources, as opposed to an ordinary syntax
+/// mismatch. Invariant denotes an unexpected generated parser state.
+@derive(Copy,Eq,Show)
+pub enum Error { StepLimit, DepthLimit, InputLimit, InvalidLimits, Invariant }
+
+/// Callers may lower the generated parser's default ceilings. Depth counts
+/// generated parser frames, not SQL nesting levels.
+@derive(Copy)
+pub struct Limits { pub max_steps:u64, pub max_depth:u64, pub max_input_units:u64 }
+
+pub fn Limits.defaults()->Limits {
+    let source=wood.lang.postgres.lex.generated.RecognitionLimits.defaults()
+    Limits{max_steps:source.max_steps,max_depth:source.max_depth,max_input_units:source.max_input_units}
+}
+
+priv fn recognize_rule(input:Vec<u16>,rule:str,limits:Limits)->bool fails {Error} {
+    wood.lang.postgres.lex.generated.recognize_with(
+        input,.Some(std.utf16.utf8_to_utf16(rule)),
+        wood.lang.postgres.lex.generated.RecognitionLimits{max_steps:limits.max_steps,max_depth:limits.max_depth,max_input_units:limits.max_input_units},
+    ) catch {
+        wood.lang.postgres.lex.generated.RecognitionError.StepLimit=>fail .StepLimit,
+        wood.lang.postgres.lex.generated.RecognitionError.DepthLimit=>fail .DepthLimit,
+        wood.lang.postgres.lex.generated.RecognitionError.InputLimit=>fail .InputLimit,
+        wood.lang.postgres.lex.generated.RecognitionError.InvalidLimits=>fail .InvalidLimits,
+        _=>fail .Invariant,
+    }
+}

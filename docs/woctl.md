@@ -753,3 +753,16 @@ but does not forward host-specific headers or promise raw-byte equivalence.
 `decode_call_response()` still returns null for 204 (as before) and now
 uses the same admitted response representation. No HTTP publication,
 service invocation, retry, credentials or permission inference occurs.
+
+### Explicit requested-context composition
+
+`wood.service.remote.Context.merge(base, per_call)` mirrors the pinned
+[Wode mergeServiceCallValue contract](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/runtime/types.ts):
+when both requests supply a value for the same field they must agree.
+An omitted per-call value does not clear an inherited request; explicit
+empty strings and exact whitespace remain distinct from absence. The
+typed conflict exposes only the field, never either conflicting value.
+This is an explicit, pure composition helper; it does not choose a route,
+evaluate provider support, authenticate or verify any requested identity,
+or execute a call. Existing request builders take a single selected
+context and do not merge automatically.

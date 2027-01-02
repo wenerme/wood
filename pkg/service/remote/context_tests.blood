@@ -1,0 +1,47 @@
+namespace wood.service.remote
+
+test "requested context merge matches Wode absent and present values without normalization" {
+    let absent:Option<str>=.None
+    let values=[absent,.Some(""),.Some("fixture"),.Some(" fixture ")]
+    for base in values {
+        for per_call in values {
+            let left=Context{identity:base.clone(),principal:.None}
+            let right=Context{identity:per_call.clone(),principal:.None}
+            let left_principal=Context{identity:.None,principal:base.clone()}
+            let right_principal=Context{identity:.None,principal:per_call.clone()}
+            if base.is_some() && per_call.is_some() && base!=per_call {
+                assert (try {let _=Context.merge(left,right)?;false} catch {ContextConflict.Identity=>true,_=>?})
+                assert (try {let _=Context.merge(left_principal,right_principal)?;false} catch {ContextConflict.Principal=>true,_=>?})
+            } else {
+                let expected=match per_call {
+                    .Some(value)=>.Some(value.clone()),
+                    .None=>base.clone(),
+                }
+                let identity=Context.merge(left,right)?
+                let principal=Context.merge(left_principal,right_principal)?
+                assert identity.identity==expected && identity.principal.is_none()
+                assert principal.principal==expected && principal.identity.is_none()
+            }
+            assert left.identity==base && right.identity==per_call
+            assert left_principal.principal==base && right_principal.principal==per_call
+        }
+    }
+}
+
+test "client and per-invocation request agreement is fieldwise and conflict order is fixed" {
+    let wider=Context{identity:.Some("fixture"),principal:.Some("subject-a")}
+    let per_call=Context{identity:.Some("fixture"),principal:.None}
+    let combined=Context.merge(wider,per_call)?
+    assert combined.identity==wider.identity && combined.principal==wider.principal
+    assert (try {let _=Context.merge(wider,Context{identity:.Some("other"),principal:.Some("subject-b")})?;false} catch {ContextConflict.Identity=>true,_=>?})
+    assert (try {let _=Context.merge(wider,Context{identity:.None,principal:.Some("subject-b")})?;false} catch {ContextConflict.Principal=>true,_=>?})
+    let independent=Context.merge(Context{identity:.Some("fixture"),principal:.None},Context{identity:.None,principal:.Some("subject-b")})?
+    assert independent.identity==.Some("fixture") && independent.principal==.Some("subject-b")
+    // Agreement is pure request composition, not route selection; existing
+    // strict admission still refuses a bound principal on ordinary route.
+    let body=wood.service.Call{service:"fixture",operation:"sample",input:.Null}
+    assert (try {let _=CallEnvelope.new(body,.Ordinary,independent)?;false} catch {CallEnvelopeError.UnexpectedPrincipal=>true,_=>?})
+    let declared=CallEnvelope.new(body,.Bound,independent)?
+    assert declared.route()==.Bound
+    assert (try {let _=declared.context_free_call()?;false} catch {CallEnvelopeError.ContextRequired=>true,_=>?})
+}
