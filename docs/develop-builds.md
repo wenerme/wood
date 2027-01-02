@@ -13,7 +13,10 @@ immutable prerelease `develop-<full-commit-SHA>`. Use the
 [Actions runs](https://github.com/wenerme/wood/actions); neither stable
 release tags nor the latest stable designation are changed. Re-running a
 commit can refresh its per-run artifact, but cannot overwrite a published
-prerelease. Pull requests and manually dispatched runs can produce
+prerelease. This is the workflow's no-overwrite contract, not a claim
+that GitHub's separate immutable-release repository setting is enabled.
+A partial draft left by failed asset upload is refused, not automatically
+repaired or deleted. Pull requests and manually dispatched runs can produce
 artifacts, never publish releases. The release job alone gets contents
 write permission; checkout does not persist credentials.
 
@@ -65,4 +68,9 @@ executable modes, deterministic packaging, duplicate/missing archives,
 checksum and workflow-run mismatches. GitHub's pinned artifact actions
 also verify transport digests. The release job recomputes every archive
 and member digest before publication, requires both platform artifacts,
-and binds the lightweight tag to the full commit before upload.
+and binds the lightweight tag to the full commit before upload. After a
+fresh publish it checks GitHub's release-asset state, size and SHA256 digest
+against the local verified files. On rerun, complete uploaded asset metadata
+is required but earlier published bytes are retained even if a rebuild differs.
+A missing digest or failed readback reports a failed job without silently
+changing the publication; the release is not repaired or deleted by automation.
