@@ -1,0 +1,63 @@
+namespace wood.api.openai.chat
+
+test "native Chat typed logit bias map and output modalities construct and round trip" {
+    let biases=LogitBias.new([
+        LogitBiasEntry{token_id:"fixture_a",bias:-100},
+        LogitBiasEntry{token_id:"fixture_b",bias:0},
+        LogitBiasEntry{token_id:"fixture_c",bias:100},
+    ])
+    biases.validate_param_shape()?
+    let request=Request.new("fixture",[Message.user(.Text{text:"hello"})?])
+    request.logit_bias=.Set{value:biases}
+    request.modalities=.Set{value:[.Text,.Audio,.Unknown{wire:"future"}]}
+    let golden=r#"{"model":"fixture","messages":[{"role":"user","content":"hello"}],"logit_bias":{"fixture_a":-100,"fixture_b":0,"fixture_c":100},"modalities":["text","audio","future"]}"#
+    assert request.encode()?==golden
+    let decoded=Request.decode(golden)?
+    let .Set{value:observed}=decoded.logit_bias else{assert false;return}
+    let .Set{value:mods}=decoded.modalities else{assert false;return}
+    assert observed.entries[0].token_id=="fixture_a"&&observed.entries[0].bias== -100i64
+    assert observed.entries[1].bias==0i64&&observed.entries[2].bias==100i64
+    assert mods[0]==.Text&&mods[1]==.Audio
+    let .Unknown{wire}=mods[2] else{assert false;return}
+    assert wire=="future"&&decoded.encode()?==golden
+    observed.validate_param_shape()?
+}
+test "native sampling fields distinguish absent null empty and integer fidelity" {
+    let absent=Request.new("fixture",[Message.user(.Text{text:"hello"})?])
+    assert absent.logit_bias is .Unchanged&&absent.modalities is .Unchanged
+    let clear_gold=r#"{"model":"fixture","messages":[{"role":"user","content":"hello"}],"logit_bias":null,"modalities":null}"#
+    let clear=Request.decode(clear_gold)?
+    assert clear.logit_bias is .Clear&&clear.modalities is .Clear&&clear.encode()?==clear_gold
+    let empty_gold=r#"{"model":"fixture","messages":[{"role":"user","content":"hello"}],"logit_bias":{},"modalities":[]}"#
+    let empty=Request.decode(empty_gold)?
+    let .Set{value:empty_map}=empty.logit_bias else{assert false;return}
+    let .Set{value:empty_modalities}=empty.modalities else{assert false;return}
+    assert empty_map.entries.len()==0u64&&empty_modalities.len()==0u64&&empty.encode()?==empty_gold
+    let raw=r#"{"fixture":-1e2,"exact":9007199254740993,"zero":0.00}"#
+    let map=LogitBias.decode(raw)?
+    assert map.entries[0].bias== -100i64&&map.entries[1].bias==9007199254740993i64&&map.entries[2].bias==0i64
+    assert map.encode()?==r#"{"fixture":-100,"exact":9007199254740993,"zero":0}"#
+    assert (try map.validate_param_shape()).is_err()
+    let left=LogitBias.new([LogitBiasEntry{token_id:"fixture",bias:-101}])
+    let right=LogitBias.new([LogitBiasEntry{token_id:"fixture",bias:101}])
+    assert (try left.validate_param_shape()).is_err()&&(try right.validate_param_shape()).is_err()
+}
+test "native sampling fields reject duplicate keys and nonintegral declared bias values" {
+    for raw in [
+        r#"{"fixture":null}"#,
+        r#"{"fixture":false}"#,
+        r#"{"fixture":"0"}"#,
+        r#"{"fixture":0.5}"#,
+        r#"{"fixture":9223372036854775808}"#,
+        r#"{"fixture":1,"fixture":2}"#,
+    ] {let invalid:Option<LogitBias> = try LogitBias.decode(raw);assert invalid.is_none()}
+    let duplicate=LogitBias.new([LogitBiasEntry{token_id:"fixture",bias:0},LogitBiasEntry{token_id:"fixture",bias:1}])
+    assert (try duplicate.encode()).is_err()&&(try duplicate.validate_param_shape()).is_err()
+    for raw in [
+        r#"{"model":"fixture","messages":[{"role":"user","content":"hello"}],"logit_bias":[]}"#,
+        r#"{"model":"fixture","messages":[{"role":"user","content":"hello"}],"modalities":[null]}"#,
+        r#"{"model":"fixture","messages":[{"role":"user","content":"hello"}],"modalities":"text"}"#,
+    ] {let invalid:Option<Request> = try Request.decode(raw);assert invalid.is_none()}
+    assert OutputModality.from_wire("text")==.Text&&OutputModality.from_wire("audio")==.Audio
+    assert OutputModality.from_wire("future") is .Unknown{..}
+}

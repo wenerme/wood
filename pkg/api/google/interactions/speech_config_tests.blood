@@ -1,0 +1,34 @@
+namespace wood.api.google.interactions
+
+test "native audio config all fields preserve parent and nested wire shape" {
+    let raw=r#"{"audio_config":{"end_of_speech_sensitivity":"future","input_stream":[{"mime_type":"audio/pcm","future":1.00e99},{}],"prefix_padding_ms":0,"silence_duration_ms":null,"standby_config":{"idle_timeout_seconds":0,"extra":1.00e99},"start_of_speech_sensitivity":"low","vad_mode":"auto","future":1.00e99}}"#
+    let cfg=ModelGenerationConfig.decode(raw)?
+    let .Set{value:audio}=cfg.audio_config else {assert false;return}
+    let .Set{value:stream}=audio.input_stream else {assert false;return}
+    let .List{value:items}=stream else {assert false;return}
+    assert items[0].mime_type==.Set{value:"audio/pcm"} && audio.prefix_padding_ms==.Set{value:0} && cfg.encode()?==raw
+}
+test "audio input stream retains name and object, not synthesized defaults" {
+    for raw in [r#"{"input_stream":"fixture"}"#,r#"{"input_stream":{"mime_type":null}}"#,r#"{"input_stream":[]}"#]{
+        assert AudioConfig.decode(raw)?.encode()?==raw
+    }
+    let cfg=AudioConfig{input_stream:.Set{value:.Single{value:AudioStream{mime_type:.Set{value:"audio/l16"}}}},vad_mode:.Set{value:.Manual}}
+    assert cfg.encode()?==r#"{"input_stream":{"mime_type":"audio/l16"},"vad_mode":"manual"}"#
+}
+test "speech config object and list typed metadata preserve optionality and extensions" {
+    let raw=r#"{"speech_config":{"speakers":[{"language":"zh","speaker":"","voice":null,"future":1.00e99}],"text_normalization":"future","other":1.00e99}}"#
+    let cfg=ModelGenerationConfig.decode(raw)?
+    let .Set{value:speech}=cfg.speech_config else {assert false;return}
+    let .Speaker{value:s}=speech else {assert false;return}
+    let .Set{value:speakers}=s.speakers else {assert false;return}
+    assert speakers[0].language==.Set{value:"zh"} && cfg.encode()?==raw
+    let list=ModelGenerationConfig{speech_config:.Set{value:.List{value:[SpeechConfig{language:.Set{value:"en"}}]}}}
+    assert list.encode()?==r#"{"speech_config":[{"language":"en"}]}"#
+}
+test "known malformed audio or speech metadata does not silently coerce" {
+    for raw in [r#"{"audio_config":{"input_stream":[false]}}"#,r#"{"audio_config":{"vad_mode":false}}"#,r#"{"audio_config":{"standby_config":{"idle_timeout_seconds":false}}}"#,r#"{"speech_config":[{"voice":false}]}"#,r#"{"speech_config":{"speakers":[false]}}"#]{
+        let v:Option<ModelGenerationConfig> = try ModelGenerationConfig.decode(raw)
+        assert v is .None
+    }
+    assert ModelGenerationConfig.decode(r#"{"audio_config":null,"speech_config":null}"#)?.encode()?==r#"{"audio_config":null,"speech_config":null}"#
+}

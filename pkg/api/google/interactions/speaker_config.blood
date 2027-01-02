@@ -1,0 +1,25 @@
+namespace wood.api.google.interactions
+
+/// Speaker options metadata only, no synthesis.
+pub struct SpeakerConfig {
+    pub speakers:std.FieldPatch<Vec<SpeechConfig>> = .Unchanged
+    pub text_normalization:std.FieldPatch<TextNormalization> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn SpeakerConfig.new()->SpeakerConfig{SpeakerConfig{}}
+priv fn speaker_config_fields()->Vec<str>{["speakers","text_normalization"]}
+pub fn SpeakerConfig.from_value(v:std.json.Value)->SpeakerConfig fails {wood.api.wire.WireError}{
+    SpeakerConfig{
+        speakers:read_speech_list(v,"speakers")?,
+        text_normalization:match wood.api.wire.field_string(v,"text_normalization")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:TextNormalization.from_wire(value)}},
+        extensions:wood.api.wire.Extensions.from_object(v,speaker_config_fields())?
+    }
+}
+pub fn SpeakerConfig.to_value(v:SpeakerConfig)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_speech_list(mut b,"speakers",v.speakers)?
+    match v.text_normalization{.Unchanged=>{},.Clear=>{b.push("text_normalization",.Null)},.Set{value}=>{b.push("text_normalization",.Str{value:value.wire()})}}
+    v.extensions.merge(b.finish(),speaker_config_fields())?
+}
+pub fn SpeakerConfig.decode(text:str)->SpeakerConfig fails {std.json.Bad,wood.api.wire.WireError}{SpeakerConfig.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn SpeakerConfig.encode(v:SpeakerConfig)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

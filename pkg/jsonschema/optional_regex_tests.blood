@@ -1,0 +1,220 @@
+namespace wood.jsonschema
+
+priv fn optional_regex_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+test "all pinned optional ECMAScript regex vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/optional/ecmascript-regex.json.
+    // MIT notice fixtures/reference/jsonschema-test-suite.LICENSE.
+    optional_regex_case(r#"{"type":"string","pattern":"^abc$"}"#,r#""abc\n""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^abc$"}"#,r#""abc""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^.$"}"#,r#""a""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^.$"}"#,r#""\n""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^.$"}"#,r#""\r""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^.$"}"#,r#""\u2028""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^.$"}"#,r#""\u2029""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\t$"}"#,r#""\\t""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\t$"}"#,r#""\t""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\cC$"}"#,r#""\\cC""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\cC$"}"#,r#""\u0003""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\cc$"}"#,r#""\\cc""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\cc$"}"#,r#""\u0003""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\d$"}"#,r#""0""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\d$"}"#,r#""߀""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\d$"}"#,r#""߀""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\D$"}"#,r#""0""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\D$"}"#,r#""߀""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\D$"}"#,r#""߀""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\w$"}"#,r#""a""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\w$"}"#,r#""é""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\W$"}"#,r#""a""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\W$"}"#,r#""é""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\s$"}"#,r#"" ""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\s$"}"#,r#""\t""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\s$"}"#,r#""\u000b""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\s$"}"#,r#""\f""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\s$"}"#,r#"" ""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\s$"}"#,r#""﻿""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\s$"}"#,r#""\n""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\s$"}"#,r#""\u2029""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\s$"}"#,r#"" ""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\s$"}"#,r#""\u0001""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\s$"}"#,r#""–""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\S$"}"#,r#"" ""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\S$"}"#,r#""\t""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\S$"}"#,r#""\u000b""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\S$"}"#,r#""\f""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\S$"}"#,r#"" ""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\S$"}"#,r#""﻿""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\S$"}"#,r#""\n""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\S$"}"#,r#""\u2029""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\S$"}"#,r#"" ""#,false)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\S$"}"#,r#""\u0001""#,true)?
+    optional_regex_case(r#"{"type":"string","pattern":"^\\S$"}"#,r#""–""#,true)?
+    optional_regex_case(r#"{"pattern":"\\p{Letter}cole"}"#,r#""Les hivers de mon enfance etaient des saisons longues, longues. Nous vivions en trois lieux: l'ecole, l'eglise et la patinoire; mais la vraie vie etait sur la patinoire.""#,true)?
+    optional_regex_case(r#"{"pattern":"\\p{Letter}cole"}"#,r#""Les hivers de mon enfance étaient des saisons longues, longues. Nous vivions en trois lieux: l'école, l'église et la patinoire; mais la vraie vie était sur la patinoire.""#,true)?
+    optional_regex_case(r#"{"pattern":"\\p{Letter}cole"}"#,r#""Les hivers de mon enfance étaient des saisons longues, longues. Nous vivions en trois lieux: l'école, l'église et la patinoire; mais la vraie vie était sur la patinoire.""#,true)?
+    optional_regex_case(r#"{"pattern":"\\p{Letter}cole"}"#,r#""LES HIVERS DE MON ENFANCE ÉTAIENT DES SAISONS LONGUES, LONGUES. NOUS VIVIONS EN TROIS LIEUX: L'ÉCOLE, L'ÉGLISE ET LA PATINOIRE; MAIS LA VRAIE VIE ÉTAIT SUR LA PATINOIRE.""#,false)?
+    optional_regex_case(r#"{"pattern":"\\wcole"}"#,r#""Les hivers de mon enfance etaient des saisons longues, longues. Nous vivions en trois lieux: l'ecole, l'eglise et la patinoire; mais la vraie vie etait sur la patinoire.""#,true)?
+    optional_regex_case(r#"{"pattern":"\\wcole"}"#,r#""Les hivers de mon enfance étaient des saisons longues, longues. Nous vivions en trois lieux: l'école, l'église et la patinoire; mais la vraie vie était sur la patinoire.""#,false)?
+    optional_regex_case(r#"{"pattern":"\\wcole"}"#,r#""Les hivers de mon enfance étaient des saisons longues, longues. Nous vivions en trois lieux: l'école, l'église et la patinoire; mais la vraie vie était sur la patinoire.""#,false)?
+    optional_regex_case(r#"{"pattern":"\\wcole"}"#,r#""LES HIVERS DE MON ENFANCE ÉTAIENT DES SAISONS LONGUES, LONGUES. NOUS VIVIONS EN TROIS LIEUX: L'ÉCOLE, L'ÉGLISE ET LA PATINOIRE; MAIS LA VRAIE VIE ÉTAIT SUR LA PATINOIRE.""#,false)?
+    optional_regex_case(r#"{"pattern":"[a-z]cole"}"#,r#""Les hivers de mon enfance étaient des saisons longues, longues. Nous vivions en trois lieux: l'école, l'église et la patinoire; mais la vraie vie était sur la patinoire.""#,false)?
+    optional_regex_case(r#"{"pattern":"[a-z]cole"}"#,r#""Les hivers de mon enfance étaient des saisons longues, longues. Nous vivions en trois lieux: l'école, l'église et la patinoire; mais la vraie vie était sur la patinoire.""#,false)?
+    optional_regex_case(r#"{"pattern":"[a-z]cole"}"#,r#""Les hivers de mon enfance etaient des saisons longues, longues. Nous vivions en trois lieux: l'ecole, l'eglise et la patinoire; mais la vraie vie etait sur la patinoire.""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\d+$"}"#,r#""42""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\d+$"}"#,r#""-%#""#,false)?
+    optional_regex_case(r#"{"pattern":"^\\d+$"}"#,r#""৪২""#,false)?
+    optional_regex_case(r#"{"pattern":"^\\p{digit}+$"}"#,r#""42""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\p{digit}+$"}"#,r#""-%#""#,false)?
+    optional_regex_case(r#"{"pattern":"^\\p{digit}+$"}"#,r#""৪২""#,true)?
+    optional_regex_case(r#"{"type":"object","patternProperties":{"\\p{Letter}cole":{}},"additionalProperties":false}"#,r#"{"l'ecole":"pas de vraie vie"}"#,true)?
+    optional_regex_case(r#"{"type":"object","patternProperties":{"\\p{Letter}cole":{}},"additionalProperties":false}"#,r#"{"l'école":"pas de vraie vie"}"#,true)?
+    optional_regex_case(r#"{"type":"object","patternProperties":{"\\p{Letter}cole":{}},"additionalProperties":false}"#,r#"{"l'école":"pas de vraie vie"}"#,true)?
+    optional_regex_case(r#"{"type":"object","patternProperties":{"\\p{Letter}cole":{}},"additionalProperties":false}"#,r#"{"L'ÉCOLE":"PAS DE VRAIE VIE"}"#,false)?
+    optional_regex_case(r#"{"type":"object","patternProperties":{"\\wcole":{}},"additionalProperties":false}"#,r#"{"l'ecole":"pas de vraie vie"}"#,true)?
+    optional_regex_case(r#"{"type":"object","patternProperties":{"\\wcole":{}},"additionalProperties":false}"#,r#"{"l'école":"pas de vraie vie"}"#,false)?
+    optional_regex_case(r#"{"type":"object","patternProperties":{"\\wcole":{}},"additionalProperties":false}"#,r#"{"l'école":"pas de vraie vie"}"#,false)?
+    optional_regex_case(r#"{"type":"object","patternProperties":{"\\wcole":{}},"additionalProperties":false}"#,r#"{"L'ÉCOLE":"PAS DE VRAIE VIE"}"#,false)?
+    optional_regex_case(r#"{"type":"object","patternProperties":{"[a-z]cole":{}},"additionalProperties":false}"#,r#"{"l'école":"pas de vraie vie"}"#,false)?
+    optional_regex_case(r#"{"type":"object","patternProperties":{"[a-z]cole":{}},"additionalProperties":false}"#,r#"{"l'école":"pas de vraie vie"}"#,false)?
+    optional_regex_case(r#"{"type":"object","patternProperties":{"[a-z]cole":{}},"additionalProperties":false}"#,r#"{"l'ecole":"pas de vraie vie"}"#,true)?
+    optional_regex_case(r#"{"type":"object","patternProperties":{"^\\d+$":{}},"additionalProperties":false}"#,r#"{"42":"life, the universe, and everything"}"#,true)?
+    optional_regex_case(r#"{"type":"object","patternProperties":{"^\\d+$":{}},"additionalProperties":false}"#,r#"{"-%#":"spending the year dead for tax reasons"}"#,false)?
+    optional_regex_case(r#"{"type":"object","patternProperties":{"^\\d+$":{}},"additionalProperties":false}"#,r#"{"৪২":"khajit has wares if you have coin"}"#,false)?
+    optional_regex_case(r#"{"type":"object","patternProperties":{"^\\p{digit}+$":{}},"additionalProperties":false}"#,r#"{"42":"life, the universe, and everything"}"#,true)?
+    optional_regex_case(r#"{"type":"object","patternProperties":{"^\\p{digit}+$":{}},"additionalProperties":false}"#,r#"{"-%#":"spending the year dead for tax reasons"}"#,false)?
+    optional_regex_case(r#"{"type":"object","patternProperties":{"^\\p{digit}+$":{}},"additionalProperties":false}"#,r#"{"৪২":"khajit has wares if you have coin"}"#,true)?
+}
+
+test "all pinned optional non-BMP regex vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/optional/non-bmp-regex.json.
+    optional_regex_case(r#"{"pattern":"^🐲*$"}"#,r#""""#,true)?
+    optional_regex_case(r#"{"pattern":"^🐲*$"}"#,r#""🐲""#,true)?
+    optional_regex_case(r#"{"pattern":"^🐲*$"}"#,r#""🐲🐲""#,true)?
+    optional_regex_case(r#"{"pattern":"^🐲*$"}"#,r#""🐉""#,false)?
+    optional_regex_case(r#"{"pattern":"^🐲*$"}"#,r#""🐉🐉""#,false)?
+    optional_regex_case(r#"{"pattern":"^🐲*$"}"#,r#""D""#,false)?
+    optional_regex_case(r#"{"pattern":"^🐲*$"}"#,r#""DD""#,false)?
+    optional_regex_case(r#"{"patternProperties":{"^🐲*$":{"type":"integer"}}}"#,r#"{"":1}"#,true)?
+    optional_regex_case(r#"{"patternProperties":{"^🐲*$":{"type":"integer"}}}"#,r#"{"🐲":1}"#,true)?
+    optional_regex_case(r#"{"patternProperties":{"^🐲*$":{"type":"integer"}}}"#,r#"{"🐲🐲":1}"#,true)?
+    optional_regex_case(r#"{"patternProperties":{"^🐲*$":{"type":"integer"}}}"#,r#"{"🐲":"hello"}"#,false)?
+    optional_regex_case(r#"{"patternProperties":{"^🐲*$":{"type":"integer"}}}"#,r#"{"🐲🐲":"hello"}"#,false)?
+}
+
+test "control-letter escapes and Unicode Decimal_Number aliases are exact" {
+    optional_regex_case(r#"{"pattern":"^\\cA$"}"#,r#""\u0001""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\ca$"}"#,r#""\u0001""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\cZ$"}"#,r#""\u001a""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\cz$"}"#,r#""\u001a""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\cJ$"}"#,r#""\n""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\cM$"}"#,r#""\r""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\cC$"}"#,r#""C""#,false)?
+    optional_regex_case(r#"{"pattern":"^[\\cA-\\cC]$"}"#,r#""\u0002""#,true)?
+    optional_regex_case(r#"{"pattern":"^[\\cA-\\cC]$"}"#,r#""\u0004""#,false)?
+    optional_regex_case(r#"{"pattern":"^\\cA{2}$"}"#,r#""\u0001\u0001""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\cA{2}$"}"#,r#""\u0001""#,false)?
+    optional_regex_case(r#"{"pattern":"^\\p{Nd}$"}"#,r#""1""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\p{Nd}$"}"#,r#""١""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\p{Decimal_Number}$"}"#,r#""৪""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\p{digit}$"}"#,r#""２""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\p{gc=Nd}$"}"#,r#""𝟠""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\p{gc=Decimal_Number}$"}"#,r#""٩""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\p{gc=digit}$"}"#,r#""५""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\p{General_Category=Nd}$"}"#,r#""1""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\p{General_Category=Decimal_Number}$"}"#,r#""٢""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\p{General_Category=digit}$"}"#,r#""４""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\p{Nd}$"}"#,r#""Ⅳ""#,false)?
+    optional_regex_case(r#"{"pattern":"^\\p{Nd}$"}"#,r#""²""#,false)?
+    optional_regex_case(r#"{"pattern":"^\\p{Nd}$"}"#,r#""π""#,false)?
+    optional_regex_case(r#"{"pattern":"^\\P{Nd}$"}"#,r#""²""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\P{digit}$"}"#,r#""١""#,false)?
+    optional_regex_case(r#"{"pattern":"^[\\p{Nd}A]+$"}"#,r#""A١４""#,true)?
+    optional_regex_case(r#"{"pattern":"^[^\\p{Nd}]+$"}"#,r#""Aπ""#,true)?
+    optional_regex_case(r#"{"pattern":"^[^\\p{Nd}]+$"}"#,r#""A١""#,false)?
+    optional_regex_case(r#"{"pattern":"^[^\\P{digit}]+$"}"#,r#""৪২""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\p{Nd}{2}$"}"#,r#""١𝟘""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\d{2}$"}"#,r#""١𝟘""#,false)?
+    optional_regex_case(r#"{"pattern":"^\\p{Nd}+$"}"#,r#""𑷠𑷡""#,true)?
+    optional_regex_case(r#"{"pattern":"^\\p{Nd}*?\\d$"}"#,r#""١٢3""#,true)?
+}
+
+test "control and decimal property selectors retain local coverage" {
+    optional_regex_case(r#"{"patternProperties":{"^\\cC$":{"type":"integer"}},"additionalProperties":false}"#,r#"{"\u0003":1}"#,true)?
+    optional_regex_case(r#"{"patternProperties":{"^\\cC$":{"type":"integer"}},"additionalProperties":false}"#,r#"{"\u0003":"x"}"#,false)?
+    optional_regex_case(r#"{"patternProperties":{"^\\p{Nd}+$":true},"additionalProperties":false}"#,r#"{"١٢":1}"#,true)?
+    optional_regex_case(r#"{"patternProperties":{"^\\p{Nd}+$":true},"additionalProperties":false}"#,r#"{"1٢":1}"#,true)?
+    optional_regex_case(r#"{"patternProperties":{"^\\p{Nd}+$":true},"additionalProperties":false}"#,r#"{"²":1}"#,false)?
+    optional_regex_case(r#"{"patternProperties":{"^\\p{Nd}+$":true},"unevaluatedProperties":false}"#,r#"{"𝟘١":1}"#,true)?
+    optional_regex_case(r#"{"patternProperties":{"^\\p{Nd}+$":true},"unevaluatedProperties":false}"#,r#"{"π":1}"#,false)?
+    optional_regex_case(r#"{"propertyNames":{"pattern":"^\\p{Nd}+$"}}"#,r#"{"٤٢":1}"#,true)?
+    optional_regex_case(r#"{"propertyNames":{"pattern":"^\\p{Nd}+$"}}"#,r#"{"4x":1}"#,false)?
+}
+
+
+test "generated Unicode17 Decimal_Number intervals have exact searchable boundaries" {
+    let budget=10000u64
+    let count=0u64
+    let previous=0u32
+    for i in 0u64..PATTERN_DECIMAL_INTERVALS {
+        let lo=PATTERN_DECIMAL_RANGES[2u64*i]
+        let hi=PATTERN_DECIMAL_RANGES[2u64*i+1u64]
+        assert lo<=hi
+        if i>0u64{assert previous+1u32<lo}
+        assert pattern_unicode_decimal(lo,mut budget)?
+        assert pattern_unicode_decimal(hi,mut budget)?
+        if lo>0u32{assert !pattern_unicode_decimal(lo-1u32,mut budget)?}
+        if hi<1114111u32{assert !pattern_unicode_decimal(hi+1u32,mut budget)?}
+        previous=hi
+        count=count+(hi-lo+1u32).to_u64()
+    }
+    assert PATTERN_DECIMAL_INTERVALS==72u64
+    assert count==770u64
+    assert !pattern_unicode_decimal(8544u32,mut budget)? // U+2160 Letter_Number
+    assert !pattern_unicode_decimal(178u32,mut budget)? // U+00B2 Other_Number
+    assert !pattern_unicode_decimal(55296u32,mut budget)? // Surrogate
+    let remaining=0u64
+    let limit=try {let _=pattern_unicode_decimal(48u32,mut remaining)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limit
+}
+
+test "control escapes require ASCII letters and Decimal_Number is not a range endpoint" {
+    for source in [
+        r#"{"pattern":"\\c"}"#,
+        r#"{"pattern":"\\c1"}"#,
+        r#"{"pattern":"[\\c1]"}"#,
+        r#"{"pattern":"\\c["}"#,
+        r#"{"pattern":"\\c雪"}"#,
+        r#"{"pattern":"[\\p{digit}-a]"}"#,
+        r#"{"pattern":"[a-\\P{Nd}]"}"#,
+    ] {
+        let invalid=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path=="/pattern",_=>?,
+        }
+        assert invalid
+    }
+    for source in [
+        r#"{"pattern":"\\p{Number}"}"#,
+        r#"{"pattern":"\\p{Script=Greek}"}"#,
+        r#"{"pattern":"\\p{Decimal}"}"#,
+        r#"{"pattern":"\\x41"}"#,
+        r#"{"pattern":"\\u0041"}"#,
+    ] {
+        let refused=try {validate(Schema.parse(source)?,.Null,100000u64)?;false} catch {
+            ValidationError.Unsupported{schema_path}=>schema_path=="/pattern",_=>?,
+        }
+        assert refused
+    }
+    let hidden=Schema.parse(r#"{"anyOf":[true,{"patternProperties":{"\\c1":true}}]}"#)?
+    let invalid=try {validate(hidden,.Null,100000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/anyOf/1/patternProperties/\\c1",_=>?,
+    }
+    assert invalid
+}

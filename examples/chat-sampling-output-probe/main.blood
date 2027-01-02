@@ -1,0 +1,20 @@
+namespace wood.examples.chat_sampling_output_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let request=wood.api.openai.chat.Request.new("fixture",[wood.api.openai.chat.Message.user(.Text{text:"hello"})?])
+    request.logit_bias=.Set{value:wood.api.openai.chat.LogitBias.new([wood.api.openai.chat.LogitBiasEntry{token_id:"fixture",bias:0}])}
+    request.modalities=.Set{value:[.Text,.Audio]}
+    let golden=r#"{"model":"fixture","messages":[{"role":"user","content":"hello"}],"logit_bias":{"fixture":0},"modalities":["text","audio"]}"#
+    if request.encode()?!=golden{return false}
+    let read=wood.api.openai.chat.Request.decode(golden)?
+    let .Set{value:bias}=read.logit_bias else{return false}
+    let .Set{value:mods}=read.modalities else{return false}
+    bias.validate_param_shape()?
+    bias.entries[0].token_id=="fixture"&&bias.entries[0].bias==0i64&&mods[0]==.Text&&mods[1]==.Audio&&read.encode()?==golden
+}
+@export("wood_chat_sampling_output_probe")
+pub fn wood_chat_sampling_output_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Chat sampling and output modality probe" {assert probe()?}

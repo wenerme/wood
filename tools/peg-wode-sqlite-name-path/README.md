@@ -1,5 +1,11 @@
 # Exact Wode SQLite ObjectIdentifier, QualifiedName and ColumnPath
 
+**Current generator:** this scope now shares the canonical six-start
+program with [TypeName/TypeWord](../peg-wode-sqlite-type-name/README.md).
+The existing generation script delegates; old start behavior, original
+oracle and fixtures unchanged. The earlier source size/hash and test
+receipts below describe that historical four-start snapshot.
+
 Extend the same private generated Identifier program, maintaining its
 original default start and public `parse` / `parse_units`, with three
 additional exact starts. `wood.lang.sqlite.lex.identifier.parse_object`

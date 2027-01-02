@@ -12,6 +12,27 @@ priv fn hexadecimal(units:Vec<u16>)->bool{
     units.len()>=2u64&&units[0]==48u16&&(units[1]==120u16||units[1]==88u16)
 }
 
+/// Count significant digits in a complete lexical hexadecimal token, with
+/// separators and leading zeros excluded. None denotes malformed spelling;
+/// zero is valid. Width limits belong to the consuming protocol.
+pub fn hex_significant_digits(units:Vec<u16>)->Option<u64>{
+    if !hexadecimal(units)||units.len()<3u64{return .None}
+    let significant=0u64
+    let preceding_digit=false
+    for i in 2u64..units.len(){
+        let unit=units[i]
+        if unit==95u16{
+            if !preceding_digit{return .None}
+            preceding_digit=false
+        }else{
+            if !((unit>=48u16&&unit<=57u16)||(unit>=65u16&&unit<=70u16)||(unit>=97u16&&unit<=102u16)){return .None}
+            preceding_digit=true
+            if unit!=48u16||significant>0u64{significant=significant+1u64}
+        }
+    }
+    if !preceding_digit{return .None};.Some(significant)
+}
+
 /// Preserve the original Wode isSqliteNumber helper's additional hex bound:
 /// after removing underscores and leading zeros, at most 16 digits remain.
 /// The exact preceding grammar guarantees the decimal and hex regex shape.
@@ -25,14 +46,8 @@ priv fn hook_number_token(input:Vec<u16>,start:u64,end:u64,move labels:Vec<Named
     let .Text{units}=label.value else{return .Some(.Null)}
     if units.is_empty()||end>input.len()||end-start!=units.len(){return .Some(.Null)}
     if hexadecimal(units){
-        let significant=0u64
-        for i in 2u64..units.len(){
-            let unit=units[i]
-            if unit!=95u16&&(unit!=48u16||significant>0u64){
-                significant=significant+1u64
-                if significant>16u64{return .None}
-            }
-        }
+        let .Some(significant)=hex_significant_digits(units) else{return .Some(.Null)}
+        if significant>16u64{return .None}
     }
     .Some(.Text{units:move units})
 }

@@ -36,9 +36,12 @@ cmp /tmp/pg-simple-entry.blood pkg/lang/postgres/lex/string_generated.blood
 node tools/peg-wode-pg-string-literal/reference.mjs --check
 ```
 
-Actual source-only dual-start generation uses the verified D2 native Woody;
-reference projection uses the pinned independently generated full-string
-corpus, no new host-code evaluation. Public branch/value tests, previous
-simple-string regression and independent `examples/postgres-string-literal`
-consumer are prepared for native and freestanding WASM verification. The
-source-only receipt does not claim the new public facade has been compiled.
+Actual dual-start generation uses verified D2 native Woody. Both exact
+independent reference oracles rerun byte-identically. Native check/lint/tests
+cover the prior lexical/name/simple-string fixtures, new full branch/value
+matrix and four importing consumers. The full consumer executes natively
+and in zero-import freestanding WASM. The previous simple-only consumer
+was rebuilt against the shared runtime: its WASM smoke is 33738 bytes vs
+33728 bytes before consolidation (+10 bytes in this measured fixture, not a
+universal compiler size claim). Both WASM consumers execute in Wasmtime and
+Node. See `receipts/verified.json`.

@@ -9,6 +9,7 @@ priv enum PatternBuiltin {
     Word
     Space
     Letter
+    Decimal
 }
 @derive(Copy)
 priv enum PatternEscape {
@@ -52,7 +53,7 @@ priv fn pattern_scalars(text:str,cap:u64,mut budget:u64)->Vec<u32> fails {Valida
     scalars
 }
 
-// Unicode17 General_Category Letter only. Preserve ECMAScript's
+// Unicode17 General_Category Letter and Decimal_Number. Preserve ECMAScript's
 // exact case-sensitive aliases, without loose Unicode-name matching.
 // Other properties are explicitly unsupported.
 priv fn pattern_property_escape(tokens:Vec<u32>,path:str,mut offset:u64,mut budget:u64)->PatternBuiltin fails {ValidationError} {
@@ -75,6 +76,11 @@ priv fn pattern_property_escape(tokens:Vec<u32>,path:str,mut offset:u64,mut budg
     if name=="L"||name=="Letter"||name=="gc=L"||name=="gc=Letter"||name=="General_Category=L"||name=="General_Category=Letter" {
         return .Letter
     }
+    if name=="Nd"||name=="Decimal_Number"||name=="digit"||
+        name=="gc=Nd"||name=="gc=Decimal_Number"||name=="gc=digit"||
+        name=="General_Category=Nd"||name=="General_Category=Decimal_Number"||name=="General_Category=digit" {
+        return .Decimal
+    }
     fail .Unsupported{schema_path:path.clone()}
 }
 
@@ -89,6 +95,16 @@ priv fn pattern_escape(tokens:Vec<u32>,path:str,mut offset:u64,mut budget:u64)->
         116u32=>.Literal{scalar:9u32}, // t
         118u32=>.Literal{scalar:11u32}, // v
         102u32=>.Literal{scalar:12u32}, // f
+        99u32=>{ // c: ECMAScript /u ControlLetter, ASCII A-Z or a-z.
+            if offset>=tokens.len(){fail .InvalidSchema{schema_path:path.clone()}}
+            spend(mut budget,1u64)?
+            let letter=tokens[offset]
+            if !(letter>=65u32&&letter<=90u32)&&!(letter>=97u32&&letter<=122u32){
+                fail .InvalidSchema{schema_path:path.clone()}
+            }
+            offset=offset+1u64
+            .Literal{scalar:letter%32u32}
+        },
         100u32 | 68u32=>.Builtin{kind:.Digit,inverted:scalar==68u32},
         119u32 | 87u32=>.Builtin{kind:.Word,inverted:scalar==87u32},
         115u32 | 83u32=>.Builtin{kind:.Space,inverted:scalar==83u32},
@@ -246,6 +262,7 @@ priv fn pattern_builtin_matches(kind:PatternBuiltin,scalar:u32,mut budget:u64)->
             (scalar>=8192u32&&scalar<=8202u32)||scalar==8232u32||scalar==8233u32||
             scalar==8239u32||scalar==8287u32||scalar==12288u32||scalar==65279u32,
         .Letter=>pattern_unicode_letter(scalar,mut budget)?,
+        .Decimal=>pattern_unicode_decimal(scalar,mut budget)?,
     }
 }
 

@@ -1,0 +1,20 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn optional_regex_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.with_pattern(wood.jsonschema.Schema.typed(.String),r#"^\p{digit}+\cC$"#)?
+    let prepared=wood.jsonschema.prepare_schema(move schema,100000u64)?
+    wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#""৪২\u0003""#)?,100000u64)?
+    let invalid=try {wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#""৪২C""#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{schema_path,keyword,..}=>schema_path=="/pattern"&&keyword=="pattern",_=>?,
+    }
+    let props=wood.jsonschema.Schema.parse(r#"{"patternProperties":{"^\\p{Nd}+$":true},"additionalProperties":false}"#)?
+    wood.jsonschema.validate(props,std.json.Value.parse(r#"{"𝟠١":1}"#)?,100000u64)?
+    let refused=try {wood.jsonschema.validate(props,std.json.Value.parse(r#"{"²":1}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{schema_path,keyword,..}=>schema_path=="/additionalProperties"&&keyword=="additionalProperties",_=>?,
+    }
+    let astral=wood.jsonschema.Schema.parse(r#"{"pattern":"^🐲*$"}"#)?
+    wood.jsonschema.validate(astral,std.json.Value.parse(r#""🐲🐲""#)?,100000u64)?
+    invalid&&refused
+}
+
+test "portable optional ECMAScript control decimal and non-BMP predicates" {assert optional_regex_fixture()?}
