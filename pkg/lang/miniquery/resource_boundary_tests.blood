@@ -1,0 +1,76 @@
+namespace wood.lang.miniquery
+
+// Wode's pinned Peggy Main accepts the exact flat 256/257/258 operand
+// inputs below; arithmetic is a left fold, OR is a flat ordered vector.
+// The tests deliberately separate the private recognition capture result
+// from typed projection and predicate lowering. None alters any limit.
+priv fn resource_arithmetic_source(n:u64)->str{
+    let source="1"
+    for i in 2u64..(n+1u64){source.push("-");source.push(std.text.show(i))}
+    source
+}
+priv fn resource_logic_source(n:u64)->str{
+    let source="a0"
+    for i in 1u64..n{source.push(" OR a");source.push(std.text.show(i))}
+    source
+}
+priv fn resource_low_recognition(units:Vec<u16>)->bool{
+    let limits=RecognitionLimits{max_steps:1000000,max_depth:8,max_input_units:1048576}
+    let found:Result<Option<Capture>,RecognitionError> =try parse_capture_with(units,.None,limits)
+    found is .Err(.DepthLimit)
+}
+priv fn resource_check_projected_left(expr:wood.lang.miniquery.ast.Expr,n:u64)->bool{
+    if n==1u64{
+        let .Value{value:.Literal{value:.Number{value}}}=expr else{return false}
+        return value.as_f64()==1.0
+    }
+    let .Binary{operator:.Subtract,left,right}=expr else{return false}
+    let .Value{value:.Literal{value:.Number{value}}}=right.view() else{return false}
+    value.as_f64()==n.to_f64()&&resource_check_projected_left(left.view(),n-1u64)
+}
+test "flat arithmetic recognition succeeds before typed projection depth refusal" {
+    for n in [256u64,257u64,258u64]{
+        let units=std.utf16.utf8_to_utf16(resource_arithmetic_source(n))
+        assert resource_low_recognition(units)
+        let .Some(capture)=parse_capture_with(units,.None,peg_limits_defaults())? else{assert false;return}
+        // This assertion is against the actual private generated capture,
+        // not an AST reconstructed by the older handwritten parser.
+        let .List{items}=capture else{assert false;return}
+        assert items.len()==4u64&&ast_tag(items[0],"binary")&&ast_tag(items[1],"-")
+        let projected:Result<wood.lang.miniquery.ast.Expr,AstParseError> =try ast_project_expr(capture,0u64)
+        let public_result:Result<wood.lang.miniquery.ast.Expr,AstParseError> =try parse_ast_units(units,AstLimits.defaults())
+        if n<=257u64{
+            let .Ok{value:expr}=projected else{assert false;return}
+            let .Ok{value:public_expr}=public_result else{assert false;return}
+            assert resource_check_projected_left(expr,n)&&resource_check_projected_left(public_expr,n)
+            let lowered:Result<wood.query.expr.Expr,LowerError> =try lower_predicate(expr)
+            match lowered{.Err{error:.Unsupported{feature}}=>assert feature=="arithmetic",_=>assert false}
+        }else{
+            // At depth zero, N operands give N-1 nested binary nodes.
+            // 258 operands place the first literal at depth 257.
+            assert projected is .Err(.DepthLimit)&&public_result is .Err(.DepthLimit)
+        }
+    }
+}
+test "flat logic recognition projection and lowering do not use arithmetic height" {
+    for n in [256u64,257u64,258u64]{
+        let units=std.utf16.utf8_to_utf16(resource_logic_source(n))
+        assert resource_low_recognition(units)
+        let .Some(capture)=parse_capture_with(units,.None,peg_limits_defaults())? else{assert false;return}
+        let .List{items:parts}=capture else{assert false;return}
+        assert parts.len()==3u64&&ast_tag(parts[0],"logic")&&ast_tag(parts[1],"OR")
+        let .List{items:children}=parts[2] else{assert false;return}
+        assert children.len()==n
+        let native=ast_project_expr(capture,0u64)?
+        let .Logic{operator:.Or,items}=native else{assert false;return}
+        assert items.len()==n
+        for i in 0u64..n{
+            let .Value{value:.Ref{segments}}=items[i] else{assert false;return}
+            let suffix=std.text.show(i)
+            assert segments.len()==1u64&&segments[0].as_str()=="a${suffix}"
+        }
+        let public_expr=parse_ast_units(units,AstLimits.defaults())?
+        let .Any{items:lowered}=lower_predicate(public_expr)? else{assert false;return}
+        assert lowered.len()==n
+    }
+}

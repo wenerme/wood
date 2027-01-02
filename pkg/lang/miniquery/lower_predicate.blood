@@ -40,16 +40,14 @@ priv fn lower_operand(expr:wood.lang.miniquery.ast.Expr)->wood.query.expr.Operan
     let .Value{value}=expr else{fail .Unsupported{feature:"non-value operand"}}
     lower_value(value)?
 }
+priv fn lower_order_operator(op:wood.lang.miniquery.ast.CompareOp)->wood.query.expr.CompareOp fails {LowerError}{
+    match op{.Eq=>.Eq,.Ne|.NeAngle=>.Ne,.Gt=>.Gt,.Ge=>.Ge,.Lt=>.Lt,.Le=>.Le,_=>fail .InvalidShape}
+}
 priv fn lower_compare(op:wood.lang.miniquery.ast.CompareOp,left:wood.lang.miniquery.ast.Expr,right:wood.lang.miniquery.ast.Expr)->wood.query.expr.Expr fails {LowerError}{
     let lhs=lower_operand(left)?
     match op{
         .Eq|.Ne|.NeAngle|.Gt|.Ge|.Lt|.Le=>{
-            let operator:wood.query.expr.CompareOp=match op{
-                .Eq=>.Eq,
-                .Ne|.NeAngle=>.Ne,
-                .Gt=>.Gt,.Ge=>.Ge,.Lt=>.Lt,.Le=>.Le,
-                _=>fail .InvalidShape,
-            }
+            let operator=lower_order_operator(op)?
             .Compare{op:operator,left:move lhs,right:lower_operand(right)?}
         },
         .Is|.IsNot=>{

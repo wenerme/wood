@@ -1,0 +1,91 @@
+namespace wood.lang.miniquery
+
+// The new scalar-producing path is opt-in. Existing lower_predicate keeps
+// its smaller normalized predicate contract, including explicit refusal of
+// arithmetic, CASE, and other unsupported native features.
+priv fn value_lower_charge(depth:u64,mut budget:u64) fails {LowerError}{
+    if depth>64u64||budget==0u64{fail .Limit}
+    budget=budget-1u64
+}
+priv fn lower_arithmetic_op(operator:wood.lang.miniquery.ast.BinaryOp)->wood.query.expr.ArithmeticOp{
+    match operator{.Add=>.Add,.Subtract=>.Subtract,.Multiply=>.Multiply,.Divide=>.Divide,.Remainder=>.Remainder}
+}
+priv fn lower_case_fallback(otherwise:Option<Box<wood.lang.miniquery.ast.Expr>>,depth:u64,mut budget:u64)->Option<Box<wood.query.expr.Operand>> fails {LowerError}{
+    if otherwise is .Some(value){.Some(Box.new(lower_expression_value(value.view(),depth,mut budget)?))}else{.None}
+}
+priv fn lower_case_value(condition:Option<Box<wood.lang.miniquery.ast.Expr>>,clauses:Vec<wood.lang.miniquery.ast.CaseClause>,otherwise:Option<Box<wood.lang.miniquery.ast.Expr>>,depth:u64,mut budget:u64)->wood.query.expr.Operand fails {LowerError}{
+    if clauses.is_empty(){fail .InvalidShape}
+    // Every branch is lowered even if not reached at run time. This catches
+    // invalid literals/unsupported features before the evaluator runs.
+    if condition is .Some(subject){
+        let input=lower_expression_value(subject.view(),depth,mut budget)?
+        let branches=Vec.new<wood.query.expr.SimpleBranch>()
+        for clause in clauses{
+            branches.push(wood.query.expr.SimpleBranch{
+                condition:Box.new(lower_expression_value(clause.when_expr.view(),depth,mut budget)?),
+                result:Box.new(lower_expression_value(clause.then_expr.view(),depth,mut budget)?),
+            })
+        }
+        let fallback=lower_case_fallback(otherwise,depth,mut budget)?
+        return .SimpleCase{subject:Box.new(move input),branches:move branches,otherwise:move fallback}
+    }
+    let branches=Vec.new<wood.query.expr.SearchedBranch>()
+    for clause in clauses{
+        branches.push(wood.query.expr.SearchedBranch{
+            condition:Box.new(lower_expression_predicate(clause.when_expr.view(),depth,mut budget)?),
+            result:Box.new(lower_expression_value(clause.then_expr.view(),depth,mut budget)?),
+        })
+    }
+    let fallback=lower_case_fallback(otherwise,depth,mut budget)?
+    .SearchedCase{branches:move branches,otherwise:move fallback}
+}
+priv fn lower_expression_value(expr:wood.lang.miniquery.ast.Expr,depth:u64,mut budget:u64)->wood.query.expr.Operand fails {LowerError}{
+    value_lower_charge(depth,mut budget)?
+    match expr{
+        .Value{value}=>lower_value(value)?,
+        .Binary{operator,left,right}=>.Arithmetic{op:lower_arithmetic_op(operator),left:Box.new(lower_expression_value(left.view(),depth+1u64,mut budget)?),right:Box.new(lower_expression_value(right.view(),depth+1u64,mut budget)?)},
+        .Case{condition,clauses,otherwise}=>lower_case_value(condition,clauses,otherwise,depth+1u64,mut budget)?,
+        .Compare{..}|.Logic{..}|.Unary{..}=>.Predicate{expression:Box.new(lower_expression_predicate(expr,depth,mut budget)?)},
+        .Function{..}=>fail .Unsupported{feature:"function call"},
+        .List{..}=>fail .Unsupported{feature:"list-valued expression"},
+    }
+}
+priv fn lower_expression_compare(operator:wood.lang.miniquery.ast.CompareOp,left:wood.lang.miniquery.ast.Expr,right:wood.lang.miniquery.ast.Expr,depth:u64,mut budget:u64)->wood.query.expr.Expr fails {LowerError}{
+    let lhs=lower_expression_value(left,depth,mut budget)?
+    match operator{
+        .Eq|.Ne|.NeAngle|.Gt|.Ge|.Lt|.Le=>.Compare{op:lower_order_operator(operator)?,left:move lhs,right:lower_expression_value(right,depth,mut budget)?},
+        .Is|.IsNot=>{
+            let .Value{value:.Literal{value}}=right else{fail .InvalidShape}
+            let negate=operator==.IsNot
+            match value{
+                .Null=>.IsNull{operand:move lhs,negate},
+                .Bool{value}=>.IsBoolean{operand:move lhs,value,negate},
+                _=>fail .InvalidShape,
+            }
+        },
+        _=>fail .Unsupported{feature:"computed comparison operator"},
+    }
+}
+priv fn lower_expression_predicate(expr:wood.lang.miniquery.ast.Expr,depth:u64,mut budget:u64)->wood.query.expr.Expr fails {LowerError}{
+    value_lower_charge(depth,mut budget)?
+    match expr{
+        .Compare{operator,left,right}=>lower_expression_compare(operator,left.view(),right.view(),depth+1u64,mut budget)?,
+        .Logic{operator,items}=>{
+            if items.len()<2u64{fail .InvalidShape}
+            let children=Vec.new<wood.query.expr.Expr>()
+            for item in items{children.push(lower_expression_predicate(item,depth+1u64,mut budget)?)}
+            if operator==.And{.All{items:move children}}else{.Any{items:move children}}
+        },
+        .Unary{operator:.Not,operand}=>.Not{operand:Box.new(lower_expression_predicate(operand.view(),depth+1u64,mut budget)?)},
+        _=>.TruthValue{operand:lower_expression_value(expr,depth,mut budget)?},
+    }
+}
+/// Project portable scalar expressions into the existing shared query model.
+/// No evaluator or parser dependency is introduced into wood.query.expr.
+/// Arithmetic, CASE, comparisons and strict boolean logic are supported.
+/// Lists, functions and unimplemented computed comparisons are explicit
+/// refusals. Use lower_predicate for the existing document/predicate subset.
+pub fn lower_expression(expr:wood.lang.miniquery.ast.Expr)->wood.query.expr.Operand fails {LowerError}{
+    let budget=65536u64
+    lower_expression_value(expr,0u64,mut budget)?
+}

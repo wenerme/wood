@@ -1,0 +1,22 @@
+namespace wood.query.eval
+
+priv fn test_value_number(value:f64)->wood.query.expr.Operand{.Literal{value:.Number{value}}}
+test "shared value compiler checks unreachable branches and invalid CASE" {
+    let invalid:wood.query.expr.Operand=.SearchedCase{branches:[wood.query.expr.SearchedBranch{
+        condition:Box.new(.Constant{value:false}),
+        result:Box.new(test_value_number(std.f64.from_bits(9218868437227405312u64))),
+    }],otherwise:.Some(Box.new(test_value_number(1.0)))}
+    let rejected:Result<ValueProgram,Error> =try compile_value(invalid)
+    assert rejected is .Err(.InvalidNumber)
+    let empty:wood.query.expr.Operand=.SearchedCase{branches:[],otherwise:.None}
+    let empty_case:Result<ValueProgram,Error> =try compile_value(empty)
+    assert empty_case is .Err(.InvalidCase)
+}
+test "existing predicate compiler supports computed operand without changing legacy null policy" {
+    let arithmetic:wood.query.expr.Operand=.Arithmetic{op:.Divide,left:Box.new(test_value_number(1.0)),right:Box.new(test_value_number(0.0))}
+    let comparator:wood.query.expr.Expr=.Compare{op:.Eq,left:.Literal{value:.Null},right:arithmetic}
+    let program=compile(comparator)?
+    let row=std.json.Value.parse("{}")?
+    let actual:Result<wood.query.expr.Truth,Error> =try program.evaluate(row)
+    assert actual is .Err(.Arithmetic)
+}

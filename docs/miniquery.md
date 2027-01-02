@@ -211,3 +211,28 @@ readback limits; a caps-free importing WASM smoke verifies representative
 arithmetic, CASE, and UTF-16 behavior. This is not full-corpus Wasm/browser
 parity or a production parser replacement. See
 `tools/miniquery-native-format` for the pinned oracle and limitations.
+
+
+### Shared scalar value evaluation
+
+`lower_expression` lowers supported native AST arithmetic, CASE,
+comparison/IS and logical forms into the existing shared query `Operand`
+value domain; `wood.query.eval.compile_value`, `ValueProgram.evaluate` and
+`matches` reuse shared evaluator internals rather than implementing a second
+MiniQuery runtime. `matches` uses strict boolean/null, not truthiness.
+CASE tests use left-to-right conditions and lazy selected results, with
+numeric null/error order and exact signed-zero semantics from pinned Wode.
+The independent fixture compares 67 expressions as value and predicate
+(134 expected outcomes); raw object/array final results are outside the
+scalar-only result API, explicitly refused. Unsupported functions, standalone
+lists and computed membership/LIKE/BETWEEN remain outside this additive
+frontend. Existing `lower_predicate` and legacy formatter preserve accepted
+behavior; shared predicate formatting refuses new computed operands.
+Exhaustive consumers of public Operand need to handle the new variants.
+
+Independent resource boundary control demonstrates arithmetic with 256/257
+operands passes native syntax projection, 258 is rejected at projection despite
+successful private capture, while equivalent flat OR passes projection and
+lowering. This confirms frame depth, AST projection depth and lowering depth
+are different limits; no defaults are relaxed or fake diagnostics added.
+See `tools/miniquery-shared-value` and `tools/miniquery-resource-boundary`.

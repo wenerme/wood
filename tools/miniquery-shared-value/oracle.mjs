@@ -1,0 +1,142 @@
+// Trusted pinned Wode evaluator + parser. No arbitrary host code/row accessors.
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import {registerHooks} from 'node:module';
+import {readFileSync,writeFileSync,existsSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {resolve,dirname} from 'node:path';
+import {pathToFileURL,fileURLToPath} from 'node:url';
+const [checkout,mode='--check']=process.argv.slice(2);
+assert(checkout&&['--check','--write'].includes(mode));
+const rev='52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d';
+const root=resolve(checkout,'packages/wener-miniquery');
+const blobs={
+ 'src/ast/parser.js':'091805a9dbab608335c9ed7321c73871e5195cd3',
+ 'src/eval/compileExpression.ts':'0e631176de8897a5130fc542a5eccfbaa826218a',
+ 'src/eval/values.ts':'bd859e4ea46c750c1179b1f1c30c22a2d8d925bb',
+ 'src/eval/like.ts':'b62ad2e6b72e2cbe2670000f9f31a749b625c218',
+};
+const git=(...args)=>execFileSync('git',['-C',checkout,...args],{encoding:'utf8'}).trim();
+assert.equal(git('rev-parse','HEAD'),rev);
+for(const [file,blob] of Object.entries(blobs)){
+ assert.equal(git('rev-parse',rev+':packages/wener-miniquery/'+file),blob);
+ const bytes=readFileSync(resolve(root,file));
+ assert.equal(crypto.createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex'),blob);
+}
+registerHooks({resolve(specifier,context,nextResolve){
+ if(context.parentURL?.startsWith(pathToFileURL(root).href+'/')&&specifier.startsWith('.')){
+  const base=resolve(dirname(fileURLToPath(context.parentURL)),specifier);
+  for(const candidate of [base+'.ts',resolve(base,'index.ts')])if(existsSync(candidate))return nextResolve(pathToFileURL(candidate).href,context);
+ }
+ return nextResolve(specifier,context);
+}});
+const {parse}=await import(pathToFileURL(resolve(root,'src/ast/parser.js')).href);
+const {compileExpression,compilePredicate}=await import(pathToFileURL(resolve(root,'src/eval/compileExpression.ts')).href);
+// Number output is exact binary64 bits, not a JSON number (which loses -0).
+const view=new DataView(new ArrayBuffer(8));
+function output(value){
+ if(value===null)return {kind:'null'};
+ if(typeof value==='number'){assert(Number.isFinite(value));view.setFloat64(0,value);return {kind:'number',bits:view.getBigUint64(0).toString(16).padStart(16,'0')}}
+ if(typeof value==='boolean')return {kind:'bool',value};
+ if(typeof value==='string')return {kind:'text',value};
+ return {kind:'document',value}; // explicitly outside initial scalar result scope
+}
+function failure(error,stage){
+ assert(error instanceof TypeError);
+ const message=error.message;
+ const errorKind=message.includes('arithmetic requires finite numbers')?'arithmetic':
+  message.includes('logical operands must be boolean or NULL')?'nonboolean':
+  message.includes('requires a scalar value')?'nonscalar':
+  message.includes('ordering requires')?'incomparable':
+  message.includes('Unsupported MiniQuery function')?'unsupported-function':null;
+ assert(errorKind,'unclassified '+message);
+ return {kind:'error',stage,errorKind};
+}
+function evaluate(compile,expr,row){
+ let read;try{read=compile(expr)}catch(error){return failure(error,'compile')}
+ try{return output(read(row))}catch(error){return failure(error,'evaluate')}
+}
+const huge='9'.repeat(309);
+const almostMax='17976931348623157'+'0'.repeat(292);
+const cases=[
+ ['precedence','2 + 3 * 4 - 6 / 3 + 5 % 3'],
+ ['left-fold','10-3-2'], ['negative-remainder','-5 % 3'], ['positive-remainder','5 % -3'],
+ ['negative-zero-input','-0'], ['negative-zero-multiply','-0*2'], ['negative-zero-remainder','-4%2'],
+ ['negative-zero-divide','0/-2'], ['ordinary-fraction','1/3'], ['signed-zero-compare','-0 = 0'],
+ ['missing-null','missing + 2'], ['explicit-null','a + 2',{a:null}], ['field-number','a * 2',{a:3}],
+ ['left-null-type-skip','NULL + "x"'], ['right-null-type-skip','"x" + NULL'],
+ ['null-object-skip','a + NULL',{a:{nested:1}}], ['null-array-skip','NULL * a',{a:[1]}],
+ ['null-left-not-lazy','NULL + (1/0)'], ['null-right-not-lazy','(1/0) + NULL'],
+ ['null-equality-not-lazy','NULL = (1/0)'], ['null-order-not-lazy','(1/0) < NULL'],
+ ['division-zero','1/0'], ['zero-zero','0/0'], ['modulo-zero','1%0'], ['nonfinite-result',almostMax+' * 2'],
+ ['numeric-coercion-refused','a + 1',{a:'4'}], ['bool-coercion-refused','TRUE + 1'],
+ ['object-coercion-refused','a + 1',{a:{nested:1}}], ['array-coercion-refused','a + 1',{a:[1]}],
+ ['simple-null','CASE NULL WHEN NULL THEN 1 ELSE 2 END'],
+ ['simple-missing','CASE missing WHEN NULL THEN 1 ELSE 2 END'],
+ ['simple-strict','CASE a WHEN "1" THEN "string" WHEN 1 THEN "number" ELSE "other" END',{a:1}],
+ ['simple-first-match','CASE a WHEN 1 THEN 2 WHEN 1 THEN 3 ELSE 4 END',{a:1}],
+ ['simple-computed','CASE a+1 WHEN 2 THEN 3 ELSE 4 END',{a:1}],
+ ['simple-subject-error','CASE 1/0 WHEN NULL THEN 1 ELSE 2 END'],
+ ['searched-null-skips','CASE WHEN NULL THEN 1 WHEN TRUE THEN 2 END'],
+ ['searched-nonboolean','CASE WHEN 1 THEN 2 ELSE 3 END'],
+ ['searched-no-else','CASE WHEN FALSE THEN 1 END'],
+ ['searched-explicit-null','CASE WHEN FALSE THEN 1 ELSE NULL END'],
+ ['searched-selected','CASE WHEN a>1 THEN a*2 ELSE 3 END',{a:4}],
+ ['searched-lazy-then','CASE WHEN FALSE THEN 1/0 ELSE 2 END'],
+ ['searched-lazy-when','CASE WHEN TRUE THEN 1 WHEN 1/0 THEN 2 END'],
+ ['searched-lazy-else','CASE WHEN TRUE THEN 1 ELSE 1/0 END'],
+ ['searched-selected-error','CASE WHEN TRUE THEN 1/0 ELSE 2 END'],
+ ['simple-lazy-then','CASE 1 WHEN 2 THEN 1/0 ELSE 3 END'],
+ ['simple-lazy-when','CASE 1 WHEN 1 THEN 2 WHEN 1/0 THEN 3 END'],
+ ['simple-null-type-skip','CASE NULL WHEN a THEN 1 ELSE 2 END',{a:{nested:1}}],
+ ['case-nested','CASE WHEN TRUE THEN CASE 1 WHEN 1 THEN -0 ELSE 2 END END'],
+ ['case-boolean-predicate','CASE WHEN TRUE THEN a>0 ELSE FALSE END',{a:2}],
+ ['case-string-predicate','CASE WHEN TRUE THEN "yes" ELSE FALSE END'],
+ ['case-null-predicate','CASE WHEN FALSE THEN TRUE END'],
+ ['computed-order-object','(CASE WHEN TRUE THEN a END) < 5',{a:{x:1}}],
+ ['computed-order-mixed','(CASE WHEN TRUE THEN a END) < 5',{a:'4'}],
+ ['computed-order-numeric','(CASE WHEN TRUE THEN a+1 END) < 5',{a:3}],
+ ['computed-order-null-skip','(CASE WHEN FALSE THEN 1 END) < a',{a:[1]}],
+ ['computed-is-null','(CASE WHEN FALSE THEN 1 END) IS NULL'],
+ ['computed-is-true','(CASE WHEN TRUE THEN 1 END) IS TRUE'],
+ ['computed-compare','a*2 = CASE WHEN b THEN 4 ELSE 2 END',{a:2,b:true}],
+ ['lazy-logic-right','TRUE OR (1/0=1)'], ['logic-needs-right','NULL OR (1/0=1)'],
+ ['nonfinite-compile-in-lazy-branch','CASE WHEN FALSE THEN '+huge+' ELSE 1 END'],
+ ['unsupported-compile-in-lazy-branch','CASE WHEN FALSE THEN nope(1) ELSE 1 END'],
+ ['raw-document-result','CASE WHEN TRUE THEN a ELSE NULL END',{a:{x:1}}],
+ ['raw-array-result','CASE WHEN TRUE THEN a ELSE NULL END',{a:[1,2]}],
+ ['raw-case-is-null','(CASE WHEN TRUE THEN a ELSE NULL END) IS NULL',{a:{x:1}}],
+ ['raw-case-is-true','(CASE WHEN TRUE THEN a ELSE NULL END) IS TRUE',{a:[1,2]}],
+ ['raw-case-simple-error','CASE a WHEN 1 THEN 2 ELSE 3 END',{a:[1]}],
+];
+const rows=cases.map(([id,source,row={}])=>{const expr=parse(source);return {id,source,row,expression:evaluate(compileExpression,expr,row),predicate:evaluate(compilePredicate,expr,row)}});
+const result=JSON.stringify({revision:rev,blobs,rows},null,2)+'\n';
+const file=fileURLToPath(new URL('cases.json',import.meta.url));
+if(mode==='--write')writeFileSync(file,result);else assert.equal(readFileSync(file,'utf8'),result);
+const expected=result=>{
+ switch(result.kind){
+  case 'null':return '.Null';
+  case 'bool':return `.Bool{value:${result.value}}`;
+  case 'number':return `.Number{bits:${BigInt('0x'+result.bits)}u64}`;
+  case 'text':return `.Text{value:${JSON.stringify(result.value)}}`;
+  case 'document':return '.Document';
+  case 'error':{
+   if(result.stage==='compile')return result.errorKind==='nonscalar'?'.LowerNonFinite':'.LowerUnsupported';
+   const code={arithmetic:'Arithmetic',nonboolean:'NonBoolean',nonscalar:'NonScalar',incomparable:'Incomparable'}[result.errorKind];
+   assert(code);return `.${code}`;
+  }
+  default:throw new Error('unhandled expected outcome');
+ }
+};
+let blood='// Generated from pinned Wode actual parser/evaluator; do not hand edit.\nnamespace wood.lang.miniquery\n\n';
+blood+='priv enum SharedValueExpected{Null,Bool{value:bool},Number{bits:u64},Text{value:str},Document,LowerNonFinite,LowerUnsupported,Arithmetic,NonBoolean,NonScalar,Incomparable}\n';
+blood+='priv struct SharedValueCase{id:str,source:str,row:str,expression:SharedValueExpected,predicate:SharedValueExpected}\n';
+const groups=[];for(let i=0;i<rows.length;i+=16)groups.push(rows.slice(i,i+16));
+blood+='priv fn shared_value_groups()->u64{'+groups.length+'u64}\n';
+blood+='priv fn shared_value_cases(group:u64)->Vec<SharedValueCase>{match group{\n';
+groups.forEach((group,i)=>blood+='    '+i+'u64=>shared_value_group_'+i+'(),\n');
+blood+='    _=>[],\n}}\n';
+groups.forEach((group,i)=>blood+='priv fn shared_value_group_'+i+'()->Vec<SharedValueCase>{[\n'+group.map(r=>'    SharedValueCase{id:'+JSON.stringify(r.id)+',source:'+JSON.stringify(r.source)+',row:'+JSON.stringify(JSON.stringify(r.row))+',expression:'+expected(r.expression)+',predicate:'+expected(r.predicate)+'},').join('\n')+'\n]}\n');
+const bloodFile=fileURLToPath(new URL('../../pkg/lang/miniquery/shared_value_reference.blood',import.meta.url));
+if(mode==='--write')writeFileSync(bloodFile,blood);else assert.equal(readFileSync(bloodFile,'utf8'),blood);
+console.log(JSON.stringify({cases:rows.length,sha256:crypto.createHash('sha256').update(result).digest('hex'),bloodSha256:crypto.createHash('sha256').update(blood).digest('hex')}));

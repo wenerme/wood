@@ -1,0 +1,54 @@
+namespace wood.lang.miniquery
+
+priv fn shared_value_result(actual:Result<wood.query.expr.Scalar,wood.query.eval.Error>,expected:SharedValueExpected)->bool{
+    match expected{
+        .Null=>actual is .Ok{value:.Null},
+        .Bool{value}=>{if actual is .Ok{value:.Bool{value:other}}{other==value}else{false}},
+        .Number{bits}=>{if actual is .Ok{value:.Number{value}}{value.to_bits()==bits}else{false}},
+        .Text{value}=>{if actual is .Ok{value:.Text{value:other}}{other==value}else{false}},
+        // Wode returns array/object; this is deliberately a scalar result API.
+        .Document|.NonScalar=>actual is .Err(.NonScalar),
+        .Arithmetic=>actual is .Err(.Arithmetic),
+        .NonBoolean=>actual is .Err(.NonBoolean),
+        .Incomparable=>actual is .Err(.Incomparable),
+        _=>false,
+    }
+}
+priv fn shared_predicate_result(actual:Result<bool,wood.query.eval.Error>,expected:SharedValueExpected)->bool{
+    match expected{
+        .Bool{value}=>{if actual is .Ok{value:other}{other==value}else{false}},
+        .Arithmetic=>actual is .Err(.Arithmetic),
+        .NonBoolean=>actual is .Err(.NonBoolean),
+        .NonScalar=>actual is .Err(.NonScalar),
+        .Incomparable=>actual is .Err(.Incomparable),
+        _=>false,
+    }
+}
+test "actual pinned Wode arithmetic and CASE scalar and predicate result contracts" {
+    for group in 0u64..shared_value_groups(){
+        for c in shared_value_cases(group){
+            let native=parse_ast(c.source)?
+            let lowered:Result<wood.query.expr.Operand,LowerError> =try lower_expression(native)
+            match c.expression{
+                .LowerNonFinite=>assert lowered is .Err(.NonFiniteNumber),
+                .LowerUnsupported=>assert lowered is .Err{error:.Unsupported{feature:"function call"}},
+                _=>{
+                    let .Ok{value:operand}=lowered else{assert false;return}
+                    let program=wood.query.eval.compile_value(operand)?
+                    // JSON fixtures originate in the independent Wode oracle.
+                    let row=std.json.Value.parse(c.row)?
+                    let actual:Result<wood.query.expr.Scalar,wood.query.eval.Error> =try program.evaluate(row)
+                    let predicate:Result<bool,wood.query.eval.Error> =try program.matches(row)
+                    assert shared_value_result(actual,c.expression)
+                    assert shared_predicate_result(predicate,c.predicate)
+                },
+            }
+        }
+    }
+}
+test "legacy shared canonical formatter refuses computed operands explicitly" {
+    let operand=lower_expression(parse_ast("1+2")?)?
+    let expr:wood.query.expr.Expr=.TruthValue{operand}
+    let result:Result<str,FormatError> =try format(expr)
+    assert result is .Err(.ComputedOperand)
+}

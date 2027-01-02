@@ -13,6 +13,8 @@ pub enum Error {
     LikeOperand
     LikeWorkLimit
     UnpreparedPattern
+    Arithmetic
+    InvalidCase
 }
 
 /// Distinguishes own-property absence from explicit null before evaluation.
@@ -64,21 +66,41 @@ pub fn scalar_from_value(v: std.json.Value) -> wood.query.expr.Scalar fails { Er
 priv fn validate_scalar(v: wood.query.expr.Scalar) fails { Error } {
     if v is .Number {value} && !value.is_finite() {fail .InvalidNumber}
 }
-priv fn check_operand(v: wood.query.expr.Operand) fails { Error } {
+priv fn check_operand(v: wood.query.expr.Operand, depth:u64, mut patterns:Map<str,LikePattern>) fails { Error } {
+    if depth>64u64{fail .TooDeep}
     match v {
         .Field {path} => check_path(path)?,
         .Literal {value} => validate_scalar(value)?,
+        .Arithmetic{left,right,..}=>{check_operand(left.view(),depth+1u64,mut patterns)?;check_operand(right.view(),depth+1u64,mut patterns)?},
+        .Predicate{expression}=>check_expr(expression.view(),depth+1u64,mut patterns)?,
+        .SearchedCase{branches,otherwise}=>{
+            if branches.is_empty(){fail .InvalidCase}
+            for branch in branches{
+                check_expr(branch.condition.view(),depth+1u64,mut patterns)?
+                check_operand(branch.result.view(),depth+1u64,mut patterns)?
+            }
+            if otherwise is .Some(value){check_operand(value.view(),depth+1u64,mut patterns)?}
+        },
+        .SimpleCase{subject,branches,otherwise}=>{
+            if branches.is_empty(){fail .InvalidCase}
+            check_operand(subject.view(),depth+1u64,mut patterns)?
+            for branch in branches{
+                check_operand(branch.condition.view(),depth+1u64,mut patterns)?
+                check_operand(branch.result.view(),depth+1u64,mut patterns)?
+            }
+            if otherwise is .Some(value){check_operand(value.view(),depth+1u64,mut patterns)?}
+        },
     }
 }
 priv fn check_expr(v: wood.query.expr.Expr, depth: u64, mut patterns: Map<str,LikePattern>) fails { Error } {
     if depth > 64u64 {fail .TooDeep}
     match v {
         .Constant {..} => {},
-        .Compare {left,right,..} => {check_operand(left)?;check_operand(right)?},
-        .IsNull {operand,..} | .IsBoolean {operand,..} | .TruthValue {operand} => check_operand(operand)?,
-        .In {operand,values,..} => {check_operand(operand)?;for n in values {validate_scalar(n)?}},
+        .Compare {left,right,..} => {check_operand(left,depth,mut patterns)?;check_operand(right,depth,mut patterns)?},
+        .IsNull {operand,..} | .IsBoolean {operand,..} | .TruthValue {operand} => check_operand(operand,depth,mut patterns)?,
+        .In {operand,values,..} => {check_operand(operand,depth,mut patterns)?;for n in values {validate_scalar(n)?}},
         .Like {operand,pattern,..} => {
-            check_operand(operand)?
+            check_operand(operand,depth,mut patterns)?
             if !patterns.contains(pattern) {patterns.insert(pattern.clone(),LikePattern.compile(pattern))}
         },
         .All {items} | .Any {items} => {for item in items {check_expr(item,depth+1u64,mut patterns)?}},
@@ -98,26 +120,28 @@ pub fn compile(expr: wood.query.expr.Expr) -> Predicate fails { Error } {
     check_expr(expr,0u64,mut patterns)?
     Predicate {expr: expr.clone(),patterns:move patterns}
 }
-priv fn read_operand(v: wood.query.expr.Operand, row: std.json.Value) -> wood.query.expr.Scalar fails { Error } {
+priv fn read_operand(v: wood.query.expr.Operand, row: std.json.Value,patterns:Map<str,LikePattern>) -> wood.query.expr.Scalar fails { Error } {
     match v {
         .Literal {value} => value.clone(),
         .Field {path} => match resolve_at(row,path,0u64)? {
             .Missing | .Null => .Null,
             .Value {value} => scalar_from_value(value)?,
         },
+        _=>read_scalar(read_value(v,row,patterns)?)?,
     }
 }
-priv fn is_null(v: wood.query.expr.Operand, row: std.json.Value) -> bool fails { Error } {
+priv fn is_null(v: wood.query.expr.Operand, row: std.json.Value,patterns:Map<str,LikePattern>) -> bool fails { Error } {
     match v {
         .Literal {value} => value is .Null,
         .Field {path} => match resolve_at(row,path,0u64)? {
             .Missing | .Null => true,
             .Value {..} => false,
         },
+        _=>read_is_null(read_value(v,row,patterns)?),
     }
 }
 
-priv fn is_boolean(v: wood.query.expr.Operand, row: std.json.Value, expected: bool) -> bool fails { Error } {
+priv fn is_boolean(v: wood.query.expr.Operand, row: std.json.Value, expected: bool,patterns:Map<str,LikePattern>) -> bool fails { Error } {
     match v {
         .Literal {value:.Bool{value}} => value==expected,
         .Literal {..} => false,
@@ -125,6 +149,7 @@ priv fn is_boolean(v: wood.query.expr.Operand, row: std.json.Value, expected: bo
             .Value {value:.Bool{value}} => value==expected,
             _ => false,
         },
+        _=>read_is_boolean(read_value(v,row,patterns)?,expected),
     }
 }
 
@@ -191,51 +216,59 @@ priv fn membership(a: wood.query.expr.Scalar, values: Vec<wood.query.expr.Scalar
     }
     if saw_null {.Unknown} else {.False}
 }
-priv fn evaluate(v: wood.query.expr.Expr,row: std.json.Value,patterns: Map<str,LikePattern>) -> wood.query.expr.Truth fails { Error } {
+priv fn evaluate(v: wood.query.expr.Expr,row: std.json.Value,patterns: Map<str,LikePattern>,value_mode:bool) -> wood.query.expr.Truth fails { Error } {
     match v {
         .Constant {value} => wood.query.expr.Truth.of(value),
         .Compare {op,left,right} => {
             // Null comparison short-circuit also applies to non-scalar rows.
-            if is_null(left,row)? || is_null(right,row)? {return .Unknown}
-            compare(op,read_operand(left,row)?,read_operand(right,row)?)?
+            if value_mode||operand_computed(left)||operand_computed(right){
+                let a=read_value(left,row,patterns)?
+                let b=read_value(right,row,patterns)?
+                read_compare(op,a,b)?
+            }else{
+                if is_null(left,row,patterns)? || is_null(right,row,patterns)? {return .Unknown}
+                compare(op,read_operand(left,row,patterns)?,read_operand(right,row,patterns)?)?
+            }
         },
-        .IsNull {operand,negate} => wood.query.expr.Truth.of(is_null(operand,row)?!=negate),
-        .IsBoolean {operand,value,negate} => wood.query.expr.Truth.of(is_boolean(operand,row,value)?!=negate),
-        .TruthValue {operand} => match read_operand(operand,row)? {
-            .Null => .Unknown,
-            .Bool {value} => wood.query.expr.Truth.of(value),
-            _ => fail .NonBoolean,
+        .IsNull {operand,negate} => wood.query.expr.Truth.of(is_null(operand,row,patterns)?!=negate),
+        .IsBoolean {operand,value,negate} => wood.query.expr.Truth.of(is_boolean(operand,row,value,patterns)?!=negate),
+        .TruthValue {operand} => if value_mode||operand_computed(operand){read_truth(read_value(operand,row,patterns)?)?}else{
+            match read_operand(operand,row,patterns)? {
+                .Null => .Unknown,
+                .Bool {value} => wood.query.expr.Truth.of(value),
+                _ => fail .NonBoolean,
+            }
         },
         .In {operand,values,negate} => {
-            let truth:wood.query.expr.Truth=if values.is_empty() {.False} else {membership(read_operand(operand,row)?,values)}
+            let truth:wood.query.expr.Truth=if values.is_empty() {.False} else {membership(read_operand(operand,row,patterns)?,values)}
             if negate {truth.not()} else {truth}
         },
         .Like {operand,pattern,negate} => {
-            let value=read_operand(operand,row)?
+            let value=read_operand(operand,row,patterns)?
             if value is .Null {return .Unknown}
             let .Text{value:value_text}=value else {fail .LikeOperand}
             let .Some(prepared)=patterns.get_view(pattern) else {fail .UnpreparedPattern}
             wood.query.expr.Truth.of(prepared.matches(value_text)?!=negate)
         },
-        .Not {operand} => evaluate(operand.view(),row,patterns)?.not(),
+        .Not {operand} => evaluate(operand.view(),row,patterns,value_mode)?.not(),
         .All {items} => {
             let unknown=false
             for item in items {
-                match evaluate(item,row,patterns)? {.False=>return .False,.Unknown=>{unknown=true},.True=>{}}
+                match evaluate(item,row,patterns,value_mode)? {.False=>return .False,.Unknown=>{unknown=true},.True=>{}}
             }
             if unknown {.Unknown}else{.True}
         },
         .Any {items} => {
             let unknown=false
             for item in items {
-                match evaluate(item,row,patterns)? {.True=>return .True,.Unknown=>{unknown=true},.False=>{}}
+                match evaluate(item,row,patterns,value_mode)? {.True=>return .True,.Unknown=>{unknown=true},.False=>{}}
             }
             if unknown {.Unknown}else{.False}
         },
     }
 }
 pub fn Predicate.evaluate(p: Predicate,row: std.json.Value) -> wood.query.expr.Truth fails { Error } {
-    evaluate(p.expr,row,p.patterns)?
+    evaluate(p.expr,row,p.patterns,false)?
 }
 pub fn Predicate.matches(p: Predicate,row: std.json.Value) -> bool fails { Error } {
     p.evaluate(row)? == wood.query.expr.Truth.True

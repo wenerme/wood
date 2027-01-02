@@ -13,9 +13,29 @@ pub enum Scalar {
 pub struct Path { pub segments: Vec<str> }
 pub fn Path.new(segments: Vec<str>) -> Path { Path {segments: segments.clone()} }
 
+/// Portable scalar expressions and references. Field reads may retain a
+/// raw non-scalar row value until an operation requires scalar conversion.
+/// Computed expressions reuse the existing predicate model through Box.
 pub enum Operand {
     Field { path: Path }
     Literal { value: Scalar }
+    Arithmetic { op: ArithmeticOp, left: Box<Operand>, right: Box<Operand> }
+    /// A predicate produces a boolean or NULL value.
+    Predicate { expression: Box<Expr> }
+    /// Test conditions in order and evaluate only the selected result.
+    SearchedCase { branches: Vec<SearchedBranch>, otherwise: Option<Box<Operand>> }
+    /// Evaluate the subject once, then compare each WHEN by nullable equality.
+    SimpleCase { subject: Box<Operand>, branches: Vec<SimpleBranch>, otherwise: Option<Box<Operand>> }
+}
+@derive(Copy, Eq, Show)
+pub enum ArithmeticOp { Add, Subtract, Multiply, Divide, Remainder }
+pub struct SearchedBranch {
+    pub condition: Box<Expr>
+    pub result: Box<Operand>
+}
+pub struct SimpleBranch {
+    pub condition: Box<Operand>
+    pub result: Box<Operand>
 }
 @derive(Copy, Eq, Show)
 pub enum CompareOp { Eq, Ne, Lt, Le, Gt, Ge }

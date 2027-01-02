@@ -210,3 +210,9 @@ miniquery-native-format-reference wode:
 
 json-decimal-reference:
     python3 scripts/check-json-decimal.py
+
+miniquery-shared-value-reference wode:
+    node tools/miniquery-shared-value/oracle.mjs "{{wode}}" --check
+
+miniquery-resource-boundary-reference wode:
+    node tools/miniquery-resource-boundary/oracle.mjs "{{wode}}"

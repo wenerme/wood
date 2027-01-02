@@ -1,0 +1,113 @@
+namespace wood.query.eval
+
+// A raw field read must not coerce arrays/objects/numbers before an
+// operation determines whether a scalar is needed. A calculated scalar
+// retains native binary64 bits, including negative zero, without JSON.
+priv enum ReadValue{
+    Scalar{value:wood.query.expr.Scalar}
+    Raw{value:std.json.Value}
+}
+priv fn read_is_null(v:ReadValue)->bool{
+    v is .Scalar{value:.Null}||v is .Raw{value:.Null}
+}
+priv fn read_is_boolean(v:ReadValue,expected:bool)->bool{
+    match v{
+        .Scalar{value:.Bool{value}}=>value==expected,
+        .Raw{value:.Bool{value}}=>value==expected,
+        _=>false,
+    }
+}
+priv fn read_scalar(v:ReadValue)->wood.query.expr.Scalar fails {Error}{
+    match v{.Scalar{value}=>value.clone(),.Raw{value}=>scalar_from_value(value)?}
+}
+priv fn read_truth(v:ReadValue)->wood.query.expr.Truth fails {Error}{
+    if read_is_null(v){return .Unknown}
+    if read_is_boolean(v,true){return .True}
+    if read_is_boolean(v,false){return .False}
+    fail .NonBoolean
+}
+priv fn truth_read(v:wood.query.expr.Truth)->ReadValue{
+    match v{
+        .Unknown=>.Scalar{value:.Null},
+        .True=>.Scalar{value:.Bool{value:true}},
+        .False=>.Scalar{value:.Bool{value:false}},
+    }
+}
+priv fn numeric(v:ReadValue)->f64 fails {Error}{
+    let scalar=read_scalar(v) catch {_=>fail .Arithmetic}
+    let .Number{value}=scalar else{fail .Arithmetic}
+    if !value.is_finite(){fail .Arithmetic}
+    value
+}
+priv fn arithmetic(op:wood.query.expr.ArithmeticOp,a:ReadValue,b:ReadValue)->ReadValue fails {Error}{
+    if read_is_null(a)||read_is_null(b){return .Scalar{value:.Null}}
+    let x=numeric(a)?
+    let y=numeric(b)?
+    if (op==.Divide||op==.Remainder)&&y==0.0{fail .Arithmetic}
+    let value=match op{.Add=>x+y,.Subtract=>x-y,.Multiply=>x*y,.Divide=>x/y,.Remainder=>x%y}
+    if !value.is_finite(){fail .Arithmetic}
+    .Scalar{value:.Number{value}}
+}
+priv fn read_compare(op:wood.query.expr.CompareOp,a:ReadValue,b:ReadValue)->wood.query.expr.Truth fails {Error}{
+    if read_is_null(a)||read_is_null(b){return .Unknown}
+    if op==.Eq||op==.Ne{return compare(op,read_scalar(a)?,read_scalar(b)?)?}
+    // Ordering is defined only for two strings or two finite numbers.
+    // Preserve the legacy direct-field error behavior in evaluate's old
+    // branch; this is the explicit Wode value-mode contract.
+    let left=read_scalar(a) catch {_=>fail .Incomparable}
+    let right=read_scalar(b) catch {_=>fail .Incomparable}
+    compare(op,left,right)?
+}
+priv fn operand_computed(value:wood.query.expr.Operand)->bool{
+    !(value is .Field{..}||value is .Literal{..})
+}
+priv fn read_value(operand:wood.query.expr.Operand,row:std.json.Value,patterns:Map<str,LikePattern>)->ReadValue fails {Error}{
+    match operand{
+        .Literal{value}=>.Scalar{value:value.clone()},
+        .Field{path}=>match resolve_at(row,path,0u64)?{
+            .Missing|.Null=>.Scalar{value:.Null},
+            .Value{value}=>.Raw{value:value.clone()},
+        },
+        .Arithmetic{op,left,right}=>{
+            let a=read_value(left.view(),row,patterns)?
+            let b=read_value(right.view(),row,patterns)?
+            arithmetic(op,a,b)?
+        },
+        .Predicate{expression}=>truth_read(evaluate(expression.view(),row,patterns,true)?),
+        .SearchedCase{branches,otherwise}=>{
+            for branch in branches{
+                if evaluate(branch.condition.view(),row,patterns,true)?==wood.query.expr.Truth.True{
+                    return read_value(branch.result.view(),row,patterns)?
+                }
+            }
+            if otherwise is .Some(value){read_value(value.view(),row,patterns)?}else{.Scalar{value:.Null}}
+        },
+        .SimpleCase{subject,branches,otherwise}=>{
+            let value=read_value(subject.view(),row,patterns)?
+            for branch in branches{
+                let condition=read_value(branch.condition.view(),row,patterns)?
+                if read_compare(.Eq,value,condition)?==wood.query.expr.Truth.True{
+                    return read_value(branch.result.view(),row,patterns)?
+                }
+            }
+            if otherwise is .Some(value){read_value(value.view(),row,patterns)?}else{.Scalar{value:.Null}}
+        },
+    }
+}
+/// Compile reusable scalar-producing operations independently of MiniQuery
+/// parsing. Raw document or array final values are not scalar outputs.
+pub struct ValueProgram{priv operand:wood.query.expr.Operand,priv patterns:Map<str,LikePattern>}
+pub fn compile_value(operand:wood.query.expr.Operand)->ValueProgram fails {Error}{
+    let patterns=Map.new<str,LikePattern>()
+    check_operand(operand,0u64,mut patterns)?
+    ValueProgram{operand:operand.clone(),patterns:move patterns}
+}
+/// Scalar-only public result. An array/object may appear in a subexpression
+/// tested for NULL or Boolean, but is rejected as a final scalar result.
+pub fn ValueProgram.evaluate(program:ValueProgram,row:std.json.Value)->wood.query.expr.Scalar fails {Error}{
+    read_scalar(read_value(program.operand,row,program.patterns)?)?
+}
+/// True only matches; false and unknown do not. No truthiness coercion.
+pub fn ValueProgram.matches(program:ValueProgram,row:std.json.Value)->bool fails {Error}{
+    read_truth(read_value(program.operand,row,program.patterns)?)?==wood.query.expr.Truth.True
+}

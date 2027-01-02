@@ -139,3 +139,18 @@ ownership without an unneeded general expression VM.
 ### Predicate context and exact boolean tests
 
 The shared `Expr.TruthValue` accepts bool or NULL as logical operands. Other reached values produce a typed error rather than coercing truthiness. `Expr.IsBoolean` is an exact, two-valued test of the JSON type and boolean value; an object, array, number, string, missing field or null is neither true nor false. Negation reverses that exact test. These contracts also support the MiniQuery frontend: see [MiniQuery](miniquery.md).
+
+
+## Shared scalar expressions
+
+`wood.query.expr.Operand` includes typed computed arithmetic, CASE and
+predicate-valued operands, compiled with `wood.query.eval.compile_value`.
+The existing predicate evaluator and shared field resolution remain the
+implementation boundary. `ValueProgram.evaluate` returns a scalar;
+`matches` wraps strict boolean/null predicate semantics. The program is
+portable and parser-independent; the `examples/shared-value` importer
+exercises direct construction and execution without a parser dependency.
+The MiniQuery native AST offers separate opt-in lowering via
+`lower_expression`; legacy `lower_predicate` is unchanged. Raw final arrays
+and objects, arbitrary functions and other unsupported value constructs
+fail explicitly. There is no universal dynamic runtime or new host effect.
