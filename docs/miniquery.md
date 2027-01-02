@@ -98,6 +98,20 @@ expression coverage. The next actual Wode closure adds Values, List,
 AnyValue and FunctionCall, for 18 unmodified original rules with 17 trusted
 code-site bindings. Native and freestanding WASM agree with pinned Peggy
 5.1.1 on all 1,017 cases (718 accepted, 299 rejected), including nested
-scope, trailing delimiters, comments and rollback. Main's 45-rule closure
-and the full 53-rule grammar remain future work; do not substitute the
-bootstrap handwritten public parser. See tools/peg-wode-miniquery-values.
+scope, trailing delimiters, comments and rollback. Main's 45-rule closure and the full 53-rule grammar remain future work;
+do not substitute the bootstrap handwritten public parser. See
+tools/peg-wode-miniquery-values.
+
+
+The experimental original Expr closure now preserves all 43 transitively
+required Wode rules (including nested parentheses, CASE, logical,
+comparison and arithmetic forms). The same 43-rule closure serves six
+expression start rules; it uses 43 exact lexical bindings, not rewritten
+grammar. The independently extracted Peggy 5.1.1 fixture has 327 cases
+(281 accepted, 46 rejected), including 48 literal Wode test inputs. Native
+and freestanding WASM execute all cases with exact normalized captures and
+resource checks. The current generator accepts all bindings without any
+additional admission change. This is a fixture-level parser proof, not a
+replacement public typed MiniQuery AST, evaluation implementation, full
+Main/QueryExpr parser or complete 53-rule grammar. See
+`tools/peg-wode-miniquery-expr` for provenance and reproduction.
