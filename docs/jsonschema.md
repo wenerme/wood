@@ -143,7 +143,7 @@ match or a structured `ValidationError`. The supported constraints are:
 - `minItems`/`maxItems`, `minProperties`/`maxProperties`,
   `minLength`/`maxLength`, and exact `uniqueItems`.
 - Match-count applicator `contains`, with `minContains` and `maxContains`,
-  plus local `unevaluatedItems` and `unevaluatedProperties` coverage
+  plus local and successful-allOf `unevaluatedItems` and `unevaluatedProperties` coverage
   (restricted combinations below).
 - Logical applicators `allOf`, `anyOf`, `oneOf`, `not` and conditional
   `if`, `then`, `else`.
@@ -160,7 +160,8 @@ is deliberately stricter than a general dialect implementation that can treat
 unknown vocabulary as annotations. External and non-schema-location references,
 resource IDs, dynamic anchors/references, legacy dependencies, format assertions,
 regex/patterns, legacy array-form items, additionalItems,
-cross-applicator unevaluatedItems/unevaluatedProperties and any other keyword are currently
+cross-applicator unevaluatedItems/unevaluatedProperties outside the successful allOf subset
+and any other keyword are currently
 unsupported. Representation remains able to carry these keywords. Invalid
 keyword shapes return `InvalidSchema`. An invalid or duplicate member in
 a `type` array or `required` now points to its exact index (not the whole
@@ -188,8 +189,8 @@ caught errors; attempted branches share one monotonically consumed work
 budget. Unsupported, invalid-schema and limit errors are not negated or
 treated as a non-match. Keywords in different branches do not merge property
 sets: additionalProperties uses only its own schema object's properties.
-No cross-applicator unevaluatedProperties/unevaluatedItems annotation
-collection is provided; only the local array/object coverage subsets below are supported.
+Only local and successful-allOf unevaluatedProperties/unevaluatedItems
+coverage is provided; no general annotation collection is implemented.
 
 ### Local references (bounded, self-contained)
 
@@ -324,7 +325,7 @@ elements occur. Mismatch paths contain the positional schema index or the
 tail schema location and actual instance index. Resource exhaustion
 propagates from all recursive evaluations. No annotations are produced;
 legacy array-form items is invalid, and additionalItems and
-cross-applicator unevaluatedItems remain unsupported.
+cross-applicator unevaluatedItems outside the successful allOf subset remain unsupported.
 
 The pinned [items.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/items.json)
 and 2020-12 prefix sections of [uniqueItems.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/uniqueItems.json)
@@ -391,7 +392,7 @@ Missing-dependent diagnostics identify the would-be member instance path
 and the trigger/list index in the schema; dependent subschemas report
 their actual recursive mismatch. Empty names, Unicode and JSON Pointer
 escaping retain exact semantics. Legacy `dependencies` and
-cross-applicator unevaluatedProperties remain unsupported. These keywords can be authored
+cross-applicator unevaluatedProperties outside the successful allOf subset remain unsupported. These keywords can be authored
 with the existing `Schema.with_keyword` representation API.
 
 52 selected modern official raw vectors from pinned
@@ -905,7 +906,7 @@ assertions, independent of object member order. Successful negation
 (`not`) contributes no evaluated-index annotations.
 
 The bounded validator **rejects** `unevaluatedItems` when adjacent to
-`allOf`, `anyOf`, `oneOf`, `if`, `then`, `else`, `$ref` or
+`anyOf`, `oneOf`, `if`, `then`, `else`, `$ref` or
 `dependentSchemas`. Those same-instance cross-schema combinations need
 annotation collection that Wood does not implement. This conservative
 restriction applies even when a particular combination would be harmless.
@@ -963,15 +964,16 @@ The implementation uses the shared schema budget and recursion depth,
 charges name lookups and escaped-path construction, and allocates no
 global evaluated-member set.
 
-The same conservative local restriction as unevaluatedItems applies:
-adjacent `allOf`, `anyOf`, `oneOf`, `if`, `then`, `else`,
+The same conservative restriction as unevaluatedItems applies:
+adjacent `anyOf`, `oneOf`, `if`, `then`, `else`,
 `$ref` or `dependentSchemas` combined with
 `unevaluatedProperties` fails preflight as Unsupported. Pattern-based
 coverage remains unsupported because `patternProperties` is not admitted.
 These restrictions apply even when specific combinations would be harmless.
 Separate nested local schemas may still use their own supported coverage;
-they do not see annotations from siblings, cousin schemas, outer schema
-objects, or evaluations at other instance locations. This is not general
+they do not see annotations from cousins, outer schema objects, or
+evaluations at other instance locations. Successful adjacent allOf
+conjunctions are supported as described below. This is not general
 annotation collection, and it never loads external resources.
 
 Independent jsonschema 4.26.0 comparison covers 37 pinned raw vectors from
@@ -983,3 +985,49 @@ retrieval. Cross-applicator refusal, malformed subschema, unsupported
 patternProperties, work exhaustion and prepared-schema reuse are tested
 separately. No unsupported combination is silently accepted as if these
 were complete Draft 2020-12 annotation semantics.
+
+
+### Successful conjunction coverage
+
+The bounded unevaluatedItems/unevaluatedProperties subset additionally
+supports evaluated coverage from adjacent successful `allOf`
+conjunctions. All ordinary sibling assertions, including every allOf
+branch, must succeed before checking any remaining index/member. The
+conjunction contributes the union of coverage from its successful
+branches, recursively through nested allOf at the same instance location.
+
+For array elements, each branch may contribute its local `prefixItems`,
+`items`, matching `contains` children, and successful
+`unevaluatedItems`. For object members, each branch contributes local
+`properties`, explicit `additionalProperties`, and successful
+`unevaluatedProperties`. A successful branch containing the relevant
+unevaluated keyword covers its still-uncovered elements alongside its
+ordinary coverage. Boolean `true` contributes no coverage; a failing branch
+makes allOf fail normally. Negation annotations remain discarded and
+child-instance evaluation does not mark an enclosing index/member.
+
+Preflight rejects `anyOf`, `oneOf`, `if`, `then`, `else`, `$ref` and
+`dependentSchemas` along the same-instance allOf coverage path, including
+nested conjunction branches. The same keywords can still occur in a
+separate child-instance schema, or within negation where their annotations
+are ignored, subject to ordinary validator limits. Regex, patternProperties,
+dynamic/resource scopes, and external loading remain unsupported.
+This is not a general annotation collection engine.
+
+No persistent set or index is constructed: after direct local coverage,
+remaining indices/members query the successful adjacent conjunctions
+recursively, including re-evaluating relevant contains candidates.
+Every branch, key lookup, escaped path and nested validation spends the
+same shared work budget and obeys existing depth limits. Resource errors
+are never treated as nonmatches. AllOf-free local documents retain their
+existing preflight lookup order and logical evaluation work.
+No performance claim is made; large conjunctive schemas can exhaust work.
+
+Independent jsonschema 4.26.0 comparison covers 26 exact raw official
+vectors from pinned [unevaluatedItems.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/unevaluatedItems.json)
+(10) and [unevaluatedProperties.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/unevaluatedProperties.json)
+(16), plus 14 Wood controls. The cases include nested tuple/property
+coverage, multiple contains, additional/unevaluated branches, boolean
+branches, failed inner constraints and isolated child-instance locations.
+Unsupported same-instance combinations, canonical diagnostics and failure
+under bounded recursive contains are separate Wood controls.

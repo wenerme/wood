@@ -1,11 +1,22 @@
 namespace wood.jsonschema
 
-// This intentionally implements only same-schema object/array coverage. These
-// same-instance applicators can contribute annotations from other schema
-// objects and require annotation collection not yet implemented. "not"
+// Explicitly admit local coverage and successful allOf conjunctions.
+// Other same-instance applicators can contribute annotations requiring
+// branch selection or reference tracking not implemented here. "not"
 // is allowed because its annotations are discarded by definition.
-priv fn preflight_local_unevaluated(root:std.json.Value,schema:std.json.Value,nested:std.json.Value,path:str,mut budget:u64) fails {ValidationError} {
-    for adjacent in ["allOf","anyOf","oneOf","if","then","else","$$ref","dependentSchemas"] {
+priv fn preflight_local_unevaluated(root:std.json.Value,schema:std.json.Value,nested:std.json.Value,sp:str,path:str,mut budget:u64) fails {ValidationError} {
+    // Keep the original allOf-free logical lookup cost/order.
+    lookup_cost(schema,"allOf",mut budget)?
+    if schema.get_view("allOf") is .Some(branches) {
+        if branches is .List{items} {
+            let branch_path=coverage_path(sp,"allOf",mut budget)?
+            for i in 0u64..items.len() {
+                let child=coverage_path(branch_path,std.text.show(i),mut budget)?
+                preflight_coverage_branch(items.get(i),child,1u64,mut budget)?
+            }
+        }
+    }
+    for adjacent in ["anyOf","oneOf","if","then","else","$$ref","dependentSchemas"] {
         lookup_cost(schema,adjacent,mut budget)?
         if schema.get_view(adjacent).is_some(){fail .Unsupported{schema_path:path.clone()}}
     }
@@ -14,10 +25,10 @@ priv fn preflight_local_unevaluated(root:std.json.Value,schema:std.json.Value,ne
 
 // Called only after all ordinary sibling assertions have succeeded.
 // Coverage here is local: prefixItems covers its existing prefix, items
-// covers all remaining indices, contains covers matching children. No
-// annotations are returned or propagated across schema-object boundaries.
+// covers all remaining indices, contains covers matching children.
+// Adjacent successful allOf branches can also cover individual indices.
 priv fn evaluate_local_unevaluated(root:std.json.Value,schema:std.json.Value,nested:std.json.Value,
-    value:std.json.Value,sp:str,ip:str,depth:u64,mut budget:u64,
+    value:std.json.Value,sp:str,ip:str,depth:u64,has_all_of:bool,mut budget:u64,
 )->Option<Nonmatch> fails {ValidationError} {
     let .List{items}=value else {return .None}
     spend(mut budget,sp.len()+17u64)?
@@ -49,6 +60,9 @@ priv fn evaluate_local_unevaluated(root:std.json.Value,schema:std.json.Value,nes
                 continue
             }
         }
+        if has_all_of {
+            if allof_item_covered(root,schema,items.get(i),i,sp,child_path,depth,mut budget)?{continue}
+        }
         if evaluate_at(root,nested,items.get(i),path,child_path,depth+1u64,mut budget)? is .Some(f){return .Some(f)}
     }
     .None
@@ -59,9 +73,10 @@ priv fn evaluate_local_unevaluated(root:std.json.Value,schema:std.json.Value,nes
 // properties marks existing members with matching names, and an explicit
 // additionalProperties marks all other members in this local schema.
 // required, propertyNames and dependentRequired do not mark any member.
-// Pattern-based and cross-schema coverage are not admitted by this subset.
+// Successful adjacent allOf branches can also cover members; pattern-based
+// and other cross-applicator coverage remain unsupported.
 priv fn evaluate_local_unevaluated_properties(root:std.json.Value,schema:std.json.Value,nested:std.json.Value,
-    value:std.json.Value,sp:str,ip:str,depth:u64,mut budget:u64,
+    value:std.json.Value,sp:str,ip:str,depth:u64,has_all_of:bool,mut budget:u64,
 )->Option<Nonmatch> fails {ValidationError} {
     let .Object{keys,values}=value else {return .None}
     spend(mut budget,sp.len()+22u64)?
@@ -76,6 +91,9 @@ priv fn evaluate_local_unevaluated_properties(root:std.json.Value,schema:std.jso
         if properties is .Some(known) {
             lookup_cost(known,name,mut budget)?
             if known.get_view(name).is_some(){continue}
+        }
+        if has_all_of {
+            if allof_property_covered(schema,name,sp,depth,mut budget)?{continue}
         }
         spend(mut budget,ip.len()+2u64*name.len()+1u64)?
         let child_path=pointer(ip,name)
