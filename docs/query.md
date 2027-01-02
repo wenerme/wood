@@ -261,12 +261,12 @@ condition extraction plus prior doc queries execute without the parser;
 the complete oracle matrix was Native-only, not full corpus WASM or hosted
 browser. No timing claimed.
 
-## Optional Document Query → MiniQuery text bridge (source candidate)
+## Optional Document Query → MiniQuery text bridge
 
 `wood.query.doc.miniquery` is an optional integration package, not a dependency
 of the portable document/IR/evaluator packages. It depends on `wood.query.doc`,
 `wood.query.expr` and `wood.lang.miniquery`; the existing document and language
-packages do not acquire a dependency on one another. The nested physical
+packages do not acquire a runtime dependency on one another. The nested physical
 package keeps parser and native formatter dependencies out of callers that
 only evaluate documents.
 
@@ -310,6 +310,20 @@ node tools/query-compat/document-format.mjs /path/to/pinned/wode --check
 
 The independent `examples/query-doc-miniquery` consumer imports only the
 optional bridge and JSON. The existing parser-free query-doc example and
-package requirements stay unchanged. Source and actual Wode oracle evidence
-only at this stage; no Blood compiler, Native/WASM, browser or performance
-claim for this integration until validated.
+package requirements stay unchanged. Actual verification with pinned Blood
+0.0.30 (#b47e811c), source base 43deea8: check accepted, lint zero findings;
+bridge Native 3/3 (100 exact ordered strings, 32 query rejections and a
+verified actual native readback resource limit refusing the whole result),
+parser-free Document Query Native 12/12, independent bridge example Native
+1/1. Nested package source isolation was confirmed by compilation: the
+parent document package and language package manifests and parent lowerer
+were byte-identical to the input checkout. Same-op flattening borrows the
+original group tree directly into owned output (rather than build/move
+intermediate groups), and the compiler accepts its ownership conventions.
+
+Final freestanding release `wasm32-unknown-unknown` importer 480,666 bytes,
+SHA-256 `1eb8242184aee65eed84f805b141843d925bcca49f6c819158ae432f96fcefa9`,
+zero imports, Wasmtime 52.0.1 and Node WebAssembly both returned 1. Representative
+ordered root-list conditions, `$all`/`$size` and same-op nested AND formatting
+are exercised. The full 74-input fixture was Native-only, not complete
+corpus WASM or hosted browser. No performance timing was performed.

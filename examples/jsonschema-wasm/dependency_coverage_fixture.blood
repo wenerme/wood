@@ -1,0 +1,17 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn dependency_coverage_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"properties":{"a":true},"dependentSchemas":{"a":{"properties":{"b":true}}},"unevaluatedProperties":false}"#)?
+    let prepared=wood.jsonschema.prepare_schema(move schema,100000u64)?
+    wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"{"a":null,"b":1}"#)?,100000u64)?
+    let absent=try {wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"{"b":1}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/b"&&schema_path=="/unevaluatedProperties"&&keyword=="false",_=>?,
+    }
+    let trigger=wood.jsonschema.Schema.parse(r#"{"dependentSchemas":{"a":{"properties":{"b":true}}},"unevaluatedProperties":false}"#)?
+    let unmarked=try {wood.jsonschema.validate(trigger,std.json.Value.parse(r#"{"a":null,"b":1}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/a"&&schema_path=="/unevaluatedProperties"&&keyword=="false",_=>?,
+    }
+    absent&&unmarked
+}
+
+test "portable dependency coverage requires present trigger but does not mark it" {assert dependency_coverage_fixture()?}

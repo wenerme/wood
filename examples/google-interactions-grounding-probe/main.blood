@@ -1,0 +1,25 @@
+namespace wood.examples.google_interactions_grounding_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let call=wood.api.google.interactions.Step.GoogleSearchCall{
+        value:wood.api.google.interactions.GoogleSearchCall.new(
+            wood.api.google.interactions.GoogleSearchArguments{queries:.Set{value:["offline"]}},"call1")
+    }
+    if call.encode()?!=r#"{"arguments":{"queries":["offline"]},"id":"call1","type":"google_search_call"}"#{return false}
+    let result=wood.api.google.interactions.Delta.UrlContextResult{
+        value:wood.api.google.interactions.UrlContextResultDelta.new([
+            wood.api.google.interactions.UrlContextResult{status:.Set{value:.Paywall},url:.Set{value:"fixture:url"}}])
+    }
+    let expected=r#"{"result":[{"status":"paywall","url":"fixture:url"}],"type":"url_context_result"}"#
+    if result.encode()?!=expected{return false}
+    let round=wood.api.google.interactions.Delta.decode(expected)?
+    let .UrlContextResult{value:typed}=round else {return false}
+    let .Set{value:status}=typed.result[0].status else {return false}
+    status.wire()=="paywall" && typed.result[0].url==.Set{value:"fixture:url"}
+}
+@export("wood_google_interactions_grounding_probe")
+pub fn wood_google_interactions_grounding_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Google and URL context grounding metadata" {assert probe()?}

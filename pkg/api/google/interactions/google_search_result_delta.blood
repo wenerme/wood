@@ -1,0 +1,31 @@
+namespace wood.api.google.interactions
+
+/// Native result delta; no required call_id in this contract.
+pub struct GoogleSearchResultDelta {
+    /// Ordered provider observations; required, empty allowed.
+    pub result:Vec<GoogleSearchResult>
+    pub is_error:std.FieldPatch<bool> = .Unchanged
+    pub signature:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn GoogleSearchResultDelta.new(result:Vec<GoogleSearchResult>)->GoogleSearchResultDelta{GoogleSearchResultDelta{result:result.clone()}}
+priv fn google_search_result_delta_fields()->Vec<str>{["is_error","result","signature","type"]}
+pub fn GoogleSearchResultDelta.from_value(v:std.json.Value)->GoogleSearchResultDelta fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="google_search_result"{fail .WrongProtocol{expected:"google_search_result"}}
+    GoogleSearchResultDelta{
+        result:read_google_search_results(v)?,
+        is_error:wood.api.wire.field_bool(v,"is_error")?,
+        signature:wood.api.wire.field_string(v,"signature")?,
+        extensions:wood.api.wire.Extensions.from_object(v,google_search_result_delta_fields())?
+    }
+}
+pub fn GoogleSearchResultDelta.to_value(v:GoogleSearchResultDelta)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_function_bool(mut b,"is_error",v.is_error)
+    emit_google_search_results(mut b,v.result)?
+    emit_string(mut b,"signature",v.signature)
+    b.push("type",.Str{value:"google_search_result"})
+    v.extensions.merge(b.finish(),google_search_result_delta_fields())?
+}
+pub fn GoogleSearchResultDelta.decode(text:str)->GoogleSearchResultDelta fails {std.json.Bad,wood.api.wire.WireError}{GoogleSearchResultDelta.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn GoogleSearchResultDelta.encode(v:GoogleSearchResultDelta)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

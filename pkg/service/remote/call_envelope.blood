@@ -20,6 +20,7 @@ pub enum CallEnvelopeError {
 pub struct CallEnvelope {
     priv body: wood.service.Call
     priv requested: Context
+    priv selected_route:CallRoute
 }
 
 pub fn CallEnvelope.call(envelope:CallEnvelope) -> wood.service.Call {
@@ -27,6 +28,12 @@ pub fn CallEnvelope.call(envelope:CallEnvelope) -> wood.service.Call {
 }
 pub fn CallEnvelope.requested_context(envelope:CallEnvelope) -> Context {
     envelope.requested.clone()
+}
+
+/// The explicit route is part of the admitted declaration, not the wire
+/// body and not evidence of a verified caller or authority.
+pub fn CallEnvelope.route(envelope:CallEnvelope)->CallRoute {
+    envelope.selected_route
 }
 
 /// Explicit projection for an adapter which cannot interpret requested
@@ -54,6 +61,30 @@ priv fn blank_principal(value:str) -> bool {
     true
 }
 
+/// Shared typed admission after the caller has admitted both selectors.
+/// Keep the existing wire admission ordering: route checks precede input
+/// uniqueness, and no requested context is interpreted as authority.
+priv fn admitted_envelope(body:wood.service.Call,route:CallRoute,requested:Context)->CallEnvelope fails {CallEnvelopeError} {
+    match route {
+        .Ordinary=>{if requested.principal.is_some(){fail .UnexpectedPrincipal}},
+        .Bound=>{
+            let .Some(value)=requested.principal else {fail .PrincipalRequired}
+            if blank_principal(value){fail .PrincipalRequired}
+        },
+    }
+    wood.service.validate_call(body) catch {_=>fail .InvalidBody}
+    CallEnvelope{body:body.clone(),requested:requested.clone(),selected_route:route}
+}
+
+/// Build an independent admitted Wode body from a typed common Call.
+/// The caller selects the route explicitly; this never discovers, verifies
+/// requested context, prepares HTTP, or executes the declared call.
+pub fn CallEnvelope.new(body:wood.service.Call,route:CallRoute,requested:Context)->CallEnvelope fails {CallEnvelopeError} {
+    validate_selector(body.service) catch {_=>fail .InvalidSelector}
+    validate_selector(body.operation) catch {_=>fail .InvalidSelector}
+    admitted_envelope(body,route,requested)?
+}
+
 /// Decode the stable Wode body without HTTP/credentials, discovery or
 /// invocation. Route and service ID are host arguments, not body fields.
 /// This owned service contract rejects unknown top-level keys and duplicate
@@ -77,16 +108,8 @@ pub fn CallEnvelope.from_value(service:str, route:CallRoute, raw:std.json.Value)
     }
     let identity=optional_string(raw,"identity") catch {_=>fail .InvalidBody}
     let principal=optional_string(raw,"principal") catch {_=>fail .InvalidBody}
-    match route {
-        .Ordinary=>{if principal.is_some(){fail .UnexpectedPrincipal}},
-        .Bound=>{
-            let .Some(value)=principal else {fail .PrincipalRequired}
-            if blank_principal(value){fail .PrincipalRequired}
-        },
-    }
     let body=wood.service.Call{service:service.clone(),operation:tool.clone(),input:move input}
-    wood.service.validate_call(body) catch {_=>fail .InvalidBody}
-    CallEnvelope{body:move body,requested:Context{identity,principal}}
+    admitted_envelope(body,route,Context{identity,principal})?
 }
 
 /// The client and server share the canonical representation of known wire

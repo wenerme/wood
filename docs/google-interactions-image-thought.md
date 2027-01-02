@@ -30,7 +30,7 @@ Official wire examples: [Interactions streaming](https://ai.google.dev/gemini-ap
 No semantic validation of raw base64, URI, or signature. The values and
 unknown nested extensions are preserved. Known malformed structure is
 rejected; unknown variants are explicit and may not impersonate known ones.
-Coverage: 7/7 SSE envelopes, 5/23 Step variants, 10/29 Delta variants,
+Coverage: 7/7 SSE envelopes, 9/23 Step variants, 14/29 Delta variants,
 5/5 common Content variants, 6/6 function-result subcontent variants,
 2/2 image annotation variants, 2/2 completed summary content variants.
 Audio/video/document are covered by the later native media slice. Text annotation variants remain separate backlog.

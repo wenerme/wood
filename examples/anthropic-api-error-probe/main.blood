@@ -1,0 +1,17 @@
+namespace wood.examples.anthropic_api_error_probe
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let error=wood.api.anthropic.ErrorResponse.new(wood.api.anthropic.ApiError.new(.Timeout,"fixture"))
+    error.request_id=.Clear
+    let raw=r#"{"type":"error","error":{"type":"timeout_error","message":"fixture"},"request_id":null}"#
+    if error.encode()?!=raw{return false}
+    let observed=wood.api.anthropic.ErrorResponse.decode(raw)?
+    let stream:wood.api.anthropic.messages.MessageStreamEvent=.Error{value:wood.api.anthropic.messages.MessageStreamError.from_typed(observed)}
+    let .Error{value:native}=wood.api.anthropic.messages.MessageStreamEvent.decode(raw)? else{return false}
+    native.typed().error.kind==.Timeout&&stream.encode()?==raw
+}
+@export("wood_anthropic_api_error_probe")
+pub fn wood_anthropic_api_error_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Anthropic API error envelope probe" {assert probe()?}

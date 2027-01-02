@@ -14,7 +14,7 @@ if (!probeArg || !wode || !peggyRoot || process.argv.length !== 5) {
 const probe = probeArg === '-' ? null : path.resolve(probeArg);
 const pins = {
     'lib/parser.js':'7170350632c02f6c0755bfd4e9c7836cc8d7f1a6',
-    'lib/peg.js':'d2a42492cf195b028f545e070173842d56579f11',
+    'lib/peg.js':'d2a42492cf195e028f545e070173842d56579f11',
     'lib/compiler/asts.js':'3b781fd349b1ffa50a192d3cf61d5cc5bcd0e563',
     'lib/compiler/visitor.js':'df8cd284e2e4d36a5b703fccd036bf6653582390',
     'lib/compiler/passes/report-duplicate-rules.js':'5690486d27493e2afd49e631fedf72f0981865ca',
@@ -79,6 +79,10 @@ function actual(sources){
     return JSON.parse(execFileSync(probe,[],{input:JSON.stringify({mode:'check',sources,starts:[]}),encoding:'utf8',maxBuffer:8*1024*1024,timeout:30000}));
 }
 const manifest=JSON.parse(fs.readFileSync(new URL('../fixtures/peg/wode-grammar-corpus.json',import.meta.url),'utf8'));
+const makefiles={postgres:'ad37aa06e229f766c6ae0e698f7f5b283484005a',sqlite:'61c35aeb67e6663f8e013c101ee4441cbd6043c3'};
+for(const [dialect,digest] of Object.entries(makefiles)){
+    assert.equal(blob(fs.readFileSync(path.resolve(wode,manifest.wode.path_prefix,dialect,'Makefile'))),digest,dialect+' Makefile source order');
+}
 const profiles=[
     ['postgres-full','postgres',['statements','query','expressions','tokens','ddl-table','ddl-object']],
     ['postgres-query','postgres',['query-entry','query','expressions','tokens']],
@@ -127,4 +131,4 @@ const controlResults=controls.map(c=>{
     return {name:c.name,reference:ref,wood};
 });
 console.log(JSON.stringify({scope:'pinned structural check passes only; no host code or generated Wode parser executed',probeExecuted:!!probe,
-    profiles:profilesResult,controls:controlResults},null,2));
+    profiles:profilesResult,controls:controlResults,makefiles},null,2));

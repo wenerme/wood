@@ -1,0 +1,34 @@
+namespace wood.api.google.interactions
+
+/// Native complete server tool result step linked by call_id.
+pub struct GoogleSearchResultStep {
+    pub call_id:str
+    /// Ordered provider observations; required, empty allowed.
+    pub result:Vec<GoogleSearchResult>
+    pub is_error:std.FieldPatch<bool> = .Unchanged
+    pub signature:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn GoogleSearchResultStep.new(call_id:str,result:Vec<GoogleSearchResult>)->GoogleSearchResultStep{GoogleSearchResultStep{call_id:call_id.clone(),result:result.clone()}}
+priv fn google_search_result_step_fields()->Vec<str>{["call_id","is_error","result","signature","type"]}
+pub fn GoogleSearchResultStep.from_value(v:std.json.Value)->GoogleSearchResultStep fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="google_search_result"{fail .WrongProtocol{expected:"google_search_result"}}
+    GoogleSearchResultStep{
+        call_id:wood.api.wire.required_string(v,"call_id")?,
+        result:read_google_search_results(v)?,
+        is_error:wood.api.wire.field_bool(v,"is_error")?,
+        signature:wood.api.wire.field_string(v,"signature")?,
+        extensions:wood.api.wire.Extensions.from_object(v,google_search_result_step_fields())?
+    }
+}
+pub fn GoogleSearchResultStep.to_value(v:GoogleSearchResultStep)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("call_id",.Str{value:v.call_id.clone()})
+    emit_function_bool(mut b,"is_error",v.is_error)
+    emit_google_search_results(mut b,v.result)?
+    emit_string(mut b,"signature",v.signature)
+    b.push("type",.Str{value:"google_search_result"})
+    v.extensions.merge(b.finish(),google_search_result_step_fields())?
+}
+pub fn GoogleSearchResultStep.decode(text:str)->GoogleSearchResultStep fails {std.json.Bad,wood.api.wire.WireError}{GoogleSearchResultStep.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn GoogleSearchResultStep.encode(v:GoogleSearchResultStep)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

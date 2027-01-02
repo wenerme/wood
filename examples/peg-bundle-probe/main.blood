@@ -52,13 +52,19 @@ priv fn check_output(bundle:wood.peg.GrammarBundle)->std.json.Value{
 /// Development-only stdin JSON adapter. No filesystem/network or code evaluation.
 pub fn main()->u8 needs {std.sys.Stdio} fails {std.sys.IoError}{
     let raw=std.sys.Stdio.read_all_bytes(8388608u64)?
-    let text=raw.to_str() catch {_=>return 2u8}
-    let request=std.json.decode<Request>(text) catch {_=>return 2u8}
+    let text=raw.to_str() catch {_=>{std.sys.Stdio.eprintln("bundle input is not UTF-8");return 2u8}}
+    let request=std.json.decode<Request>(text) catch {_=>{std.sys.Stdio.eprintln("invalid bundle request JSON");return 2u8}}
     let sources=Vec.new<wood.peg.BundleInput>()
     for source in request.sources{
         sources.push(wood.peg.BundleInput{name:source.name.clone(),text:source.text.clone()})
     }
-    let bundle=wood.peg.parse_bundle(sources) catch {_=>return 2u8}
+    let bundle=wood.peg.parse_bundle(sources) catch {
+        wood.peg.BundleError.Limit{message}=>{std.sys.Stdio.eprintln(message);return 2u8},
+        wood.peg.BundleError.DuplicateSource{index,..}=>{std.sys.Stdio.eprintln("duplicate source index ${std.text.show(index)}");return 2u8},
+        wood.peg.BundleError.SourceParse{index,..}=>{std.sys.Stdio.eprintln("source parse failed at index ${std.text.show(index)}");return 2u8},
+        wood.peg.BundleError.Import{index,..}=>{std.sys.Stdio.eprintln("bundle import unsupported at index ${std.text.show(index)}");return 2u8},
+        wood.peg.BundleError.InvalidAst{index,..}=>{std.sys.Stdio.eprintln("invalid bundle AST at index ${std.text.show(index)}");return 2u8},
+    }
     if request.mode=="check"{
         std.sys.Stdio.write_out(check_output(bundle).encode())?
         return 0u8
@@ -67,9 +73,15 @@ pub fn main()->u8 needs {std.sys.Stdio} fails {std.sys.IoError}{
         let starts=Vec.new<Vec<u16>>()
         for start in request.starts{starts.push(wood.peg.utf16_units(start))}
         let generated=if request.mode=="capture"{
-            bundle.generate_parser("wood.examples.peg_bundle_generated",starts) catch {_=>return 3u8}
+            bundle.generate_parser("wood.examples.peg_bundle_generated",starts) catch {
+                wood.peg.GenerateError.Unsupported{feature,..}=>{std.sys.Stdio.eprintln(feature);return 3u8},
+                wood.peg.GenerateError.Invalid{message,..}=>{std.sys.Stdio.eprintln(message);return 3u8},
+            }
         }else{
-            bundle.generate_recognizer("wood.examples.peg_bundle_generated",starts) catch {_=>return 3u8}
+            bundle.generate_recognizer("wood.examples.peg_bundle_generated",starts) catch {
+                wood.peg.GenerateError.Unsupported{feature,..}=>{std.sys.Stdio.eprintln(feature);return 3u8},
+                wood.peg.GenerateError.Invalid{message,..}=>{std.sys.Stdio.eprintln(message);return 3u8},
+            }
         }
         std.sys.Stdio.write_out(generated)?
         return 0u8

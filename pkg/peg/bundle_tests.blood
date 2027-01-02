@@ -3,13 +3,13 @@ namespace wood.peg
 test "ordered independent sources link and generate the same action-free parser" {
     let first="Start = Prefix Body !.\n"
     let second="Prefix = 'a'\nBody = 'b' / 'c'"
-    let bundle=parse_bundle([BundleInput{name:"entry.peggy",text:first},BundleInput{name:"rules.peggy",text:second}])?
+    let bundle=parse_bundle([BundleInput{name:"entry.peggy",text:first.clone()},BundleInput{name:"rules.peggy",text:second.clone()}])?
     assert bundle.source_count()==2u64
     assert bundle.rule_count()==3u64
     assert bundle.check().len()==0u64
-    assert bundle.source_text(0u64)==.Some(first)
-    assert bundle.source_text(1u64)==.Some(second)
-    let joined=parse(first+"\n"+second)?
+    assert bundle.source_text(0u64)==.Some(first.clone())
+    assert bundle.source_text(1u64)==.Some(second.clone())
+    let joined=parse("${first}\n${second}")?
     assert bundle.expression_count()==joined.arena.len()
     assert bundle.generate_recognizer("wood.generated.bundle",[])?==generate_recognizer(joined,"wood.generated.bundle")?
     assert bundle.generate_parser("wood.generated.bundle",[utf16_units("Body"),utf16_units("Start")])?==
@@ -42,7 +42,7 @@ test "cross-source duplicate and undefined diagnostics retain original source id
     assert related.source_index==0u64&&related.source_name=="first.peggy"&&related.span==Span{start:0,end:4}
     let source="Other = '雪' missing"
     let other=parse_bundle([BundleInput{name:"first",text:"Start=Other"},
-        BundleInput{name:"second",text:source}])?
+        BundleInput{name:"second",text:source.clone()}])?
     let errors=other.check()
     assert errors.len()==1u64&&errors[0].kind==.UndefinedRule
     let .Some(location)=other.locate(errors[0].span) else {assert false;return}
@@ -62,7 +62,7 @@ test "bundle checker follows cross-source recursion and nonconsuming repetitions
 test "opaque source initializers are retained for checking but never generated" {
     let first="{{const one=1;}}\nStart=Next"
     let second="{const two=2;}\nNext='x'"
-    let b=parse_bundle([BundleInput{name:"entry",text:first},BundleInput{name:"rule",text:second}])?
+    let b=parse_bundle([BundleInput{name:"entry",text:first.clone()},BundleInput{name:"rule",text:second.clone()}])?
     assert b.check().len()==0u64
     let .Some(a)=b.source(0u64) else {assert false;return}
     let .Some(c)=a.top_level_initializer else {assert false;return}

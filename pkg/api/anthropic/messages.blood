@@ -187,10 +187,7 @@ priv fn validate_delta(v: std.json.Value) fails { wood.api.wire.WireError } {
 }
 
 priv fn validate_error(v: std.json.Value) fails { wood.api.wire.WireError } {
-    let e = wood.api.wire.required_kind(v, "error", .Object)?
-    let _ = wood.api.wire.required_string(e, "type")?
-    let _ = wood.api.wire.required_string(e, "message")?
-    let _ = wood.api.wire.field_string(v, "request_id")?
+    let _=ErrorResponse.from_value(v)?
 }
 
 pub fn decode_messages_request(text: str) -> MessagesRequest fails { std.json.Bad, wood.api.wire.WireError } {
@@ -250,7 +247,6 @@ pub fn decode_messages_event(text: str) -> MessagesEvent fails { std.json.Bad, w
 
 pub fn decode_messages_error(text: str) -> MessagesError fails { std.json.Bad, wood.api.wire.WireError } {
     let v = wood.api.wire.parse_object(text)?
-    check_message_type(v, "error")?
     validate_error(v)?
     MessagesError { value: move v }
 }
@@ -332,3 +328,11 @@ pub fn MessagesError.encode(v: MessagesError) -> str { v.value.encode() }
 pub fn MessagesError.wire(v: MessagesError) -> std.json.Value { v.value.clone() }
 pub fn MessagesError.kind(v: MessagesError) -> str fails { wood.api.wire.WireError } { wood.api.wire.required_string(wood.api.wire.required_kind(v.value, "error", .Object)?, "type")? }
 pub fn MessagesError.message(v: MessagesError) -> str fails { wood.api.wire.WireError } { wood.api.wire.required_string(wood.api.wire.required_kind(v.value, "error", .Object)?, "message")? }
+
+/// Compatibility projection; raw legacy wire order remains available.
+pub fn MessagesError.typed(v:MessagesError)->ErrorResponse fails {wood.api.wire.WireError}{
+    ErrorResponse.from_value(v.value)?
+}
+pub fn MessagesError.from_typed(v:ErrorResponse)->MessagesError fails {wood.api.wire.WireError}{
+    MessagesError{value:v.to_value()?}
+}

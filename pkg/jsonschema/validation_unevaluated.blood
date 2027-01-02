@@ -1,6 +1,6 @@
 namespace wood.jsonschema
 
-// Admit local coverage and successful allOf/anyOf/oneOf and conditional branches.
+// Admit local coverage and successful disjunction, conjunction, conditional and triggered dependency branches.
 // References and other same-instance applicators still need annotation
 // semantics not implemented here. "not" discards its annotations.
 priv fn preflight_local_unevaluated(root:std.json.Value,schema:std.json.Value,nested:std.json.Value,sp:str,path:str,mut budget:u64) fails {ValidationError} {
@@ -10,10 +10,9 @@ priv fn preflight_local_unevaluated(root:std.json.Value,schema:std.json.Value,ne
         preflight_coverage_group(schema,sp,adjacent,0u64,mut budget)?
     }
     preflight_coverage_conditional(schema,sp,0u64,mut budget)?
-    for adjacent in ["$$ref","dependentSchemas"] {
-        lookup_cost(schema,adjacent,mut budget)?
-        if schema.get_view(adjacent).is_some(){fail .Unsupported{schema_path:path.clone()}}
-    }
+    lookup_cost(schema,"$$ref",mut budget)?
+    if schema.get_view("$$ref").is_some(){fail .Unsupported{schema_path:path.clone()}}
+    preflight_coverage_dependencies(schema,sp,0u64,mut budget)?
     preflight(root,nested,path,mut budget)?
 }
 
@@ -68,7 +67,7 @@ priv fn evaluate_local_unevaluated(root:std.json.Value,schema:std.json.Value,nes
 // Successful adjacent conjunction/disjunction branches can also cover members; pattern-based
 // and other cross-applicator coverage remain unsupported.
 priv fn evaluate_local_unevaluated_properties(root:std.json.Value,schema:std.json.Value,nested:std.json.Value,
-    value:std.json.Value,sp:str,ip:str,depth:u64,has_all_of:bool,has_disjunction:bool,has_if:bool,mut budget:u64,
+    value:std.json.Value,sp:str,ip:str,depth:u64,has_all_of:bool,has_disjunction:bool,has_if:bool,has_dependencies:bool,mut budget:u64,
 )->Option<Nonmatch> fails {ValidationError} {
     let .Object{keys,values}=value else {return .None}
     spend(mut budget,sp.len()+22u64)?
@@ -84,7 +83,7 @@ priv fn evaluate_local_unevaluated_properties(root:std.json.Value,schema:std.jso
             lookup_cost(known,name,mut budget)?
             if known.get_view(name).is_some(){continue}
         }
-        if adjacent_property_covered(root,schema,value,name,sp,ip,depth,has_all_of,has_disjunction,has_if,mut budget)?{continue}
+        if adjacent_property_covered(root,schema,value,name,sp,ip,depth,has_all_of,has_disjunction,has_if,has_dependencies,mut budget)?{continue}
         spend(mut budget,ip.len()+2u64*name.len()+1u64)?
         let child_path=pointer(ip,name)
         if evaluate_at(root,nested,values.get(i),path,child_path,depth+1u64,mut budget)? is .Some(f){

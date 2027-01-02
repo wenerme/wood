@@ -1,0 +1,76 @@
+namespace wood.jsonschema
+
+priv fn dependency_coverage_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+test "pinned modern dependentSchemas property coverage vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/unevaluatedProperties.json.
+    // MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE.
+    dependency_coverage_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"dependentSchemas":{"foo":{"properties":{"bar":{"const":"bar"}},"required":["bar"]}},"unevaluatedProperties":false}"#,r#"{"foo":"foo","bar":"bar"}"#,true)?
+    dependency_coverage_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"dependentSchemas":{"foo":{"properties":{"bar":{"const":"bar"}},"required":["bar"]}},"unevaluatedProperties":false}"#,r#"{"bar":"bar"}"#,false)?
+    dependency_coverage_case(r#"{"properties":{"foo2":{}},"dependentSchemas":{"foo":{},"foo2":{"properties":{"bar":{}}}},"unevaluatedProperties":false}"#,r#"{"foo":""}"#,false)?
+    dependency_coverage_case(r#"{"properties":{"foo2":{}},"dependentSchemas":{"foo":{},"foo2":{"properties":{"bar":{}}}},"unevaluatedProperties":false}"#,r#"{"bar":""}"#,false)?
+    dependency_coverage_case(r#"{"properties":{"foo2":{}},"dependentSchemas":{"foo":{},"foo2":{"properties":{"bar":{}}}},"unevaluatedProperties":false}"#,r#"{"foo2":"","bar":""}"#,true)?
+}
+
+test "dependent schema coverage uses membership rather than truthiness or trigger annotations" {
+    dependency_coverage_case(r#"{"properties":{"a":true},"dependentSchemas":{"a":{"properties":{"b":true}}},"unevaluatedProperties":false}"#,r#"{"a":null,"b":1}"#,true)?
+    dependency_coverage_case(r#"{"properties":{"a":true},"dependentSchemas":{"a":{"properties":{"b":true}}},"unevaluatedProperties":false}"#,r#"{"a":false,"b":1}"#,true)?
+    dependency_coverage_case(r#"{"properties":{"a":true},"dependentSchemas":{"a":{"properties":{"b":true}}},"unevaluatedProperties":false}"#,r#"{"a":0,"b":1}"#,true)?
+    dependency_coverage_case(r#"{"properties":{"a":true},"dependentSchemas":{"a":{"properties":{"b":true}}},"unevaluatedProperties":false}"#,r#"{"a":"","b":1}"#,true)?
+    dependency_coverage_case(r#"{"properties":{"a":true},"dependentSchemas":{"a":{"properties":{"b":true}}},"unevaluatedProperties":false}"#,r#"{"b":1}"#,false)?
+    dependency_coverage_case(r#"{"dependentSchemas":{"a":{"properties":{"b":true}}},"unevaluatedProperties":false}"#,r#"{"a":null,"b":1}"#,false)?
+    dependency_coverage_case(r#"{"dependentSchemas":{"a":{"properties":{"a":true,"b":true}}},"unevaluatedProperties":false}"#,r#"{"a":null,"b":1}"#,true)?
+    dependency_coverage_case(r#"{"properties":{"a":true},"dependentRequired":{"a":["b"]},"unevaluatedProperties":false}"#,r#"{"a":0,"b":1}"#,false)?
+    dependency_coverage_case(r#"{"properties":{"a":true},"dependentSchemas":{"a":false},"unevaluatedProperties":false}"#,r#"{}"#,true)?
+    dependency_coverage_case(r#"{"properties":{"a":true},"dependentSchemas":{"a":false},"unevaluatedProperties":true}"#,r#"{"a":0}"#,false)?
+    dependency_coverage_case(r#"{"properties":{"a":true,"b":true},"dependentSchemas":{"a":{"properties":{"c":true}},"b":{"properties":{"d":true}}},"unevaluatedProperties":false}"#,r#"{"a":null,"b":false,"c":1,"d":2}"#,true)?
+    dependency_coverage_case(r#"{"properties":{"a":true,"b":true},"dependentSchemas":{"a":{"properties":{"c":true}},"b":{"properties":{"d":true}}},"unevaluatedProperties":false}"#,r#"{"a":null,"c":1,"d":2}"#,false)?
+}
+
+test "triggered dependent schemas compose with other same-instance applicators" {
+    dependency_coverage_case(r#"{"dependentSchemas":{"a":{"dependentSchemas":{"b":{"properties":{"a":true,"b":true,"c":true}}}}},"unevaluatedProperties":false}"#,r#"{"a":0,"b":0,"c":1}"#,true)?
+    dependency_coverage_case(r#"{"dependentSchemas":{"a":{"dependentSchemas":{"b":{"properties":{"a":true,"b":true,"c":true}}}}},"unevaluatedProperties":false}"#,r#"{"a":0,"c":1}"#,false)?
+    dependency_coverage_case(r#"{"properties":{"a":true},"dependentSchemas":{"a":{"if":{"properties":{"b":{"const":1}}},"then":{"properties":{"c":true}},"else":{"properties":{"d":true}}}},"unevaluatedProperties":false}"#,r#"{"a":0,"b":1,"c":2}"#,true)?
+    dependency_coverage_case(r#"{"properties":{"a":true},"dependentSchemas":{"a":{"if":{"properties":{"b":{"const":1}}},"then":{"properties":{"c":true}},"else":{"properties":{"d":true}}}},"unevaluatedProperties":false}"#,r#"{"a":0,"b":0,"d":2}"#,false)?
+    dependency_coverage_case(r#"{"properties":{"a":true},"dependentSchemas":{"a":{"anyOf":[{"properties":{"b":true}},{"properties":{"c":true},"required":["missing"]}]}},"unevaluatedProperties":false}"#,r#"{"a":0,"b":1,"c":2}"#,false)?
+    dependency_coverage_case(r#"{"properties":{"a":true},"dependentSchemas":{"a":{"anyOf":[{"properties":{"b":true}},{"properties":{"c":true}}]}},"unevaluatedProperties":false}"#,r#"{"a":0,"b":1,"c":2}"#,true)?
+    dependency_coverage_case(r#"{"allOf":[{"dependentSchemas":{"a":{"properties":{"a":true,"b":true}}}}],"unevaluatedProperties":false}"#,r#"{"a":0,"b":1}"#,true)?
+    dependency_coverage_case(r#"{"properties":{"a":true},"dependentSchemas":{"a":{"properties":{"a":{"properties":{"b":true}}}}},"unevaluatedProperties":false}"#,r#"{"a":{"b":1},"b":1}"#,false)?
+    dependency_coverage_case(r#"{"properties":{"a":true},"dependentSchemas":{"a":{"not":{"not":{"properties":{"b":true}}}}},"unevaluatedProperties":false}"#,r#"{"a":0,"b":1}"#,false)?
+    dependency_coverage_case(r#"{"properties":{"a":true},"dependentSchemas":{"a":{"unevaluatedProperties":true}},"unevaluatedProperties":false}"#,r#"{"a":0,"x":1}"#,true)?
+    dependency_coverage_case(r#"{"dependentSchemas":{"a":{"items":true}},"unevaluatedItems":false}"#,r#"[1]"#,false)?
+    dependency_coverage_case(r#"{"dependentSchemas":{"a":{"additionalProperties":false}},"unevaluatedProperties":false}"#,r#"[]"#,true)?
+}
+
+
+test "dependent schema coverage keeps canonical diagnostics and shared limits" {
+    let unsupported=Schema.parse(r#"{"dependentSchemas":{"~/":{"$ref":"\u0023"}},"unevaluatedProperties":false}"#)?
+    let denied=try {check_schema(unsupported,100000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/dependentSchemas/~0~1/$$ref",_=>?,
+    }
+    assert denied
+    let schema=Schema.parse(r#"{"properties":{"a":true},"dependentSchemas":{"a":{"properties":{"b":true},"required":["b"]}},"unevaluatedProperties":false}"#)?
+    let missing=try {validate(schema,wood.json.parse(r#"{"a":null}"#)?,100000u64)?;false} catch {
+        ValidationError.Mismatch{schema_path,keyword,..}=>schema_path=="/dependentSchemas/a/required"&&keyword=="required",_=>?,
+    }
+    assert missing
+    let invalid=try {validate(schema,wood.json.parse(r#"{"a":null,"b":1,"~/":2}"#)?,100000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/~0~1"&&schema_path=="/unevaluatedProperties"&&keyword=="false",_=>?,
+    }
+    assert invalid
+    // The triggered branch's branchless if has no assertion effect.
+    // Coverage still evaluates its predicate and must propagate Limit.
+    let recursive=Schema.parse(r#"{"properties":{"a":true},"dependentSchemas":{"a":{"if":{"properties":{"x":{"$ref":"\u0023/$defs/loop"}}}}},"unevaluatedProperties":false,"$defs":{"loop":{"$ref":"\u0023/$defs/loop"}}}"#)?
+    let prepared=prepare_schema(recursive,100000u64)?
+    let exhausted=try {validate_prepared(prepared,wood.json.parse(r#"{"a":0,"x":1}"#)?,1000000u64)?;false} catch {
+        ValidationError.Limit=>true,_=>?,
+    }
+    assert exhausted
+}

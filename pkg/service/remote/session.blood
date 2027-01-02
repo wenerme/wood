@@ -86,8 +86,12 @@ priv fn failed(mut s:Session) {
     let describe = s.goal is .Describe { .. }
     terminal(mut s,.Failed{describe})
 }
-priv fn consume(mut s:Session,response:wood.req.Response) fails { Error,wood.req.RequestError,wood.req.ResponseError,wood.api.wire.WireError,wood.service.Error } {
-    let value=response_value(response)?
+priv fn consume(mut s:Session,response:wood.req.Response) fails { Error,wood.req.RequestError,wood.api.wire.WireError,wood.service.Error } {
+    let value=response_value(response) catch {
+        wood.req.ResponseError.HttpStatus{status}=>{record_response_failure(mut s,.HttpStatus{status});return},
+        wood.req.ResponseError.InvalidUtf8=>{record_response_failure(mut s,.InvalidUtf8);return},
+        wood.req.ResponseError.InvalidJson=>{record_response_failure(mut s,.InvalidJson);return},
+    }
     let goal=s.goal.clone()
     match (s.phase,goal) {
         (.Describe,.Describe{name}) => {
@@ -127,14 +131,8 @@ priv fn record_response_failure(mut s:Session,reason:ResponseFailure) {
 pub fn Session.resume(mut s:Session,id:u64,response:Option<wood.req.Response>) -> bool {
     if s.state != .Awaiting || id != s.id { return false }
     if response is .Some(value) {
-        try {
-            consume(mut s,value)?
-        } catch {
-            wood.req.ResponseError.HttpStatus{status}=>record_response_failure(mut s,.HttpStatus{status}),
-            wood.req.ResponseError.InvalidUtf8=>record_response_failure(mut s,.InvalidUtf8),
-            wood.req.ResponseError.InvalidJson=>record_response_failure(mut s,.InvalidJson),
-            _=>failed(mut s),
-        }
+        let consumed: Option<bool> = try { consume(mut s,value)?; true }
+        if consumed.is_none() { failed(mut s) }
     } else { record_response_failure(mut s,.NoResponse) }
     true
 }
