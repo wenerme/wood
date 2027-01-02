@@ -39,6 +39,23 @@ priv fn preflight_coverage_conditional(schema:std.json.Value,sp:str,depth:u64,mu
     }
 }
 
+// Every potentially selected dependent schema is a same-object
+// applicator. Preflight all of them regardless of triggering membership;
+// ordinary schema validation checks malformed mapping values separately.
+priv fn preflight_coverage_dependencies(schema:std.json.Value,sp:str,depth:u64,mut budget:u64) fails {ValidationError} {
+    lookup_cost(schema,"dependentSchemas",mut budget)?
+    if schema.get_view("dependentSchemas") is .Some(mapping) {
+        if mapping is .Object{keys,values} {
+            let path=coverage_path(sp,"dependentSchemas",mut budget)?
+            for i in 0u64..keys.len() {
+                let trigger=keys.get(i)
+                let child=coverage_path(path,trigger,mut budget)?
+                preflight_coverage_branch(values.get(i),child,depth+1u64,mut budget)?
+            }
+        }
+    }
+}
+
 // Called on adjacent branch groups at the same instance location. Stop
 // at child schemas (properties/items/contains) and not. Their annotations
 // do not contribute to the enclosing member/index's coverage.
@@ -50,12 +67,11 @@ priv fn preflight_coverage_branch(schema:std.json.Value,sp:str,depth:u64,mut bud
         preflight_coverage_group(schema,sp,keyword,depth,mut budget)?
     }
     preflight_coverage_conditional(schema,sp,depth,mut budget)?
-    for adjacent in ["$$ref","dependentSchemas"] {
-        lookup_cost(schema,adjacent,mut budget)?
-        if schema.get_view(adjacent).is_some(){
-            fail .Unsupported{schema_path:coverage_path(sp,adjacent,mut budget)?}
-        }
+    lookup_cost(schema,"$$ref",mut budget)?
+    if schema.get_view("$$ref").is_some(){
+        fail .Unsupported{schema_path:coverage_path(sp,"$$ref",mut budget)?}
     }
+    preflight_coverage_dependencies(schema,sp,depth,mut budget)?
     preflight_coverage_group(schema,sp,"allOf",depth,mut budget)?
 }
 
@@ -171,7 +187,7 @@ priv fn branch_property_covered(root:std.json.Value,schema:std.json.Value,instan
         lookup_cost(known,name,mut budget)?
         if known.get_view(name).is_some(){return true}
     }
-    adjacent_property_covered(root,schema,instance,name,sp,ip,depth,true,true,true,mut budget)?
+    adjacent_property_covered(root,schema,instance,name,sp,ip,depth,true,true,true,true,mut budget)?
 }
 
 priv fn property_group_covered(root:std.json.Value,schema:std.json.Value,keyword:str,instance:std.json.Value,name:str,
@@ -194,7 +210,7 @@ priv fn property_group_covered(root:std.json.Value,schema:std.json.Value,keyword
 }
 
 priv fn adjacent_property_covered(root:std.json.Value,schema:std.json.Value,instance:std.json.Value,name:str,
-    sp:str,ip:str,depth:u64,has_all_of:bool,has_disjunction:bool,has_if:bool,mut budget:u64,
+    sp:str,ip:str,depth:u64,has_all_of:bool,has_disjunction:bool,has_if:bool,has_dependencies:bool,mut budget:u64,
 )->bool fails {ValidationError} {
     if has_all_of {
         if property_group_covered(root,schema,"allOf",instance,name,sp,ip,depth,mut budget)?{return true}
@@ -206,6 +222,9 @@ priv fn adjacent_property_covered(root:std.json.Value,schema:std.json.Value,inst
     }
     if has_if {
         if conditional_property_covered(root,schema,instance,name,sp,ip,depth,mut budget)?{return true}
+    }
+    if has_dependencies {
+        if dependent_property_covered(root,schema,instance,name,sp,ip,depth,mut budget)?{return true}
     }
     false
 }
@@ -225,6 +244,31 @@ priv fn conditional_property_covered(root:std.json.Value,schema:std.json.Value,i
         if schema.get_view(keyword) is .Some(selected) {
             let path=coverage_path(sp,keyword,mut budget)?
             return branch_property_covered(root,selected,instance,name,path,ip,depth+1u64,mut budget)?
+        }
+    }
+    false
+}
+
+// The ordinary dependentSchemas assertion already established success
+// for every triggered branch against the entire same object. Presence,
+// not truthiness, selects a trigger; the trigger itself is not marked
+// evaluated by the declaration. Only branch annotations count.
+priv fn dependent_property_covered(root:std.json.Value,schema:std.json.Value,instance:std.json.Value,name:str,
+    sp:str,ip:str,depth:u64,mut budget:u64,
+)->bool fails {ValidationError} {
+    lookup_cost(schema,"dependentSchemas",mut budget)?
+    if schema.get_view("dependentSchemas") is .Some(mapping) {
+        if mapping is .Object{keys,values} {
+            let path=coverage_path(sp,"dependentSchemas",mut budget)?
+            for i in 0u64..keys.len() {
+                let trigger=keys.get(i)
+                spend(mut budget,trigger.len()+1u64)?
+                lookup_cost(instance,trigger,mut budget)?
+                if instance.get_view(trigger).is_some() {
+                    let child=coverage_path(path,trigger,mut budget)?
+                    if branch_property_covered(root,values.get(i),instance,name,child,ip,depth+1u64,mut budget)?{return true}
+                }
+            }
         }
     }
     false

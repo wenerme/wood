@@ -1113,3 +1113,45 @@ negation isolation. Legacy tuple syntax, patternProperties and
 adjacent reference cases are excluded from the supported subset.
 Native tests also cover refusal locations, canonical escaped paths
 and a branchless recursive predicate that exhausts the shared limit.
+
+
+
+### Triggered dependent-schema coverage
+
+Adjacent `dependentSchemas` now contributes property coverage from
+every triggered successful branch. A trigger is selected by the
+presence of its member, including null, false, zero or the empty
+string. The trigger itself is not marked evaluated by the declaration;
+only the branch's annotations count. All selected branches must
+already have passed their ordinary dependent-schema assertions
+against the entire same object. Unselected branches contribute no
+annotations, and `dependentRequired` never marks a member evaluated.
+
+The bounded coverage traversal can recurse through nested
+dependentSchemas and previously admitted allOf/anyOf/oneOf and
+conditional groups. Child-instance and negation isolation remain.
+Dependency assertions do not apply to arrays or other non-objects,
+so they never contribute item coverage. The ordinary structural
+preflight still validates all branches. The coverage preflight
+conservatively checks potentially applicable dependent branches for
+unsupported same-instance references even when a trigger is absent
+or the instance will not be an object. No external resources,
+dynamic resource scopes, regex evaluation or general annotation
+collection are introduced.
+
+Each map lookup, trigger presence check, escaped path construction,
+branch traversal and nested predicate recheck spends existing shared
+work with the same coverage depth bounds. Errors propagate and
+cannot be converted to missing annotations. Large dependency maps
+can exhaust the budget, especially when many members need a
+coverage search; no performance improvement is claimed.
+
+Independent jsonschema 4.26.0 comparison covers all five relevant
+modern raw JSON Schema Test Suite 8f7e745
+unevaluatedProperties vectors plus 24 Wood controls: trigger
+presence, multiple and nested triggers, non-object applicability,
+branch failures, nested conditions, disjunctions, child/negation
+isolation and dependentRequired non-annotation. Native tests
+add escaped diagnostics, same-instance reference refusal and a
+recursive branchless conditional in a triggered dependency that
+exhausts the shared limit during coverage.
