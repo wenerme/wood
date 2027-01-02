@@ -33,9 +33,32 @@ needed. A leading slash is API-base-relative (as in go-req's Reconcile),
 not an origin-root reset. A declaration's trailing slash is preserved;
 an empty declaration targets the normalized base. Absolute HTTP(S) URLs
 replace the entire base/path, including an explicit call-level base override.
-Relative paths and absolute URLs use the existing static unreserved URI path
-subset; fragments, userinfo, percent-encoded/dot **path** segments and
-ambiguous empty interior paths are rejected. A URL may include a query
+Ordinary relative and absolute paths accept RFC 3986 path characters
+(unreserved, sub-delimiters, `:`, `@`), so e.g.
+`/models/gemini:generateContent` needs no named operation. Existing
+percent escapes retain their encoded meaning (hex digits become uppercase);
+raw Unicode is UTF-8 percent encoded. Raw reserved path characters and
+their percent-escaped counterparts remain distinct. Reject fragments,
+userinfo, empty interior path segments, literal or percent-decoded
+dot segments, malformed escapes or UTF-8, raw space/backslash, control
+characters, and encoded slash, backslash or percent (including multiply
+escaped forms) rather than guessing server normalization. The latter
+three are a deliberate direct-URL admission limit; explicit named
+operation parameters still encode arbitrary dynamic data as one segment.
+The configured API base path itself retains its earlier static unreserved
+subset. There is no general URI reference resolver or DNS interpretation.
+
+The pinned Blood toolchain's [std.url](https://github.com/anomalyco/blood/blob/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/std/url.blood)
+provides strict `decode_segment` and `next_param` helpers used here.
+[Its parse/resolve implementation](https://github.com/anomalyco/blood/blob/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/std/url/parse.blood)
+uses WHATWG origin-root resolution, path dot/backslash normalization and
+host canonicalization. Those are useful for general URLs but do not preserve
+our API-base concatenation and explicit credential origin spelling. Even
+the strict borrowed `parse_view` gives "/" for an absent authority path
+and accepts additional host forms; Wood retains its narrower authority
+admission policy and the distinction between empty and slash-only paths.
+
+A URL may include a query
 (e.g. `/models?tag=a&tag=b`). The first occurrence of each decoded key
 replaces all inherited values for that key; repeated occurrences append
 in URL order. Explicit call-level query edits apply last and can append,
@@ -46,8 +69,8 @@ raw semicolon separators and raw controls fail before transport. Re-encoding
 normalizes query spaces to %20 and uses uppercase escapes. This provides
 semantic query composition, not byte-for-byte preservation of query text.
 Provider-specific clients may prohibit embedded query entirely, especially
-for generated authentication values. Use named operation parameters for
-arbitrary UTF-8 path values. This is not a general-purpose URL parser.
+for generated authentication values. Use named operation parameters when
+a path value must remain one escaped component. This is not a general-purpose URL parser.
 
 **Origin boundary:** Neither direct declarations nor the named-operation
 resolver inherit client headers, query values or bodies when a request

@@ -2,7 +2,7 @@ namespace wood.req
 
 /// Ordinary HTTP declaration, independent of named operations. The URL is
 /// relative to an API base (leading slash does not reset its path) or an
-/// absolute HTTP(S) URL in the supported static-path subset. An optional
+/// absolute HTTP(S) URL with a validated, canonical URI path. An optional
 /// embedded query is parsed as ordered fields before explicit query edits.
 pub struct Declaration {
     pub url: str
@@ -36,34 +36,14 @@ priv fn is_absolute(url: str)->bool {
     https.is_some() || http.is_some()
 }
 
-priv fn hex_digit(byte:u8)->u8 fails {RequestError} {
-    if byte>=48u8 && byte<=57u8{return byte-48u8}
-    if byte>=65u8 && byte<=70u8{return byte-55u8}
-    if byte>=97u8 && byte<=102u8{return byte-87u8}
-    fail .InvalidQuery
-}
-
-// Match go-req's form-style query parsing, but reject invalid syntax
-// instead of accepting a partially decoded map. Re-encoding uses the
-// shared RFC 3986 component encoder (space becomes %20, not '+').
-priv fn decode_query_part(text:str)->str fails {RequestError} {
-    let bytes=Vec.new<u8>()
-    let index=0u64
-    while index<text.len() {
-        let byte=text.byte(index)
-        if byte==37u8 {
-            if text.len()-index<3u64 {fail .InvalidQuery}
-            bytes.push(hex_digit(text.byte(index+1u64))?*16u8+hex_digit(text.byte(index+2u64))?)
-            index=index+3u64
-        } else {
-            // A raw fragment marker belongs to the URL, not its query.
-            // Refuse raw controls and ambiguous semicolon separators.
-            if byte==35u8 || byte==59u8 || byte<32u8 || byte==127u8 {fail .InvalidQuery}
-            bytes.push(if byte==43u8 {32u8} else {byte})
-            index=index+1u64
-        }
+// The official std.url.next_param implementation decodes form-style
+// queries with strict UTF-8 and percent escape validation. Keep the
+// existing additional raw fragment/control/semicolon policy.
+priv fn validate_query_text(text:str) fails {RequestError} {
+    for i in 0u64..text.len() {
+        let byte=text.byte(i)
+        if byte==35u8 || byte==59u8 || byte<32u8 || byte==127u8 {fail .InvalidQuery}
     }
-    std.bytes.to_str(bytes.view_of()) catch {_=>fail .InvalidQuery}
 }
 
 // An explicit embedded key replaces the inherited values at its first
@@ -72,13 +52,14 @@ priv fn decode_query_part(text:str)->str fails {RequestError} {
 priv fn query_edits(text:str)->Vec<Edit> fails {RequestError} {
     let edits=Vec.new<Edit>()
     let seen=Vec.new<str>()
-    for pair in std.text.split(text,"&") {
-        if pair.len()==0u64{continue}
-        let split:Option<std.text.Pair>=try std.text.split_once(pair,"=")
-        let (name,value)=match split {
-            .Some(p)=>(decode_query_part(p.before)?,decode_query_part(p.after)?),
-            .None=>(decode_query_part(pair)?,""),
+    validate_query_text(text)?
+    let at=0u64
+    loop {
+        let param=std.url.next_param(text,mut at) catch {
+            std.NotFound=>break,
+            std.Malformed{..}=>fail .InvalidQuery,
         }
+        let std.url.Param{key:name,value}=move param
         let repeated=false
         for old in seen {if old==name {repeated=true}}
         if repeated {edits.push(.Append{name:name.clone(),value:move value})}
@@ -88,6 +69,85 @@ priv fn query_edits(text:str)->Vec<Edit> fails {RequestError} {
         }
     }
     edits
+}
+
+// RFC 3986 pchar: raw sub-delims and ":"/"@" remain distinct
+// from their escaped forms. These characters occur in real endpoint
+// custom verbs, path parameters and resource names.
+priv fn is_pchar(byte:u8)->bool {
+    is_unreserved(byte) || byte==33u8 || byte==36u8 || byte==38u8 ||
+    byte==39u8 || byte==40u8 || byte==41u8 || byte==42u8 || byte==43u8 ||
+    byte==44u8 || byte==59u8 || byte==61u8 || byte==58u8 || byte==64u8
+}
+
+priv fn upper_hex(byte:u8)->u8 fails {RequestError} {
+    if byte>=48u8 && byte<=57u8{return byte}
+    if byte>=65u8 && byte<=70u8{return byte}
+    if byte>=97u8 && byte<=102u8{return byte-32u8}
+    fail .InvalidPathSegment
+}
+
+/// Validate the original segment and its one-pass decoded form without
+/// replacing its URI meaning. Never silently collapse encoded dots,
+/// admit encoded separators or accept repeatedly escaped percent bytes.
+priv fn canonical_segment(segment:str)->str fails {RequestError} {
+    let decoded=""
+    std.url.decode_segment(segment,mut decoded) catch {_=>fail .InvalidPathSegment}
+    if decoded=="." || decoded==".." || decoded.len()==0u64{fail .InvalidPathSegment}
+    for i in 0u64..decoded.len() {
+        let byte=decoded.byte(i)
+        if byte<32u8 || byte==127u8 || byte==47u8 || byte==92u8 || byte==37u8 {fail .InvalidPathSegment}
+        if byte==194u8 && i+1u64<decoded.len() {
+            let next=decoded.byte(i+1u64)
+            if next>=128u8 && next<=159u8{fail .InvalidPathSegment}
+        }
+    }
+
+    let out=std.text.Builder.new()
+    let hex="0123456789ABCDEF"
+    let index=0u64
+    while index<segment.len() {
+        let byte=segment.byte(index)
+        if byte==37u8 {
+            if segment.len()-index<3u64{fail .InvalidPathSegment}
+            out.push_byte(37u8)
+            out.push_byte(upper_hex(segment.byte(index+1u64))?)
+            out.push_byte(upper_hex(segment.byte(index+2u64))?)
+            index=index+3u64
+        } else {
+            if is_pchar(byte){out.push_byte(byte)}
+            else if byte>=128u8 {
+                // Blood strings are UTF-8; emit URI escapes by byte.
+                out.push_byte(37u8)
+                out.push_byte(hex.byte((byte/16u8).to_u64()))
+                out.push_byte(hex.byte((byte%16u8).to_u64()))
+            }
+            else {fail .InvalidPathSegment}
+            index=index+1u64
+        }
+    }
+    out.finish()
+}
+
+// API-base-relative path, including explicit final slash. A leading
+// slash is not WHATWG origin-root resolution. Preserve distinct
+// absent-path and slash-only declarations.
+priv fn canonical_path(raw:str)->str fails {RequestError} {
+    if raw.len()==0u64{return ""}
+    let leading:Option<str>=try std.text.strip_prefix(raw,"/")
+    let relative=match leading {.Some(s)=>s,.None=>raw.clone()}
+    if relative.len()==0u64{return "/"}
+    let parts=std.text.split(relative,"/")
+    let out=std.text.Builder.new()
+    let index=0u64
+    for part in parts {
+        out.push_byte(47u8)
+        if part.len()==0u64 {
+            if index+1u64!=parts.len(){fail .InvalidPathSegment}
+        } else {out.push_str(canonical_segment(part)?)}
+        index=index+1u64
+    }
+    out.finish()
 }
 
 /// Resolve an ordinary request through exactly the same body, header,
@@ -105,40 +165,34 @@ pub fn Declaration.resolve(declaration: Declaration, client: Client) -> Request 
         },
         .None=>declaration.url.clone(),
     }
-    let path=Vec.new<PathSegment>()
-    let suffix:Option<str>=try std.text.strip_suffix(url,"/")
-    let trailing=suffix.is_some()
-    if is_absolute(url) {
-        // Keep the caller's absolute path at its own origin. The common
-        // base validator rejects fragments, ambiguous paths. Query was already parsed above.
-        options.base_url=.Set{value:url.clone()}
-    } else {
-        let leading:Option<str>=try std.text.strip_prefix(url,"/")
-        let relative=match leading {.Some(s)=>s,.None=>url.clone()}
-        if relative.len()>0u64 {
-            let parts=std.text.split(relative,"/")
-            let index=0u64
-            for part in parts {
-                if part.len()==0u64 {
-                    if trailing && index+1u64==parts.len() {continue}
-                    fail .InvalidPathSegment
-                }
-                // Deliberate common static URI path subset. Dynamic values
-                // and custom verbs use Operation path segments instead.
-                for i in 0u64..part.len() {
-                    if !is_unreserved(part.byte(i)){fail .InvalidPathSegment}
-                }
-                path.push(.Literal{value:part.clone()})
-                index=index+1u64
-            }
+    let path=if is_absolute(url) {
+        // Stay with Wood's validated HTTP(S) authority subset and
+        // exact spelling. std.url.parse/resolve normalize dot segments,
+        // default ports, host spellings, and relative leading slashes.
+        let scheme=if url.starts_with("https://") {"https://"} else {"http://"}
+        let rest=std.text.strip_prefix(url,scheme) catch {_=>fail .InvalidBaseUrl}
+        let split:Option<std.text.Pair>=try std.text.split_once(rest,"/")
+        match split {
+            .Some(p)=>{
+                let base=std.text.Builder.from_str(scheme)
+                base.push_str(p.before)
+                options.base_url=.Set{value:base.finish()}
+                let raw=std.text.Builder.from_str("/")
+                raw.push_str(p.after)
+                canonical_path(raw.finish())?
+            },
+            .None=>{
+                options.base_url=.Set{value:url.clone()}
+                ""
+            },
         }
-    }
+    } else {canonical_path(url)?}
     let operation=Operation {
         id:"request",
         method:.None,
-        path:move path,
+        path:[],
         response_format: declaration.response_format,
         replay:.Unknown,
     }
-    resolve_request(client,operation,options,[],trailing)?
+    resolve_request(client,operation,options,[],.Some(path))?
 }

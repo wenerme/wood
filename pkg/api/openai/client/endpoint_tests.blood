@@ -54,3 +54,17 @@ test "bearer is explicit TLS-only and never included in declared defaults or err
     let invalid=try {let _=Endpoint.new("https://user@example.test/v1")?;false} catch {wood.req.RequestError.InvalidBaseUrl=>true,_=>?}
     assert invalid
 }
+
+
+test "ordinary URI expansion cannot escape a bound OpenAI API base" {
+    let endpoint=Endpoint.with_bearer(Endpoint.new("https://example.test/v1")?,"fixture")?
+    for path in ["/models/%2e%2e","/models/a%2fb","/models/a%5cb","/models/%252e%252e","/models/%ff","https://example.test/v1/%2e%2e/models"] {
+        assert (try wood.req.Declaration.get(path).resolve(endpoint.client())).is_err()
+    }
+    let request=wood.req.Declaration.get("/models/name%3a:fetch").resolve(endpoint.client())?
+    let bound=endpoint.bind(move request)?
+    assert bound.as_request().url=="https://example.test/v1/models/name%3A:fetch"
+    assert bound.as_request().headers.is_empty()
+    let offsite=wood.req.Declaration.get("https://another.test/v1/models/name%3a:fetch").resolve(endpoint.client())?
+    assert (try endpoint.bind(offsite)).is_err()
+}
