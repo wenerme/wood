@@ -1,0 +1,176 @@
+namespace wood.app.woody
+
+priv fn bundle_load_failure(source:str, kind:str, message:str, span:Option<wood.peg.Span>, index:Option<wood.peg.SourceIndex>)->Option<wood.peg.GrammarBundle> needs {std.sys.Stdio}{
+    let _=error_line(source,kind,message,span,index)
+    .None
+}
+
+/// Only explicitly listed bounded regular files, in caller order. Do not
+/// resolve module imports, discover neighbors, traverse directories or follow
+/// a final symlink. Single-source PEG commands retain their stdin support.
+priv fn load_peg_bundle(paths:Vec<str>)->Option<wood.peg.GrammarBundle> needs {std.sys.Stdio,std.sys.Fs}{
+    if paths.len()==0u64||paths.len()>32u64{
+        return bundle_load_failure("<bundle>","limit","grammar bundle requires 1 to 32 explicit source files",.None,.None)
+    }
+    let seen=std.Set.new<str>()
+    for source in paths{
+        if source=="-"{
+            return bundle_load_failure(source,"input","bundle inputs must be explicit regular files; use single-source PEG commands for stdin",.None,.None)
+        }
+        if source.len()==0u64||source.len()>4096u64{
+            return bundle_load_failure("<bundle>","limit","grammar source identity must be 1 to 4096 bytes",.None,.None)
+        }
+        if seen.contains(source){
+            return bundle_load_failure(source,"duplicate-source","source path is already listed",.None,.None)
+        }
+        seen.insert(source.clone())
+    }
+    let inputs=Vec.new<wood.peg.BundleInput>()
+    let used=0u64
+    for source in paths{
+        let separator=if inputs.len()==0u64{0u64}else{1u64}
+        if separator>1048576u64-used{
+            return bundle_load_failure(source,"limit","grammar bundle source exceeds 1 MiB",.None,.None)
+        }
+        let remaining=1048576u64-used-separator
+        let bytes=std.sys.Fs.read_regular_bounded_nofollow(source,remaining+1u64) catch {
+            std.sys.IoError{..}=>return bundle_load_failure(source,"input","could not read bounded regular grammar file",.None,.None),
+        }
+        if bytes.len()>remaining{
+            return bundle_load_failure(source,"limit","grammar bundle source exceeds 1 MiB",.None,.None)
+        }
+        let text=bytes.to_str() catch {
+            std.Malformed{..}=>return bundle_load_failure(source,"input","grammar input must be UTF-8",.None,.None),
+        }
+        used=used+separator+text.len()
+        inputs.push(wood.peg.BundleInput{name:source.clone(),text:move text})
+    }
+    let bundle=wood.peg.parse_bundle(inputs) catch {
+        wood.peg.BundleError.Limit{message}=>return bundle_load_failure("<bundle>","limit",message,.None,.None),
+        wood.peg.BundleError.DuplicateSource{name,..}=>return bundle_load_failure(name,"duplicate-source","source identity is already listed",.None,.None),
+        wood.peg.BundleError.SourceParse{index,error}=>{
+            let source=inputs[index]
+            let location_index:Option<wood.peg.SourceIndex> = .Some(wood.peg.SourceIndex.new(source.text))
+            return match error{
+                .Syntax{message,span}=>bundle_load_failure(source.name,"syntax",message,.Some(span),location_index),
+                .Unsupported{feature,span}=>bundle_load_failure(source.name,"unsupported",feature,.Some(span),location_index),
+                .Limit{message,span}=>bundle_load_failure(source.name,"limit",message,.Some(span),location_index),
+            }
+        },
+        wood.peg.BundleError.Import{index,span}=>{
+            let source=inputs[index]
+            return bundle_load_failure(source.name,"unsupported","grammar import declarations are unsupported in bundles",.Some(span),.Some(wood.peg.SourceIndex.new(source.text)))
+        },
+        wood.peg.BundleError.InvalidAst{index,span}=>{
+            let source=inputs[index]
+            return bundle_load_failure(source.name,"ast","invalid bundle source arena",.Some(span),.Some(wood.peg.SourceIndex.new(source.text)))
+        },
+    }
+    .Some(move bundle)
+}
+
+priv fn bundle_coordinate(bundle:wood.peg.GrammarBundle,loc:wood.peg.BundleLocation)->Option<wood.peg.SourceRange>{
+    let .Some(text)=bundle.source_text(loc.source_index) else{return .None}
+    let index=wood.peg.SourceIndex.new(text)
+    let result:Option<wood.peg.SourceRange> =try index.range(loc.span)
+    result
+}
+
+/// Original local UTF-8 spans retain source identity for both primary and
+/// related diagnostics. A cross-file analysis-budget error has no single
+/// source location; its combined offset is explicitly distinguished.
+priv fn bundle_semantic_diagnostic(bundle:wood.peg.GrammarBundle,finding:wood.peg.CheckDiagnostic)->str{
+    let b=std.json.object()
+    b.push("format",.Str{value:"wood.peg.diagnostic/1"})
+    b.push("kind",.Str{value:check_code(finding.kind)})
+    b.push("severity",.Str{value:if finding.severity==.Error{"semantic-error"}else{"semantic-warning"}})
+    b.push("message",.Str{value:finding.message.clone()})
+    if bundle.locate(finding.span) is .Some(loc){
+        b.push("source",.Str{value:loc.source_name.clone()})
+        b.push("span",check_span(loc.span))
+        b.push("span_unit",.Str{value:"utf8_byte"})
+        if bundle_coordinate(bundle,loc) is .Some(range){
+            b.push("line",.Number{value:std.json.Number{text:std.text.show(range.start.line)}})
+            b.push("column",.Number{value:std.json.Number{text:std.text.show(range.start.column)}})
+            b.push("column_unit",.Str{value:"utf16"})
+        }
+    }else{
+        b.push("source",.Str{value:"<bundle>"})
+        b.push("bundle_span",check_span(finding.span))
+        b.push("bundle_span_unit",.Str{value:"utf8_byte"})
+    }
+    if finding.related is .Some(span){
+        if bundle.locate(span) is .Some(related){
+            b.push("related_source",.Str{value:related.source_name.clone()})
+            b.push("related",check_span(related.span))
+            b.push("related_span_unit",.Str{value:"utf8_byte"})
+            if bundle_coordinate(bundle,related) is .Some(range){
+                b.push("related_line",.Number{value:std.json.Number{text:std.text.show(range.start.line)}})
+                b.push("related_column",.Number{value:std.json.Number{text:std.text.show(range.start.column)}})
+                b.push("related_column_unit",.Str{value:"utf16"})
+            }
+        }else{
+            b.push("related_bundle_span",check_span(span))
+            b.push("related_bundle_span_unit",.Str{value:"utf8_byte"})
+        }
+    }
+    b.finish().encode()
+}
+
+priv fn bundle_generation_error(bundle:wood.peg.GrammarBundle,kind:str,message:str,span:wood.peg.Span)->u8 needs {std.sys.Stdio}{
+    if bundle.locate(span) is .Some(loc){
+        let index:Option<wood.peg.SourceIndex> = match bundle.source_text(loc.source_index){
+            .Some(text)=>.Some(wood.peg.SourceIndex.new(text)),
+            .None=>.None,
+        }
+        return error_line(loc.source_name,kind,message,.Some(loc.span),index)
+    }
+    let b=std.json.object()
+    b.push("format",.Str{value:"wood.peg.diagnostic/1"})
+    b.push("source",.Str{value:"<bundle>"})
+    b.push("kind",.Str{value:kind.clone()})
+    b.push("message",.Str{value:message.clone()})
+    b.push("bundle_span",check_span(span))
+    b.push("bundle_span_unit",.Str{value:"utf8_byte"})
+    std.sys.Stdio.eprintln(b.finish().encode())
+    2u8
+}
+
+priv fn run_peg_bundle(command:PegBundleCommand)->u8 needs {std.sys.Stdio,std.sys.Fs} fails {std.sys.IoError}{
+    let paths=match command{
+        .Check{sources}=>sources.clone(),
+        .Generate{sources,target,..}=>{
+            if target!="blood"{return error_line("<bundle>","unsupported","only target blood is implemented",.None,.None)}
+            sources.clone()
+        },
+    }
+    let .Some(bundle)=load_peg_bundle(paths) else{return 2u8}
+    if command is .Generate{namespace_name,start_rule,capture,..}{
+        let starts=Vec.new<Vec<u16>>()
+        for name in start_rule{starts.push(wood.peg.utf16_units(name))}
+        let generated=try{
+            if capture{bundle.generate_parser(namespace_name,starts)?}
+            else{bundle.generate_recognizer(namespace_name,starts)?}
+        } catch {
+            wood.peg.GenerateError.Invalid{message,span}=>return bundle_generation_error(bundle,"generation",message,span),
+            wood.peg.GenerateError.Unsupported{feature,span}=>return bundle_generation_error(bundle,"unsupported",feature,span),
+        }
+        std.sys.Stdio.write_out(generated)?
+        return 0u8
+    }
+    let has_error=false
+    for finding in bundle.check(){
+        if finding.severity==.Error{has_error=true}
+        std.sys.Stdio.eprintln(bundle_semantic_diagnostic(bundle,finding))
+    }
+    if has_error{return 2u8}
+    let b=std.json.object()
+    b.push("ok",.Bool{value:true})
+    b.push("validation",.Str{value:"bundle-local-semantic-subset"})
+    b.push("source_count",.Number{value:std.json.Number{text:std.text.show(bundle.source_count())}})
+    b.push("rule_count",.Number{value:std.json.Number{text:std.text.show(bundle.rule_count())}})
+    b.push("expression_count",.Number{value:std.json.Number{text:std.text.show(bundle.expression_count())}})
+    let encoded=b.finish().encode()
+    std.sys.Stdio.write_out("$encoded\n")?
+    0u8
+}

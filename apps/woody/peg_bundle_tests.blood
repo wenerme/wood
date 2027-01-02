@@ -1,0 +1,110 @@
+namespace wood.app.woody
+
+test "Woody PEG bundle checks ordered explicit sources and preserves single-file behavior" {
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Fs.write("entry.peggy",std.bytes.of_str("Start=Next"))?
+        std.sys.Fs.write("rules.peggy",std.bytes.of_str("Next='x'"))?
+        assert run(["peg","bundle","check","entry.peggy","rules.peggy"])?==0u8
+        assert std.sys.Stdio.Capture.stdout_text()?=="{\"ok\":true,\"validation\":\"bundle-local-semantic-subset\",\"source_count\":2,\"rule_count\":2,\"expression_count\":2}\n"
+        assert std.sys.Stdio.Capture.stderr_text()?==""
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Fs.write("entry.peggy",std.bytes.of_str("Start=Next"))?
+        assert run(["peg","check","entry.peggy"])?==2u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("undefined-rule")
+    }
+}
+test "Woody bundle diagnostics map primary and related source coordinates" {
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Fs.write("first.peggy",std.bytes.of_str("Same='a'"))?
+        std.sys.Fs.write("second.peggy",std.bytes.of_str("Same='雪'"))?
+        assert run(["peg","bundle","check","first.peggy","second.peggy"])?==2u8
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        let text=std.sys.Stdio.Capture.stderr_text()?
+        assert text.contains("\"kind\":\"duplicate-rule\"")
+        assert text.contains("\"source\":\"second.peggy\"")
+        assert text.contains("\"span\":{\"start\":0,\"end\":4}")
+        assert text.contains("\"related_source\":\"first.peggy\"")
+        assert text.contains("\"related\":{\"start\":0,\"end\":4}")
+        assert text.contains("\"related_line\":1")&&text.contains("\"related_column\":1")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Fs.write("entry.peggy",std.bytes.of_str("Start=Next"))?
+        std.sys.Fs.write("rules.peggy",std.bytes.of_str("Next='雪' missing"))?
+        assert run(["peg","bundle","check","entry.peggy","rules.peggy"])?==2u8
+        let text=std.sys.Stdio.Capture.stderr_text()?
+        assert text.contains("\"kind\":\"undefined-rule\"")&&text.contains("\"source\":\"rules.peggy\"")
+        assert text.contains("\"span\":{\"start\":11,\"end\":18}")
+        assert text.contains("\"column\":10")&&text.contains("\"column_unit\":\"utf16\"")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Fs.write("first.peggy",std.bytes.of_str("Start=Next"))?
+        std.sys.Fs.write("second.peggy",std.bytes.of_str("Next=Start / 'x'"))?
+        assert run(["peg","bundle","check","first.peggy","second.peggy"])?==2u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("left-recursion")
+    }
+}
+test "Woody bundle rejects syntax imports duplicate paths and symlink inputs" {
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Fs.write("first.peggy",std.bytes.of_str("Start='x' /"))?
+        std.sys.Fs.write("second.peggy",std.bytes.of_str("Next='y'"))?
+        assert run(["peg","bundle","check","first.peggy","second.peggy"])?==2u8
+        let text=std.sys.Stdio.Capture.stderr_text()?
+        assert text.contains("\"kind\":\"syntax\"")&&text.contains("\"source\":\"first.peggy\"")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Fs.write("entry.peggy",std.bytes.of_str("import 'never-read.js'\nStart='x'"))?
+        assert run(["peg","bundle","check","entry.peggy"])?==2u8
+        let text=std.sys.Stdio.Capture.stderr_text()?
+        assert text.contains("\"kind\":\"unsupported\"")&&text.contains("import declarations")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Fs.write("entry.peggy",std.bytes.of_str("Start='x'"))?
+        assert run(["peg","bundle","check","entry.peggy","entry.peggy"])?==2u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("duplicate-source")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Fs.write("entry.peggy",std.bytes.of_str("Start='x'"))?
+        std.sys.Fs.symlink("entry.peggy","linked.peggy")?
+        assert run(["peg","bundle","check","linked.peggy"])?==2u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("\"kind\":\"input\"")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        assert run(["peg","bundle","check","--","-"])?==2u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("explicit regular files")
+    }
+}
+test "Woody bundle action-free generation honors captures starts and explicit refusal" {
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Fs.write("entry.peggy",std.bytes.of_str("Start=Next"))?
+        std.sys.Fs.write("rules.peggy",std.bytes.of_str("Next='x'"))?
+        let bundle=wood.peg.parse_bundle([
+            wood.peg.BundleInput{name:"entry.peggy",text:"Start=Next"},
+            wood.peg.BundleInput{name:"rules.peggy",text:"Next='x'"}])?
+        let expected=bundle.generate_parser("wood.generated.bundle_cli",
+            [wood.peg.utf16_units("Next"),wood.peg.utf16_units("Start")])?
+        assert run(["peg","bundle","generate","--capture","--namespace-name","wood.generated.bundle_cli",
+            "--start-rule","Next","--start-rule","Start","entry.peggy","rules.peggy"])?==0u8
+        assert std.sys.Stdio.Capture.stdout_text()?==expected
+        assert std.sys.Stdio.Capture.stderr_text()?==""
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Fs.write("entry.peggy",std.bytes.of_str("Start=Next"))?
+        std.sys.Fs.write("rules.peggy",std.bytes.of_str("{const x=1;}\nNext='x'"))?
+        assert run(["peg","bundle","generate","entry.peggy","rules.peggy"])?==2u8
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        let text=std.sys.Stdio.Capture.stderr_text()?
+        assert text.contains("\"source\":\"rules.peggy\"")&&text.contains("host initializer")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Fs.write("entry.peggy",std.bytes.of_str("Start=Next"))?
+        std.sys.Fs.write("rules.peggy",std.bytes.of_str("Next='x' { throw new Error('never'); }"))?
+        assert run(["peg","bundle","generate","entry.peggy","rules.peggy"])?==2u8
+        let text=std.sys.Stdio.Capture.stderr_text()?
+        assert text.contains("\"source\":\"rules.peggy\"")&&text.contains("host action")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        assert run(["peg","bundle","generate","--target","js","never-read.peggy"])?==2u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("only target blood")
+    }
+}

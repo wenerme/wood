@@ -334,3 +334,11 @@ SQL parser code generation. A separate action-free three-source fixture
 generates standalone Native/WASM code and passes 29 independent matching
 cases. Bundle imports and executable host semantics are explicitly refused
 for generation.
+
+Woody exposes the explicit ordered bundle API through
+`woody peg bundle check FILE...` and
+`woody peg bundle generate --capture --start-rule Main FILE...`.
+Original source coordinates are preserved for diagnostics; only explicit
+bounded regular files are admitted. Single-source commands remain unchanged.
+See [bundle CLI evidence](../tools/peg-bundle-cli/README.md) for the four
+actual Wode profiles, generated-source identity and negative controls.
