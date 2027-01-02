@@ -141,7 +141,7 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
             run('--context','loopback','service','call','demo',method,'--input','-',code=2,input_bytes=invalid)
             assert len(requests)==before
         # Explicit discovery-only validation: the server-only method's schema
-        # changes after the binary exists; exactly one GET for each validation.
+        # changes after the binary exists; exactly one GET for each admitted input.
         prefix=('--context','loopback','service','validate','demo')
         start=len(requests)
         run(*prefix,method,code=1,expected_error={'code':'unsupported_schema','schemaPath':'/x-max'})
@@ -155,14 +155,20 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
         run(*prefix,method,'--input','{"large":1,"query":"not echoed","id":1}',code=2,
           expected_error={'code':'schema_mismatch','instancePath':'','schemaPath':'/oneOf','keyword':'oneOf'})
         run(*prefix,'missing',code=2,expected_error={'code':'unknown_operation'})
+        before_limit=len(requests)
         run(*prefix,method,'--input','1e1000001',code=1,expected_error={'code':'validation_limit'})
+        assert len(requests)==before_limit, 'instance admission limit must not trigger discovery'
         input_schema[0]={'not':None}
         run(*prefix,method,code=1,expected_error={'code':'invalid_schema','schemaPath':'/not'})
         input_schema[0]={'type':'object','x-max':9007199254740993}
-        assert len(requests)==start+8 and all(r[:2]==('GET','/service/demo/schema') for r in requests[start:])
+        assert len(requests)==start+7 and all(r[:2]==('GET','/service/demo/schema') for r in requests[start:])
         before=len(requests)
         run(*prefix,method,'--input','{',code=2)
         run(*prefix,method,'--input','-',input_bytes=b'{} {}',code=2)
+        run(*prefix,method,'--input','{"a/b":{"~x":"not echoed","~x":1}}',code=2,
+          expected_error={'code':'invalid_instance','instancePath':'/a~1b/~0x'})
+        run(*prefix,method,'--input','-',input_bytes=b'{"a/b":{"~x":0,"~x":1}}',code=2,
+          expected_error={'code':'invalid_instance','instancePath':'/a~1b/~0x'})
         run(*prefix,'',code=2)
         assert len(requests)==before
         current[0] = next_method
