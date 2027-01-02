@@ -56,3 +56,43 @@ same kernel, amortized cohort preparation inside each batch; JS prebuilds
 strings outside batches. Guest timing excludes a per-query ABI/JSON bridge.
 Rejected JS exceptions versus Blood typed failures differ in diagnostics.
 Report both-order medians and volatility rather than one universal ratio.
+
+## Measured baseline: b7335c5, 2027-01-02
+
+[Raw counterbalanced receipts](receipts/cross-host-b7335c5/), [manifest](receipts/cross-host-b7335c5/receipt-manifest.json),
+[recomputed medians and same-order ratios](receipts/cross-host-b7335c5/cross-host-summary.json),
+[actual preflight](cross-host-preflight.json).
+
+Actual pinned compiler check/lint (zero findings), Release Native and
+freestanding WASM builds, all five engine exact301 preflights passed.
+Native 830176 bytes, WASM873645 bytes, imports[]. Artifacts include corpus
+and verification logic, not minimal parser sizes. Node26.15.1, Bun1.5.0,
+Peggy5.1.1, Blood0.0.30 on shared Linux x86_64 AMD EPYC9V74, nine logical
+processors. All other team compilers stopped. Quiet window
+11:05:33–11:16:13 UTC; load averages 0.87/2.87/2.44 → 1.02/1.37/1.82,
+one runnable at each outer boundary. Shared host external contention still
+possible. All ten complete receipts (2128 timed samples, 1064/pass)
+validated, with correct order, counts, rounds and matching checksums.
+
+Equivalent typed AST/normalized structural checksum observation, p50
+microseconds/input (forward / reverse):
+
+| Cohort | Blood Native mode4 | Node Peggy mode3 | Bun Peggy mode3 | Node WASM mode4 | Bun WASM mode4 |
+|---|---:|---:|---:|---:|---:|
+| Accepted 242 | 8.368 / 7.102 | 20.356 / 19.263 | 27.436 / 21.638 | 23.398 / 21.299 | 29.488 / 29.367 |
+| Wode goldens 48 | 8.495 / 8.866 | 21.435 / 15.261 | 32.949 / 30.443 | 30.486 / 24.115 | 23.684 / 27.342 |
+| Realistic 6 | 27.598 / 25.734 | 45.481 / 42.257 | 68.230 / 59.645 | 82.173 / 68.425 | 84.698 / 103.222 |
+| Long accepted 6 | 133.671 / 136.605 | 265.440 / 289.900 | 631.475 / 394.901 | 362.314 / 396.313 | 560.071 / 378.772 |
+
+Blood Native is 2.43×/2.71× faster than Node Peggy on base accepted
+checksum, and 1.99×/2.12× on long accepted. Presence-only observations
+are less different: base accepted Native typed mode2 7.567/8.043 versus
+Node Peggy mode1 12.852/13.203, long accepted 125.109/123.718 versus
+141.175/138.292. Native capture checksum mode3 costs8.020/5.763
+on base accepted and134.967/132.381 on long accepted; these are whole-path
+measurements, not isolated projection cost. WASM remains generally slower
+than Node Peggy on these accepted cohorts; Bun WASM vs Peggy ranking depends
+on order and workload. All recognition, presence, capture/typed checksum
+medians and raw samples remain in receipts. Rejected exceptions and typed
+failure paths do not carry equivalent diagnostic workloads; no universal
+engine or browser-latency claim. No per-query bridge included.

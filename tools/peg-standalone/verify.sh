@@ -10,14 +10,25 @@ reference=${2:-}
 [ -d "$1" ] || { echo "create the external scratch directory first" >&2; exit 2; }
 scratch=$(CDPATH= cd -- "$1" && pwd -P)
 case "$scratch/" in "$root/"*) echo "scratch must be outside the Wood checkout" >&2; exit 2;; esac
-blood=${BLOOD_BIN:-blood}
+version=$(sed -n 's/^[[:space:]]*toolchain: "\([0-9.]*\)"[[:space:]]*$/\1/p' "$root/workspace.blood")
+[ -n "$version" ] || { echo "missing Wood compiler pin" >&2; exit 2; }
+case "$(uname -s):$(uname -m)" in
+    Linux:x86_64) host=linux-x86_64 ;;
+    Linux:aarch64|Linux:arm64) host=linux-arm64 ;;
+    Darwin:arm64) host=macos-arm64 ;;
+    *) host=unsupported ;;
+esac
+local_blood="$root/.wood/toolchains/blood-$version-$host/blood"
+if [ -n "${BLOOD_BIN:-}" ]; then blood=$BLOOD_BIN
+elif [ -x "$local_blood" ]; then blood=$local_blood
+else blood=blood; fi
 blood=$(command -v "$blood") || { echo "pinned Blood executable not found" >&2; exit 2; }
 case "$blood" in /*) ;; *) blood="$PWD/$blood";; esac
 woody=${WOOD_WOODY_BINARY:-"$root/target/woody"}
 case "$woody" in /*) ;; *) woody="$PWD/$woody";; esac
 [ -x "$woody" ] || { echo "build Woody first (just build-woody)" >&2; exit 2; }
 export BLOOD_TOOLCHAIN=local BLOOD_TOOLCHAIN_AUTO=0 BLOOD_NO_VERDICT_CACHE=1
-case $("$blood" --version) in "blood 0.0.30 "*) ;; *) echo "Blood 0.0.30 required" >&2; exit 2;; esac
+case $("$blood" --version) in "blood $version "*) ;; *) echo "Blood $version required" >&2; exit 2;; esac
 work=$(mktemp -d "$scratch/wood-peg-standalone.XXXXXX")
 mkdir "$work/parser" "$work/app" "$work/artifacts"
 "$blood" --version >"$work/artifacts/compiler.version"
@@ -28,10 +39,10 @@ cp "$fixture/app.blood.in" "$work/app/main.blood"
 "$woody" peg generate "$work/assignments.peggy" --capture --target blood --namespace-name standalone.assignments --start-rule document --start-rule entry >"$work/parser/generated.blood"
 "$woody" peg generate "$fixture/assignments.peggy" --capture --target blood --namespace-name standalone.assignments --start-rule document --start-rule entry >"$work/artifacts/regenerated.blood"
 cmp "$work/parser/generated.blood" "$work/artifacts/regenerated.blood"
-cat >"$work/workspace.blood" <<'BLOOD'
+cat >"$work/workspace.blood" <<BLOOD
 Workspace {
     members: ["parser", "app"]
-    toolchain: "0.0.30"
+    toolchain: "$version"
 }
 BLOOD
 cat >"$work/parser/package.blood" <<'BLOOD'

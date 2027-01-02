@@ -24,19 +24,25 @@ for f in "${files[@]}"; do
   [ -s "$f" ] || { echo "Verified asset missing" >&2; exit 2; }
 done
 
-# An immutable per-commit prerelease: never reuse a floating tag, overwrite
-# assets, or replace an existing published release on a workflow rerun.
-if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,tagName,assets > "$RUNNER_TEMP/wood-existing-release.json" 2>/dev/null; then
-  ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')
-  [ "$ref" = "$GITHUB_SHA" ] || { echo "Existing release tag mismatch" >&2; exit 2; }
-  python3 - "$RUNNER_TEMP/wood-existing-release.json" "$tag" "${files[@]}" <<'PY'
+check_release() {
+  python3 - "$1" "$tag" "${files[@]}" <<'PY_RELEASE'
 import json, sys
 from pathlib import Path
 r=json.loads(Path(sys.argv[1]).read_text())
 expected={Path(p).name for p in sys.argv[3:]}
 if r["isDraft"] or not r["isPrerelease"] or r["tagName"] != sys.argv[2] or {a["name"] for a in r["assets"]} != expected:
-    raise SystemExit("Existing release is incomplete or unexpected; refusing overwrite")
-PY
+    raise SystemExit("Release is incomplete or unexpected; refusing overwrite")
+print(r.get("url") or r["tagName"])
+PY_RELEASE
+}
+
+# An immutable per-commit prerelease: never reuse a floating tag, overwrite
+# assets, or replace an existing published release on a workflow rerun.
+release_json="$RUNNER_TEMP/wood-existing-release.json"
+if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,tagName,url,assets > "$release_json" 2>/dev/null; then
+  ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')
+  [ "$ref" = "$GITHUB_SHA" ] || { echo "Existing release tag mismatch" >&2; exit 2; }
+  check_release "$release_json"
   echo "Existing immutable develop release retained: $tag"
   exit 0
 fi
@@ -63,4 +69,5 @@ fi
 gh release create "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
   --verify-tag --title "Develop $short" --notes "$notes" \
   --prerelease --latest=false
-gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName,url,isDraft,isPrerelease
+gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName,url,isDraft,isPrerelease,assets > "$release_json"
+check_release "$release_json"
