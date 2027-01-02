@@ -37,3 +37,22 @@ remain provider-specific. Tests are synthetic and local only.
 Independent consumer demonstrates provider-specific snapshot with session
 metadata and redaction plus credential-free declaration. Native and WASM
 pending authorized slot.
+
+## Actual scoped verification
+Exact remote candidate 04c9747a401e50f5ccdb5511c468f53e8615837f tree
+5547a803be7cac610fbfda8230ab0c92cfd38ea4 cloned into independent checkout.
+Initial load was blocked by unrelated A4 test using file-private companion
+layers. Coordinated A4 corrected managed.blood, managed_tests.blood,
+client_tests.blood and README copied read-only into this isolated checkout;
+git diff confirms only those four unrelated files differ from candidate.
+No A2 source corrections were required. Frozen 5 deps, Blood0.0.30 scoped
+wood.auth, wood.api.openai.client, wood.examples.auth_data_probe check
+passed, lint 0, native6/6 uncached max1. Actual freestanding Wasmtime export
+returned 1, imports0 raw66548 gzip24904 SHA256
+4dbadae5e837b041741bea8e965ee1bc37624bafc925f55a0d74b552d146b6fb.
+Native/WASM source digest verification passed. Manual constant Show methods
+and nested Option redaction tested; no std.Json derives or serialization API
+on shared credential values. Explicit reveal is a borrowed view, not a
+serialization or universal application interface; ordinary str storage
+still not a secure-memory guarantee. Exact full integration gate belongs
+to root after all coordinated A lanes are assembled.

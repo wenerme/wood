@@ -77,10 +77,10 @@ pub fn ClientState.get(mut state:ClientState)->str needs {Secret} fails {Error} 
     move value
 }
 
-// Borrowed, nonescaping closure with forwarded failure. This is a viable
+// Borrowed, nonescaping closure with ambient caller service. This is a viable
 // single-operation injection helper, not a storable runtime provider.
-// Exact callback syntax comes from the pinned effects/language guides.
-pub fn use_source<T>(f: () -> T fails E)->T fails E {f()?}
+// The concrete callback handles failures internally (see design.md).
+pub fn use_source<T>(f: () -> T)->T {f()}
 
 test "pure owned data and borrowed getter are separate from effectful source" {
     let slot=Slot.new("fixture-static")
@@ -97,9 +97,9 @@ test "fixed credential layer preserves simple scoped caller wiring" {
         assert state.get()?=="fixture-static"
         state.invalidate()
         assert state.get()?=="fixture-static"
-        let read=use_source() {Secret.get("fixture")?}
+        let read=use_source() {try {Secret.get("fixture")?} catch {Error.Missing=>"missing"}}
         assert read=="fixture-static"
-        let missing=try {let _=use_source() {Secret.get("absent")?};false} catch {Error.Missing=>true}
+        let missing=use_source() {try {let _=Secret.get("absent")?;false} catch {Error.Missing=>true}}
         assert missing
     }
 }
@@ -117,5 +117,23 @@ test "shared source effect with explicit client cache and invalidation" {
         let other=ClientState.new("fixture")
         assert other.get()?=="fixture-rotated"
         assert Observation.reads()==3u64
+    }
+}
+
+// Portable smoke exercises the same named effect composition without IO.
+@export("wood_provider_probe")
+pub fn wood_provider_probe()->u32 {
+    let state=ClientState.new("fixture")
+    provide {Store.Fixture,Secret.FromStore} {
+        let result=try {
+            if state.get()?!="fixture-first"{return 0u32}
+            if state.get()?!="fixture-first"{return 0u32}
+            if Observation.reads()!=1u64{return 0u32}
+            state.invalidate()
+            if state.get()?!="fixture-rotated"{return 0u32}
+            if Observation.reads()!=2u64{return 0u32}
+            1u32
+        } catch {Error.Missing=>0u32}
+        result
     }
 }

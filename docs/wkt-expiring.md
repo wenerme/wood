@@ -37,13 +37,17 @@ the standard library suffices.
 
 `wood.wkt.Expiring<T>` holds a public owned `value:T` and `deadline:TimePoint`.
 Construction transfers the value; reading the field is a normal Blood
-borrow, not a clone. `into_value` transfers ownership back. It is an
+borrow, not a clone. `into_value` transfers ownership back. The deadline
+is Copy, but the generic record is deliberately not marked Copy: a payload
+may own a string, collection or other confidential data. The precise
+`wood.wkt.Expiring` entry in the lint affine allowlist records that choice;
+it does not relax other lint rules. It is an
 expiry record, not a loader, holder service, refresh scheduler, cache map,
 credential store or persistence mechanism.
 
 ```blood
 let deadline = wood.wkt.TimePoint.monotonic_seconds_after(100u64, 90u64)
-let value = wood.wkt.Expiring.new("offline-token", move deadline)
+let value = wood.wkt.Expiring.new("offline-token", deadline)
 assert value.is_valid_at(.MonotonicSeconds{seconds:189u64})?
 assert !value.is_valid_at(.MonotonicSeconds{seconds:190u64})?
 ```

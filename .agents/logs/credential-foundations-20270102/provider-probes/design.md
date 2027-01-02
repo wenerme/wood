@@ -111,8 +111,10 @@ Alternatives:
 - Pure trait/generic call gives static polymorphism over pure data;
   it cannot implicitly fetch from vault/filesystem/HTTP.
 - Nonescaping callback can be ergonomic for one operation and
-  forward caller effects/failure, but is not a long-lived provider
-  field. For configure-once reuse choose named service/layer.
+  inherit ambient caller services, but is not a long-lived provider
+  field. The pinned compiler requires concrete failures to be handled
+  within this callback; an open forwarded failure row is refused at
+  the concrete call site. For configure-once reuse choose named service/layer.
 - Named read service expresses a domain source. Mutable storage is
   separate, only where justified: identity-scoped load/save,
   explicit deadline, failure and transaction/generation semantics
@@ -127,3 +129,36 @@ The isolated compiler probes distinguish supported native mechanics
 from hypothesized unsupported broad abstractions. No generic
 wood.value service/holder, runtime registry, or arbitrary common
 credential cache is a prerequisite for provider clients.
+
+## Verified compiler evidence (Blood 0.0.30 #b47e811c)
+
+- `blood check` succeeds; `blood lint` emits one advisory for the
+  experiment's generic affine Slot (unmarked_copy), no errors.
+- Uncached native test: 3/3 passed. Pure generic Slot, generic view
+  borrowing, pure trait/generic dispatch, moved-value named layer,
+  composed concrete keyed service layers, explicit client cache and
+  Shared/Mutex observation all ran successfully.
+- Scoped cache fixture verifies zero source reads before first use,
+  two repeated gets produce one source read, explicit invalidation
+  observes changed value, and a second independent client triggers
+  a separate read. These are sequential observations, not concurrency,
+  durability, singleflight, or real secret-management tests.
+- Nonescaping callback succeeds with ambient Secret service and
+  handles its typed failure inside the callback. The documented
+  `fails E` generic forwarding helper itself admits, but at the tested
+  concrete caller `let read=use_source() {Secret.get("fixture")?}`
+  compiler refused `unhandled_failure` (open forwarded row cannot be
+  caught exhaustively or listed in a fails clause here). Keep local
+  callbacks infallible at their boundary or call named service directly.
+- Six isolated negative checks all exit 1. Generic service and generic
+  layer syntax rejected at '<'; layer mut capture rejected
+  `layer_captures_borrow`; stored capturing closure rejected
+  `unsupported closure`; effectful stored fn rejected
+  `second_class_closure`; trait needs rejected `old_syntax` with
+  explicitly pure-trait guidance. Exact diagnostics in evidence/.
+- Portable probe built with pinned toolchain as
+  `wasm32-unknown-unknown --emit cdylib`. Wasmtime actual invocation
+  of `wood_provider_probe` returned 1, exercising scoped concrete
+  provider composition and explicit cache invalidation, 12,847 bytes
+  with zero imports. This is a
+  freestanding offline fixture, not evidence for host IO or live auth.

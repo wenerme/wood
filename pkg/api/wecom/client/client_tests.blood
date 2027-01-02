@@ -319,3 +319,21 @@ test "client refresh skew is policy, not part of the reusable expiry value"{
     }
     provide {Clock.First,wood.req.Transport.First}{assert c.token()?=="first"}
 }
+
+priv layer wood.req.Transport.StaticRefreshFailure:wood.req.Transport {
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        assert request.operation_id=="wecom.gettoken"
+        fail .Unavailable
+    }
+}
+
+test "static refresh failure never resurrects expired cached token" {
+    let c=client()
+    provide {Clock.First,wood.req.Transport.First}{assert c.token()?=="first"}
+    provide {Clock.AtExpiry,wood.req.Transport.StaticRefreshFailure}{
+        assert (try {let _=c.token()?;false} catch {wood.req.TransportError.Unavailable=>true,_=>?})
+    }
+    provide {Clock.AtExpiry,wood.req.Transport.Second}{assert c.token()?=="second"}
+}
+
+

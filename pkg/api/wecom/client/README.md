@@ -42,7 +42,9 @@ business errors such as 40014 or 42001 are returned unchanged, with no
 automatic retry or provider mutation; the application owning the source
 decides whether to invalidate/refresh after failure. A subsequent explicit
 request resolves a new snapshot. No credential is serialized by this
-library's provider contract.
+library's provider contract. Ordinary `std.Show` on either credential
+snapshot variant emits only `Credential(<redacted>)`; explicit access
+for wire encoding or transport remains the caller's responsibility.
 
 An independent offline consumer is in `examples/wecom-managed`: it
 composes a fixture token source and a fixture transport, calls the same
