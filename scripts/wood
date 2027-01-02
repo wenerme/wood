@@ -186,32 +186,35 @@ case "$command" in
  wasm) wasm "$@" ;;
  wasm-test) wasm "$@"; wasm_test "$@" ;;
  ci)
-  check_cc
+  . "$root/scripts/ci-timing.sh"
+  "$root/scripts/test-ci-timing.sh"
+  ci_phase compiler check_cc
   [ -f package.lock ] || { echo "Missing committed package.lock" >&2; exit 1; }
   before=$(mktemp)
   trap 'rm -f "$before"' EXIT HUP INT TERM
   cp package.lock "$before"
-  fetch_locked
+  ci_phase dependency-fetch fetch_locked
   cmp package.lock "$before"
-  python3 scripts/test-wasm-registry.py
-  python3 scripts/check-package-boundaries.py --self-test
-  blood pkg graph | python3 scripts/check-package-boundaries.py
-  BLOOD_BIN="$blood_bin" "$root/scripts/check-native-internal.sh"
-  blood check --all-errors
-  blood lint
-  blood test
-  build
-  native_test
-  python3 scripts/check-protocol-fixtures.py target/woody
-  python3 scripts/schema-inventory.py check
-  python3 scripts/test-schema-inventory.py
-  python3 scripts/test-google-schema-inventory.py
-  python3 scripts/wire-contract-inventory.py
-  python3 scripts/test-wire-contract-inventory.py
-  python3 tools/codec-gen/generate.py --check
-  python3 tools/codec-gen/test_codec_gen.py
-  wasm
-  wasm_test
+  ci_phase wasm-registry python3 scripts/test-wasm-registry.py
+  ci_phase boundary-self-test python3 scripts/check-package-boundaries.py --self-test
+  ci_boundary_graph() { blood pkg graph | python3 scripts/check-package-boundaries.py; }
+  ci_phase dependency-boundaries ci_boundary_graph
+  ci_phase native-internal env BLOOD_BIN="$blood_bin" "$root/scripts/check-native-internal.sh"
+  ci_phase check blood check --all-errors
+  ci_phase lint blood lint
+  ci_phase blood-tests blood test
+  ci_phase native-build build
+  ci_phase native-workflows native_test
+  ci_phase protocol-fixtures python3 scripts/check-protocol-fixtures.py target/woody
+  ci_phase schema-inventory python3 scripts/schema-inventory.py check
+  ci_phase schema-inventory-tests python3 scripts/test-schema-inventory.py
+  ci_phase google-schema-inventory-tests python3 scripts/test-google-schema-inventory.py
+  ci_phase wire-inventory python3 scripts/wire-contract-inventory.py
+  ci_phase wire-inventory-tests python3 scripts/test-wire-contract-inventory.py
+  ci_phase codec-generation python3 tools/codec-gen/generate.py --check
+  ci_phase codec-tests python3 tools/codec-gen/test_codec_gen.py
+  ci_phase wasm-build wasm
+  ci_phase wasm-execute wasm_test
   cmp package.lock "$before"
   echo "Wood CI passed" ;;
  *) echo "Unknown command: $command" >&2; exit 2 ;;
