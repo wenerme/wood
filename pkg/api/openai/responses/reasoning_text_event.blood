@@ -1,0 +1,58 @@
+namespace wood.api.openai.responses
+
+/// Opaque provider-emitted reasoning content records with content_index,
+/// distinct from summary text with summary_index. No private reasoning is
+/// reconstructed or inferred from these wire strings.
+pub enum ReasoningTextPayload {
+    Delta{delta:str}
+    Done{text:str}
+}
+pub fn ReasoningTextPayload.wire(v:ReasoningTextPayload)->str{
+    match v{.Delta{..}=>"response.reasoning_text.delta",.Done{..}=>"response.reasoning_text.done"}
+}
+pub struct ReasoningTextEvent {
+    pub item_id:str
+    pub output_index:u64
+    pub content_index:u64
+    pub sequence_number:u64
+    pub payload:ReasoningTextPayload
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ReasoningTextEvent.new(item_id:str,output_index:u64,content_index:u64,sequence_number:u64,payload:ReasoningTextPayload)->ReasoningTextEvent{
+    ReasoningTextEvent{item_id:item_id.clone(),output_index,content_index,sequence_number,payload:payload.clone()}
+}
+priv fn reasoning_text_event_keys(payload:ReasoningTextPayload)->Vec<str>{
+    let key=match payload{.Delta{..}=>"delta",.Done{..}=>"text"}
+    ["type","item_id","output_index","content_index","sequence_number",key]
+}
+pub fn ReasoningTextEvent.from_value(v:std.json.Value)->ReasoningTextEvent fails {wood.api.wire.WireError}{
+    let payload:ReasoningTextPayload=match wood.api.wire.required_string(v,"type")?{
+        "response.reasoning_text.delta"=>.Delta{delta:wood.api.wire.required_string(v,"delta")?},
+        "response.reasoning_text.done"=>.Done{text:wood.api.wire.required_string(v,"text")?},
+        _=>fail .WrongProtocol{expected:"reasoning content text event"},
+    }
+    let keys=reasoning_text_event_keys(payload)
+    ReasoningTextEvent{
+        item_id:wood.api.wire.required_string(v,"item_id")?,
+        output_index:wood.api.wire.required_u64(v,"output_index")?,
+        content_index:wood.api.wire.required_u64(v,"content_index")?,
+        sequence_number:wood.api.wire.required_u64(v,"sequence_number")?,
+        payload:move payload,
+        extensions:wood.api.wire.Extensions.from_object(v,keys)?,
+    }
+}
+pub fn ReasoningTextEvent.to_value(v:ReasoningTextEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:v.payload.wire()})
+    b.push("item_id",.Str{value:v.item_id.clone()})
+    b.push("output_index",count_json(v.output_index))
+    b.push("content_index",count_json(v.content_index))
+    b.push("sequence_number",count_json(v.sequence_number))
+    match v.payload{
+        .Delta{delta}=>{b.push("delta",.Str{value:delta.clone()})},
+        .Done{text}=>{b.push("text",.Str{value:text.clone()})},
+    }
+    v.extensions.merge(b.finish(),reasoning_text_event_keys(v.payload))?
+}
+pub fn ReasoningTextEvent.decode(text:str)->ReasoningTextEvent fails {std.json.Bad,wood.api.wire.WireError}{ReasoningTextEvent.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ReasoningTextEvent.encode(v:ReasoningTextEvent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

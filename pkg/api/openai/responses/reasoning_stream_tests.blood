@@ -1,0 +1,86 @@
+namespace wood.api.openai.responses
+
+test "typed reasoning summary part added done preserve distinct status and indexes" {
+    let initial=ReasoningSummaryPartEvent.new("fixture_item",2,3,9007199254740993,.Added{part:ReasoningSummaryPart.new("")})
+    let added=r#"{"type":"response.reasoning_summary_part.added","item_id":"fixture_item","output_index":2,"summary_index":3,"sequence_number":9007199254740993,"part":{"type":"summary_text","text":""}}"#
+    assert initial.encode()?==added
+    let read_added=ReasoningSummaryPartEvent.decode(added)?
+    assert read_added.item_id=="fixture_item"&&read_added.output_index==2u64&&read_added.summary_index==3u64&&read_added.sequence_number==9007199254740993u64
+    let .Added{part:.Text{text,..}}=read_added.payload else{assert false;return}
+    assert text==""
+    let done=ReasoningSummaryPartEvent.new("fixture_item",2,3,9007199254740994,.Done{part:ReasoningSummaryPart.new("synthetic summary"),status:.Set{value:.Incomplete}})
+    let finished=r#"{"type":"response.reasoning_summary_part.done","item_id":"fixture_item","output_index":2,"summary_index":3,"sequence_number":9007199254740994,"part":{"type":"summary_text","text":"synthetic summary"},"status":"incomplete"}"#
+    assert done.encode()?==finished
+    let read_done=ReasoningSummaryPartEvent.decode(finished)?
+    assert read_done.item_id=="fixture_item"&&read_done.output_index==2u64&&read_done.summary_index==3u64&&read_done.sequence_number==9007199254740994u64
+    let .Done{part:.Text{text:body,..},status}=read_done.payload else{assert false;return}
+    assert body=="synthetic summary"&&status is .Set{value:.Incomplete}
+    let a:ResponseStreamEvent=.ReasoningSummaryPart{value:initial}
+    let b:ResponseStreamEvent=.ReasoningSummaryPart{value:done}
+    assert a.encode()?==added&&b.encode()?==finished
+    assert ResponseStreamEvent.decode(added)? is .ReasoningSummaryPart{..}
+    assert ResponseStreamEvent.decode(finished)? is .ReasoningSummaryPart{..}
+}
+
+test "typed reasoning content delta and done remain distinct from summary records" {
+    let delta=ReasoningTextEvent.new("fixture",1,2,9007199254740993,.Delta{delta:"synthetic"})
+    let done=ReasoningTextEvent.new("fixture",1,2,9007199254740994,.Done{text:"synthetic record"})
+    let delta_gold=r#"{"type":"response.reasoning_text.delta","item_id":"fixture","output_index":1,"content_index":2,"sequence_number":9007199254740993,"delta":"synthetic"}"#
+    let done_gold=r#"{"type":"response.reasoning_text.done","item_id":"fixture","output_index":1,"content_index":2,"sequence_number":9007199254740994,"text":"synthetic record"}"#
+    assert delta.encode()?==delta_gold&&done.encode()?==done_gold
+    let first=ReasoningTextEvent.decode(delta_gold)?
+    assert first.item_id=="fixture"&&first.output_index==1u64&&first.content_index==2u64&&first.sequence_number==9007199254740993u64
+    let last=ReasoningTextEvent.decode(done_gold)?
+    assert last.item_id=="fixture"&&last.output_index==1u64&&last.content_index==2u64&&last.sequence_number==9007199254740994u64
+    let .Delta{delta:fragment}=first.payload else{assert false;return}
+    let .Done{text:record}=last.payload else{assert false;return}
+    assert fragment=="synthetic"&&record=="synthetic record"
+    let a:ResponseStreamEvent=.ReasoningText{value:delta}
+    let b:ResponseStreamEvent=.ReasoningText{value:done}
+    assert a.encode()?==delta_gold&&b.encode()?==done_gold
+    assert ResponseStreamEvent.decode(delta_gold)? is .ReasoningText{..}
+    assert ResponseStreamEvent.decode(done_gold)? is .ReasoningText{..}
+}
+
+test "reasoning part optional status and unknown metadata preserve wire" {
+    let added=r#"{"type":"response.reasoning_summary_part.added","item_id":"m","output_index":0,"summary_index":0,"sequence_number":1,"part":{"type":"summary_text","text":"","future":1.00e50},"status":"future_added_field"}"#
+    let observed=ReasoningSummaryPartEvent.decode(added)?
+    assert observed.encode()?==added
+    assert observed.extensions.wire().encode()==r#"{"status":"future_added_field"}"#
+    let absent=ReasoningSummaryPartEvent.decode(r#"{"type":"response.reasoning_summary_part.done","item_id":"m","output_index":0,"summary_index":0,"sequence_number":2,"part":{"type":"summary_text","text":""}}"#)?
+    let .Done{status:missing,..}=absent.payload else{assert false;return}
+    assert missing is .Unchanged
+    let nullable=r#"{"type":"response.reasoning_summary_part.done","item_id":"m","output_index":0,"summary_index":0,"sequence_number":2,"part":{"type":"summary_text","text":""},"status":null}"#
+    let clear=ReasoningSummaryPartEvent.decode(nullable)?
+    let .Done{status:cleared,..}=clear.payload else{assert false;return}
+    assert cleared is .Clear&&clear.encode()?==nullable
+    let future=r#"{"type":"response.reasoning_summary_part.done","item_id":"m","output_index":0,"summary_index":0,"sequence_number":3,"part":{"type":"future_part","n":9007199254740993,"n":0},"status":"future_status","vendor":false}"#
+    let unknown=ReasoningSummaryPartEvent.decode(future)?
+    let .Done{part:opaque,status:future_status}=unknown.payload else{assert false;return}
+    assert opaque is .Unknown{..}&&future_status is .Set{value:.Unknown{..}}&&unknown.encode()?==future
+    assert ReasoningSummaryPartStatus.from_wire("incomplete") is .Incomplete
+    let incomplete=ReasoningSummaryPartStatus.Incomplete
+    assert incomplete.wire()=="incomplete"
+    assert ReasoningSummaryPartStatus.from_wire("future_fixture") is .Unknown{..}
+    let text=r#"{"type":"response.reasoning_text.done","item_id":"m","output_index":0,"content_index":0,"sequence_number":4,"text":"","vendor":{"n":1.00e50,"n":0}}"#
+    assert ReasoningTextEvent.decode(text)?.encode()?==text
+}
+
+test "reasoning text and summary part malformed field types reject" {
+    for raw in [
+        r#"{"type":"response.reasoning_summary_part.added","item_id":"m","output_index":0,"summary_index":0,"sequence_number":1,"part":{"type":"summary_text"}}"#,
+        r#"{"type":"response.reasoning_summary_part.done","item_id":"m","output_index":0,"summary_index":0,"sequence_number":1,"part":{"type":"summary_text","text":""},"status":false}"#,
+        r#"{"type":"response.reasoning_summary_part.done","item_id":"m","output_index":0,"summary_index":-1,"sequence_number":1,"part":{"type":"summary_text","text":""}}"#,
+    ]{
+        let invalid:Option<ReasoningSummaryPartEvent> = try ReasoningSummaryPartEvent.decode(raw)
+        assert invalid.is_none()
+    }
+    for raw in [
+        r#"{"type":"response.reasoning_text.delta","item_id":"m","output_index":0,"summary_index":0,"sequence_number":1,"delta":"fixture"}"#,
+        r#"{"type":"response.reasoning_text.done","item_id":"m","output_index":0,"content_index":0,"sequence_number":1,"text":null}"#,
+        r#"{"type":"response.reasoning_text.delta","item_id":"m","output_index":0,"content_index":0,"sequence_number":18446744073709551616,"delta":"fixture"}"#,
+    ]{
+        let invalid:Option<ReasoningTextEvent> = try ReasoningTextEvent.decode(raw)
+        assert invalid.is_none()
+    }
+}

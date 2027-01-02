@@ -265,3 +265,13 @@ sparse tolerant decoding is separate from opt-in strict shape validation.
 No URL/file access, provider inference, full aggregate event dispatcher or
 GenMsg collector completion claim. The 135 additional reviewed SDK sites
 exclude duplicated annotation aliases and rely on actual native/portable tests.
+
+The native Responses event dispatcher now composes standalone codecs for
+39 of the 59 pinned stream event tags. The other 20 and future tags retain
+their exact opaque wire values; known malformed shapes cannot bypass the
+typed decoder. Reasoning summary-part events retain separate index and
+done-only status semantics, and reasoning-text events use content indexes
+rather than summary indexes. The 82 reviewed SDK site updates include a
+partial aggregate declaration, not complete typed construction of every
+aggregate variant. This dispatcher consumes already-framed events and does
+not implement transport, collection or tool execution.

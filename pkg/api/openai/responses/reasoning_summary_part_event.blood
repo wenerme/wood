@@ -1,0 +1,74 @@
+namespace wood.api.openai.responses
+
+/// Reported summary part completion state, not inference from its text.
+@derive(std.Eq)
+pub enum ReasoningSummaryPartStatus {Incomplete, Unknown{wire:str}}
+pub fn ReasoningSummaryPartStatus.from_wire(v:str)->ReasoningSummaryPartStatus{
+    match v{"incomplete"=>.Incomplete,_=>.Unknown{wire:v.clone()}}
+}
+pub fn ReasoningSummaryPartStatus.wire(v:ReasoningSummaryPartStatus)->str{
+    match v{.Incomplete=>"incomplete",.Unknown{wire}=>wire.clone()}
+}
+/// Part status is a done-only property. Preserve future provider fields on
+/// added events instead of promoting them to a known status field.
+pub enum ReasoningSummaryPartPayload {
+    Added{part:ReasoningSummaryPart}
+    Done{part:ReasoningSummaryPart,status:std.FieldPatch<ReasoningSummaryPartStatus>}
+}
+pub fn ReasoningSummaryPartPayload.wire(v:ReasoningSummaryPartPayload)->str{
+    match v{.Added{..}=>"response.reasoning_summary_part.added",.Done{..}=>"response.reasoning_summary_part.done"}
+}
+pub struct ReasoningSummaryPartEvent {
+    pub item_id:str
+    pub output_index:u64
+    pub summary_index:u64
+    pub sequence_number:u64
+    pub payload:ReasoningSummaryPartPayload
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ReasoningSummaryPartEvent.new(item_id:str,output_index:u64,summary_index:u64,sequence_number:u64,payload:ReasoningSummaryPartPayload)->ReasoningSummaryPartEvent{
+    ReasoningSummaryPartEvent{item_id:item_id.clone(),output_index,summary_index,sequence_number,payload:payload.clone()}
+}
+priv fn summary_part_event_keys(payload:ReasoningSummaryPartPayload)->Vec<str>{
+    match payload{
+        .Added{..}=>["type","item_id","output_index","summary_index","sequence_number","part"],
+        .Done{..}=>["type","item_id","output_index","summary_index","sequence_number","part","status"],
+    }
+}
+pub fn ReasoningSummaryPartEvent.from_value(v:std.json.Value)->ReasoningSummaryPartEvent fails {wood.api.wire.WireError}{
+    let tag=wood.api.wire.required_string(v,"type")?
+    if tag!="response.reasoning_summary_part.added"&&tag!="response.reasoning_summary_part.done"{fail .WrongProtocol{expected:"reasoning summary part event"}}
+    let part=ReasoningSummaryPart.from_value(wood.api.wire.required_kind(v,"part",.Object)?)?
+    let payload:ReasoningSummaryPartPayload=if tag=="response.reasoning_summary_part.added"{
+        .Added{part:part.clone()}
+    }else{
+        .Done{part:part.clone(),status:match wood.api.wire.field_string(v,"status")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ReasoningSummaryPartStatus.from_wire(value)},
+        }}
+    }
+    let keys=summary_part_event_keys(payload)
+    ReasoningSummaryPartEvent{
+        item_id:wood.api.wire.required_string(v,"item_id")?,
+        output_index:wood.api.wire.required_u64(v,"output_index")?,
+        summary_index:wood.api.wire.required_u64(v,"summary_index")?,
+        sequence_number:wood.api.wire.required_u64(v,"sequence_number")?,
+        payload:move payload,
+        extensions:wood.api.wire.Extensions.from_object(v,keys)?,
+    }
+}
+pub fn ReasoningSummaryPartEvent.to_value(v:ReasoningSummaryPartEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_summary_event_base(mut b,v.payload.wire(),v.item_id,v.output_index,v.summary_index,v.sequence_number)
+    match v.payload{
+        .Added{part}=>{b.push("part",part.to_value()?)},
+        .Done{part,status}=>{
+            b.push("part",part.to_value()?)
+            match status{
+                .Unchanged=>{},.Clear=>{b.push("status",.Null)},.Set{value}=>{b.push("status",.Str{value:value.wire()})},
+            }
+        },
+    }
+    v.extensions.merge(b.finish(),summary_part_event_keys(v.payload))?
+}
+pub fn ReasoningSummaryPartEvent.decode(text:str)->ReasoningSummaryPartEvent fails {std.json.Bad,wood.api.wire.WireError}{ReasoningSummaryPartEvent.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ReasoningSummaryPartEvent.encode(v:ReasoningSummaryPartEvent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

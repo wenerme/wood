@@ -1,0 +1,116 @@
+namespace wood.api.openai.responses
+
+/// Native already-framed event union. Only explicitly modeled families are
+/// typed; unimplemented provider tags and future events remain opaque.
+/// This dispatch performs no transport, collection, tool invocation, or interpretation.
+pub enum ResponseStreamEvent {
+    Lifecycle{value:LifecycleEvent}
+    OutputItem{value:OutputItemEvent}
+    ContentPart{value:ContentPartEvent}
+    OutputText{value:OutputTextEvent}
+    Refusal{value:RefusalEvent}
+    ReasoningSummaryPart{value:ReasoningSummaryPartEvent}
+    ReasoningSummaryText{value:ReasoningSummaryTextEvent}
+    ReasoningText{value:ReasoningTextEvent}
+    FunctionArguments{value:FunctionArgumentsEvent}
+    FileSearch{value:FileSearchEvent}
+    WebSearch{value:WebSearchEvent}
+    CodeInterpreter{value:CodeInterpreterEvent}
+    ImageGeneration{value:ImageGenerationEvent}
+    Error{value:StreamErrorEvent}
+    Opaque{value:std.json.Value}
+}
+@derive(Copy)
+priv enum ResponseStreamFamily {
+    Lifecycle, OutputItem, ContentPart, OutputText, Refusal,
+    ReasoningSummaryPart, ReasoningSummaryText, ReasoningText, FunctionArguments,
+    FileSearch, WebSearch, CodeInterpreter, ImageGeneration, Error
+}
+/// Single dispatch inventory, also used to disallow known-tag opaque construction.
+priv fn response_stream_family(tag:str)->Option<ResponseStreamFamily>{
+    match tag{
+        "response.created"|"response.queued"|"response.in_progress"|"response.completed"|"response.failed"|"response.incomplete"=>.Some(.Lifecycle),
+        "response.output_item.added"|"response.output_item.done"=>.Some(.OutputItem),
+        "response.content_part.added"|"response.content_part.done"=>.Some(.ContentPart),
+        "response.output_text.delta"|"response.output_text.done"|"response.output_text.annotation.added"=>.Some(.OutputText),
+        "response.refusal.delta"|"response.refusal.done"=>.Some(.Refusal),
+        "response.reasoning_summary_part.added"|"response.reasoning_summary_part.done"=>.Some(.ReasoningSummaryPart),
+        "response.reasoning_summary_text.delta"|"response.reasoning_summary_text.done"=>.Some(.ReasoningSummaryText),
+        "response.reasoning_text.delta"|"response.reasoning_text.done"=>.Some(.ReasoningText),
+        "response.function_call_arguments.delta"|"response.function_call_arguments.done"=>.Some(.FunctionArguments),
+        "response.file_search_call.in_progress"|"response.file_search_call.searching"|"response.file_search_call.completed"=>.Some(.FileSearch),
+        "response.web_search_call.in_progress"|"response.web_search_call.searching"|"response.web_search_call.completed"=>.Some(.WebSearch),
+        "response.code_interpreter_call.in_progress"|"response.code_interpreter_call.interpreting"|"response.code_interpreter_call.completed"|"response.code_interpreter_call_code.delta"|"response.code_interpreter_call_code.done"=>.Some(.CodeInterpreter),
+        "response.image_generation_call.in_progress"|"response.image_generation_call.generating"|"response.image_generation_call.completed"|"response.image_generation_call.partial_image"=>.Some(.ImageGeneration),
+        "error"=>.Some(.Error),
+        _=>.None,
+    }
+}
+pub fn ResponseStreamEvent.from_value(v:std.json.Value)->ResponseStreamEvent fails {wood.api.wire.WireError}{
+    let tag=wood.api.wire.required_string(v,"type")?
+    match response_stream_family(tag){
+        .Some(.Lifecycle)=>.Lifecycle{value:LifecycleEvent.from_value(v)?},
+        .Some(.OutputItem)=>.OutputItem{value:OutputItemEvent.from_value(v)?},
+        .Some(.ContentPart)=>.ContentPart{value:ContentPartEvent.from_value(v)?},
+        .Some(.OutputText)=>.OutputText{value:OutputTextEvent.from_value(v)?},
+        .Some(.Refusal)=>.Refusal{value:RefusalEvent.from_value(v)?},
+        .Some(.ReasoningSummaryPart)=>.ReasoningSummaryPart{value:ReasoningSummaryPartEvent.from_value(v)?},
+        .Some(.ReasoningSummaryText)=>.ReasoningSummaryText{value:ReasoningSummaryTextEvent.from_value(v)?},
+        .Some(.ReasoningText)=>.ReasoningText{value:ReasoningTextEvent.from_value(v)?},
+        .Some(.FunctionArguments)=>.FunctionArguments{value:FunctionArgumentsEvent.from_value(v)?},
+        .Some(.FileSearch)=>.FileSearch{value:FileSearchEvent.from_value(v)?},
+        .Some(.WebSearch)=>.WebSearch{value:WebSearchEvent.from_value(v)?},
+        .Some(.CodeInterpreter)=>.CodeInterpreter{value:CodeInterpreterEvent.from_value(v)?},
+        .Some(.ImageGeneration)=>.ImageGeneration{value:ImageGenerationEvent.from_value(v)?},
+        .Some(.Error)=>.Error{value:StreamErrorEvent.from_value(v)?},
+        .None=>.Opaque{value:opaque_item(v)?},
+    }
+}
+pub fn ResponseStreamEvent.to_value(v:ResponseStreamEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Lifecycle{value}=>value.to_value()?,
+        .OutputItem{value}=>value.to_value()?,
+        .ContentPart{value}=>value.to_value()?,
+        .OutputText{value}=>value.to_value()?,
+        .Refusal{value}=>value.to_value()?,
+        .ReasoningSummaryPart{value}=>value.to_value()?,
+        .ReasoningSummaryText{value}=>value.wire()?,
+        .ReasoningText{value}=>value.to_value()?,
+        .FunctionArguments{value}=>value.to_value()?,
+        .FileSearch{value}=>value.to_value()?,
+        .WebSearch{value}=>value.to_value()?,
+        .CodeInterpreter{value}=>value.to_value()?,
+        .ImageGeneration{value}=>value.to_value()?,
+        .Error{value}=>value.to_value()?,
+        .Opaque{value}=>{
+            let tag=wood.api.wire.required_string(value,"type")?
+            if response_stream_family(tag).is_some(){fail .WrongProtocol{expected:"typed response stream event"}}
+            opaque_item(value)?
+        },
+    }
+}
+pub fn ResponseStreamEvent.decode(text:str)->ResponseStreamEvent fails {std.json.Bad,wood.api.wire.WireError}{ResponseStreamEvent.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ResponseStreamEvent.encode(v:ResponseStreamEvent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+/// Exact sequence number; unknown tags may omit it.
+pub fn ResponseStreamEvent.sequence(v:ResponseStreamEvent)->Option<u64> fails {wood.api.wire.WireError}{
+    match v{
+        .Lifecycle{value}=>.Some(value.sequence_number),
+        .OutputItem{value}=>.Some(value.sequence_number),
+        .ContentPart{value}=>.Some(value.sequence_number),
+        .OutputText{value}=>.Some(value.sequence_number),
+        .Refusal{value}=>.Some(value.sequence_number),
+        .ReasoningSummaryPart{value}=>.Some(value.sequence_number),
+        .ReasoningSummaryText{value}=>match value{
+            .Delta{sequence_number,..}=>.Some(sequence_number),
+            .Done{sequence_number,..}=>.Some(sequence_number),
+        },
+        .ReasoningText{value}=>.Some(value.sequence_number),
+        .FunctionArguments{value}=>.Some(value.sequence_number),
+        .FileSearch{value}=>.Some(value.sequence_number),
+        .WebSearch{value}=>.Some(value.sequence_number),
+        .CodeInterpreter{value}=>.Some(value.sequence_number),
+        .ImageGeneration{value}=>.Some(value.sequence_number),
+        .Error{value}=>.Some(value.sequence_number),
+        .Opaque{value}=>match wood.api.wire.field_u64(value,"sequence_number")?{.Set{value:n}=>.Some(n),_=>.None},
+    }
+}

@@ -1,0 +1,24 @@
+namespace wood.examples.responses_native_stream_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let part=wood.api.openai.responses.ReasoningSummaryPartEvent.new(
+        "fixture",0,0,9007199254740993,
+        .Done{part:wood.api.openai.responses.ReasoningSummaryPart.new("synthetic summary"),status:.Set{value:.Incomplete}},
+    )
+    let event:wood.api.openai.responses.ResponseStreamEvent=.ReasoningSummaryPart{value:part}
+    let expected=r#"{"type":"response.reasoning_summary_part.done","item_id":"fixture","output_index":0,"summary_index":0,"sequence_number":9007199254740993,"part":{"type":"summary_text","text":"synthetic summary"},"status":"incomplete"}"#
+    if event.encode()?!=expected{return false}
+    let decoded=wood.api.openai.responses.ResponseStreamEvent.decode(expected)?
+    let .ReasoningSummaryPart{value:observed}=decoded else{return false}
+    let .Done{part:.Text{text,..},status}=observed.payload else{return false}
+    if !(text=="synthetic summary"&&status is .Set{value:.Incomplete}){return false}
+    let typed=wood.api.openai.responses.ResponseStreamEvent.decode(r#"{"type":"response.output_text.done","item_id":"fixture","output_index":0,"content_index":0,"sequence_number":9007199254740994,"text":"fixture","logprobs":[]}"#)?
+    let unknown=wood.api.openai.responses.ResponseStreamEvent.decode(r#"{"type":"response.future","vendor":false}"#)?
+    typed is .OutputText{..}&&unknown is .Opaque{..}&&decoded.sequence()?==.Some(9007199254740993u64)&&typed.sequence()?==.Some(9007199254740994u64)&&unknown.sequence()?.is_none()
+}
+@export("wood_responses_native_stream_probe")
+pub fn wood_responses_native_stream_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Responses event dispatcher probe" {assert probe()?}
