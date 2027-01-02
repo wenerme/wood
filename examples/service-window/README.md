@@ -42,6 +42,15 @@ woctl service.
   This is not a server authentication adapter; the host still owns
   authorization and requested-context interpretation.
 
+A host may explicitly prepare the selected typed operation with
+`wood.service.prepare_operation(page_schema(), "window", work_limit)` and
+reuse its structural input/output receipts across independent requests.
+The example checks route-bound input and exact numeric output, but typed
+decoder and domain invariants still run in the selected implementation.
+The same prepared example confirms that an integral exponent token and a
+cross-field-invalid request can pass structural validation and still fail
+typed invocation.
+
 Run with the pinned compiler installed:
 
 ```sh

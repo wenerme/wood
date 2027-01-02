@@ -1,0 +1,78 @@
+namespace wood.service
+
+priv fn prepared_fixture()->Schema fails {std.json.Bad,wood.jsonschema.Error,Error} {
+    Schema.new("fixture",[Operation{
+        name:"page", description:.None, read_only:true,
+        input_schema:wood.jsonschema.Schema.parse(r#"{"type":"object","properties":{"n":{"type":"integer","maximum":9007199254740993}},"required":["n"],"additionalProperties":false}"#)?,
+        output_schema:.Some(wood.jsonschema.Schema.parse(r#"{"type":"integer"}"#)?),
+    }])?
+}
+priv fn prepared_request(raw:std.json.Value)->Call {
+    Call{service:"fixture",operation:"page",input:raw.clone()}
+}
+
+test "prepared operation independently validates repeated input and output samples with exact routes and diagnostics" {
+    let schema=prepared_fixture()?
+    let prepared=prepare_operation(schema,"page",100000u64)?
+    for text in [r#"{"n":0}"#,r#"{"n":9007199254740993}"#] {
+        let raw=std.json.Value.parse(text)?
+        prepared.validate_input(prepared_request(raw),100000u64)?
+    }
+    let bad=std.json.Value.parse(r#"{"n":9007199254740994}"#)?
+    assert (try {prepared.validate_input(prepared_request(bad),100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/n"&&schema_path=="/properties/n/maximum"&&keyword=="maximum",
+        _=>?,
+    })
+    let input=std.json.Value.parse(r#"{"n":1}"#)?
+    prepared.validate_input(prepared_request(input),100000u64)?
+    prepared.validate_output(std.json.Value.from_u64(9007199254740993u64),100000u64)?
+    assert (try {prepared.validate_output(.Bool{value:false},100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path==""&&schema_path=="/type"&&keyword=="type",
+        _=>?,
+    })
+    assert (try {prepared.validate_input(Call{service:"other",operation:"page",input:.Null},0u64)?;false} catch {Error.UnknownService=>true,_=>?})
+    assert (try {prepared.validate_input(Call{service:"fixture",operation:"other",input:.Null},0u64)?;false} catch {Error.UnknownOperation=>true,_=>?})
+    assert (try {let _=prepare_operation(schema,"missing",100000u64)?;false} catch {Error.UnknownOperation=>true,_=>?})
+}
+
+test "prepared operation retains original aggregate validation budget, duplicate refusal and schema snapshot" {
+    let schema=prepared_fixture()?
+    let prepared=prepare_operation(schema,"page",100000u64)?
+    let .Some(operation)=schema.find("page") else {assert false;return}
+    let input=std.json.Value.parse(r#"{"n":0}"#)?
+    let threshold=0u64
+    while threshold<10000u64 {
+        let ordinary=try {wood.jsonschema.validate(operation.input_schema,input,threshold)?;true} catch {wood.jsonschema.ValidationError.Limit=>false,_=>?}
+        let reused=try {prepared.validate_input(prepared_request(input),threshold)?;true} catch {wood.jsonschema.ValidationError.Limit=>false,_=>?}
+        assert ordinary==reused
+        if ordinary{break}
+        threshold=threshold+1u64
+    }
+    assert threshold>0u64 && threshold<10000u64
+    prepared.validate_input(prepared_request(input),threshold)?
+    let duplicate=std.json.Value.parse(r#"{"n":0,"n":1}"#)?
+    assert (try {prepared.validate_input(prepared_request(duplicate),100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.InvalidInstance{instance_path}=>instance_path=="/n",
+        _=>?,
+    })
+    // A distinct schema/receipt does not mutate or invalidate the prior one.
+    operation.input_schema=wood.jsonschema.Schema.boolean(false)
+    let revised=prepare_operation(Schema.new("fixture",[operation])?,"page",100000u64)?
+    assert (try {revised.validate_input(prepared_request(input),100000u64)?;false} catch {wood.jsonschema.ValidationError.Mismatch{..}=>true,_=>?})
+    prepared.validate_input(prepared_request(input),threshold)?
+}
+
+test "preparing a declared output is explicit and absence never asserts output valid" {
+    let missing=Schema.new("fixture",[Operation{name:"page",description:.None,input_schema:wood.jsonschema.Schema.any(),output_schema:.None,read_only:false}])?
+    let prepared=prepare_operation(missing,"page",100000u64)?
+    prepared.validate_input(prepared_request(.Null),100000u64)?
+    assert (try {prepared.validate_output(.Null,100000u64)?;false} catch {ContractError.MissingOutputSchema=>true,_=>?})
+    let unsupported=Schema.new("fixture",[Operation{
+        name:"page",description:.None,input_schema:wood.jsonschema.Schema.any(),
+        output_schema:.Some(wood.jsonschema.Schema.parse(r#"{"pattern":"x"}"#)?),read_only:false,
+    }])?
+    assert (try {let _=prepare_operation(unsupported,"page",100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Unsupported{schema_path}=>schema_path=="/pattern",
+        _=>?,
+    })
+}

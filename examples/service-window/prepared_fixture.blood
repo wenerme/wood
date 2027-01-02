@@ -1,0 +1,43 @@
+namespace wood.examples.service_window
+
+/// An adapter explicitly prepares one known typed contract and validates
+/// repeated request/result samples with a fresh aggregate budget per sample.
+/// The selected implementation still checks its own typed domain semantics.
+pub fn prepared_contract_fixture()->bool fails {std.json.Bad,wood.service.Error,wood.service.ContractError,wood.jsonschema.ValidationError} {
+    let schema=page_schema()?
+    let prepared=wood.service.prepare_operation(schema,"window",100000u64)?
+    provide {Window.Standard,wood.service.Runtime.PageWindow} {
+        for input in [
+            Input{offset:2u64,limit:3u64,total:10u64},
+            Input{offset:std.u64.MAX-2u64,limit:1000u64,total:std.u64.MAX},
+        ] {
+            let raw=wood.service.encode_input(input)?
+            let call=wood.service.Call{service:"page",operation:"window",input:move raw}
+            prepared.validate_input(call,100000u64)?
+            let result=wood.service.invoke(call)?
+            prepared.validate_output(result,100000u64)?
+            let output=wood.service.decode_output<Output>(result)?
+            if output.start!=input.offset || output.end_exclusive<=output.start{return false}
+        }
+        let invalid=std.json.Value.parse(r#"{"offset":6,"limit":1,"total":5}"#)?
+        let call=wood.service.Call{service:"page",operation:"window",input:move invalid}
+        // This satisfies field schemas but violates a cross-field invariant:
+        // shape validation is not a substitute for the typed implementation.
+        prepared.validate_input(call,100000u64)?
+        let rejected=try {let _=wood.service.invoke(call)?;false} catch {wood.service.Error.InvalidInput=>true,_=>?}
+        if !rejected{return false}
+        let exponent=std.json.Value.parse(r#"{"offset":1e2,"limit":1,"total":200}"#)?
+        let call=wood.service.Call{service:"page",operation:"window",input:move exponent}
+        prepared.validate_input(call,100000u64)?
+        let codec_rejected=try {let _=wood.service.invoke(call)?;false} catch {wood.service.Error.InvalidInput=>true,_=>?}
+        if !codec_rejected{return false}
+        let output=std.json.Value.parse(r#"{"start":0,"end_exclusive":18446744073709551616,"has_more":false}"#)?
+        try {prepared.validate_output(output,100000u64)?;false} catch {
+            wood.jsonschema.ValidationError.Mismatch{instance_path,keyword,..}=>instance_path=="/end_exclusive"&&keyword=="maximum",
+            _=>?,
+        }
+    }
+}
+test "one prepared typed service contract validates repeated input and output without replacing typed admission" {
+    assert prepared_contract_fixture()?
+}

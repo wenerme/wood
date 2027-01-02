@@ -223,6 +223,25 @@ absent output schema returns usage exit 2 with fixed stderr and no stdout.
 This selection is performed after one validated service discovery in both the
 native and browser stepped hosts; it never sends a POST or follows discovery
 with an automatic invocation. Invalid selector combinations fail before GET.
+For a reusable structural check of one known contract, separately call
+`wood.service.prepare_operation(schema, method, work_limit)`. It prepares
+the input and optional declared output with the bounded
+`wood.jsonschema.PreparedSchema` subset, using an independent work limit for
+each schema's preparation. An unsupported declared schema causes explicit
+failure; callers needing input-only preparation can instead prepare the
+input schema directly. `PreparedOperation.validate_input(call, budget)`
+requires the same service and operation names before evaluating the input.
+`validate_output(sample, budget)` reports `ContractError.MissingOutputSchema`
+when no output schema was declared.
+
+Each evaluation charges the original schema's logical admission cost
+against its own aggregate validation budget. The receipt is immutable and
+does not import a Runtime, retry, authenticate, invoke, cache globally, or
+assert that typed decoding and cross-field domain checks will accept a
+sample. If the schema changes, prepare a new snapshot. The typed service
+window example uses the same receipt for independent input/output samples
+with an explicitly selected implementation.
+
 These descriptions remain metadata, not an authorization or a schema instance
 validator. The programmatic browser host retains its existing unsupported-command
 ABI admission result for invalid argument combinations; valid selector queries

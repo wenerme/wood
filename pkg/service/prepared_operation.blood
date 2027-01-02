@@ -1,0 +1,50 @@
+namespace wood.service
+
+@derive(Copy,std.Show)
+pub enum ContractError {
+    MissingOutputSchema
+}
+
+/// An explicitly selected operation's reusable structural contract.
+/// It owns preparation receipts, not a Runtime, transport, credentials, or
+/// implementation. Schema replacement requires preparing a new operation.
+/// No operation is authorized or invoked by preparation or validation.
+pub struct PreparedOperation {
+    priv service: str
+    priv operation: str
+    priv input: wood.jsonschema.PreparedSchema
+    priv output: Option<wood.jsonschema.PreparedSchema>
+}
+
+/// Prepare input and, if declared, output against the supported validator
+/// subset. work_limit bounds each schema preparation independently. For
+/// input-only preparation use wood.jsonschema.prepare_schema directly.
+/// Invocation and typed domain validation remain separate responsibilities.
+pub fn prepare_operation(schema:Schema,name:str,work_limit:u64) -> PreparedOperation fails { Error,wood.jsonschema.ValidationError } {
+    schema.validate()?
+    let .Some(operation)=schema.find(name) else {fail .UnknownOperation}
+    let input=wood.jsonschema.prepare_schema(operation.input_schema.clone(),work_limit)?
+    let output:Option<wood.jsonschema.PreparedSchema> = match operation.output_schema {
+        .Some(value)=>.Some(wood.jsonschema.prepare_schema(value.clone(),work_limit)?),
+        .None=>.None,
+    }
+    PreparedOperation{service:schema.name.clone(),operation:operation.name.clone(),input:move input,output:move output}
+}
+
+/// Validate a fresh input only against the selected service and method.
+/// Route mismatch is returned before any schema evaluation. The underlying
+/// validator charges the original schema admission work against this call's
+/// aggregate work limit even though it omits the repeated physical rescan.
+pub fn PreparedOperation.validate_input(prepared:PreparedOperation,request:Call,work_limit:u64) fails { Error,wood.jsonschema.ValidationError } {
+    if request.service!=prepared.service {fail .UnknownService}
+    if request.operation!=prepared.operation {fail .UnknownOperation}
+    wood.jsonschema.validate_prepared(prepared.input,request.input,work_limit)?
+}
+
+/// Validate a previously obtained output sample. Absence of an output schema
+/// is a distinct failure, not evidence of success. This does not establish
+/// that the result belongs to a particular invocation or meets domain rules.
+pub fn PreparedOperation.validate_output(prepared:PreparedOperation,value:std.json.Value,work_limit:u64) fails { ContractError,wood.jsonschema.ValidationError } {
+    let .Some(output)=prepared.output else {fail .MissingOutputSchema}
+    wood.jsonschema.validate_prepared(output,value,work_limit)?
+}
