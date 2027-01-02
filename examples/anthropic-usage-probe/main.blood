@@ -1,0 +1,27 @@
+namespace wood.examples.anthropic_usage_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError,wood.api.anthropic.messages.MessageCollectError}{
+    let usage=wood.api.anthropic.messages.Usage.new(9007199254740993,1)
+    usage.cache_creation=.Set{value:wood.api.anthropic.messages.CacheCreation.new(0,2)}
+    usage.output_tokens_details=.Set{value:wood.api.anthropic.messages.OutputTokensDetails.new(1)}
+    usage.server_tool_use=.Set{value:wood.api.anthropic.messages.ServerToolUsage.new(0,1)}
+    usage.service_tier=.Set{value:.Standard}
+    usage.speed=.Set{value:.Fast}
+    usage.validate_final_shape()?
+    let gold="{\"input_tokens\":9007199254740993,\"output_tokens\":1,\"cache_creation\":{\"ephemeral_1h_input_tokens\":0,\"ephemeral_5m_input_tokens\":2},\"output_tokens_details\":{\"thinking_tokens\":1},\"server_tool_use\":{\"web_fetch_requests\":0,\"web_search_requests\":1},\"service_tier\":\"standard\",\"speed\":\"fast\"}"
+    if usage.encode()?!=gold{return false}
+    let replay=wood.api.anthropic.messages.Usage.decode(gold)?
+    let c=wood.api.anthropic.messages.MessageCollector.new(wood.api.anthropic.messages.MessageCollectorLimits{})
+    c.push(.Start{value:wood.api.anthropic.messages.MessageStartEvent{message:wood.api.anthropic.messages.Response.new("m","fixture",[],replay)}})?
+    c.push_json("{\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"output_tokens\":3,\"server_tool_use\":{\"web_search_requests\":0}}}")?
+    c.push(.Stop{value:wood.api.anthropic.messages.MessageStopEvent{}})?
+    let .Completed{message}=c.finish()?.outcome else{return false}
+    let .Set{value:tools}=message.usage.server_tool_use else{return false}
+    message.usage.input_tokens==9007199254740993u64&&message.usage.output_tokens==3u64&&tools.web_fetch_requests is .Unchanged&&tools.web_search_requests==.Set{value:0u64}
+}
+@export("wood_anthropic_usage_probe")
+pub fn wood_anthropic_usage_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Anthropic usage probe" {assert probe()?}

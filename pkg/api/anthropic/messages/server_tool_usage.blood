@@ -1,0 +1,43 @@
+namespace wood.api.anthropic.messages
+
+/// Final server-tool counters are billing metadata only. Official snapshots
+/// declare both counters required. A sparse collected snapshot is still
+/// representable without inventing zero; validate_final_shape makes the
+/// documented completeness requirement explicit.
+pub struct ServerToolUsage {
+    pub web_fetch_requests:std.FieldPatch<u64> = .Unchanged
+    pub web_search_requests:std.FieldPatch<u64> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ServerToolUsage.new(web_fetch_requests:u64,web_search_requests:u64)->ServerToolUsage{
+    ServerToolUsage{web_fetch_requests:.Set{value:web_fetch_requests},web_search_requests:.Set{value:web_search_requests}}
+}
+pub fn ServerToolUsage.from_value(v:std.json.Value)->ServerToolUsage fails {wood.api.wire.WireError}{
+    ServerToolUsage{
+        web_fetch_requests:wood.api.wire.field_u64(v,"web_fetch_requests")?,
+        web_search_requests:wood.api.wire.field_u64(v,"web_search_requests")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["web_fetch_requests","web_search_requests"])?,
+    }
+}
+/// Preserve exact presence, not a merge with prior snapshots.
+pub fn ServerToolUsage.from_delta(v:ServerToolUsageDelta)->ServerToolUsage{
+    ServerToolUsage{
+        web_fetch_requests:v.web_fetch_requests,
+        web_search_requests:v.web_search_requests,
+        extensions:v.extensions.clone(),
+    }
+}
+pub fn ServerToolUsage.to_value(v:ServerToolUsage)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    put_count(mut b,"web_fetch_requests",v.web_fetch_requests)
+    put_count(mut b,"web_search_requests",v.web_search_requests)
+    v.extensions.merge(b.finish(),["web_fetch_requests","web_search_requests"])?
+}
+pub fn ServerToolUsage.decode(text:str)->ServerToolUsage fails {std.json.Bad,wood.api.wire.WireError}{ServerToolUsage.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ServerToolUsage.encode(v:ServerToolUsage)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+pub fn ServerToolUsage.validate_final_shape(v:ServerToolUsage) fails {wood.api.wire.WireError}{
+    if v.web_fetch_requests is .Unchanged{fail .Missing{field:"web_fetch_requests"}}
+    if v.web_fetch_requests is .Clear{fail .WrongType{field:"web_fetch_requests",expected:"integer"}}
+    if v.web_search_requests is .Unchanged{fail .Missing{field:"web_search_requests"}}
+    if v.web_search_requests is .Clear{fail .WrongType{field:"web_search_requests",expected:"integer"}}
+}

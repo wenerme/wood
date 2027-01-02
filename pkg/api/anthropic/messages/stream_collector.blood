@@ -142,8 +142,10 @@ priv fn update_message(mut c:MessageCollector,e:MessageDeltaEvent) fails {Messag
     if e.usage.input_tokens is .Set{value}{header.usage.input_tokens=value}
     if e.usage.cache_creation_input_tokens is .Set{..}{header.usage.cache_creation_input_tokens=e.usage.cache_creation_input_tokens}
     if e.usage.cache_read_input_tokens is .Set{..}{header.usage.cache_read_input_tokens=e.usage.cache_read_input_tokens}
-    if e.usage.output_tokens_details is .Set{value}{let raw=value.to_value() catch{_=>fail .InvalidEvent};header.usage.output_tokens_details=.Set{value:move raw}}
-    if e.usage.server_tool_use is .Set{value}{let raw=value.to_value() catch{_=>fail .InvalidEvent};header.usage.server_tool_use=.Set{value:move raw}}
+    if e.usage.output_tokens_details is .Set{value}{header.usage.output_tokens_details=.Set{value:value.clone()}}
+    // The pinned SDK replaces the entire non-null nested snapshot. Do not
+    // merge absent members with a previous snapshot or fabricate zero.
+    if e.usage.server_tool_use is .Set{value}{header.usage.server_tool_use=.Set{value:ServerToolUsage.from_delta(value)}}
     // Delta extension fields are retained on the event, not guessed as final
     // response/usage fields.
     if e.delta.extensions.wire().len()>0u64||e.usage.extensions.wire().len()>0u64{c.unsupported=c.unsupported+1}

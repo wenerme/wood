@@ -223,3 +223,15 @@ fields and reserved collisions fail typed admission. This does not infer
 cache hits, billing, cache performance or provider decisions. Offline
 native and freestanding WASM tests exercise direct request and response
 construction and the exact tool-change estimate, with no provider call.
+
+
+Final Usage now exposes typed cache creation TTL counters, output token
+reasoning details, server-tool usage and open service tier/speed. The
+collector replaces each non-null server-tool/details snapshot as an entire
+value like the pinned SDK, not per-field accumulation or summation. Partial
+legacy snapshots preserve absent/null/count and a strict opt-in final
+completeness check is separate. Exact large counters and unknown nested
+extensions survive. No billing calculation, tool execution or live provider
+support is inferred. Independent native and freestanding fixtures exercise
+construction and collection; 19 reviewed SDK site claims were added or
+upgraded rather than treating partial snapshots as complete usage.

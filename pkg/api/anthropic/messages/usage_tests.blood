@@ -1,0 +1,112 @@
+namespace wood.api.anthropic.messages
+
+test "final Anthropic usage typed cache tool and reasoning breakdowns roundtrip" {
+    let usage=Usage.new(9007199254740993,7)
+    usage.cache_creation_input_tokens=.Set{value:2}
+    usage.cache_read_input_tokens=.Set{value:0}
+    usage.cache_creation=.Set{value:CacheCreation.new(2,0)}
+    usage.inference_geo=.Set{value:"fixture_region"}
+    usage.output_tokens_details=.Set{value:OutputTokensDetails.new(3)}
+    usage.server_tool_use=.Set{value:ServerToolUsage.new(0,1)}
+    usage.service_tier=.Set{value:.Priority}
+    usage.speed=.Set{value:.Fast}
+    usage.validate_final_shape()?
+    let gold="{\"input_tokens\":9007199254740993,\"output_tokens\":7,\"cache_creation_input_tokens\":2,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_1h_input_tokens\":2,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":\"fixture_region\",\"output_tokens_details\":{\"thinking_tokens\":3},\"server_tool_use\":{\"web_fetch_requests\":0,\"web_search_requests\":1},\"service_tier\":\"priority\",\"speed\":\"fast\"}"
+    assert usage.encode()?==gold
+    let response=Response.decode("{\"type\":\"message\",\"id\":\"m\",\"model\":\"fixture\",\"role\":\"assistant\",\"content\":[],\"usage\":${gold}}")?
+    let observed=response.usage
+    assert observed.input_tokens==9007199254740993u64&&observed.output_tokens==7u64
+    assert observed.cache_creation_input_tokens==.Set{value:2u64}&&observed.cache_read_input_tokens==.Set{value:0u64}
+    assert observed.inference_geo==.Set{value:"fixture_region"}&&observed.service_tier is .Set{value:.Priority}&&observed.speed is .Set{value:.Fast}
+    let .Set{value:cache}=observed.cache_creation else {assert false;return}
+    assert cache.ephemeral_1h_input_tokens==2u64&&cache.ephemeral_5m_input_tokens==0u64
+    let .Set{value:details}=observed.output_tokens_details else {assert false;return}
+    assert details.thinking_tokens==3u64
+    let .Set{value:tools}=observed.server_tool_use else {assert false;return}
+    assert tools.web_fetch_requests==.Set{value:0u64}&&tools.web_search_requests==.Set{value:1u64}
+    observed.validate_final_shape()?
+    assert observed.encode()?==gold
+    let constructed=Response.new("m","fixture",[],usage)
+    assert constructed.encode()?==response.encode()?
+}
+
+test "final Anthropic usage missing null and future nested details preserve exact wire" {
+    let empty=Usage.new(0,0)
+    assert empty.encode()?=="{\"input_tokens\":0,\"output_tokens\":0}"
+    assert empty.cache_creation is .Unchanged&&empty.server_tool_use is .Unchanged&&empty.output_tokens_details is .Unchanged
+    let nulls="{\"input_tokens\":0,\"output_tokens\":0,\"cache_creation_input_tokens\":null,\"cache_read_input_tokens\":null,\"cache_creation\":null,\"inference_geo\":null,\"output_tokens_details\":null,\"server_tool_use\":null,\"service_tier\":null,\"speed\":null}"
+    let clear=Usage.decode(nulls)?
+    assert clear.cache_creation_input_tokens is .Clear&&clear.cache_read_input_tokens is .Clear&&clear.cache_creation is .Clear
+    assert clear.inference_geo is .Clear&&clear.output_tokens_details is .Clear&&clear.server_tool_use is .Clear
+    assert clear.service_tier is .Clear&&clear.speed is .Clear&&clear.encode()?==nulls
+    clear.validate_final_shape()?
+    let future="{\"input_tokens\":0,\"output_tokens\":2,\"cache_creation\":{\"ephemeral_1h_input_tokens\":9007199254740993,\"ephemeral_5m_input_tokens\":0,\"vendor\":{\"n\":1.00e50,\"n\":0}},\"output_tokens_details\":{\"thinking_tokens\":1,\"vendor\":false},\"server_tool_use\":{\"web_search_requests\":0,\"vendor\":1.00e99},\"service_tier\":\"future_tier\",\"speed\":\"future_speed\",\"extension\":9007199254740993}"
+    let u=Usage.decode(future)?
+    assert u.encode()?==future&&u.service_tier is .Set{value:.Unknown{..}}&&u.speed is .Set{value:.Unknown{..}}
+    let .Set{value:counts}=u.server_tool_use else {assert false;return}
+    assert counts.web_fetch_requests is .Unchanged&&counts.web_search_requests==.Set{value:0u64}
+    assert (try u.validate_final_shape()).is_err()
+    u.output_tokens=3
+    let mutated=Usage.decode(u.encode()?)?
+    assert mutated.output_tokens==3u64
+    mutated.output_tokens=2
+    assert mutated.encode()?==future
+    let sparse=ServerToolUsage.decode("{\"web_fetch_requests\":null,\"web_search_requests\":0}")?
+    assert sparse.web_fetch_requests is .Clear&&sparse.web_search_requests==.Set{value:0u64}
+    assert (try sparse.validate_final_shape()).is_err()
+}
+
+test "final Anthropic usage documented tier and speed literal members are constructible" {
+    assert UsageServiceTier.from_wire("standard") is .Standard
+    assert UsageServiceTier.from_wire("priority") is .Priority
+    assert UsageServiceTier.from_wire("batch") is .Batch
+    let standard=UsageServiceTier.Standard
+    let priority=UsageServiceTier.Priority
+    let batch=UsageServiceTier.Batch
+    assert standard.wire()=="standard"&&priority.wire()=="priority"&&batch.wire()=="batch"
+    assert UsageServiceTier.from_wire("future_fixture") is .Unknown{..}
+    assert UsageServiceTier.from_wire("future_fixture").wire()=="future_fixture"
+    assert UsageSpeed.from_wire("standard") is .Standard
+    assert UsageSpeed.from_wire("fast") is .Fast
+    let regular=UsageSpeed.Standard
+    let fast=UsageSpeed.Fast
+    assert regular.wire()=="standard"&&fast.wire()=="fast"
+    assert UsageSpeed.from_wire("future_fixture") is .Unknown{..}
+    assert UsageSpeed.from_wire("future_fixture").wire()=="future_fixture"
+}
+
+test "final Anthropic usage known malformed counters and collisions reject" {
+    for raw in ["{\"input_tokens\":0,\"output_tokens\":0,\"cache_creation\":{}}","{\"input_tokens\":0,\"output_tokens\":0,\"cache_creation\":{\"ephemeral_1h_input_tokens\":0,\"ephemeral_5m_input_tokens\":-1}}","{\"input_tokens\":0,\"output_tokens\":0,\"output_tokens_details\":{}}","{\"input_tokens\":0,\"output_tokens\":0,\"output_tokens_details\":{\"thinking_tokens\":false}}","{\"input_tokens\":0,\"output_tokens\":0,\"server_tool_use\":{\"web_fetch_requests\":18446744073709551616}}","{\"input_tokens\":0,\"output_tokens\":0,\"server_tool_use\":{\"web_search_requests\":1.5}}","{\"input_tokens\":0,\"output_tokens\":0,\"speed\":true}","{\"input_tokens\":0,\"output_tokens\":0,\"service_tier\":0}","{\"input_tokens\":0,\"output_tokens\":0,\"cache_creation\":{\"ephemeral_1h_input_tokens\":0,\"ephemeral_1h_input_tokens\":1,\"ephemeral_5m_input_tokens\":0}}"] {
+        let invalid:Option<Usage> = try Usage.decode(raw)
+        assert invalid.is_none()
+    }
+    let tools=ServerToolUsage.new(0,0)
+    tools.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object("{\"web_fetch_requests\":1}")?,[])?
+    assert (try tools.encode()).is_err()
+}
+
+test "typed Anthropic collection replaces non-null usage snapshots without inventing counters" {
+    let usage=Usage.new(5,1)
+    usage.cache_creation=.Set{value:CacheCreation.new(0,2)}
+    usage.server_tool_use=.Set{value:ServerToolUsage.new(9,4)}
+    usage.output_tokens_details=.Set{value:OutputTokensDetails.new(1)}
+    let c=MessageCollector.new(MessageCollectorLimits{})
+    c.push(.Start{value:MessageStartEvent{message:Response.new("m","fixture",[],usage)}})?
+    c.push_json("{\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"output_tokens\":3,\"server_tool_use\":{\"web_fetch_requests\":0,\"web_search_requests\":2},\"output_tokens_details\":{\"thinking_tokens\":0,\"vendor\":1.00e50}}}")?
+    c.push_json("{\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"output_tokens\":5,\"server_tool_use\":{\"web_search_requests\":0,\"vendor\":false},\"output_tokens_details\":null}}")?
+    c.push_json("{\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"output_tokens\":7,\"server_tool_use\":null}}")?
+    c.push(.Stop{value:MessageStopEvent{}})?
+    let result=c.finish()?
+    let .Completed{message}=result.outcome else {assert false;return}
+    let observed=message.usage
+    assert observed.input_tokens==5u64&&observed.output_tokens==7u64&&result.events.len()==5u64
+    let .Set{value:tools}=observed.server_tool_use else {assert false;return}
+    assert tools.web_fetch_requests is .Unchanged&&tools.web_search_requests==.Set{value:0u64}
+    assert tools.encode()?=="{\"web_search_requests\":0,\"vendor\":false}"
+    assert (try observed.validate_final_shape()).is_err()
+    let .Set{value:details}=observed.output_tokens_details else {assert false;return}
+    assert details.thinking_tokens==0u64&&details.to_value()?.encode()=="{\"thinking_tokens\":0,\"vendor\":1.00e50}"
+    let .Set{value:cache}=observed.cache_creation else {assert false;return}
+    assert cache.ephemeral_5m_input_tokens==2u64
+    assert observed.encode()?=="{\"input_tokens\":5,\"output_tokens\":7,\"cache_creation\":{\"ephemeral_1h_input_tokens\":0,\"ephemeral_5m_input_tokens\":2},\"output_tokens_details\":{\"thinking_tokens\":0,\"vendor\":1.00e50},\"server_tool_use\":{\"web_search_requests\":0,\"vendor\":false}}"
+}
