@@ -69,10 +69,23 @@ test "preparing a declared output is explicit and absence never asserts output v
     assert (try {prepared.validate_output(.Null,100000u64)?;false} catch {ContractError.MissingOutputSchema=>true,_=>?})
     let unsupported=Schema.new("fixture",[Operation{
         name:"page",description:.None,input_schema:wood.jsonschema.Schema.any(),
-        output_schema:.Some(wood.jsonschema.Schema.parse(r#"{"pattern":"x"}"#)?),read_only:false,
+        output_schema:.Some(wood.jsonschema.Schema.parse(r#"{"pattern":"(x)"}"#)?),read_only:false,
     }])?
     assert (try {let _=prepare_operation(unsupported,"page",100000u64)?;false} catch {
         wood.jsonschema.ValidationError.Unsupported{schema_path}=>schema_path=="/pattern",
+        _=>?,
+    })
+}
+
+test "prepared operation validates supported bounded pattern outputs" {
+    let schema=Schema.new("fixture",[Operation{
+        name:"page",description:.None,input_schema:wood.jsonschema.Schema.any(),
+        output_schema:.Some(wood.jsonschema.Schema.parse(r#"{"type":"string","pattern":"^x+$"}"#)?),read_only:false,
+    }])?
+    let prepared=prepare_operation(schema,"page",100000u64)?
+    prepared.validate_output(std.json.Value.parse(r#""xxx""#)?,100000u64)?
+    assert (try {prepared.validate_output(std.json.Value.parse(r#""xxY""#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{schema_path,keyword,..}=>schema_path=="/pattern"&&keyword=="pattern",
         _=>?,
     })
 }
