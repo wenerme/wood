@@ -1,0 +1,204 @@
+namespace wood.jsonschema
+
+// Generic RFC3986 URI-reference components. Keep empty query/fragment
+// distinct from absence; preserve raw percent escapes and authority.
+priv struct ResourceUri {
+    pub scheme: Option<str>
+    pub authority: Option<str>
+    pub path: str
+    pub query: Option<str>
+    pub fragment: Option<str>
+}
+
+priv struct ResolvedResourceUri {
+    pub identity: str
+    pub fragment: Option<str>
+}
+
+priv fn uri_scheme(name:str,path:str,mut budget:u64) fails {ValidationError} {
+    spend(mut budget,name.len()+1u64)?
+    if name.is_empty()||!anchor_letter(name.byte(0u64)){fail .InvalidSchema{schema_path:path.clone()}}
+    for i in 1u64..name.len() {
+        let c=name.byte(i)
+        if !anchor_letter(c)&&!(c>=48u8&&c<=57u8)&&c!=43u8&&c!=45u8&&c!=46u8 {
+            fail .InvalidSchema{schema_path:path.clone()}
+        }
+    }
+}
+
+// Delimit raw ASCII components without WHATWG URL normalization.
+// Absolute authorities are validated by the pinned std URL parser
+// after resolution. Path/query/fragment syntax is checked before dot
+// removal so an invalid discarded segment cannot be silently admitted.
+priv fn split_resource_uri(text:str,path:str,mut budget:u64)->ResourceUri fails {ValidationError} {
+    if text.len()>4096u64{fail .Limit}
+    spend(mut budget,text.len()*3u64+1u64)?
+    let hash=text.len()
+    let question=text.len()
+    for i in 0u64..text.len() {
+        let c=text.byte(i)
+        if c>=128u8||c<=32u8||c==127u8||c==92u8{fail .InvalidSchema{schema_path:path.clone()}}
+        if c==35u8&&hash==text.len(){hash=i}
+        if c==63u8&&hash==text.len()&&question==text.len(){question=i}
+    }
+    let end=if question<hash {question}else{hash}
+    let scheme:Option<str>=.None
+    let start=0u64
+    for i in 0u64..end {
+        let c=text.byte(i)
+        if c==47u8{break}
+        if c==58u8 {
+            uri_scheme(text[0u64..i],path,mut budget)?
+            scheme=.Some(text[0u64..i].clone())
+            start=i+1u64
+            break
+        }
+    }
+    let authority:Option<str>=.None
+    if end-start>=2u64&&text.byte(start)==47u8&&text.byte(start+1u64)==47u8 {
+        let auth_start=start+2u64
+        let auth_end=auth_start
+        while auth_end<end&&text.byte(auth_end)!=47u8{auth_end=auth_end+1u64}
+        authority=.Some(text[auth_start..auth_end].clone())
+        start=auth_end
+    }
+    let uri_path=text[start..end].clone()
+    identifier_component(uri_path,path,mut budget)?
+    let query:Option<str>=.None
+    if question<hash {
+        let value=text[question+1u64..hash].clone()
+        identifier_component(value,path,mut budget)?
+        query=.Some(move value)
+    }
+    let fragment:Option<str>=.None
+    if hash<text.len() {
+        let value=text[hash+1u64..text.len()].clone()
+        identifier_component(value,path,mut budget)?
+        fragment=.Some(move value)
+    }
+    ResourceUri{scheme:move scheme,authority:move authority,path:move uri_path,query:move query,fragment:move fragment}
+}
+
+// RFC3986 §5.2.4. Segment chunks correspond exactly to step E output;
+// removing the last chunk implements C's last output segment removal.
+// No percent decoding, slash collapse, or backslash normalization.
+priv fn remove_uri_dot_segments(input:str,mut budget:u64)->str fails {ValidationError} {
+    if input.len()>4096u64{fail .Limit}
+    let parts=Vec.new<str>()
+    let i=0u64
+    while i<input.len() {
+        spend(mut budget,1u64)?
+        let tail=input[i..input.len()]
+        if tail.starts_with("../"){i=i+3u64;continue}
+        if tail.starts_with("./"){i=i+2u64;continue}
+        if tail.starts_with("/./"){i=i+2u64;continue}
+        if tail=="/." {parts.push("/");break}
+        if tail.starts_with("/../")||tail=="/.." {
+            if parts.len()>0u64 {
+                let _=parts.pop() catch {_=>fail .Limit}
+            }
+            if tail=="/.."{parts.push("/");break}
+            i=i+3u64
+            continue
+        }
+        if tail=="."||tail==".."{break}
+        let end=i+1u64
+        while end<input.len()&&input.byte(end)!=47u8{end=end+1u64;spend(mut budget,1u64)?}
+        spend(mut budget,end-i+1u64)?
+        parts.push(input[i..end].clone())
+        i=end
+    }
+    let output=""
+    for j in 0u64..parts.len(){
+        let part=parts.get(j) catch {_=>fail .Limit}
+        spend(mut budget,part.len()+1u64)?
+        output.push(part)
+    }
+    output
+}
+
+// RFC3986 §5.2.3, including authority with empty path.
+priv fn merge_resource_path(base:ResourceUri,relative:str,mut budget:u64)->str fails {ValidationError} {
+    let prefix=0u64
+    for i in 0u64..base.path.len(){
+        spend(mut budget,1u64)?
+        if base.path.byte(i)==47u8{prefix=i+1u64}
+    }
+    let slash=base.authority.is_some()&&base.path.is_empty()
+    let count=if slash {1u64}else{prefix}
+    if count+relative.len()>4096u64{fail .Limit}
+    spend(mut budget,count+relative.len()+1u64)?
+    let merged=if slash {"/"}else{base.path[0u64..prefix].clone()}
+    merged.push(relative)
+    merged
+}
+
+priv fn copy_uri_part(value:Option<str>)->Option<str> {
+    if value is .Some(text){return .Some(text.clone())}
+    .None
+}
+
+// RFC3986 §5.2.2 generic component resolution. Relative references
+// require a hierarchical base with an authority or absolute path;
+// rootless/opaque scheme-specific relative resolution is not assumed.
+// Output identity is absolute, with dot segments removed, otherwise
+// lexical components unchanged. No resource access or host effects.
+priv fn resolve_resource_uri(text:str,base_text:str,diagnostic:str,mut budget:u64)->ResolvedResourceUri fails {ValidationError} {
+    let reference=split_resource_uri(text,diagnostic,mut budget)?
+    let scheme=""
+    let authority:Option<str>=.None
+    let resolved_path=""
+    let query:Option<str>=.None
+    // Charge additional bounded component copies before construction.
+    spend(mut budget,text.len()+base_text.len()+1u64)?
+    if reference.scheme is .Some(s) {
+        scheme=s.clone()
+        authority=copy_uri_part(reference.authority)
+        resolved_path=remove_uri_dot_segments(reference.path,mut budget)?
+        query=copy_uri_part(reference.query)
+    } else {
+        if base_text.is_empty(){fail .Unsupported{schema_path:diagnostic.clone()}}
+        let base=split_resource_uri(base_text,diagnostic,mut budget)?
+        let .Some(s)=base.scheme else {fail .InvalidSchema{schema_path:diagnostic.clone()}}
+        if base.authority.is_none()&&!base.path.starts_with("/"){
+            fail .Unsupported{schema_path:diagnostic.clone()}
+        }
+        scheme=s.clone()
+        if reference.authority.is_some(){
+            authority=copy_uri_part(reference.authority)
+            resolved_path=remove_uri_dot_segments(reference.path,mut budget)?
+            query=copy_uri_part(reference.query)
+        } else {
+            authority=copy_uri_part(base.authority)
+            if reference.path.is_empty(){
+                resolved_path=base.path.clone()
+                query=if reference.query.is_some(){copy_uri_part(reference.query)}else{copy_uri_part(base.query)}
+            } else {
+                if reference.path.starts_with("/"){
+                    resolved_path=remove_uri_dot_segments(reference.path,mut budget)?
+                } else {
+                    let merged=merge_resource_path(base,reference.path,mut budget)?
+                    resolved_path=remove_uri_dot_segments(merged,mut budget)?
+                }
+                query=copy_uri_part(reference.query)
+            }
+        }
+    }
+    if authority.is_none()&&resolved_path.starts_with("//"){
+        fail .Unsupported{schema_path:diagnostic.clone()}
+    }
+    let authority_size=if authority is .Some(a){a.len()+2u64}else{0u64}
+    let query_size=if query is .Some(q){q.len()+1u64}else{0u64}
+    let size=scheme.len()+1u64+authority_size+resolved_path.len()+query_size
+    if size>4096u64{fail .Limit}
+    spend(mut budget,size+1u64)?
+    let identity=scheme.clone()
+    identity.push(":")
+    if authority is .Some(a){identity.push("//");identity.push(a)}
+    identity.push(resolved_path)
+    if query is .Some(q){identity.push("?");identity.push(q)}
+    if identity.len()>4096u64{fail .Limit}
+    spend(mut budget,identity.len()*8u64+1u64)?
+    let _=std.url.parse_view(identity) catch {_=>fail .InvalidSchema{schema_path:diagnostic.clone()}}
+    ResolvedResourceUri{identity:move identity,fragment:copy_uri_part(reference.fragment)}
+}

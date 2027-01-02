@@ -1,0 +1,123 @@
+namespace wood.jsonschema
+
+priv fn relative_resource_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+test "pinned local relative identifier and reference vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/id.json.
+    // MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE.
+    relative_resource_case(r#"{"$id":"http://example.com/schema-relative-uri-defs1.json","properties":{"foo":{"$id":"schema-relative-uri-defs2.json","$defs":{"inner":{"properties":{"bar":{"type":"string"}}}},"$ref":"\u0023/$defs/inner"}},"$ref":"schema-relative-uri-defs2.json"}"#,r#"{"foo":{"bar":1},"bar":"a"}"#,false)?
+    relative_resource_case(r#"{"$id":"http://example.com/schema-relative-uri-defs1.json","properties":{"foo":{"$id":"schema-relative-uri-defs2.json","$defs":{"inner":{"properties":{"bar":{"type":"string"}}}},"$ref":"\u0023/$defs/inner"}},"$ref":"schema-relative-uri-defs2.json"}"#,r#"{"foo":{"bar":"a"},"bar":1}"#,false)?
+    relative_resource_case(r#"{"$id":"http://example.com/schema-relative-uri-defs1.json","properties":{"foo":{"$id":"schema-relative-uri-defs2.json","$defs":{"inner":{"properties":{"bar":{"type":"string"}}}},"$ref":"\u0023/$defs/inner"}},"$ref":"schema-relative-uri-defs2.json"}"#,r#"{"foo":{"bar":"a"},"bar":"a"}"#,true)?
+    relative_resource_case(r#"{"$id":"http://example.com/schema-refs-absolute-uris-defs1.json","properties":{"foo":{"$id":"http://example.com/schema-refs-absolute-uris-defs2.json","$defs":{"inner":{"properties":{"bar":{"type":"string"}}}},"$ref":"\u0023/$defs/inner"}},"$ref":"schema-refs-absolute-uris-defs2.json"}"#,r#"{"foo":{"bar":1},"bar":"a"}"#,false)?
+    relative_resource_case(r#"{"$id":"http://example.com/schema-refs-absolute-uris-defs1.json","properties":{"foo":{"$id":"http://example.com/schema-refs-absolute-uris-defs2.json","$defs":{"inner":{"properties":{"bar":{"type":"string"}}}},"$ref":"\u0023/$defs/inner"}},"$ref":"schema-refs-absolute-uris-defs2.json"}"#,r#"{"foo":{"bar":"a"},"bar":1}"#,false)?
+    relative_resource_case(r#"{"$id":"http://example.com/schema-refs-absolute-uris-defs1.json","properties":{"foo":{"$id":"http://example.com/schema-refs-absolute-uris-defs2.json","$defs":{"inner":{"properties":{"bar":{"type":"string"}}}},"$ref":"\u0023/$defs/inner"}},"$ref":"schema-refs-absolute-uris-defs2.json"}"#,r#"{"foo":{"bar":"a"},"bar":"a"}"#,true)?
+    relative_resource_case(r#"{"$id":"http://example.com/a.json","$defs":{"x":{"$id":"http://example.com/b/c.json","not":{"$defs":{"y":{"$id":"d.json","type":"number"}}}}},"allOf":[{"$ref":"http://example.com/b/d.json"}]}"#,r#"1"#,true)?
+    relative_resource_case(r#"{"$id":"http://example.com/a.json","$defs":{"x":{"$id":"http://example.com/b/c.json","not":{"$defs":{"y":{"$id":"d.json","type":"number"}}}}},"allOf":[{"$ref":"http://example.com/b/d.json"}]}"#,r#""a""#,false)?
+    relative_resource_case(r#"{"$comment":"$id must be evaluated before $ref to get the proper $ref destination","$id":"https://example.com/ref-and-id1/base.json","$ref":"int.json","$defs":{"bigint":{"$comment":"canonical uri: https://example.com/ref-and-id1/int.json","$id":"int.json","maximum":10},"smallint":{"$comment":"canonical uri: https://example.com/ref-and-id1-int.json","$id":"/ref-and-id1-int.json","maximum":2}}}"#,r#"5"#,true)?
+    relative_resource_case(r#"{"$comment":"$id must be evaluated before $ref to get the proper $ref destination","$id":"https://example.com/ref-and-id1/base.json","$ref":"int.json","$defs":{"bigint":{"$comment":"canonical uri: https://example.com/ref-and-id1/int.json","$id":"int.json","maximum":10},"smallint":{"$comment":"canonical uri: https://example.com/ref-and-id1-int.json","$id":"/ref-and-id1-int.json","maximum":2}}}"#,r#"50"#,false)?
+    relative_resource_case(r#"{"$comment":"$id must be evaluated before $ref to get the proper $ref destination","$id":"https://example.com/ref-and-id2/base.json","$ref":"\u0023bigint","$defs":{"bigint":{"$comment":"canonical uri: https://example.com/ref-and-id2/base.json#/$defs/bigint; another valid uri for this location: https://example.com/ref-and-id2/base.json#bigint","$anchor":"bigint","maximum":10},"smallint":{"$comment":"canonical uri: https://example.com/ref-and-id2/#/$defs/smallint; another valid uri for this location: https://example.com/ref-and-id2/#bigint","$id":"/ref-and-id2/","$anchor":"bigint","maximum":2}}}"#,r#"5"#,true)?
+    relative_resource_case(r#"{"$comment":"$id must be evaluated before $ref to get the proper $ref destination","$id":"https://example.com/ref-and-id2/base.json","$ref":"\u0023bigint","$defs":{"bigint":{"$comment":"canonical uri: https://example.com/ref-and-id2/base.json#/$defs/bigint; another valid uri for this location: https://example.com/ref-and-id2/base.json#bigint","$anchor":"bigint","maximum":10},"smallint":{"$comment":"canonical uri: https://example.com/ref-and-id2/#/$defs/smallint; another valid uri for this location: https://example.com/ref-and-id2/#bigint","$id":"/ref-and-id2/","$anchor":"bigint","maximum":2}}}"#,r#"50"#,false)?
+    relative_resource_case(r#"{"$comment":"$id must be evaluated before $ref to get the proper $ref destination","$id":"https://example.com/ref-and-id3/base.json","$ref":"nested/foo.json","$defs":{"foo":{"$comment":"canonical uri: https://example.com/ref-and-id3/nested/foo.json","$id":"nested/foo.json","$ref":"./bar.json"},"bar":{"$comment":"canonical uri: https://example.com/ref-and-id3/nested/bar.json","$id":"nested/bar.json","type":"number"}}}"#,r#"5"#,true)?
+    relative_resource_case(r#"{"$comment":"$id must be evaluated before $ref to get the proper $ref destination","$id":"https://example.com/ref-and-id3/base.json","$ref":"nested/foo.json","$defs":{"foo":{"$comment":"canonical uri: https://example.com/ref-and-id3/nested/foo.json","$id":"nested/foo.json","$ref":"./bar.json"},"bar":{"$comment":"canonical uri: https://example.com/ref-and-id3/nested/bar.json","$id":"nested/bar.json","type":"number"}}}"#,r#""a""#,false)?
+    relative_resource_case(r#"{"$id":"http://example.com/ref/absref.json","$defs":{"a":{"$id":"http://example.com/ref/absref/foobar.json","type":"number"},"b":{"$id":"http://example.com/absref/foobar.json","type":"string"}},"$ref":"/absref/foobar.json"}"#,r#""foo""#,true)?
+    relative_resource_case(r#"{"$id":"http://example.com/ref/absref.json","$defs":{"a":{"$id":"http://example.com/ref/absref/foobar.json","type":"number"},"b":{"$id":"http://example.com/absref/foobar.json","type":"string"}},"$ref":"/absref/foobar.json"}"#,r#"12"#,false)?
+    relative_resource_case(r#"{"$id":"http://example.com/a/b/c.json","$ref":"../d.json","$defs":{"target":{"$id":"http://example.com/a/d.json","type":"string"}}}"#,r#""foo""#,true)?
+    relative_resource_case(r#"{"$id":"http://example.com/a/b/c.json","$ref":"../d.json","$defs":{"target":{"$id":"http://example.com/a/d.json","type":"string"}}}"#,r#"1"#,false)?
+    relative_resource_case(r#"{"$id":"http://example.com/a/b/c.json","$ref":"../../d.json","$defs":{"target":{"$id":"http://example.com/d.json","type":"string"}}}"#,r#""foo""#,true)?
+    relative_resource_case(r#"{"$id":"http://example.com/a/b/c.json","$ref":"../../d.json","$defs":{"target":{"$id":"http://example.com/d.json","type":"string"}}}"#,r#"1"#,false)?
+    relative_resource_case(r#"{"$id":"http://example.com/a/b/c.json","$ref":"x/..","$defs":{"target":{"$id":"http://example.com/a/b/","type":"string"}}}"#,r#""foo""#,true)?
+    relative_resource_case(r#"{"$id":"http://example.com/a/b/c.json","$ref":"x/..","$defs":{"target":{"$id":"http://example.com/a/b/","type":"string"}}}"#,r#"1"#,false)?
+    relative_resource_case(r#"{"$id":"http://example.com/a.json","$ref":"x/.","$defs":{"target":{"$id":"http://example.com/x/","type":"string"}}}"#,r#""foo""#,true)?
+    relative_resource_case(r#"{"$id":"http://example.com/a.json","$ref":"x/.","$defs":{"target":{"$id":"http://example.com/x/","type":"string"}}}"#,r#"1"#,false)?
+    relative_resource_case(r#"{"$id":"http://example.com/a.json?x","$ref":"?y","$defs":{"target":{"$id":"http://example.com/a.json?y","type":"string"}}}"#,r#""foo""#,true)?
+    relative_resource_case(r#"{"$id":"http://example.com/a.json?x","$ref":"?y","$defs":{"target":{"$id":"http://example.com/a.json?y","type":"string"}}}"#,r#"1"#,false)?
+    relative_resource_case(r#"{"$id":"http://example.com/a.json","$ref":"//other.example.com/b.json","$defs":{"target":{"$id":"http://other.example.com/b.json","type":"string"}}}"#,r#""foo""#,true)?
+    relative_resource_case(r#"{"$id":"http://example.com/a.json","$ref":"//other.example.com/b.json","$defs":{"target":{"$id":"http://other.example.com/b.json","type":"string"}}}"#,r#"1"#,false)?
+    relative_resource_case(r#"{"$id":"http://example.com","$ref":"foo.json","$defs":{"target":{"$id":"http://example.com/foo.json","type":"string"}}}"#,r#""foo""#,true)?
+    relative_resource_case(r#"{"$id":"http://example.com","$ref":"foo.json","$defs":{"target":{"$id":"http://example.com/foo.json","type":"string"}}}"#,r#"1"#,false)?
+}
+
+test "pinned local relative resource anchor vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/anchor.json.
+    relative_resource_case(r#"{"$id":"http://localhost:1234/root","$ref":"http://localhost:1234/nested.json#foo","$defs":{"A":{"$id":"nested.json","$defs":{"B":{"$anchor":"foo","type":"integer"}}}}}"#,r#"1"#,true)?
+    relative_resource_case(r#"{"$id":"http://localhost:1234/root","$ref":"http://localhost:1234/nested.json#foo","$defs":{"A":{"$id":"nested.json","$defs":{"B":{"$anchor":"foo","type":"integer"}}}}}"#,r#""a""#,false)?
+    relative_resource_case(r#"{"$id":"http://localhost:1234/foobar","$defs":{"A":{"$id":"child1","allOf":[{"$id":"child2","$anchor":"my_anchor","type":"number"},{"$anchor":"my_anchor","type":"string"}]}},"$ref":"child1#my_anchor"}"#,r#""a""#,true)?
+    relative_resource_case(r#"{"$id":"http://localhost:1234/foobar","$defs":{"A":{"$id":"child1","allOf":[{"$id":"child2","$anchor":"my_anchor","type":"number"},{"$anchor":"my_anchor","type":"string"}]}},"$ref":"child1#my_anchor"}"#,r#"1"#,false)?
+}
+
+test "relative static resources preserve local identity and coverage" {
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"one":{"$id":"./child.json","const":1}},"$ref":"child.json"}"#,r#"1"#,true)?
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"one":{"$id":"./child.json","const":1}},"$ref":"child.json"}"#,r#"2"#,false)?
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"one":{"$id":"nested/child.json","$defs":{"two":{"$id":"../target.json","const":2}},"$ref":"../target.json"}},"$ref":"nested/child.json"}"#,r#"2"#,true)?
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"one":{"$id":"nested/child.json","$defs":{"two":{"$id":"../target.json","const":2}},"$ref":"../target.json"}},"$ref":"nested/child.json"}"#,r#"1"#,false)?
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"child":{"$id":"child.json","$defs":{"v":{"$anchor":"v","properties":{"a":true}}},"$ref":"\u0023v"}},"$ref":"./child.json","unevaluatedProperties":false}"#,r#"{"a":1}"#,true)?
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"child":{"$id":"child.json","$defs":{"v":{"$anchor":"v","properties":{"a":true}}},"$ref":"\u0023v"}},"$ref":"./child.json","unevaluatedProperties":false}"#,r#"{"a":1,"b":1}"#,false)?
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"child":{"$id":"child.json","$defs":{"v":{"$anchor":"v","prefixItems":[true]}},"$ref":"\u0023v"}},"$ref":"child.json#v","unevaluatedItems":false}"#,r#"[0]"#,true)?
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"child":{"$id":"child.json","$defs":{"v":{"$anchor":"v","prefixItems":[true]}},"$ref":"\u0023v"}},"$ref":"child.json#v","unevaluatedItems":false}"#,r#"[0,1]"#,false)?
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json?old","$defs":{"child":{"$id":"?new","const":1}},"$ref":"?new"}"#,r#"1"#,true)?
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json?old","$defs":{"child":{"$id":"?new","const":1}},"$ref":"?new"}"#,r#"2"#,false)?
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"child":{"$id":"/root/child.json","const":1}},"$ref":"/root/child.json"}"#,r#"1"#,true)?
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"child":{"$id":"/root/child.json","const":1}},"$ref":"/root/child.json"}"#,r#"2"#,false)?
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"child":{"$id":"//other.invalid/child.json","const":3}},"$ref":"//other.invalid/child.json"}"#,r#"3"#,true)?
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"child":{"$id":"//other.invalid/child.json","const":3}},"$ref":"//other.invalid/child.json"}"#,r#"2"#,false)?
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"child":{"$id":"%2e/child.json","const":3}},"$ref":"%2e/child.json"}"#,r#"3"#,true)?
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"child":{"$id":"%2e/child.json","const":3}},"$ref":"%2e/child.json"}"#,r#"2"#,false)?
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"child":{"$id":"child.json","$defs":{"~/雪":{"const":3}}}},"$ref":"child.json#/$defs/~0~1%E9%9B%AA"}"#,r#"3"#,true)?
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"child":{"$id":"child.json","$defs":{"~/雪":{"const":3}}}},"$ref":"child.json#/$defs/~0~1%E9%9B%AA"}"#,r#"2"#,false)?
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"child":{"$id":"child.json","$defs":{"v":{"const":3}},"$ref":"\u0023/$defs/v"}},"$ref":"/a/child.json"}"#,r#"3"#,true)?
+    relative_resource_case(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"child":{"$id":"child.json","$defs":{"v":{"const":3}},"$ref":"\u0023/$defs/v"}},"$ref":"/a/child.json"}"#,r#"2"#,false)?
+}
+
+
+test "relative resources reject canonical duplicate IDs and preserve URI boundaries" {
+    let duplicate=Schema.parse(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"a":{"$id":"child.json"},"b":{"$id":"x/../child.json"}}}"#)?
+    let invalid=try {check_schema(duplicate,100000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/$$defs/b/$$id",_=>?,
+    }
+    assert invalid
+    let malformed=Schema.parse(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"target":{"$id":"child.json"}},"$ref":"bad%GG/../child.json"}"#)?
+    let invalid=try {check_schema(malformed,100000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/$$ref",_=>?,
+    }
+    assert invalid
+    for pair in [
+        (r#"{"$id":"relative.json"}"#,"/$$id"),
+        (r#"{"$id":"urn:wood:opaque","$defs":{"child":{"$id":"relative"}}}"#,"/$$defs/child/$$id"),
+        (r#"{"$id":"https://example.invalid/a/base.json","$ref":"external.json"}"#,"/$$ref"),
+        (r#"{"$id":"https://example.invalid/a/base.json","$ref":"//external.invalid/schema"}"#,"/$$ref"),
+        (r#"{"$id":"https://example.invalid/a/base.json","$defs":{"target":{"$id":"child.json"}},"$ref":"%63hild.json"}"#,"/$$ref"),
+        (r#"{"$id":"https://example.invalid/a/base.json","$dynamicRef":"child.json"}"#,"/$$dynamicRef"),
+    ] {
+        let (source,path)=pair
+        let refused=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {
+            ValidationError.Unsupported{schema_path}=>schema_path==path,_=>?,
+        }
+        assert refused
+    }
+}
+
+test "relative resource resolution retains canonical diagnostics and work limits" {
+    let schema=Schema.parse(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"~/":{"$id":"child.json","$defs":{"v":{"type":"integer"}},"$ref":"\u0023/$defs/v"}},"$ref":"./child.json"}"#)?
+    let invalid=try {validate(schema,wood.json.parse("false")?,100000u64)?;false} catch {
+        ValidationError.Mismatch{schema_path,instance_path,keyword}=>schema_path=="/$$defs/~0~1/$$defs/v/type"&&instance_path==""&&keyword=="type",_=>?,
+    }
+    assert invalid
+    let cyclic=Schema.parse(r#"{"$id":"https://example.invalid/a/base.json","$ref":"./base.json"}"#)?
+    let prepared=prepare_schema(cyclic,100000u64)?
+    let limit=try {validate_prepared(prepared,wood.json.parse("null")?,1000000u64)?;false} catch {
+        ValidationError.Limit=>true,_=>?,
+    }
+    assert limit
+    let budget=3u64
+    let limit=try {let _=resolve_resource_uri("../child.json","https://example.invalid/a/base.json","/$$ref",mut budget)?;false} catch {
+        ValidationError.Limit=>true,_=>?,
+    }
+    assert limit
+}

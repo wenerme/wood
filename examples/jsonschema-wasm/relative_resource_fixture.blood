@@ -1,0 +1,17 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn relative_resource_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"$id":"https://example.invalid/a/base.json","$defs":{"child":{"$id":"nested/child.json","$defs":{"target":{"$id":"../target.json","$anchor":"target","properties":{"a":true}}},"$ref":"../target.json#target"}},"$ref":"nested/./child.json","unevaluatedProperties":false}"#)?
+    let prepared=wood.jsonschema.prepare_schema(move schema,100000u64)?
+    wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"{"a":1}"#)?,100000u64)?
+    let invalid=try {wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"{"a":1,"b":2}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{schema_path,instance_path,keyword}=>schema_path=="/unevaluatedProperties"&&instance_path=="/b"&&keyword=="false",_=>?,
+    }
+    let external=wood.jsonschema.Schema.parse(r#"{"$id":"https://example.invalid/a/base.json","$ref":"external.json"}"#)?
+    let refused=try {wood.jsonschema.check_schema(external,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Unsupported{schema_path}=>schema_path=="/$$ref",_=>?,
+    }
+    invalid&&refused
+}
+
+test "portable relative resource resolver never retrieves external documents" {assert relative_resource_fixture()?}
