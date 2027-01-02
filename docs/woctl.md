@@ -426,7 +426,8 @@ and optional `principalBinding:true`, as declared by the returned document.
 `Discovery.wire()` retains the complete original discovery DOM and unknown
 extensions. The configured service selector remains independent. These
 declarations neither select an execution identity nor establish permission,
-and the projection performs no additional discovery or call. The portable `wood.service.Schema.metadata` field is optional and carries
+and the projection performs no additional discovery or call.
+The portable `wood.service.Schema.metadata` field is optional and carries
 only reduced descriptive claims; it does not retain identity selectors. CLI
 `service describe` continues to expose the portable operation description by default.
 Wode's pinned [ServiceSchema](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/runtime/types.ts)
@@ -474,7 +475,9 @@ readOnly). It includes only the number of declared identity entries, not unique
 or usable identities. A present, empty selector list yields `identityCount: 0`;
 missing declarations are omitted. The optional `principalBinding` field is a
 descriptive boolean. No raw identity selectors, principal values, credentials,
-headers or unknown wire extensions are projected. These claims do not imply
+headers or unknown wire extensions are projected. The permitted declaration
+strings are arbitrary provider claims, not a content-level redaction boundary.
+These claims do not imply
 authorization, select identities, or change the route. The native and stepped
 browser paths use the same single discovery, with no new invocation.
 This view cannot be combined with --operations, --method or --schema and

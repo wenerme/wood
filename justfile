@@ -170,3 +170,9 @@ search-host-byte-accounting:
 
 miniquery-value-reference wode peggy:
     node tools/peg-wode-miniquery-value/oracle.cjs "{{wode}}" "{{peggy}}" --check
+
+peg-named-pluck-reference peggy:
+    node tools/peg-named-pluck/oracle.cjs "{{peggy}}" --check
+
+miniquery-wrapper-reference wode peggy:
+    node tools/peg-wode-miniquery-wrapper/oracle.cjs "{{wode}}" "{{peggy}}" --check

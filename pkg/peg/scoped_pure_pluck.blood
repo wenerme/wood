@@ -12,14 +12,17 @@ priv struct PurePluckFrame { id:ExprId,shared:bool,inline_semantics:bool }
 priv fn scoped_pure_plucks(g:Grammar,parents:Vec<u64>,mut owned:Vec<bool>) fails {GenerateError}{
     let pending=Vec.new<PurePluckFrame>()
     let seen=Vec.filled<bool>(g.arena.len(),false)
-    // check() requires children to precede parents in the arena.
+    // The parser appends children before parents; reject malformed order here.
     // RuleRef has no structural children; semantic sites in referenced
     // rules therefore do not introduce lexical context into this rule.
     let inline=Vec.filled<bool>(g.arena.len(),false)
     for i in 0u64..g.arena.len(){
         let node=generator_expr(g,i)?
         let has_code=bound_site(node).is_some()
-        for child in semantic_children(node.kind){if inline[child.index()]{has_code=true}}
+        for child in semantic_children(node.kind){
+            if child.index()>=i{generator_invalid("invalid pure pluck expression order",node.span)?}
+            if inline[child.index()]{has_code=true}
+        }
         inline[i]=has_code
     }
     for rule in g.rules{
