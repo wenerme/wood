@@ -243,3 +243,14 @@ ContextTool union paths have an independent fixture; no image generation,
 media decoding, provider calls or policy eligibility are implied. This adds
 114 tested canonical SDK sites, excluding duplicate aliases and model/size
 literal sets.
+
+
+Responses prompt-cache request options and returned applied options now have
+directional DTOs. The existing compact cache mode and narrower compact TTL
+remain distinct; create/returned TTL and legacy retention are open enums.
+Four diagnostic variants preserve exact cache counts, optional comparison
+counts and open miss reasons; no cache prewarming, request execution, default
+synthesis or policy is implied. The canonical CreateRequest template emits
+infallible custom fields without an unnecessary failure effect. Native and
+freestanding fixtures establish the typed contract and 57 reviewed SDK site
+updates, not live cache semantics.

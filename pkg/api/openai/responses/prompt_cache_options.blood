@@ -1,0 +1,107 @@
+namespace wood.api.openai.responses
+
+/// Create/returned TTL is wider than CompactCacheTtl (compact supports 30m only).
+pub enum PromptCacheTtl {ThirtyMinutes, TwelveHours, Unknown{wire:str}}
+pub fn PromptCacheTtl.from_wire(v:str)->PromptCacheTtl{
+    match v{"30m"=>.ThirtyMinutes,"12h"=>.TwelveHours,_=>.Unknown{wire:v.clone()}}
+}
+pub fn PromptCacheTtl.wire(v:PromptCacheTtl)->str{
+    match v{.ThirtyMinutes=>"30m",.TwelveHours=>"12h",.Unknown{wire}=>wire.clone()}
+}
+/// Deprecated wire option, retained without translating maximum retention into minimum TTL.
+pub enum PromptCacheRetention {InMemory, TwentyFourHours, Unknown{wire:str}}
+pub fn PromptCacheRetention.from_wire(v:str)->PromptCacheRetention{
+    match v{"in_memory"=>.InMemory,"24h"=>.TwentyFourHours,_=>.Unknown{wire:v.clone()}}
+}
+pub fn PromptCacheRetention.wire(v:PromptCacheRetention)->str{
+    match v{.InMemory=>"in_memory",.TwentyFourHours=>"24h",.Unknown{wire}=>wire.clone()}
+}
+/// Inert create request metadata. Existing CompactCacheMode is shared because
+/// both routes define identical implicit/explicit semantics. No caching or
+/// model generation operation is implemented here.
+pub struct PromptCacheRequestOptions {
+    pub comparison_response_id:std.FieldPatch<str> = .Unchanged
+    pub mode:std.FieldPatch<CompactCacheMode> = .Unchanged
+    pub prewarm:std.FieldPatch<bool> = .Unchanged
+    pub ttl:std.FieldPatch<PromptCacheTtl> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn PromptCacheRequestOptions.new()->PromptCacheRequestOptions{PromptCacheRequestOptions{}}
+pub fn PromptCacheRequestOptions.from_value(v:std.json.Value)->PromptCacheRequestOptions fails {wood.api.wire.WireError}{
+    PromptCacheRequestOptions{
+        comparison_response_id:wood.api.wire.field_string(v,"comparison_response_id")?,
+        mode:match wood.api.wire.field_string(v,"mode")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CompactCacheMode.from_wire(value)}},
+        prewarm:wood.api.wire.field_bool(v,"prewarm")?,
+        ttl:match wood.api.wire.field_string(v,"ttl")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:PromptCacheTtl.from_wire(value)}},
+        extensions:wood.api.wire.Extensions.from_object(v,["comparison_response_id","mode","prewarm","ttl"])?,
+    }
+}
+pub fn PromptCacheRequestOptions.to_value(v:PromptCacheRequestOptions)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_str(mut b,"comparison_response_id",v.comparison_response_id)
+    match v.mode{.Unchanged=>{},.Clear=>{b.push("mode",.Null)},.Set{value}=>{b.push("mode",.Str{value:value.wire()})}}
+    emit_bool(mut b,"prewarm",v.prewarm)
+    match v.ttl{.Unchanged=>{},.Clear=>{b.push("ttl",.Null)},.Set{value}=>{b.push("ttl",.Str{value:value.wire()})}}
+    v.extensions.merge(b.finish(),["comparison_response_id","mode","prewarm","ttl"])?
+}
+pub fn PromptCacheRequestOptions.decode(text:str)->PromptCacheRequestOptions fails {std.json.Bad,wood.api.wire.WireError}{PromptCacheRequestOptions.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn PromptCacheRequestOptions.encode(v:PromptCacheRequestOptions)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+/// SDK Param mode, prewarm and ttl may be omitted but not explicitly null.
+pub fn PromptCacheRequestOptions.validate_param_shape(v:PromptCacheRequestOptions) fails {wood.api.wire.WireError}{
+    if v.mode is .Clear{fail .WrongType{field:"mode",expected:"string"}}
+    if v.prewarm is .Clear{fail .WrongType{field:"prewarm",expected:"boolean"}}
+    if v.ttl is .Clear{fail .WrongType{field:"ttl",expected:"string"}}
+}
+
+/// Applied response options have required mode and ttl. They do not include prewarm.
+pub struct PromptCacheOptions {
+    pub mode:CompactCacheMode
+    pub ttl:PromptCacheTtl
+    pub comparison_response_id:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn PromptCacheOptions.new(mode:CompactCacheMode,ttl:PromptCacheTtl)->PromptCacheOptions{
+    PromptCacheOptions{mode:mode.clone(),ttl:ttl.clone()}
+}
+pub fn PromptCacheOptions.from_value(v:std.json.Value)->PromptCacheOptions fails {wood.api.wire.WireError}{
+    PromptCacheOptions{
+        mode:CompactCacheMode.from_wire(wood.api.wire.required_string(v,"mode")?),
+        ttl:PromptCacheTtl.from_wire(wood.api.wire.required_string(v,"ttl")?),
+        comparison_response_id:wood.api.wire.field_string(v,"comparison_response_id")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["mode","ttl","comparison_response_id"])?,
+    }
+}
+pub fn PromptCacheOptions.to_value(v:PromptCacheOptions)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("mode",.Str{value:v.mode.wire()})
+    b.push("ttl",.Str{value:v.ttl.wire()})
+    emit_str(mut b,"comparison_response_id",v.comparison_response_id)
+    v.extensions.merge(b.finish(),["mode","ttl","comparison_response_id"])?
+}
+pub fn PromptCacheOptions.decode(text:str)->PromptCacheOptions fails {std.json.Bad,wood.api.wire.WireError}{PromptCacheOptions.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn PromptCacheOptions.encode(v:PromptCacheOptions)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+priv fn read_request_prompt_cache_options(v:std.json.Value)->std.FieldPatch<PromptCacheRequestOptions> fails {wood.api.wire.WireError}{
+    match read_shape(v,"prompt_cache_options",.Object)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:PromptCacheRequestOptions.from_value(value)?},
+    }
+}
+priv fn emit_request_prompt_cache_options(mut b:std.json.ObjectBuilder,p:std.FieldPatch<PromptCacheRequestOptions>) fails {wood.api.wire.WireError}{
+    match p{.Unchanged=>{},.Clear=>{b.push("prompt_cache_options",.Null)},.Set{value}=>{b.push("prompt_cache_options",value.to_value()?)}}
+}
+priv fn read_response_prompt_cache_options(v:std.json.Value)->std.FieldPatch<PromptCacheOptions> fails {wood.api.wire.WireError}{
+    match read_shape(v,"prompt_cache_options",.Object)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:PromptCacheOptions.from_value(value)?},
+    }
+}
+priv fn emit_response_prompt_cache_options(mut b:std.json.ObjectBuilder,p:std.FieldPatch<PromptCacheOptions>) fails {wood.api.wire.WireError}{
+    match p{.Unchanged=>{},.Clear=>{b.push("prompt_cache_options",.Null)},.Set{value}=>{b.push("prompt_cache_options",value.to_value()?)}}
+}
+priv fn read_prompt_cache_retention(v:std.json.Value)->std.FieldPatch<PromptCacheRetention> fails {wood.api.wire.WireError}{
+    match wood.api.wire.field_string(v,"prompt_cache_retention")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:PromptCacheRetention.from_wire(value)},
+    }
+}
+priv fn emit_prompt_cache_retention(mut b:std.json.ObjectBuilder,p:std.FieldPatch<PromptCacheRetention>){
+    match p{.Unchanged=>{},.Clear=>{b.push("prompt_cache_retention",.Null)},.Set{value}=>{b.push("prompt_cache_retention",.Str{value:value.wire()})}}
+}

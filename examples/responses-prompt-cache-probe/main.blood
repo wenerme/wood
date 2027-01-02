@@ -1,0 +1,30 @@
+namespace wood.examples.responses_prompt_cache_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let cache=wood.api.openai.responses.PromptCacheRequestOptions.new()
+    cache.comparison_response_id=.Set{value:"fixture_comparison"}
+    cache.mode=.Set{value:.Explicit}
+    cache.prewarm=.Set{value:false}
+    cache.ttl=.Set{value:.TwelveHours}
+    cache.validate_param_shape()?
+    let request=wood.api.openai.responses.CreateRequest.new()
+    request.prompt_cache_options=.Set{value:cache}
+    request.prompt_cache_retention=.Set{value:.InMemory}
+    let golden="{\"prompt_cache_options\":{\"comparison_response_id\":\"fixture_comparison\",\"mode\":\"explicit\",\"prewarm\":false,\"ttl\":\"12h\"},\"prompt_cache_retention\":\"in_memory\"}"
+    if request.encode()?!=golden{return false}
+    let response=wood.api.openai.responses.Response.new("fixture",[])
+    response.prompt_cache_options=.Set{value:wood.api.openai.responses.PromptCacheOptions.new(.Implicit,.ThirtyMinutes)}
+    let miss=wood.api.openai.responses.PromptCacheMiss.new(9007199254740993,.InputChanged)
+    miss.comparison_reusable_tokens=.Clear
+    response.prompt_cache_diagnostics=.Set{value:.CacheMiss{value:miss}}
+    let read=wood.api.openai.responses.Response.decode(response.encode()?)?
+    let .Set{value:options}=read.prompt_cache_options else{return false}
+    let .Set{value:.CacheMiss{value:diagnostic}}=read.prompt_cache_diagnostics else{return false}
+    options.mode is .Implicit&&options.ttl is .ThirtyMinutes&&diagnostic.reason is .InputChanged&&diagnostic.cache_missed_tokens==9007199254740993u64&&diagnostic.comparison_reusable_tokens is .Clear
+}
+@export("wood_responses_prompt_cache_probe")
+pub fn wood_responses_prompt_cache_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Responses prompt cache metadata probe" {assert probe()?}

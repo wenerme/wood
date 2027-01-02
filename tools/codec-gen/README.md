@@ -12,7 +12,9 @@ readers and writers.
 The only authoritative input to the generated DTO is
 [create_request.blood.in](create_request.blood.in): reviewed Blood field
 declarations, explicit shape rules for declared opaque JSON, and explicit
-calls to existing handwritten nested codecs. Primitive FieldPatch codecs
+calls to existing handwritten nested codecs. Use custom for fallible read/write
+helpers, and custom_infallible when only the reader may fail; generated
+writers then omit the unnecessary failure propagation operator. Primitive FieldPatch codecs
 use the same Wood helpers as the original. No new runtime dependency is introduced. The canonical production API at
 a518d6998e3174254cb53d953262b026d9631f94 is preserved exactly: the
 generator adds only its checksum header to that source. The endpoint

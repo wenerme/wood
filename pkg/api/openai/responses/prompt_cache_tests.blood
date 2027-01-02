@@ -1,0 +1,164 @@
+namespace wood.api.openai.responses
+
+test "Responses request cache options and applied response options have distinct typed contracts" {
+    let options=PromptCacheRequestOptions.new()
+    options.comparison_response_id=.Set{value:"fixture_compare"}
+    options.mode=.Set{value:.Explicit}
+    options.prewarm=.Set{value:false}
+    options.ttl=.Set{value:.TwelveHours}
+    options.validate_param_shape()?
+    let r=CreateRequest.new()
+    r.prompt_cache_options=.Set{value:options}
+    r.prompt_cache_retention=.Set{value:.InMemory}
+    let gold="{\"prompt_cache_options\":{\"comparison_response_id\":\"fixture_compare\",\"mode\":\"explicit\",\"prewarm\":false,\"ttl\":\"12h\"},\"prompt_cache_retention\":\"in_memory\"}"
+    assert r.encode()?==gold
+    assert r.to_wire_request()?.encode()==gold
+    let decoded=CreateRequest.decode(gold)?
+    let .Set{value:p}=decoded.prompt_cache_options else{assert false;return}
+    assert p.comparison_response_id==.Set{value:"fixture_compare"}&&p.mode is .Set{value:.Explicit}&&p.prewarm==.Set{value:false}&&p.ttl is .Set{value:.TwelveHours}
+    assert decoded.prompt_cache_retention is .Set{value:.InMemory}
+    p.validate_param_shape()?
+    let applied=PromptCacheOptions.new(.Implicit,.ThirtyMinutes)
+    applied.comparison_response_id=.Clear
+    let response=Response.new("r",[])
+    response.prompt_cache_options=.Set{value:applied}
+    response.prompt_cache_retention=.Set{value:.TwentyFourHours}
+    let response_gold="{\"id\":\"r\",\"object\":\"response\",\"output\":[],\"prompt_cache_options\":{\"mode\":\"implicit\",\"ttl\":\"30m\",\"comparison_response_id\":null},\"prompt_cache_retention\":\"24h\"}"
+    assert response.encode()?==response_gold
+    let observed=Response.decode(response_gold)?
+    let .Set{value:actual}=observed.prompt_cache_options else{assert false;return}
+    assert actual.mode is .Implicit&&actual.ttl is .ThirtyMinutes&&actual.comparison_response_id is .Clear
+    assert observed.prompt_cache_retention is .Set{value:.TwentyFourHours}&&observed.encode()?==response_gold
+    let compact=CompactRequest.new(.None)
+    compact.prompt_cache_retention=.Set{value:.InMemory}
+    assert compact.encode()?=="{\"model\":null,\"prompt_cache_retention\":\"in_memory\"}"
+    let compact_read=decode_compact_request(compact.encode()?)?
+    assert compact_read.prompt_cache_retention is .Set{value:.InMemory}
+}
+
+test "Responses cache diagnostics distinguish typed miss hit missing comparison and unavailable" {
+    let miss=PromptCacheMiss.new(9007199254740993,.InputChanged)
+    miss.comparison_reusable_tokens=.Set{value:0}
+    let diag:PromptCacheDiagnostics=.CacheMiss{value:miss}
+    let missed="{\"type\":\"cache_miss\",\"cache_missed_tokens\":9007199254740993,\"reason\":\"input_changed\",\"comparison_reusable_tokens\":0}"
+    assert diag.encode()?==missed
+    let response=Response.new("r",[])
+    response.prompt_cache_diagnostics=.Set{value:diag}
+    let gold="{\"id\":\"r\",\"object\":\"response\",\"output\":[],\"prompt_cache_diagnostics\":${missed}}"
+    assert response.encode()?==gold
+    let returned=Response.decode(gold)?
+    let .Set{value:.CacheMiss{value:data}}=returned.prompt_cache_diagnostics else{assert false;return}
+    assert data.cache_missed_tokens==9007199254740993u64&&data.reason is .InputChanged&&data.comparison_reusable_tokens==.Set{value:0u64}
+    let hit:PromptCacheDiagnostics=.CacheHit{extensions:wood.api.wire.Extensions.empty()}
+    let missing:PromptCacheDiagnostics=.ComparisonResponseNotFound{extensions:wood.api.wire.Extensions.empty()}
+    let unavailable:PromptCacheDiagnostics=.Unavailable{extensions:wood.api.wire.Extensions.empty()}
+    assert hit.encode()?=="{\"type\":\"cache_hit\"}"
+    assert missing.encode()?=="{\"type\":\"comparison_response_not_found\"}"
+    assert unavailable.encode()?=="{\"type\":\"unavailable\"}"
+    assert PromptCacheDiagnostics.decode(hit.encode()?)? is .CacheHit{..}
+    assert PromptCacheDiagnostics.decode(missing.encode()?)? is .ComparisonResponseNotFound{..}
+    assert PromptCacheDiagnostics.decode(unavailable.encode()?)? is .Unavailable{..}
+}
+
+test "Responses prompt cache metadata preserves nullable missing unknown and exact extension values" {
+    let empty=PromptCacheRequestOptions.new()
+    assert empty.encode()?=="{}"&&empty.comparison_response_id is .Unchanged&&empty.mode is .Unchanged&&empty.prewarm is .Unchanged&&empty.ttl is .Unchanged
+    empty.validate_param_shape()?
+    for raw in ["{\"mode\":null}","{\"prewarm\":null}","{\"ttl\":null}"] {
+        let decoded=PromptCacheRequestOptions.decode(raw)?
+        assert decoded.encode()?==raw
+        assert (try decoded.validate_param_shape()).is_err()
+    }
+    let nullable=PromptCacheRequestOptions.decode("{\"comparison_response_id\":null}")?
+    nullable.validate_param_shape()?
+    assert nullable.comparison_response_id is .Clear
+    let raw="{\"comparison_response_id\":\"\",\"mode\":\"future_mode\",\"prewarm\":true,\"ttl\":\"future_ttl\",\"vendor\":{\"n\":1.00e50,\"n\":0}}"
+    let future=PromptCacheRequestOptions.decode(raw)?
+    assert future.encode()?==raw&&future.comparison_response_id==.Set{value:""}&&future.mode is .Set{value:.Unknown{..}}&&future.prewarm==.Set{value:true}&&future.ttl is .Set{value:.Unknown{..}}
+    future.validate_param_shape()?
+    future.prewarm=.Set{value:false}
+    let changed=PromptCacheRequestOptions.decode(future.encode()?)?
+    changed.prewarm=.Set{value:true}
+    assert changed.encode()?==raw
+    let effective="{\"mode\":\"future_mode\",\"ttl\":\"future_ttl\",\"prewarm\":false,\"vendor\":9007199254740993}"
+    let applied=PromptCacheOptions.decode(effective)?
+    assert applied.mode is .Unknown{..}&&applied.ttl is .Unknown{..}&&applied.encode()?==effective
+    for payload in ["{\"type\":\"cache_miss\",\"cache_missed_tokens\":0,\"reason\":\"future_reason\",\"comparison_reusable_tokens\":null,\"vendor\":1.00e50}","{\"type\":\"cache_hit\",\"vendor\":false}","{\"type\":\"future_diagnostic\",\"vendor\":{\"n\":9007199254740993,\"n\":0}}"] {
+        assert PromptCacheDiagnostics.decode(payload)?.encode()?==payload
+    }
+    let unknown=PromptCacheDiagnostics.decode("{\"type\":\"future_diagnostic\"}")?
+    assert unknown is .Opaque{..}
+    let missing=PromptCacheMiss.decode("{\"type\":\"cache_miss\",\"cache_missed_tokens\":0,\"reason\":\"future_reason\"}")?
+    assert missing.comparison_reusable_tokens is .Unchanged&&missing.reason is .Unknown{..}
+    let clear=Response.decode("{\"id\":\"r\",\"object\":\"response\",\"output\":[],\"prompt_cache_diagnostics\":null,\"prompt_cache_options\":null,\"prompt_cache_retention\":null}")?
+    assert clear.prompt_cache_diagnostics is .Clear&&clear.prompt_cache_options is .Clear&&clear.prompt_cache_retention is .Clear
+}
+
+test "Responses cache malformed fields and typed discriminator lookalikes reject" {
+    for raw in ["{\"mode\":0}","{\"ttl\":false}","{\"prewarm\":0}","{\"comparison_response_id\":false}","{\"prewarm\":false,\"prewarm\":true}"] {
+        let bad:Option<PromptCacheRequestOptions> = try PromptCacheRequestOptions.decode(raw)
+        assert bad.is_none()
+    }
+    for raw in ["{}","{\"mode\":\"implicit\"}","{\"mode\":\"implicit\",\"ttl\":null}","{\"mode\":0,\"ttl\":\"30m\"}"] {
+        let bad:Option<PromptCacheOptions> = try PromptCacheOptions.decode(raw)
+        assert bad.is_none()
+    }
+    for raw in ["{}","{\"type\":\"cache_miss\",\"reason\":\"input_changed\"}","{\"type\":\"cache_miss\",\"cache_missed_tokens\":-1,\"reason\":\"input_changed\"}","{\"type\":\"cache_miss\",\"cache_missed_tokens\":0,\"reason\":null}","{\"type\":\"cache_miss\",\"cache_missed_tokens\":0,\"reason\":\"input_changed\",\"comparison_reusable_tokens\":18446744073709551616}"] {
+        let bad:Option<PromptCacheDiagnostics> = try PromptCacheDiagnostics.decode(raw)
+        assert bad.is_none()
+    }
+    let forged:PromptCacheDiagnostics=.Opaque{kind:"cache_hit",extensions:wood.api.wire.Extensions.empty()}
+    assert (try forged.encode()).is_err()
+}
+
+test "Responses prompt cache open literals are explicitly typed and constructible" {
+    assert CompactCacheMode.from_wire("implicit") is .Implicit
+    let compact_cache_mode_implicit=CompactCacheMode.Implicit
+    assert compact_cache_mode_implicit.wire()=="implicit"
+    assert CompactCacheMode.from_wire("explicit") is .Explicit
+    let compact_cache_mode_explicit=CompactCacheMode.Explicit
+    assert compact_cache_mode_explicit.wire()=="explicit"
+    assert CompactCacheMode.from_wire("future_fixture") is .Unknown{..}&&CompactCacheMode.from_wire("future_fixture").wire()=="future_fixture"
+    assert PromptCacheTtl.from_wire("30m") is .ThirtyMinutes
+    let prompt_cache_ttl_30m=PromptCacheTtl.ThirtyMinutes
+    assert prompt_cache_ttl_30m.wire()=="30m"
+    assert PromptCacheTtl.from_wire("12h") is .TwelveHours
+    let prompt_cache_ttl_12h=PromptCacheTtl.TwelveHours
+    assert prompt_cache_ttl_12h.wire()=="12h"
+    assert PromptCacheTtl.from_wire("future_fixture") is .Unknown{..}&&PromptCacheTtl.from_wire("future_fixture").wire()=="future_fixture"
+    assert PromptCacheRetention.from_wire("in_memory") is .InMemory
+    let prompt_cache_retention_in_memory=PromptCacheRetention.InMemory
+    assert prompt_cache_retention_in_memory.wire()=="in_memory"
+    assert PromptCacheRetention.from_wire("24h") is .TwentyFourHours
+    let prompt_cache_retention_24h=PromptCacheRetention.TwentyFourHours
+    assert prompt_cache_retention_24h.wire()=="24h"
+    assert PromptCacheRetention.from_wire("future_fixture") is .Unknown{..}&&PromptCacheRetention.from_wire("future_fixture").wire()=="future_fixture"
+    assert PromptCacheMissReason.from_wire("model_changed") is .ModelChanged
+    let prompt_cache_miss_reason_model_changed=PromptCacheMissReason.ModelChanged
+    assert prompt_cache_miss_reason_model_changed.wire()=="model_changed"
+    assert PromptCacheMissReason.from_wire("prompt_cache_key_changed") is .PromptCacheKeyChanged
+    let prompt_cache_miss_reason_prompt_cache_key_changed=PromptCacheMissReason.PromptCacheKeyChanged
+    assert prompt_cache_miss_reason_prompt_cache_key_changed.wire()=="prompt_cache_key_changed"
+    assert PromptCacheMissReason.from_wire("tools_changed") is .ToolsChanged
+    let prompt_cache_miss_reason_tools_changed=PromptCacheMissReason.ToolsChanged
+    assert prompt_cache_miss_reason_tools_changed.wire()=="tools_changed"
+    assert PromptCacheMissReason.from_wire("text_format_changed") is .TextFormatChanged
+    let prompt_cache_miss_reason_text_format_changed=PromptCacheMissReason.TextFormatChanged
+    assert prompt_cache_miss_reason_text_format_changed.wire()=="text_format_changed"
+    assert PromptCacheMissReason.from_wire("reasoning_effort_changed") is .ReasoningEffortChanged
+    let prompt_cache_miss_reason_reasoning_effort_changed=PromptCacheMissReason.ReasoningEffortChanged
+    assert prompt_cache_miss_reason_reasoning_effort_changed.wire()=="reasoning_effort_changed"
+    assert PromptCacheMissReason.from_wire("verbosity_changed") is .VerbosityChanged
+    let prompt_cache_miss_reason_verbosity_changed=PromptCacheMissReason.VerbosityChanged
+    assert prompt_cache_miss_reason_verbosity_changed.wire()=="verbosity_changed"
+    assert PromptCacheMissReason.from_wire("context_compacted") is .ContextCompacted
+    let prompt_cache_miss_reason_context_compacted=PromptCacheMissReason.ContextCompacted
+    assert prompt_cache_miss_reason_context_compacted.wire()=="context_compacted"
+    assert PromptCacheMissReason.from_wire("input_changed") is .InputChanged
+    let prompt_cache_miss_reason_input_changed=PromptCacheMissReason.InputChanged
+    assert prompt_cache_miss_reason_input_changed.wire()=="input_changed"
+    assert PromptCacheMissReason.from_wire("service_tier_changed") is .ServiceTierChanged
+    let prompt_cache_miss_reason_service_tier_changed=PromptCacheMissReason.ServiceTierChanged
+    assert prompt_cache_miss_reason_service_tier_changed.wire()=="service_tier_changed"
+    assert PromptCacheMissReason.from_wire("future_fixture") is .Unknown{..}&&PromptCacheMissReason.from_wire("future_fixture").wire()=="future_fixture"
+}

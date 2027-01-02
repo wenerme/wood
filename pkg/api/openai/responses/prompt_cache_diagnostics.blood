@@ -1,0 +1,110 @@
+namespace wood.api.openai.responses
+
+pub enum PromptCacheMissReason {
+    ModelChanged, PromptCacheKeyChanged, ToolsChanged, TextFormatChanged,
+    ReasoningEffortChanged, VerbosityChanged, ContextCompacted, InputChanged,
+    ServiceTierChanged, Unknown{wire:str}
+}
+pub fn PromptCacheMissReason.from_wire(v:str)->PromptCacheMissReason{
+    match v{
+        "model_changed"=>.ModelChanged,
+        "prompt_cache_key_changed"=>.PromptCacheKeyChanged,
+        "tools_changed"=>.ToolsChanged,
+        "text_format_changed"=>.TextFormatChanged,
+        "reasoning_effort_changed"=>.ReasoningEffortChanged,
+        "verbosity_changed"=>.VerbosityChanged,
+        "context_compacted"=>.ContextCompacted,
+        "input_changed"=>.InputChanged,
+        "service_tier_changed"=>.ServiceTierChanged,
+        _=>.Unknown{wire:v.clone()},
+    }
+}
+pub fn PromptCacheMissReason.wire(v:PromptCacheMissReason)->str{
+    match v{
+        .ModelChanged=>"model_changed",
+        .PromptCacheKeyChanged=>"prompt_cache_key_changed",
+        .ToolsChanged=>"tools_changed",
+        .TextFormatChanged=>"text_format_changed",
+        .ReasoningEffortChanged=>"reasoning_effort_changed",
+        .VerbosityChanged=>"verbosity_changed",
+        .ContextCompacted=>"context_compacted",
+        .InputChanged=>"input_changed",
+        .ServiceTierChanged=>"service_tier_changed",
+        .Unknown{wire}=>wire.clone(),
+    }
+}
+/// Provider-reported estimated divergence counts, not locally computed cache analysis.
+pub struct PromptCacheMiss {
+    pub cache_missed_tokens:u64
+    pub reason:PromptCacheMissReason
+    pub comparison_reusable_tokens:std.FieldPatch<u64> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn PromptCacheMiss.new(cache_missed_tokens:u64,reason:PromptCacheMissReason)->PromptCacheMiss{
+    PromptCacheMiss{cache_missed_tokens,reason:reason.clone()}
+}
+pub fn PromptCacheMiss.from_value(v:std.json.Value)->PromptCacheMiss fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="cache_miss"{fail .WrongProtocol{expected:"cache_miss"}}
+    PromptCacheMiss{
+        cache_missed_tokens:wood.api.wire.required_u64(v,"cache_missed_tokens")?,
+        reason:PromptCacheMissReason.from_wire(wood.api.wire.required_string(v,"reason")?),
+        comparison_reusable_tokens:wood.api.wire.field_u64(v,"comparison_reusable_tokens")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["type","cache_missed_tokens","reason","comparison_reusable_tokens"])?,
+    }
+}
+pub fn PromptCacheMiss.to_value(v:PromptCacheMiss)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:"cache_miss"})
+    b.push("cache_missed_tokens",count_json(v.cache_missed_tokens))
+    b.push("reason",.Str{value:v.reason.wire()})
+    emit_count(mut b,"comparison_reusable_tokens",v.comparison_reusable_tokens)
+    v.extensions.merge(b.finish(),["type","cache_missed_tokens","reason","comparison_reusable_tokens"])?
+}
+pub fn PromptCacheMiss.decode(text:str)->PromptCacheMiss fails {std.json.Bad,wood.api.wire.WireError}{PromptCacheMiss.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn PromptCacheMiss.encode(v:PromptCacheMiss)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Distinguish cache hit, miss, missing comparison, unavailable and future diagnostics.
+pub enum PromptCacheDiagnostics {
+    CacheMiss{value:PromptCacheMiss}
+    CacheHit{extensions:wood.api.wire.Extensions}
+    ComparisonResponseNotFound{extensions:wood.api.wire.Extensions}
+    Unavailable{extensions:wood.api.wire.Extensions}
+    Opaque{kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn PromptCacheDiagnostics.from_value(v:std.json.Value)->PromptCacheDiagnostics fails {wood.api.wire.WireError}{
+    let tag=wood.api.wire.required_string(v,"type")?
+    match tag{
+        "cache_miss"=>.CacheMiss{value:PromptCacheMiss.from_value(v)?},
+        "cache_hit"=>.CacheHit{extensions:wood.api.wire.Extensions.from_object(v,["type"])?},
+        "comparison_response_not_found"=>.ComparisonResponseNotFound{extensions:wood.api.wire.Extensions.from_object(v,["type"])?},
+        "unavailable"=>.Unavailable{extensions:wood.api.wire.Extensions.from_object(v,["type"])?},
+        _=>.Opaque{kind:tag.clone(),extensions:wood.api.wire.Extensions.from_object(v,["type"])?},
+    }
+}
+priv fn prompt_cache_diagnostic_marker(tag:str,extensions:wood.api.wire.Extensions)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:tag.clone()})
+    extensions.merge(b.finish(),["type"])?
+}
+pub fn PromptCacheDiagnostics.to_value(v:PromptCacheDiagnostics)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .CacheMiss{value}=>value.to_value()?,
+        .CacheHit{extensions}=>prompt_cache_diagnostic_marker("cache_hit",extensions)?,
+        .ComparisonResponseNotFound{extensions}=>prompt_cache_diagnostic_marker("comparison_response_not_found",extensions)?,
+        .Unavailable{extensions}=>prompt_cache_diagnostic_marker("unavailable",extensions)?,
+        .Opaque{kind,extensions}=>{
+            if kind=="cache_miss"||kind=="cache_hit"||kind=="comparison_response_not_found"||kind=="unavailable"{fail .WrongProtocol{expected:"typed prompt cache diagnostics"}}
+            prompt_cache_diagnostic_marker(kind,extensions)?
+        },
+    }
+}
+pub fn PromptCacheDiagnostics.decode(text:str)->PromptCacheDiagnostics fails {std.json.Bad,wood.api.wire.WireError}{PromptCacheDiagnostics.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn PromptCacheDiagnostics.encode(v:PromptCacheDiagnostics)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+priv fn read_prompt_cache_diagnostics(v:std.json.Value)->std.FieldPatch<PromptCacheDiagnostics> fails {wood.api.wire.WireError}{
+    match read_shape(v,"prompt_cache_diagnostics",.Object)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:PromptCacheDiagnostics.from_value(value)?},
+    }
+}
+priv fn emit_prompt_cache_diagnostics(mut b:std.json.ObjectBuilder,p:std.FieldPatch<PromptCacheDiagnostics>) fails {wood.api.wire.WireError}{
+    match p{.Unchanged=>{},.Clear=>{b.push("prompt_cache_diagnostics",.Null)},.Set{value}=>{b.push("prompt_cache_diagnostics",value.to_value()?)}}
+}

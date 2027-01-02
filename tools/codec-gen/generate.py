@@ -51,13 +51,14 @@ class Field:
             shape = "." + args[0]
             return (f"read_{kind}(v,{key},{shape})?",
                     f"emit_{kind}(mut b,{key},x.{self.name},{shape})?")
-        if kind == "custom":
+        if kind in ("custom", "custom_infallible"):
             if len(args) not in (2, 3) or not all(IDENT.fullmatch(x) for x in args[:2]):
-                raise ValueError(f"{self.name}: expected custom read_helper emit_helper [true|false]")
+                raise ValueError(f"{self.name}: expected custom or custom_infallible read_helper emit_helper [true|false]")
             if len(args) == 3 and args[2] not in ("true", "false"):
                 raise ValueError(f"{self.name}: only literal boolean extras are supported")
             extra = "," + args[2] if len(args) == 3 else ""
-            return f"{args[0]}(v{extra})?", f"{args[1]}(mut b,x.{self.name}{extra})?"
+            suffix = "?" if kind == "custom" else ""
+            return f"{args[0]}(v{extra})?", f"{args[1]}(mut b,x.{self.name}{extra}){suffix}"
         raise ValueError(f"{self.name}: unsupported codec {kind}")
 
 

@@ -129,6 +129,17 @@ class GeneratorTests(unittest.TestCase):
             with self.subTest(template=text[:150]), self.assertRaises(ValueError):
                 generate.generate(text)
 
+    def test_custom_infallible_emitter_is_explicit_and_keeps_fallible_reader(self):
+        code = generate.generate(TEMPLATE)
+        self.assertIn("prompt_cache_retention:read_prompt_cache_retention(v)?", code)
+        self.assertIn("emit_prompt_cache_retention(mut b,x.prompt_cache_retention)\n", code)
+        self.assertNotIn("emit_prompt_cache_retention(mut b,x.prompt_cache_retention)?", code)
+        alternate = TEMPLATE.replace("custom_infallible read_prompt_cache_retention emit_prompt_cache_retention", "custom read_prompt_cache_retention emit_prompt_cache_retention")
+        self.assertIn("emit_prompt_cache_retention(mut b,x.prompt_cache_retention)?", generate.generate(alternate))
+        invalid = TEMPLATE.replace("custom_infallible read_prompt_cache_retention emit_prompt_cache_retention", "custom_infallible read_prompt_cache_retention emit_prompt_cache_retention 123")
+        with self.assertRaises(ValueError):
+            generate.generate(invalid)
+
     def test_check_mode_detects_drift_without_writing(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "out.blood"
