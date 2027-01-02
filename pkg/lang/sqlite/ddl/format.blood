@@ -1,0 +1,70 @@
+namespace wood.lang.sqlite.ddl
+
+priv fn append_text(mut output:Vec<u16>,text:str){
+    for unit in std.utf16.utf8_to_utf16(text){output.push(unit)}
+}
+priv fn append_name(mut output:Vec<u16>,token:wood.lang.sqlite.lex.identifier.Token) fails {Error}{
+    let units=wood.lang.sqlite.lex.identifier.format_units(token) catch{_=>fail .InvalidIdentifier}
+    for unit in units{output.push(unit)}
+}
+priv fn append_path(mut output:Vec<u16>,path:wood.lang.sqlite.lex.identifier.NamePath) fails {Error}{
+    if path.parts.is_empty()||path.parts.len()>2u64{fail .InvalidIdentifier}
+    for i in 0u64..path.parts.len(){
+        if i>0u64{output.push(46u16)}
+        append_name(mut output,path.parts[i])?
+    }
+}
+priv fn append_conflict(mut output:Vec<u16>,conflict:Option<Conflict>){
+    if conflict is .Some(value){
+        append_text(mut output," ON CONFLICT ")
+        append_text(mut output,match value{.Rollback=>"ROLLBACK",.Abort=>"ABORT",.Fail=>"FAIL",.Ignore=>"IGNORE",.Replace=>"REPLACE"})
+    }
+}
+priv fn append_alter(mut output:Vec<u16>,kind:AlterKind) fails {Error}{
+    match kind{
+        .RenameTable{name}=>{append_text(mut output,"RENAME TO ");append_name(mut output,name)?},
+        .RenameColumn{column,name}=>{
+            append_text(mut output,"RENAME COLUMN ")
+            append_name(mut output,column)?
+            append_text(mut output," TO ")
+            append_name(mut output,name)?
+        },
+        .DropConstraint{name}=>{append_text(mut output,"DROP CONSTRAINT ");append_name(mut output,name)?},
+        .DropColumn{column}=>{append_text(mut output,"DROP COLUMN ");append_name(mut output,column)?},
+        .SetNotNull{column,conflict}=>{
+            append_text(mut output,"ALTER COLUMN ")
+            append_name(mut output,column)?
+            append_text(mut output," SET NOT NULL")
+            append_conflict(mut output,conflict)
+        },
+        .DropNotNull{column}=>{
+            append_text(mut output,"ALTER COLUMN ")
+            append_name(mut output,column)?
+            append_text(mut output," DROP NOT NULL")
+        },
+    }
+}
+/// Canonical Wode DDL formatting of the supported AST subset. Does not
+/// execute SQL or determine whether a database supports a given alteration.
+pub fn format_units(statement:Statement)->Vec<u16> fails {Error}{
+    let output=Vec.new<u16>()
+    match statement.kind{
+        .Drop{object,if_exists,name}=>{
+            append_text(mut output,"DROP ")
+            append_text(mut output,match object{.Table=>"TABLE",.Index=>"INDEX",.View=>"VIEW",.Trigger=>"TRIGGER"})
+            if if_exists{append_text(mut output," IF EXISTS")}
+            output.push(32u16)
+            append_path(mut output,name)?
+        },
+        .AlterTable{table,action}=>{
+            append_text(mut output,"ALTER TABLE ")
+            append_path(mut output,table)?
+            output.push(32u16)
+            append_alter(mut output,action.kind)?
+        },
+    }
+    output
+}
+pub fn format_utf8(statement:Statement)->str fails {Error,std.Malformed}{
+    std.utf16.utf16_to_utf8_strict(format_units(statement)?)?
+}

@@ -244,5 +244,8 @@ jsonschema-member-reference:
 http-stream-test:
     ./scripts/wood http-stream-test
 
+anthropic-http-stream-test:
+    ./scripts/wood anthropic-http-stream-test
+
 sqlite-transaction-reference: build-woody
     node tools/peg-wode-sqlite-transaction/oracle.mjs .wood/reference/wode node_modules/peggy --check

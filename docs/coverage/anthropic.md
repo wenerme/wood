@@ -50,8 +50,7 @@ compatibility projection pending separate system-role refinement.
 
 Input-only ToolResultBlockParam supports typed result ID, text or content
 blocks, cache control, is_error, open status, and toolset name. Content includes
-text, image, document, search result and tool reference; browser_state remains
-a named raw compatibility branch, not typed nested coverage. Document source
+text, image, document, search result and tool reference; browser_state now has typed supplied result metadata (tab inventory and four change record variants), preserving optional/null and unknown fields. Static consistency checking is explicit and does not perform resource verification or support browser actions. Document source
 supports Base64, text, URL, file and nested text/image forms with citation
 configuration. Native final Block is still independent. The offline workflow
 constructs an assistant ToolUse and matching user ToolResult, preserves explicit

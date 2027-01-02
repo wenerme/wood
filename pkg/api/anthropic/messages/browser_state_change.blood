@@ -1,0 +1,96 @@
+namespace wood.api.anthropic.messages
+
+/// Reported outcome metadata only. URLs, paths, identifiers and error text
+/// are opaque supplied strings; no download, navigation or file access.
+pub enum BrowserStateChange {
+    TabOpened{tab_id:str,extensions:wood.api.wire.Extensions}
+    DownloadStarted{download_id:str,url:str,extensions:wood.api.wire.Extensions}
+    DownloadCompleted{download_id:str,url:str,path:std.FieldPatch<str>,size_bytes:std.FieldPatch<u64>,extensions:wood.api.wire.Extensions}
+    DownloadFailed{download_id:str,url:str,error:std.FieldPatch<str>,extensions:wood.api.wire.Extensions}
+    Unknown{kind:str,extensions:wood.api.wire.Extensions}
+}
+pub fn BrowserStateChange.tab_opened(tab_id:str)->BrowserStateChange{
+    .TabOpened{tab_id:tab_id.clone(),extensions:wood.api.wire.Extensions.empty()}
+}
+pub fn BrowserStateChange.download_started(download_id:str,url:str)->BrowserStateChange{
+    .DownloadStarted{download_id:download_id.clone(),url:url.clone(),extensions:wood.api.wire.Extensions.empty()}
+}
+pub fn BrowserStateChange.download_completed(download_id:str,url:str)->BrowserStateChange{
+    .DownloadCompleted{download_id:download_id.clone(),url:url.clone(),path:.Unchanged,size_bytes:.Unchanged,extensions:wood.api.wire.Extensions.empty()}
+}
+pub fn BrowserStateChange.download_failed(download_id:str,url:str)->BrowserStateChange{
+    .DownloadFailed{download_id:download_id.clone(),url:url.clone(),error:.Unchanged,extensions:wood.api.wire.Extensions.empty()}
+}
+priv fn known_browser_change(kind:str)->bool{
+    kind=="tab_opened"||kind=="download_started"||kind=="download_completed"||kind=="download_failed"
+}
+pub fn BrowserStateChange.from_value(v:std.json.Value)->BrowserStateChange fails {wood.api.wire.WireError}{
+    let k=wood.api.wire.required_string(v,"type")?
+    match k{
+        "tab_opened"=>.TabOpened{
+            tab_id:wood.api.wire.required_string(v,"tab_id")?,
+            extensions:wood.api.wire.Extensions.from_object(v,["type","tab_id"])?
+        },
+        "download_started"=>.DownloadStarted{
+            download_id:wood.api.wire.required_string(v,"download_id")?,
+            url:wood.api.wire.required_string(v,"url")?,
+            extensions:wood.api.wire.Extensions.from_object(v,["type","download_id","url"])?
+        },
+        "download_completed"=>.DownloadCompleted{
+            download_id:wood.api.wire.required_string(v,"download_id")?,
+            url:wood.api.wire.required_string(v,"url")?,
+            path:wood.api.wire.field_string(v,"path")?,
+            size_bytes:wood.api.wire.field_u64(v,"size_bytes")?,
+            extensions:wood.api.wire.Extensions.from_object(v,["type","download_id","url","path","size_bytes"])?
+        },
+        "download_failed"=>.DownloadFailed{
+            download_id:wood.api.wire.required_string(v,"download_id")?,
+            url:wood.api.wire.required_string(v,"url")?,
+            error:wood.api.wire.field_string(v,"error")?,
+            extensions:wood.api.wire.Extensions.from_object(v,["type","download_id","url","error"])?
+        },
+        _=>.Unknown{kind:k.clone(),extensions:wood.api.wire.Extensions.from_object(v,["type"])?},
+    }
+}
+priv fn change_body(kind:str,id:str,url:str)->std.json.ObjectBuilder{
+    let b=std.json.object()
+    b.push("type",.Str{value:kind.clone()})
+    b.push("download_id",.Str{value:id.clone()})
+    b.push("url",.Str{value:url.clone()})
+    b
+}
+pub fn BrowserStateChange.to_value(v:BrowserStateChange)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .TabOpened{tab_id,extensions}=>{
+            let b=std.json.object()
+            b.push("type",.Str{value:"tab_opened"})
+            b.push("tab_id",.Str{value:tab_id.clone()})
+            extensions.merge(b.finish(),["type","tab_id"])?
+        },
+        .DownloadStarted{download_id,url,extensions}=>{
+            let b=change_body("download_started",download_id,url)
+            extensions.merge(b.finish(),["type","download_id","url"])?
+        },
+        .DownloadCompleted{download_id,url,path,size_bytes,extensions}=>{
+            let b=change_body("download_completed",download_id,url)
+            put_string(mut b,"path",path)
+            put_count(mut b,"size_bytes",size_bytes)
+            extensions.merge(b.finish(),["type","download_id","url","path","size_bytes"])?
+        },
+        .DownloadFailed{download_id,url,error,extensions}=>{
+            let b=change_body("download_failed",download_id,url)
+            put_string(mut b,"error",error)
+            extensions.merge(b.finish(),["type","download_id","url","error"])?
+        },
+        .Unknown{kind,extensions}=>{
+            if known_browser_change(kind){fail .WrongProtocol{expected:"typed known browser state change"}}
+            let b=std.json.object()
+            b.push("type",.Str{value:kind.clone()})
+            extensions.merge(b.finish(),["type"])?
+        },
+    }
+}
+pub fn BrowserStateChange.decode(s:str)->BrowserStateChange fails {std.json.Bad,wood.api.wire.WireError}{
+    BrowserStateChange.from_value(wood.api.wire.parse_object(s)?)?
+}
+pub fn BrowserStateChange.encode(v:BrowserStateChange)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

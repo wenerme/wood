@@ -1,0 +1,17 @@
+namespace wood.examples.sqlite_ddl
+priv fn smoke()->bool fails {wood.lang.sqlite.ddl.Error,std.Malformed}{
+    let .Some(dropped)=wood.lang.sqlite.ddl.parse("drop view if exists main.\"v\"",true)? else{return false}
+    let .Drop{object,if_exists,name}=dropped.kind else{return false}
+    if object!=wood.lang.sqlite.ddl.ObjectKind.View||!if_exists||name.parts.len()!=2u64{return false}
+    if wood.lang.sqlite.ddl.format_utf8(dropped)? !="DROP VIEW IF EXISTS main.\"v\""{return false}
+    let .Some(altered)=wood.lang.sqlite.ddl.parse("alter table t alter c set not null on conflict ignore",true)? else{return false}
+    let .AlterTable{action,..}=altered.kind else{return false}
+    let .SetNotNull{column,conflict}=action.kind else{return false}
+    if column.to_utf8()? !="c"||conflict!=.Some(wood.lang.sqlite.ddl.Conflict.Ignore){return false}
+    if wood.lang.sqlite.ddl.format_utf8(altered)? !="ALTER TABLE t ALTER COLUMN c SET NOT NULL ON CONFLICT IGNORE"{return false}
+    wood.lang.sqlite.ddl.parse("ALTER TABLE t ADD COLUMN c INT",false)?.is_none()
+}
+@export("wood_sqlite_ddl_smoke")
+pub fn wood_sqlite_ddl_smoke()->u32{let result:Option<bool> =try smoke();if result==.Some(true){1u32}else{0u32}}
+pub fn main()->u8{let result:Option<bool> =try smoke();if result==.Some(true){0u8}else{1u8}}
+test "independent supported SQLite DDL consumer"{assert smoke()?}

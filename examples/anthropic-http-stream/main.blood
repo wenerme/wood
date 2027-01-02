@@ -1,0 +1,230 @@
+namespace wood.examples.anthropic_http_stream
+
+// Synthetic localhost integration: typed declaration, native HTTP
+// response frames, typed collection. No provider auth or tool execution.
+
+@derive(Copy,std.Eq)
+priv enum Reason {Open,Cancelled,Fault,HttpStatus{status:u16},InvalidMedia,HeadRejected,ReaderRejected,CollectionRejected,Unsupported}
+
+priv struct Capture {
+    reader:Option<wood.api.anthropic.operations.MessageStreamReader>
+    collector:wood.api.anthropic.messages.MessageCollector
+    reason:Reason
+    first_delta:bool
+    received:u64
+    consumed:u64
+}
+@derive(Copy)
+priv struct Delivery {keep:bool,delta_marker:bool,fault_marker:bool}
+priv struct Finished {label:str,message:Option<wood.api.anthropic.messages.Response>,received:u64,consumed:u64}
+priv service Captured {
+    fn finish(transport:Result<(),wood.req.TransportError>)->Finished;
+}
+
+priv fn capture_state()->Capture {
+    Capture{
+        reader:.None,
+        collector:wood.api.anthropic.messages.MessageCollector.new(wood.api.anthropic.messages.MessageCollectorLimits{
+            max_events:16,max_bytes:32768,max_blocks:2,max_fragment_bytes:256,
+        }),
+        reason:.Open,first_delta:false,received:0u64,consumed:0u64,
+    }
+}
+priv fn stream_limits()->wood.api.anthropic.operations.MessageStreamLimits {
+    wood.api.anthropic.operations.MessageStreamLimits{
+        max_line_bytes:4096,max_event_bytes:8192,max_stream_bytes:65536,max_frames:16,
+    }
+}
+
+// Operates on the reader owned by this callback and returns its state
+// to Capture. Each frame is processed before the next suffix is examined.
+priv fn consume(mut st:Capture,mut reader:wood.api.anthropic.operations.MessageStreamReader,bytes:[u8],cancel_on_delta:bool)->Delivery {
+    let result=Delivery{keep:true,delta_marker:false,fault_marker:false}
+    let at=0u64
+    while at<bytes.len(){
+        let step:Option<wood.api.anthropic.operations.MessageStreamStep>=try reader.push_one(bytes[at..bytes.len()])
+        let .Some(part)=step else {st.reason=.ReaderRejected;result.keep=false;return result}
+        if part.consumed==0u64 || part.consumed>bytes.len()-at {
+            st.reason=.ReaderRejected;result.keep=false;return result
+        }
+        at=at+part.consumed
+        st.consumed=st.consumed+part.consumed
+        if part.frame is .Some(frame){
+            match frame{
+                .Opaque{..}=>{st.reason=.Unsupported;result.keep=false;return result},
+                .Native{value,..}=>{
+                    // This is the already typed DTO from the reader.
+                    // No re-decoding an SSE raw JSON value here.
+                    let accepted=try wood.api.anthropic.messages.MessageCollector.push(mut st.collector,value)
+                    if accepted.is_err(){st.reason=.CollectionRejected;result.keep=false;return result}
+                    if value is .BlockDelta{value:delta} {
+                        if delta.delta is .InputJson{partial_json,..} {
+                            if !st.first_delta {
+                                if delta.index!=0u64 || partial_json!="{\"n\":" {
+                                    st.reason=.CollectionRejected;result.keep=false;return result
+                                }
+                                st.first_delta=true
+                                result.delta_marker=true
+                                if cancel_on_delta {
+                                    reader.cancel()
+                                    if (try wood.api.anthropic.messages.MessageCollector.cancel(mut st.collector)).is_err(){st.reason=.CollectionRejected}
+                                    else {st.reason=.Cancelled}
+                                    result.keep=false
+                                    return result
+                                }
+                            }
+                        }
+                    }
+                    if value is .Error{..} {
+                        st.reason=.Fault;result.fault_marker=true;result.keep=false
+                        // Never parse an unexamined suffix after a fault.
+                        return result
+                    }
+                },
+            }
+        }
+    }
+    result
+}
+priv fn result(st:Capture,label:str)->Finished {Finished{label:label.clone(),message:.None,received:st.received,consumed:st.consumed}}
+
+priv fn completed_value(message:wood.api.anthropic.messages.Response)->bool {
+    if message.id!="msg_fixture" || message.model!="fixture" || message.content.len()!=1u64 ||
+        message.usage.input_tokens!=10u64 || message.usage.output_tokens!=3u64 {return false}
+    let .Set{value:.ToolUse}=message.stop_reason else {return false}
+    let .ToolUse{value:call}=message.content[0] else {return false}
+    call.name=="fixture_capture" && call.id=="call_fixture" &&
+        call.input.encode()==r#"{"n":9007199254740993,"text":"雪"}"#
+}
+
+priv fn finish_capture(mut st:Capture,transport:Result<(),wood.req.TransportError>)->Finished {
+    let refused=transport is .Err(wood.req.TransportError.Cancelled)
+    if st.reason is .HttpStatus{status} {
+        if refused && status==429u16{return result(st,"http_429")}else{return result(st,"invalid")}
+    }
+    if st.reason is .InvalidMedia {
+        if refused{return result(st,"invalid_content_type")}else{return result(st,"invalid")}
+    }
+    if st.reason is .HeadRejected {return result(st,"invalid")}
+    let saved=std.Option.take(mut st.reader)
+    let .Some(reader)=move saved else {return result(st,"invalid")}
+    let report:Option<wood.api.anthropic.messages.MessageCollection>=try st.collector.finish()
+    if st.reason is .Cancelled {
+        if refused && (try reader.finish()) is .Err(.Cancelled) && report is .Some(value) && value.outcome is .Cancelled {
+            return result(st,"cancelled")
+        }
+        return result(st,"invalid")
+    }
+    if st.reason is .Fault {
+        if refused && (try reader.finish()) is .Err(.InStreamFailure) {
+            if report is .Some(value) {
+                if value.outcome is .Fault{value:error} {
+                    if error.kind=="overloaded_error"{return result(st,"provider_fault")}
+                }
+            }
+        }
+        return result(st,"invalid")
+    }
+    if st.reason is .ReaderRejected && refused{return result(st,"reader_rejected")}
+    if st.reason is .CollectionRejected && refused{return result(st,"collection_rejected")}
+    if st.reason is .Unsupported && refused{return result(st,"unsupported")}
+    if transport.is_err() {
+        // A transport failure is never promoted to a final typed result
+        // even if some native events were already delivered.
+        reader.cancel()
+        return result(st,"transport_error")
+    }
+    let framing=try reader.finish()
+    if framing is .Err(.TruncatedFrame) && report is .Some(value) && value.outcome is .Incomplete {
+        return result(st,"truncated_frame")
+    }
+    if framing is .Err(.MissingTerminal) && report is .Some(value) && value.outcome is .Incomplete {
+        return result(st,"missing_terminal")
+    }
+    let .Ok(summary)=framing else{return result(st,"invalid")}
+    if summary.bytes!=st.consumed || st.consumed!=st.received || summary.frames!=7u64 || summary.native_events!=7u64 || summary.opaque_frames!=0u64 || !st.first_delta{return result(st,"invalid")}
+    let .Some(collection)=report else{return result(st,"invalid")}
+    let .Completed{message}=collection.outcome else{return result(st,"invalid")}
+    if !completed_value(message){return result(st,"invalid")}
+    Finished{label:"completed",message:.Some(message.clone()),received:st.received,consumed:st.consumed}
+}
+
+priv layer wood.req.StreamSink.TypedCapture(cancel_on_delta:bool):wood.req.StreamSink,Captured needs {std.sys.Stdio} {
+    let state:std.sync.Shared<std.sync.Mutex<Capture>>=std.sync.Shared.new_mutex<Capture>(capture_state())
+    fn head(head:wood.req.ResponseHead)->bool {
+        std.sync.Shared.with_mutex<Capture,bool>(state,|mut st:Capture|->bool{
+            if st.reader.is_some(){st.reason=.HeadRejected;return false}
+            let reader=wood.api.anthropic.operations.MessageStreamReader.new(head,stream_limits()) catch {
+                wood.api.anthropic.operations.MessageStreamError.HttpStatus{status}=>{st.reason=.HttpStatus{status};return false},
+                wood.api.anthropic.operations.MessageStreamError.InvalidContentType=>{st.reason=.InvalidMedia;return false},
+                _=>{std.sys.Stdio.eprintln("unexpected stream head failure");st.reason=.HeadRejected;return false},
+            }
+            st.reader=.Some(move reader)
+            true
+        })
+    }
+    fn chunk(bytes:Vec<u8>)->bool {
+        let delivery=std.sync.Shared.with_mutex<Capture,Delivery>(state,|mut st:Capture|->Delivery{
+            st.received=st.received+bytes.len()
+            let saved=std.Option.take(mut st.reader)
+            let .Some(reader)=move saved else {st.reason=.ReaderRejected;return Delivery{keep:false,delta_marker:false,fault_marker:false}}
+            let outcome=consume(mut st,mut reader,bytes.view_of(),cancel_on_delta)
+            st.reader=.Some(move reader)
+            outcome
+        })
+        if delivery.delta_marker {
+            let written:Option<bool>=try {std.sys.Stdio.write_out("typed input_json_delta\n")?;true}
+            if written!=.Some(true){return false}
+        }
+        if delivery.fault_marker {
+            let written:Option<bool>=try {std.sys.Stdio.write_out("typed error\n")?;true}
+            if written!=.Some(true){return false}
+        }
+        delivery.keep
+    }
+    fn finish(transport:Result<(),wood.req.TransportError>)->Finished {
+        std.sync.Shared.with_mutex<Capture,Finished>(state,|mut st:Capture|->Finished{
+            finish_capture(mut st,transport)
+        })
+    }
+}
+
+priv fn prepare(base:str)->wood.req.Request fails {std.json.Bad,wood.jsonschema.Error,wood.req.RequestError,wood.api.wire.WireError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"type":"object","properties":{"n":{"type":"integer"},"text":{"type":"string"}},"required":["n","text"]}"#)?
+    let request=wood.api.anthropic.messages.Request.new("fixture",32u64,[wood.api.anthropic.messages.MessageParam.user(.Text{value:"fixture only"})])
+    request.tools=.Set{value:[.Custom{tool:wood.api.anthropic.messages.CustomTool.new("fixture_capture",schema)}]}
+    request.stream=.Set{value:true}
+    let options=wood.req.Options.new()
+    options.headers=[.Set{name:"anthropic-version",value:"2023-06-01"}]
+    wood.api.anthropic.operations.prepare_messages(wood.req.Client.new(base),options,request)?
+}
+
+pub fn main()->u8 needs {std.sys.Stdio,std.sys.Env,std.sys.Net,std.sys.Clock,std.sys.Poll,std.sys.Random,std.sys.TlsRoots} fails {std.sys.IoError} {
+    let args=std.os.args()
+    if args.len()!=2u64{return 2u8}
+    let parsed:Option<http.Url>=try http.parse_url(args[0])
+    let .Some(url)=parsed else{return 2u8}
+    if url.scheme!=http.Scheme.Http || url.host!="127.0.0.1"{return 2u8}
+    if args[1]!="complete" && args[1]!="cancel"{return 2u8}
+    let request:Option<wood.req.Request>=try prepare(args[0])
+    let .Some(got)=request else{return 2u8}
+    let config=http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true).with_max_idle_per_host(0u64)
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,http.LiteralLookup,tls.Disabled,http.Client.Reactor(config),
+        wood.req.StreamSink.TypedCapture(args[1]=="cancel"),wood.req.StreamTransport.DirectHttpStream(65536u64,6000u64)}{
+        let transport:Result<(),wood.req.TransportError>=try wood.req.stream(got)
+        let bodies=http.ClientReactorCtrl.open_body_count()
+        let dials=http.ClientReactorCtrl.dials()
+        std.sys.Stdio.eprintln("open_bodies=$bodies dials=$dials")
+        if bodies!=0u64 || dials!=1u64{return 4u8}
+        let report=Captured.finish(transport)
+        std.sys.Stdio.eprintln("sse_received=${report.received} sse_consumed=${report.consumed}")
+        std.sys.Stdio.write_out("OUTCOME ${report.label}\n")?
+        if report.message is .Some(message) {
+            let encoded:Option<str>=try message.encode()
+            let .Some(wire)=encoded else{return 4u8}
+            std.sys.Stdio.write_out(wire)?
+            std.sys.Stdio.write_out("\n")?
+        }
+        if report.label=="completed"{0u8}else if report.label=="invalid"{4u8}else{3u8}
+    }
+}

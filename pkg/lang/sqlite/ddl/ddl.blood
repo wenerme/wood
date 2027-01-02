@@ -1,0 +1,189 @@
+namespace wood.lang.sqlite.ddl
+
+@derive(Copy,Eq,Show)
+pub enum ObjectKind { Table, Index, View, Trigger }
+@derive(Copy,Eq,Show)
+pub enum Conflict { Rollback, Abort, Fail, Ignore, Replace }
+
+/// This initial ALTER subset excludes ADD COLUMN and ADD CHECK: those
+/// operations require the still-unimplemented full SQLite expression grammar.
+pub enum AlterKind {
+    RenameTable{name:wood.lang.sqlite.lex.identifier.Token},
+    RenameColumn{column:wood.lang.sqlite.lex.identifier.Token,name:wood.lang.sqlite.lex.identifier.Token},
+    DropConstraint{name:wood.lang.sqlite.lex.identifier.Token},
+    DropColumn{column:wood.lang.sqlite.lex.identifier.Token},
+    SetNotNull{column:wood.lang.sqlite.lex.identifier.Token,conflict:Option<Conflict>},
+    DropNotNull{column:wood.lang.sqlite.lex.identifier.Token},
+}
+pub struct AlterAction {
+    pub kind:AlterKind,
+    pub loc:Option<wood.lang.sqlite.lex.literal.Span>,
+}
+pub enum Kind {
+    Drop{object:ObjectKind,if_exists:bool,name:wood.lang.sqlite.lex.identifier.NamePath},
+    AlterTable{table:wood.lang.sqlite.lex.identifier.NamePath,action:AlterAction},
+}
+/// A syntax description, never a database operation.
+pub struct Statement {
+    pub kind:Kind,
+    pub loc:Option<wood.lang.sqlite.lex.literal.Span>,
+}
+@derive(Copy,Eq,Show)
+pub enum Error { StepLimit, DepthLimit, InputLimit, Invariant, InvalidIdentifier }
+
+priv fn source_text(input:Vec<u16>,start:u64,end:u64)->Option<Capture>{
+    if start>end||end>input.len(){return .None}
+    let units=Vec.new<u16>()
+    for i in start..end{units.push(input[i])}
+    .Some(.Text{units:move units})
+}
+// Carry exact identifier source spelling through these reviewed actions.
+// Later actions do not inspect it; decode once through the canonical lexer.
+priv fn hook_name_raw(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{source_text(input,start,end)}
+priv fn hook_name_double(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{source_text(input,start,end)}
+priv fn hook_name_backtick(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{source_text(input,start,end)}
+priv fn hook_name_bracket(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{source_text(input,start,end)}
+priv fn hook_name_single(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{source_text(input,start,end)}
+priv fn hook_string(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{source_text(input,start,end)}
+priv fn hook_text(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{source_text(input,start,end)}
+priv fn hook_allowed(input:Vec<u16>,position:u64,labels:Vec<NamedCapture>)->bool{
+    if labels.len()!=1u64||labels[0].name!=[110u16,97u16,109u16,101u16]{return false}
+    let .Text{units}=labels[0].value else{return false}
+    wood.lang.sqlite.lex.identifier.is_bare_units(units)
+}
+priv fn hook_qualified(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=2u64{return .None}
+    let second:Option<NamedCapture> =try labels.pop()
+    let first:Option<NamedCapture> =try labels.pop()
+    let .Some(a)=first else{return .None}
+    let .Some(b)=second else{return .None}
+    if b.value is .Null{return .Some(.List{items:[move a.value]})}
+    .Some(.List{items:[move a.value,move b.value]})
+}
+priv fn hook_true(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    .Some(.Integer{value:1i64})
+}
+priv fn hook_conflict(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=1u64{return .Some(.Undefined)}
+    let popped:Option<NamedCapture> =try labels.pop()
+    let .Some(label)=popped else{return .Some(.Undefined)}
+    // Preserve the captured keyword alone, excluding ON CONFLICT trivia.
+    .Some(move label.value)
+}
+priv fn located(tag:i64,start:u64,end:u64,move labels:Vec<NamedCapture>,count:u64)->Option<Capture>{
+    if labels.len()!=count{return .Some(.Undefined)}
+    let items:Vec<Capture> = [.Integer{value:tag},.Integer{value:start.to_i64()},.Integer{value:end.to_i64()}]
+    for label in move labels{items.push(move label.value)}
+    .Some(.List{items:move items})
+}
+priv fn hook_alter(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{located(1i64,start,end,move labels,2u64)}
+priv fn hook_drop(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{located(0i64,start,end,move labels,3u64)}
+priv fn hook_rename_table(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{located(0i64,start,end,move labels,1u64)}
+priv fn hook_rename_column(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{located(1i64,start,end,move labels,2u64)}
+priv fn hook_drop_constraint(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{located(2i64,start,end,move labels,1u64)}
+priv fn hook_drop_column(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{located(3i64,start,end,move labels,1u64)}
+priv fn hook_set_not_null(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{located(4i64,start,end,move labels,2u64)}
+priv fn hook_drop_not_null(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{located(5i64,start,end,move labels,1u64)}
+
+priv fn identifier(units:Vec<u16>)->wood.lang.sqlite.lex.identifier.Token fails {Error}{
+    let value=wood.lang.sqlite.lex.identifier.parse_object_units(units) catch{
+        wood.lang.sqlite.lex.identifier.Error.StepLimit=>fail .StepLimit,
+        wood.lang.sqlite.lex.identifier.Error.DepthLimit=>fail .DepthLimit,
+        wood.lang.sqlite.lex.identifier.Error.InputLimit=>fail .InputLimit,
+        _=>fail .Invariant,
+    }
+    let .Some(token)=value else{fail .Invariant}
+    token
+}
+priv fn decode_path(capture:Capture)->wood.lang.sqlite.lex.identifier.NamePath fails {Error}{
+    let .List{items}=capture else{fail .Invariant}
+    if items.is_empty()||items.len()>2u64{fail .Invariant}
+    let parts=Vec.new<wood.lang.sqlite.lex.identifier.Token>()
+    for item in items{
+        let .Text{units}=item else{fail .Invariant}
+        parts.push(identifier(units)?)
+    }
+    wood.lang.sqlite.lex.identifier.NamePath{parts:move parts}
+}
+priv fn name(capture:Capture)->wood.lang.sqlite.lex.identifier.Token fails {Error}{
+    let .Text{units}=capture else{fail .Invariant}
+    identifier(units)?
+}
+priv fn uppercase(capture:Capture)->str fails {Error}{
+    let .Text{units}=capture else{fail .Invariant}
+    let upper=Vec.new<u16>()
+    for unit in units{upper.push(if unit>=97u16&&unit<=122u16{unit-32u16}else{unit})}
+    std.utf16.utf16_to_utf8_strict(upper) catch{std.Malformed{..}=>fail .Invariant}
+}
+priv fn conflict(capture:Capture)->Option<Conflict> fails {Error}{
+    if capture is .Null{return .None}
+    match uppercase(capture)?{
+        "ROLLBACK"=>.Some(.Rollback),
+        "ABORT"=>.Some(.Abort),
+        "FAIL"=>.Some(.Fail),
+        "IGNORE"=>.Some(.Ignore),
+        "REPLACE"=>.Some(.Replace),
+        _=>fail .Invariant,
+    }
+}
+priv fn object(capture:Capture)->ObjectKind fails {Error}{
+    match uppercase(capture)?{
+        "TABLE"=>.Table,
+        "INDEX"=>.Index,
+        "VIEW"=>.View,
+        "TRIGGER"=>.Trigger,
+        _=>fail .Invariant,
+    }
+}
+priv fn exists(capture:Capture)->bool fails {Error}{
+    match capture{.Null=>false,.Integer{value}=>{if value!=1i64{fail .Invariant};true},_=>fail .Invariant}
+}
+priv fn location(start:Capture,end:Capture,locations:bool)->Option<wood.lang.sqlite.lex.literal.Span> fails {Error}{
+    let .Integer{value:a}=start else{fail .Invariant}
+    let .Integer{value:b}=end else{fail .Invariant}
+    if a<0i64||b<a{fail .Invariant}
+    if locations{.Some(wood.lang.sqlite.lex.literal.Span{start:a.to_u64(),end:b.to_u64()})}else{.None}
+}
+priv fn decode_action(capture:Capture,locations:bool)->AlterAction fails {Error}{
+    let .List{items}=capture else{fail .Invariant}
+    if items.len()<4u64{fail .Invariant}
+    let .Integer{value:tag}=items[0] else{fail .Invariant}
+    let loc=location(items[1],items[2],locations)?
+    let kind:AlterKind=match tag{
+        0i64=>{if items.len()!=4u64{fail .Invariant};.RenameTable{name:name(items[3])?}},
+        1i64=>{if items.len()!=5u64{fail .Invariant};.RenameColumn{column:name(items[3])?,name:name(items[4])?}},
+        2i64=>{if items.len()!=4u64{fail .Invariant};.DropConstraint{name:name(items[3])?}},
+        3i64=>{if items.len()!=4u64{fail .Invariant};.DropColumn{column:name(items[3])?}},
+        4i64=>{if items.len()!=5u64{fail .Invariant};.SetNotNull{column:name(items[3])?,conflict:conflict(items[4])?}},
+        5i64=>{if items.len()!=4u64{fail .Invariant};.DropNotNull{column:name(items[3])?}},
+        _=>fail .Invariant,
+    }
+    AlterAction{kind:move kind,loc}
+}
+priv fn decode(capture:Capture,locations:bool)->Statement fails {Error}{
+    let .List{items}=capture else{fail .Invariant}
+    if items.len()<5u64{fail .Invariant}
+    let .Integer{value:tag}=items[0] else{fail .Invariant}
+    let loc=location(items[1],items[2],locations)?
+    let kind:Kind=match tag{
+        0i64=>{if items.len()!=6u64{fail .Invariant};.Drop{object:object(items[3])?,if_exists:exists(items[4])?,name:decode_path(items[5])?}},
+        1i64=>{if items.len()!=5u64{fail .Invariant};.AlterTable{table:decode_path(items[3])?,action:decode_action(items[4],locations)?}},
+        _=>fail .Invariant,
+    }
+    Statement{kind:move kind,loc}
+}
+/// Complete Wode DdlDrop and the explicitly bounded non-ADD ALTER TABLE
+/// alternatives. Outer trivia/semicolon and other SQL families are excluded.
+pub fn parse_units(input:Vec<u16>,locations:bool)->Option<Statement> fails {Error}{
+    let result=parse_capture_with(input,.None,peg_limits_defaults()) catch{
+        RecognitionError.StepLimit=>fail .StepLimit,
+        RecognitionError.DepthLimit=>fail .DepthLimit,
+        RecognitionError.InputLimit=>fail .InputLimit,
+        _=>fail .Invariant,
+    }
+    let .Some(capture)=result else{return .None}
+    .Some(decode(capture,locations)?)
+}
+pub fn parse(input:str,locations:bool)->Option<Statement> fails {Error}{
+    parse_units(std.utf16.utf8_to_utf16(input),locations)?
+}

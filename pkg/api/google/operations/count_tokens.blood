@@ -26,3 +26,22 @@ pub fn decode_count_tokens(raw:wood.req.Response)->Outcome<wood.api.google.count
     let .Some(value)=parsed else {return .InvalidBody{raw:raw.clone(),reason:.InvalidNativeBody}}
     .Success{raw:raw.clone(),value:move value}
 }
+
+/// Versioned count route on a common unversioned base. Preserve the
+/// existing versioned-base API; do not introduce a provider client.
+pub fn count_tokens_versioned_operation()->wood.req.Operation{
+    let op=count_tokens_operation()
+    op.path=[.Parameter{name:"api_version"},.Literal{value:"models"},.CustomVerb{name:"model",verb:"countTokens"}]
+    op
+}
+/// Native direct or nested request, explicit model/version path bindings.
+pub fn prepare_count_tokens_versioned(client:wood.req.Client,options:wood.req.Options,api_version:str,model:str,value:wood.api.google.count_tokens.Request)->wood.req.Request fails {wood.req.RequestError,wood.api.wire.WireError}{
+    value.validate_mldev_choice()?
+    let configured=options.clone()
+    configured.method=.Set{value:"POST"}
+    configured.body=.Set{value:.Json{value:value.to_value()?}}
+    configured.query.push(.Remove{name:"alt"})
+    configured.headers.push(.Set{name:"accept",value:"application/json"})
+    configured.headers.push(.Set{name:"content-type",value:"application/json"})
+    wood.req.resolve(client,count_tokens_versioned_operation(),configured,[wood.req.Field{name:"api_version",value:api_version.clone()},wood.req.Field{name:"model",value:generate_model_id(model)?}])?
+}

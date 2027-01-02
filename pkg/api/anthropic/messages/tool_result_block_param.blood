@@ -60,3 +60,23 @@ pub fn ToolResultBlockParam.decode(text: str) -> ToolResultBlockParam fails {std
 pub fn ToolResultBlockParam.encode(v: ToolResultBlockParam) -> str fails {wood.api.wire.WireError} {
     v.to_value()?.encode()
 }
+
+/// Opt-in static checks for an embedded browser-state result. The wire codec
+/// stays tolerant for forwarding. Do not infer which tool produced state or
+/// perform any browser action. A caller must establish contextual validity.
+pub fn ToolResultBlockParam.validate_browser_state_shape(v:ToolResultBlockParam) fails {wood.api.wire.WireError}{
+    if v.content is .Set{value:.Blocks{items}}{
+        let count=0u64
+        for item in items{
+            if item is .BrowserState{value}{
+                count=count+1u64
+                value.validate_param_shape()?
+            }
+        }
+        if count>1u64{fail .WrongProtocol{expected:"at most one browser_state in a result"}}
+        if count>0u64{
+            if v.is_error is .Set{value:true} || v.status is .Set{value:.Failed}{fail .WrongProtocol{expected:"browser_state on a non-error result"}}
+            if !(v.is_error is .Unchanged) && !(v.status is .Unchanged){fail .WrongProtocol{expected:"status and is_error are mutually exclusive"}}
+        }
+    }
+}
