@@ -1,0 +1,33 @@
+namespace wood.api.openai.chat
+
+/// Provider output modalities. Unknown future values remain open.
+@derive(std.Eq)
+pub enum OutputModality { Text, Audio, Unknown{wire:str} }
+pub fn OutputModality.from_wire(s:str)->OutputModality{
+    match s{"text"=>.Text,"audio"=>.Audio,_=>.Unknown{wire:s.clone()}}
+}
+pub fn OutputModality.wire(v:OutputModality)->str{
+    match v{.Text=>"text",.Audio=>"audio",.Unknown{wire}=>wire.clone()}
+}
+priv fn read_output_modalities(v:std.json.Value)->std.FieldPatch<Vec<OutputModality>> fails {wood.api.wire.WireError}{
+    match read_strings(v,"modalities")?{
+        .Unchanged=>.Unchanged,
+        .Clear=>.Clear,
+        .Set{value}=>{
+            let items=Vec.new<OutputModality>()
+            for item in value{items.push(OutputModality.from_wire(item))}
+            .Set{value:move items}
+        },
+    }
+}
+priv fn emit_output_modalities(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<OutputModality>>){
+    match p{
+        .Unchanged=>{},
+        .Clear=>{b.push("modalities",.Null)},
+        .Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for item in value{items.push(.Str{value:item.wire()})}
+            b.push("modalities",.List{items:move items})
+        },
+    }
+}

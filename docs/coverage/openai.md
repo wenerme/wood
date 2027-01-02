@@ -364,3 +364,9 @@ unknown keys and missing/null/empty distinctions, rejecting non-string
 known map values and duplicate keys. The earlier stored-only DTO is
 intentionally replaced, not duplicated; protocol registry metadata is
 unrelated and remains unchanged.
+
+Chat request logit bias and output modalities are directly constructible
+native types: an ordered signed-integer map with optional documented range
+checking, and an open enum admitting current and unknown future modalities.
+Missing, null and empty values remain distinct. These are wire definitions
+only and do not invoke model, media or tokenizer behavior.

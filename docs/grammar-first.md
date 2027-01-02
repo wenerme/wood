@@ -472,3 +472,14 @@ The exact 829 simple and 230 full independent cases agree; two generation
 entry points reproduce the same bytes, and Native/freestanding consumers
 execute without importing PEG. In the measured smoke the old simple
 WASM consumer grows only 10 bytes, not a general binary-size guarantee.
+
+[SQLite type names](../tools/peg-wode-sqlite-type-name/README.md) extend
+the existing generator to six starts with the exact twenty-rule closure
+and 14 reviewed semantic bindings. The typed facade preserves raw source
+where Wode does and separately provides canonical UTF-16 formatting.
+1,558 independent Peggy cases and the prior four name/numeric consumers
+pass; both previous Woody and V4 generation remain exact. The measured
+name-path WASM smoke grows from 70,613 to 96,496 bytes after adding the
+shared TypeName dispatch; the separate Identifier smoke is unchanged
+within one byte. This is a specific binary-size regression to investigate,
+not a general compiler or application performance claim.

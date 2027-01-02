@@ -90,21 +90,3 @@ priv fn emit_raw_safety(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<std.js
         }
     }
 }
-priv fn validate_object_or_array(v:std.json.Value,key:str) fails {wood.api.wire.WireError}{
-    if v.is_object(){return}
-    if !v.is_array(){fail .WrongType{field:key.clone(),expected:"object or object array"}}
-    for i in 0u64..v.len(){
-        let .Some(entry)=v.at_view(i) else {fail .OutOfRange{field:key.clone()}}
-        if !entry.to_owned().is_object(){fail .WrongType{field:key.clone(),expected:"object entries"}}
-    }
-}
-priv fn read_object_or_array(v:std.json.Value,key:str)->std.FieldPatch<std.json.Value> fails {wood.api.wire.WireError}{
-    let p=wood.api.wire.wire_field(v,key)?
-    if p is .Set{value}{validate_object_or_array(value,key)?}
-    p
-}
-priv fn emit_object_or_array(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<std.json.Value>) fails {wood.api.wire.WireError}{
-    match p{
-        .Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{validate_object_or_array(value,key)?;b.push(key,value)}
-    }
-}

@@ -1,0 +1,30 @@
+namespace wood.api.google.interactions
+
+/// Native string, object or array declaration without inventing a default stream.
+pub enum AudioInputStream {
+    Name{value:str}
+    Single{value:AudioStream}
+    List{value:Vec<AudioStream>}
+}
+pub fn AudioInputStream.from_value(v:std.json.Value)->AudioInputStream fails {wood.api.wire.WireError}{
+    if v.as_str() is .Some(name){return .Name{value:name}}
+    if v.is_object(){return .Single{value:AudioStream.from_value(v)?}}
+    if !v.is_array(){fail .WrongType{field:"input_stream",expected:"string, object or array"}}
+    let entries=Vec.new<AudioStream>()
+    for i in 0u64..v.len(){
+        let .Some(entry)=v.at_view(i) else {fail .OutOfRange{field:"input_stream"}}
+        entries.push(AudioStream.from_value(entry.to_owned())?)
+    }
+    .List{value:move entries}
+}
+pub fn AudioInputStream.to_value(v:AudioInputStream)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Name{value}=>.Str{value:value.clone()},
+        .Single{value}=>value.to_value()?,
+        .List{value}=>{
+            let entries=std.buf.new<std.json.Value>()
+            for entry in value{entries.push(entry.to_value()?)}
+            .List{items:move entries}
+        }
+    }
+}

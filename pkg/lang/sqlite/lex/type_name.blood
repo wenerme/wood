@@ -1,0 +1,127 @@
+namespace wood.lang.sqlite.lex.identifier
+
+/// Typed Wode TypeName AST: ordered quoted names, optional raw signed
+/// numeric size (one or two values), and original source if different from
+/// the canonical formatting. UTF-16 source avoids lossy surrogate handling.
+pub struct TypeName { priv names:Vec<Token>, priv size:Option<Vec<str>>, priv source:Option<Vec<u16>> }
+pub fn TypeName.names(value:TypeName)->Vec<Token>{value.names.clone()}
+pub fn TypeName.size(value:TypeName)->Option<Vec<str>>{value.size.clone()}
+pub fn TypeName.source_utf16(value:TypeName)->Option<Vec<u16>>{value.source.clone()}
+priv fn append_units(mut output:Vec<u16>,units:Vec<u16>){for unit in units{output.push(unit)}}
+priv fn append_type_word(mut output:Vec<u16>,token:Token){
+    let quote:u16=match token.quote{.Bare=>0u16,.Double=>34u16,.Backtick=>96u16,.Bracket=>91u16,.Single=>39u16}
+    if quote!=0u16{output.push(quote)}
+    for unit in token.units{
+        output.push(unit)
+        if quote!=0u16&&quote!=91u16&&unit==quote{output.push(unit)}
+    }
+    if quote!=0u16{output.push(if quote==91u16{93u16}else{quote})}
+}
+/// Canonical formatting for a parser-produced TypeName. No normalization of
+/// number spelling or quote mode. Source-preserving rendering is separate.
+pub fn TypeName.canonical_utf16(value:TypeName)->Vec<u16>{
+    let output=Vec.new<u16>()
+    for i in 0u64..value.names.len(){
+        if i>0u64{output.push(32u16)}
+        append_type_word(mut output,value.names[i])
+    }
+    if value.size is .Some(size){
+        output.push(40u16)
+        for i in 0u64..size.len(){
+            if i>0u64{output.push(44u16);output.push(32u16)}
+            append_units(mut output,std.utf16.utf8_to_utf16(size[i]))
+        }
+        output.push(41u16)
+    }
+    output
+}
+pub fn TypeName.format_utf16(value:TypeName)->Vec<u16>{
+    match value.source{.Some(source)=>source.clone(),.None=>value.canonical_utf16()}
+}
+pub fn TypeName.format_utf8(value:TypeName)->str fails {std.Malformed}{std.utf16.utf16_to_utf8_strict(value.format_utf16())?}
+
+// Exact same pure significant-hex width helper as the standalone number
+// hook. All successful magnitude spelling is guaranteed by the original
+// grammar; only over-width hex deliberately raises the original semantic error.
+priv fn hook_type_number_token(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(units)=one_text(move labels,[118u16,97u16,108u16,117u16,101u16]) else{return .Some(.Null)}
+    if units.is_empty()||end>input.len()||end-start!=units.len(){return .Some(.Null)}
+    if units.len()>=2u64&&units[0]==48u16&&(units[1]==120u16||units[1]==88u16){
+        let .Some(significant)=wood.lang.sqlite.lex.number.hex_significant_digits(units) else{return .Some(.Null)}
+        if significant>16u64{return .None}
+    }
+    .Some(.Text{units:move units})
+}
+priv fn hook_type_signed_number(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=2u64||labels[0].name!=[115u16,105u16,103u16,110u16]||labels[1].name!=[110u16]{return .Some(.Null)}
+    let result=Vec.new<u16>()
+    match labels[0].value{
+        .Null=>{},
+        .Text{units}=>{if units!=[43u16]&&units!=[45u16]{return .Some(.Null)};result.push(units[0])},
+        _=>return .Some(.Null),
+    }
+    let popped:Option<NamedCapture> =try labels.pop()
+    let .Some(label)=popped else{return .Some(.Null)}
+    let .Text{units}=label.value else{return .Some(.Null)}
+    if units.is_empty(){return .Some(.Null)}
+    append_units(mut result,units)
+    .Some(.Text{units:move result})
+}
+/// This action captures the ordered names and optional size; the exact
+/// source comparison is performed on the typed facade after successful
+/// whole-input recognition. No semantic decision affects matching here.
+priv fn hook_type_name(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=2u64||labels[0].name!=[110u16,97u16,109u16,101u16,115u16]||labels[1].name!=[115u16,105u16,122u16,101u16]{return .Some(.Undefined)}
+    let size:Option<NamedCapture> =try labels.pop()
+    let names:Option<NamedCapture> =try labels.pop()
+    let .Some(s)=size else{return .Some(.Undefined)}
+    let .Some(n)=names else{return .Some(.Undefined)}
+    .Some(.List{items:[move n.value,move s.value]})
+}
+/// Full exact TypeWord (the clause-sensitive predicate also participates in TypeName).
+pub fn parse_type_word_units(input:Vec<u16>)->Option<Token> fails {Error}{
+    let .Some(capture)=parse_name_capture(input,"TypeWord")? else{return .None}
+    .Some(token_from_capture(move capture)?)
+}
+pub fn parse_type_word(input:str)->Option<Token> fails {Error}{parse_type_word_units(std.utf16.utf8_to_utf16(input))?}
+/// Full exact TypeName, returning the typed original source-presence policy.
+pub fn parse_type_name_units(input:Vec<u16>)->Option<TypeName> fails {wood.lang.sqlite.lex.number.Error}{
+    let result=parse_capture_with(input,.Some(std.utf16.utf8_to_utf16("TypeName")),peg_limits_defaults()) catch{
+        RecognitionError.SemanticHookFailed=>fail .InvalidLiteral,
+        RecognitionError.StepLimit=>fail .StepLimit,
+        RecognitionError.DepthLimit=>fail .DepthLimit,
+        RecognitionError.InputLimit=>fail .InputLimit,
+        _=>fail .Invariant,
+    }
+    let .Some(capture)=result else{return .None}
+    let .List{items}=capture else{fail .Invariant}
+    if items.len()!=2u64{fail .Invariant}
+    let size_capture:Option<Capture> =try items.pop()
+    let names_capture:Option<Capture> =try items.pop()
+    let .Some(.List{items:name_items})=names_capture else{fail .Invariant}
+    if name_items.is_empty(){fail .Invariant}
+    let names=Vec.new<Token>()
+    for item in move name_items{
+        let token=token_from_capture(move item) catch {_=>fail .Invariant}
+        names.push(move token)
+    }
+    let .Some(raw_size)=size_capture else{fail .Invariant}
+    let size:Option<Vec<str>> =match raw_size{
+        .Null=>.None,
+        .List{items:values}=>{
+            if values.is_empty()||values.len()>2u64{fail .Invariant}
+            let output=Vec.new<str>()
+            for item in move values{
+                let .Text{units}=item else{fail .Invariant}
+                let text=std.utf16.utf16_to_utf8_strict(units) catch {std.Malformed{..}=>fail .Invariant}
+                output.push(text)
+            }
+            .Some(move output)
+        },
+        _=>fail .Invariant,
+    }
+    let result=TypeName{names:move names,size:move size,source:.None}
+    if result.canonical_utf16()!=input{result.source=.Some(input.clone())}
+    .Some(move result)
+}
+pub fn parse_type_name(input:str)->Option<TypeName> fails {wood.lang.sqlite.lex.number.Error}{parse_type_name_units(std.utf16.utf8_to_utf16(input))?}

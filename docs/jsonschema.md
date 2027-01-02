@@ -1602,9 +1602,10 @@ limits and portable annotation coverage.
 
 ### Unicode17 Letter and ECMAScript character-class escapes
 
-The bounded sequence recognizer now admits `\d`, `\D`, `\w`,
-`\W`, `\s`, `\S`, and a single named Unicode General Category:
-Letter, the union of Lu, Ll, Lt, Lm and Lo. Its exact ECMAScript
+The bounded sequence recognizer admits `\d`, `\D`, `\w`,
+`\W`, `\s`, `\S`, and the Unicode General Category
+Letter, the union of Lu, Ll, Lt, Lm and Lo. The following optional
+regex section adds Decimal_Number and ASCII control-letter escapes. Its exact ECMAScript
 case-sensitive aliases are `L`, `Letter`,
 `General_Category=L`, `General_Category=Letter`, `gc=L` and
 `gc=Letter`, with both `\p{...}` and `\P{...}` (complement).
@@ -1616,9 +1617,9 @@ class range still requires two literal scalar endpoints: e.g.
 Digit is ASCII 0–9. Word is ASCII letters, digits and underscore
 (no ignoreCase option). Space follows ECMAScript WhiteSpace and
 LineTerminator, including BOM, excluding NEL and U+180E.
-Other Unicode properties, scripts, binary Unicode properties,
-numeric escapes, assertions, groups and arbitrary regex remain
-explicitly unsupported. This is not a general Unicode property
+Other Unicode properties beyond the admitted categories, scripts,
+binary Unicode properties, numeric escapes, assertions, groups and
+arbitrary regex remain explicitly unsupported. This is not a general Unicode property
 registry. Pattern matching and patternProperties share the same
 predicates, reachability algorithm and caller-owned budget.
 
@@ -1662,3 +1663,47 @@ class-range refusal, unsupported properties in unvisited schema
 branches, Unicode-version-specific letters, shared work limits and
 portable execution. No full regex or arbitrary Unicode-property
 coverage is claimed.
+
+
+### Control escapes, Unicode17 Decimal_Number, and complete optional regex vectors
+
+The exact admitted sequence syntax additionally supports ECMAScript
+`\cA` through `\cZ` and their lowercase forms, yielding ASCII
+control scalars 1 through 26. A following ASCII letter is required
+in Unicode mode, including inside a character class. These escapes
+are literal scalars, so valid ranges such as `[\cA-\cC]` work.
+Malformed control escapes fail InvalidSchema; numeric/hex Unicode
+escapes, word-boundary assertions, groups and unsupported property
+names still fail closed.
+
+From the same pinned Unicode17 DerivedGeneralCategory source we
+generate the exact Nd (Decimal_Number) category: 72 merged
+intervals, 770 scalars. Accepted property-value aliases are
+`Nd`, `Decimal_Number`, and `digit`, alone or with the exact
+`gc=` / `General_Category=` name. Both `\p{...}` and
+`\P{...}` are admitted, including character class unions.
+Decimal_Number includes non-ASCII digits and is not the ASCII
+`\d` shorthand, nor the broader Number category. General_Category
+other than Letter and Decimal_Number remains unsupported. No new
+Unicode data or runtime loading is introduced. The existing offline
+generator now verifies/emits both immutable tables, and each binary
+search probe consumes the shared work budget.
+
+The independent Node 24.24.0 Unicode17 oracle now exhaustively
+compares 1,112,064 Unicode scalars for 10 predicates: Letter and
+Decimal_Number with complements, plus the six ECMAScript shorthands.
+It verifies the previously admitted 76 Unicode-related schema
+vectors and all 91 pinned optional regex vectors: 79 from
+[optional/ecmascript-regex.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/optional/ecmascript-regex.json)
+(21 groups), and 12 from
+[optional/non-bmp-regex.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/optional/non-bmp-regex.json)
+(2 groups), plus 43 Wood controls (134 optional-regex vectors).
+These include control escape spelling, non-ASCII decimal digits,
+astral literals with repetition, exact ECMAScript anchors and
+line terminators, and patternProperties selection. The optional
+suites are recognition evidence, not a claim of complete ECMAScript
+regex or full JSON Schema vocabulary coverage. No arbitrary host
+code, regex backtracking or external resource retrieval is used.
+Native tests separately check Decimal_Number interval boundaries,
+malformed control and property-range syntax, unsupported properties
+in unvisited branches, shared work limits and portable execution.

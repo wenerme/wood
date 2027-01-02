@@ -1,0 +1,62 @@
+namespace wood.api.openai.chat
+
+/// Native Chat request string-keyed signed integer map. Token IDs are
+/// opaque wire identifiers, not interpreted or resolved against a tokenizer.
+pub struct LogitBiasEntry {
+    pub token_id:str
+    pub bias:i64
+}
+pub struct LogitBias {
+    pub entries:Vec<LogitBiasEntry>
+}
+pub fn LogitBias.new(entries:Vec<LogitBiasEntry>)->LogitBias{
+    LogitBias{entries:entries.clone()}
+}
+priv fn unique_bias_key(mut seen:std.Map<str,bool>,key:str) fails {wood.api.wire.WireError}{
+    if seen.contains_str(key){fail .Duplicate{field:key.clone()}}
+    seen.insert(key.clone(),true)
+}
+pub fn LogitBias.from_value(v:std.json.Value)->LogitBias fails {wood.api.wire.WireError}{
+    let .Object{keys,values}=v else{fail .ExpectedObject}
+    let seen=std.Map.new<str,bool>()
+    let entries=Vec.new<LogitBiasEntry>()
+    for i in 0u64..keys.len(){
+        let key=keys.get(i)
+        unique_bias_key(mut seen,key)?
+        let raw=values.get(i)
+        let .Some(bias)=wood.json.exact_i64(raw) else{fail .WrongType{field:key.clone(),expected:"signed integer bias"}}
+        entries.push(LogitBiasEntry{token_id:key.clone(),bias})
+    }
+    LogitBias{entries:move entries}
+}
+pub fn LogitBias.to_value(v:LogitBias)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    let seen=std.Map.new<str,bool>()
+    for entry in v.entries{
+        unique_bias_key(mut seen,entry.token_id)?
+        b.push(entry.token_id,.Number{value:std.json.Number{text:std.text.show(entry.bias)}})
+    }
+    b.finish()
+}
+pub fn LogitBias.decode(v:str)->LogitBias fails {std.json.Bad,wood.api.wire.WireError}{
+    LogitBias.from_value(wood.api.wire.parse_object(v)?)?
+}
+pub fn LogitBias.encode(v:LogitBias)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+/// Optional validation of the documented numeric interval; wire decoding
+/// tolerates other representable integers for compatibility. This schema
+/// never samples, modifies a model, or applies a bias.
+pub fn LogitBias.validate_param_shape(v:LogitBias) fails {wood.api.wire.WireError}{
+    let seen=std.Map.new<str,bool>()
+    for entry in v.entries{
+        unique_bias_key(mut seen,entry.token_id)?
+        if entry.bias < -100i64||entry.bias>100i64{fail .OutOfRange{field:entry.token_id.clone()}}
+    }
+}
+priv fn read_logit_bias(v:std.json.Value)->std.FieldPatch<LogitBias> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"logit_bias")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:LogitBias.from_value(value)?},
+    }
+}
+priv fn emit_logit_bias(mut b:std.json.ObjectBuilder,p:std.FieldPatch<LogitBias>) fails {wood.api.wire.WireError}{
+    match p{.Unchanged=>{},.Clear=>{b.push("logit_bias",.Null)},.Set{value}=>{b.push("logit_bias",value.to_value()?)}}
+}

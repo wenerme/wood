@@ -1,0 +1,313 @@
+{
+  "revision": "52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d",
+  "peggyVersion": "5.1.1",
+  "path": "packages/wener-miniquery/src/sqlite/grammar/tokens.peggy",
+  "blob": "6bc3ed3290bbe45a143b567d7ec05102627aa5e1",
+  "ruleSpans": [
+    {
+      "name": "_",
+      "start": 95,
+      "end": 139,
+      "source": "_ = (white / line_comment / block_comment)*\n"
+    },
+    {
+      "name": "__",
+      "start": 139,
+      "end": 184,
+      "source": "__ = (white / line_comment / block_comment)+\n"
+    },
+    {
+      "name": "white",
+      "start": 184,
+      "end": 210,
+      "source": "white = [ \\t\\r\\n\\f\\uFEFF]\n"
+    },
+    {
+      "name": "line_comment",
+      "start": 210,
+      "end": 239,
+      "source": "line_comment = '--' [^\\n\\0]*\n"
+    },
+    {
+      "name": "block_comment",
+      "start": 239,
+      "end": 290,
+      "source": "block_comment = '/*' &. (!'*/' [^\\0])* ('*/' / !.)\n"
+    },
+    {
+      "name": "Identifier",
+      "start": 383,
+      "end": 717,
+      "source": "Identifier \"identifier\"\n  = name:bare_name { return { name }; }\n  / '\"' content:$(('\"\"' / [^\"\\0])*) '\"' { return { name: content.replaceAll('\"\"', '\"'), quote: '\"' }; }\n  / '`' content:$(('``' / [^`\\0])*) '`' { return { name: content.replaceAll('``', '`'), quote: '`' }; }\n  / '[' name:$([^\\]\\0]*) ']' { return { name, quote: '[' }; }\n"
+    },
+    {
+      "name": "ObjectIdentifier",
+      "start": 718,
+      "end": 801,
+      "source": "ObjectIdentifier = Identifier / name:string_value { return { name, quote: \"'\" }; }\n"
+    },
+    {
+      "name": "QualifiedName",
+      "start": 802,
+      "end": 924,
+      "source": "QualifiedName = first:ObjectIdentifier second:(_ '.' _ @ObjectIdentifier)? { return second ? [first, second] : [first]; }\n"
+    },
+    {
+      "name": "ColumnPath",
+      "start": 924,
+      "end": 1075,
+      "source": "ColumnPath\n  = first:ObjectIdentifier _ '.' _ rest:ObjectIdentifier|1..2, _ '.' _| { return [first, ...rest]; }\n  / name:Identifier { return [name]; }\n"
+    },
+    {
+      "name": "bare_name",
+      "start": 1076,
+      "end": 1191,
+      "source": "bare_name = !('x'i \"'\") name:$(ident_start ident_part*) &{ return isSqliteBareIdentifier(name); } { return name; }\n"
+    },
+    {
+      "name": "ident_start",
+      "start": 1285,
+      "end": 1322,
+      "source": "ident_start = [A-Za-z_\\u0080-\\uFFFF]\n"
+    },
+    {
+      "name": "ident_part",
+      "start": 1322,
+      "end": 1362,
+      "source": "ident_part = [A-Za-z_0-9$\\u0080-\\uFFFF]\n"
+    },
+    {
+      "name": "TypeName",
+      "start": 1363,
+      "end": 1609,
+      "source": "TypeName = names:TypeWord|1.., __| size:(_ '(' _ @SignedNumber|1..2, _ ',' _| _ ')')? {\n  const typeName = omit({ names, size });\n  const source = text();\n  return formatSqliteTypeName(typeName) === source ? typeName : { ...typeName, source };\n}\n"
+    },
+    {
+      "name": "TypeWord",
+      "start": 1609,
+      "end": 1977,
+      "source": "TypeWord\n  = !('CONSTRAINT'i !ident_part / 'DEFAULT'i !ident_part / 'CHECK'i !ident_part / 'COLLATE'i !ident_part\n      / 'PRIMARY'i !ident_part / 'NOT'i !ident_part / 'NULL'i !ident_part / 'REFERENCES'i !ident_part\n      / 'UNIQUE'i !ident_part / ('GENERATED'i !ident_part _ 'ALWAYS'i !ident_part _ 'AS'i !ident_part)\n      / 'AS'i !ident_part)\n    @ObjectIdentifier\n"
+    },
+    {
+      "name": "string_value",
+      "start": 2072,
+      "end": 2178,
+      "source": "string_value \"string literal\" = \"'\" body:$( (\"''\" / [^'\\0])* ) \"'\" { return body.replaceAll(\"''\", \"'\"); }\n"
+    },
+    {
+      "name": "SignedNumber",
+      "start": 2273,
+      "end": 2352,
+      "source": "SignedNumber = sign:('+' / '-')? _ n:number_token { return (sign ?? '') + n; }\n"
+    },
+    {
+      "name": "number_token",
+      "start": 2352,
+      "end": 2540,
+      "source": "number_token \"number\"\n  = value:$((('0x'i hex_digits) / decimal_number) !ident_part) {\n      if (!isSqliteNumber(value)) error('invalid SQLite numeric literal');\n      return value;\n    }\n"
+    },
+    {
+      "name": "hex_digits",
+      "start": 2540,
+      "end": 2585,
+      "source": "hex_digits = [0-9A-Fa-f] ('_'? [0-9A-Fa-f])*\n"
+    },
+    {
+      "name": "digits",
+      "start": 2585,
+      "end": 2614,
+      "source": "digits = [0-9] ('_'? [0-9])*\n"
+    },
+    {
+      "name": "decimal_number",
+      "start": 2614,
+      "end": 2689,
+      "source": "decimal_number = (digits ('.' digits?)? / '.' digits) ([eE] [+-]? digits)?\n"
+    }
+  ],
+  "closureSha256": "5ff76f74931619284313947e3831fa08e7ce5aa0f14cf612e100b4843c51d4ab",
+  "helpers": [
+    {
+      "path": "packages/wener-miniquery/src/sqlite/syntax.ts",
+      "blob": "52a96d1461c8cc85a239ceed449334cb68c3721b",
+      "start": 305,
+      "end": 1079,
+      "sha256": "86edb13c4afdbc95b6fe7d2f4755a4742ef7451f61d3f49536aeb419adc57c57"
+    },
+    {
+      "path": "packages/wener-miniquery/src/sqlite/syntax.ts",
+      "blob": "52a96d1461c8cc85a239ceed449334cb68c3721b",
+      "start": 1080,
+      "end": 1403,
+      "sha256": "1034c75daea82388390aea7db71343dd0208d4d1c6c4fa694c3a8633c9a6af41"
+    },
+    {
+      "path": "packages/wener-miniquery/src/sqlite/names.ts",
+      "blob": "48be9abce429e7e9b9915919d9d17c99d1da57f4",
+      "spans": [
+        [
+          261,
+          1244
+        ],
+        [
+          1825,
+          3434
+        ]
+      ],
+      "sha256": "e6bd0d06790f39239cfda303858100c0a63264cb5583d9d5dcf77c4c2e9fac4b"
+    },
+    {
+      "path": "packages/wener-miniquery/src/sqlite/grammar/query.peggy",
+      "blob": "9b1bd2643a5b8cf3f3bafb855780c8b1da5a56bc",
+      "start": 293,
+      "end": 435,
+      "sha256": "69df550492f4b9f40c907f65602e5c3835b6edcb7dc024eeae3cb96c5a50dc64"
+    }
+  ],
+  "bindings": [
+    {
+      "kind": "action",
+      "start": 238,
+      "end": 258,
+      "expected_body": " return { name }; ",
+      "function_name": "hook_identifier_bare",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 299,
+      "end": 362,
+      "expected_body": " return { name: content.replaceAll('\"\"', '\"'), quote: '\"' }; ",
+      "function_name": "hook_identifier_double",
+      "labels": [
+        "content"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 403,
+      "end": 466,
+      "expected_body": " return { name: content.replaceAll('``', '`'), quote: '`' }; ",
+      "function_name": "hook_identifier_backtick",
+      "labels": [
+        "content"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 496,
+      "end": 528,
+      "expected_body": " return { name, quote: '[' }; ",
+      "function_name": "hook_identifier_bracket",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 579,
+      "end": 611,
+      "expected_body": " return { name, quote: \"'\" }; ",
+      "function_name": "hook_object_single",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 687,
+      "end": 733,
+      "expected_body": " return second ? [first, second] : [first]; ",
+      "function_name": "hook_qualified_name",
+      "labels": [
+        "first",
+        "second"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 817,
+      "end": 845,
+      "expected_body": " return [first, ...rest]; ",
+      "function_name": "hook_column_path",
+      "labels": [
+        "first",
+        "rest"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 866,
+      "end": 884,
+      "expected_body": " return [name]; ",
+      "function_name": "hook_column_single",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 983,
+      "end": 999,
+      "expected_body": " return name; ",
+      "function_name": "hook_identifier_name",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "positive_predicate",
+      "start": 942,
+      "end": 982,
+      "expected_body": " return isSqliteBareIdentifier(name); ",
+      "function_name": "hook_identifier_allowed",
+      "labels": [
+        "name"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1163,
+      "end": 1322,
+      "expected_body": "\n  const typeName = omit({ names, size });\n  const source = text();\n  return formatSqliteTypeName(typeName) === source ? typeName : { ...typeName, source };\n",
+      "function_name": "hook_type_name",
+      "labels": [
+        "names",
+        "size"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1758,
+      "end": 1796,
+      "expected_body": " return body.replaceAll(\"''\", \"'\"); ",
+      "function_name": "hook_object_string",
+      "labels": [
+        "body"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1847,
+      "end": 1875,
+      "expected_body": " return (sign ?? '') + n; ",
+      "function_name": "hook_type_signed_number",
+      "labels": [
+        "sign",
+        "n"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1961,
+      "end": 2063,
+      "expected_body": "\n      if (!isSqliteNumber(value)) error('invalid SQLite numeric literal');\n      return value;\n    ",
+      "function_name": "hook_type_number_token",
+      "labels": [
+        "value"
+      ]
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 
 This is the unchanged Unicode Character Database DerivedGeneralCategory
 file used by the bounded pattern recognizer's General_Category Letter
-predicate. Its copyright and terms notice are present in the source;
+and Decimal_Number predicates. Its copyright and terms notice are present in the source;
 the Unicode License V3 is included in this directory.
 
 - Canonical UCD source: https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt
@@ -16,9 +16,10 @@ the Unicode License V3 is included in this directory.
 
 Run `python3 scripts/generate-jsonschema-unicode-letter.py --check`
 from the repository root to verify the offline deterministic generation.
-The generated 684 merged intervals represent the union Lu/Ll/Lt/Lm/Lo,
-145,672 scalar values in Unicode 17.0.0. Node 24.24.0's Unicode17
-RegExp /u independently verifies the table exhaustively.
+The generated Letter table has 684 merged intervals representing
+Lu/Ll/Lt/Lm/Lo (145,672 scalars); Decimal_Number (Nd) has 72
+merged intervals (770 scalars). Node 24.24.0's Unicode17 RegExp /u
+independently verifies both immutable tables exhaustively.
 
 The runtime uses only the generated immutable Blood constant. It does
 not load this file, require Python/Node or contact Unicode services.
