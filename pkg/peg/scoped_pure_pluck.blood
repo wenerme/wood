@@ -1,16 +1,30 @@
 namespace wood.peg
 
 @derive(Copy)
-priv struct PurePluckFrame { id:ExprId,shared:bool }
+priv struct PurePluckFrame { id:ExprId,shared:bool,inline_semantics:bool }
 
-/// Admit anonymous picks on uniquely owned action-free structural paths.
+/// Admit picks on uniquely owned action-free structural paths.
 /// Stop at each Action: its lexical labels/predicates are validated by
-/// the scoped action pass, never authorized by this traversal. A pure
-/// path cannot introduce any named label (or inherited named context).
+/// the scoped action pass, never authorized by this traversal. Named
+/// picks are allowed only when their whole syntactic rule is free of
+/// inline semantic code; referenced rules have independent lexical scope.
+/// Ordinary labels are still refused. The checker validates picked names.
 priv fn scoped_pure_plucks(g:Grammar,parents:Vec<u64>,mut owned:Vec<bool>) fails {GenerateError}{
     let pending=Vec.new<PurePluckFrame>()
     let seen=Vec.filled<bool>(g.arena.len(),false)
-    for rule in g.rules{pending.push(PurePluckFrame{id:rule.expression,shared:false})}
+    // check() requires children to precede parents in the arena.
+    // RuleRef has no structural children; semantic sites in referenced
+    // rules therefore do not introduce lexical context into this rule.
+    let inline=Vec.filled<bool>(g.arena.len(),false)
+    for i in 0u64..g.arena.len(){
+        let node=generator_expr(g,i)?
+        let has_code=bound_site(node).is_some()
+        for child in semantic_children(node.kind){if inline[child.index()]{has_code=true}}
+        inline[i]=has_code
+    }
+    for rule in g.rules{
+        pending.push(PurePluckFrame{id:rule.expression,shared:false,inline_semantics:inline[rule.expression.index()]})
+    }
     while pending.len()>0u64{
         let frame=pending.pop() catch {_=>fail .Invalid{message:"invalid pure pluck traversal",span:g.span}}
         let id=frame.id
@@ -20,10 +34,10 @@ priv fn scoped_pure_plucks(g:Grammar,parents:Vec<u64>,mut owned:Vec<bool>) fails
         if node.kind is .Action{..}{continue}
         let shared=frame.shared||parents[id.index()]!=1u64
         if node.kind is .Labeled{label,pick,..}{
-            if !pick||label.is_some(){generator_unsupported("named or ordinary label outside semantic action",node.span)?}
+            if !pick||(label.is_some()&&frame.inline_semantics){generator_unsupported("named or ordinary label outside semantic action",node.span)?}
             if shared||owned[id.index()]{generator_unsupported("shared pure pluck scope",node.span)?}
             scoped_owned(mut owned,parents,id,node.span)?
         }
-        for child in semantic_children(node.kind){pending.push(PurePluckFrame{id:child,shared})}
+        for child in semantic_children(node.kind){pending.push(PurePluckFrame{id:child,shared,inline_semantics:frame.inline_semantics})}
     }
 }

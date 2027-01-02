@@ -12,8 +12,15 @@ test "anonymous action-free pluck admits scoped referenced action rule" {
     let multi=parse("start=@'a' @item\nitem='b' { action(); }")?
     assert (try generate_scoped_bound_parser(multi,"example.pure",[],pure_pluck_binding(multi)?)).is_ok()
 }
-test "named pure pluck and unowned named label fail closed" {
-    for source in ["start=@x:item\nitem='a' { action(); }","start=x:item\nitem='a' { action(); }"]{
+test "named pure pluck captures referenced action value" {
+    for source in ["start=@x:item\nitem='a' { action(); }","start='(' @value:item ')'\nitem='a' { action(); }","start=@x:item @y:'b'\nitem='a' { action(); }","start=(@x:item 'b')*\nitem='a' { action(); }"]{
+        let g=parse(source)?
+        let generated=generate_scoped_bound_parser(g,"example.pure",[],pure_pluck_binding(g)?)?
+        assert generated.contains("hook_action(input,pos,p,move labels)")
+    }
+}
+test "unowned ordinary label and named pluck in semantically active rule fail closed" {
+    for source in ["start=x:item\nitem='a' { action(); }","start=@x:'a' / 'b' { action(); }"]{
         let g=parse(source)?
         let result:Result<str,GenerateError> = try generate_scoped_bound_parser(g,"example.pure",[],pure_pluck_binding(g)?)
         match result{.Err{error:.Unsupported{feature,..}}=>assert feature=="named or ordinary label outside semantic action",_=>assert false}
@@ -22,11 +29,27 @@ test "named pure pluck and unowned named label fail closed" {
 test "pure pluck traversal cannot admit action descendant or shared ancestor" {
     let direct=parse("start=@'a' { action(); }")?
     assert (try generate_scoped_bound_parser(direct,"example.pure",[],pure_pluck_binding(direct)?)).is_err()
-    let g=parse("start=('(' @item ')')*\nitem='a' { action(); }")?
+    let g=parse("start=('(' @value:item ')')*\nitem='a' { action(); }")?
     let root=generator_expr(g,g.rules[0].expression.index())?
     let .ZeroOrMore{expression}=root.kind else {assert false;return}
     let layout=g.rules[0].layout
     g.rules.push(Rule{name:LocatedName.new("other",g.span),expression,span:g.span,layout:layout})
     let result:Result<str,GenerateError> = try generate_scoped_bound_parser(g,"example.pure",[],pure_pluck_binding(g)?)
     match result{.Err{error:.Unsupported{feature,..}}=>assert feature=="shared pure pluck scope",_=>assert false}
+}
+
+test "named pick remains rejected in same rule with inline predicates or descendant actions" {
+    for source in ["start=@x:('a' { action(); })","start=@x:'a' (&{ action(); })"]{
+        let g=parse(source)?
+        let sites=semantic_sites(g)?
+        assert sites.len()==1u64
+        let bindings=[ScopedHookBinding{binding:HookBinding{kind:sites[0].kind,code_span:sites[0].code.span,expected_body:" action(); ",function_name:"hook_action"},labels:[]}]
+        assert (try generate_scoped_bound_parser(g,"example.pure",[],bindings)).is_err()
+    }
+}
+test "existing checker owns named pick duplicates and reserved labels" {
+    for source in ["start=@x:item @x:'b'\nitem='a' { action(); }","start=@return:item\nitem='a' { action(); }"]{
+        let g=parse(source)?
+        assert (try generate_scoped_bound_parser(g,"example.pure",[],pure_pluck_binding(g)?)).is_err()
+    }
 }
