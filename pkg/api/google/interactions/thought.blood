@@ -1,0 +1,73 @@
+namespace wood.api.google.interactions
+
+/// The completed thought summary union specifically permits text and image,
+/// unlike a thought_summary streaming delta, which uses the full Content union.
+pub enum ThoughtSummaryContent {
+    Text{value:TextContent}
+    Image{value:ImageContent}
+    Opaque{wire:std.json.Value}
+}
+pub fn ThoughtSummaryContent.from_value(v:std.json.Value)->ThoughtSummaryContent fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    match kind{
+        "text"=>{
+            let .Text{value}=Content.from_value(v)? else {fail .WrongProtocol{expected:"text summary"}}
+            .Text{value:value}
+        },
+        "image"=>.Image{value:ImageContent.from_value(v)?},
+        _=>.Opaque{wire:v.clone()}
+    }
+}
+pub fn ThoughtSummaryContent.to_value(v:ThoughtSummaryContent)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .Text{value}=>{let content=Content.Text{value:value.clone()};content.to_value()?},
+        .Image{value}=>value.to_value()?,
+        .Opaque{wire}=>{
+            let kind=wood.api.wire.required_string(wire,"type")?
+            if kind=="text" || kind=="image"{fail .WrongProtocol{expected:"unknown thought summary content type"}}
+            wire.clone()
+        }
+    }
+}
+/// Provider-issued opaque signature is retained literally. No interpretation,
+/// cryptographic validation, inference, or resume behavior is performed.
+pub struct Thought {
+    pub signature:std.FieldPatch<str> = .Unchanged
+    pub summary:std.FieldPatch<Vec<ThoughtSummaryContent>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn Thought.new()->Thought{Thought{}}
+pub fn Thought.from_value(v:std.json.Value)->Thought fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="thought"{fail .WrongProtocol{expected:"thought"}}
+    Thought{
+        signature:wood.api.wire.field_string(v,"signature")?,
+        summary:match wood.api.wire.wire_field(v,"summary")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+                if !value.is_array(){fail .WrongType{field:"summary",expected:"array"}}
+                let entries=Vec.new<ThoughtSummaryContent>()
+                for i in 0u64..value.len(){
+                    let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"summary"}}
+                    entries.push(ThoughtSummaryContent.from_value(entry.to_owned())?)
+                }
+                .Set{value:move entries}
+            }
+        },
+        extensions:wood.api.wire.Extensions.from_object(v,["signature","summary","type"])?
+    }
+}
+pub fn Thought.to_value(v:Thought)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_string(mut b,"signature",v.signature)
+    match v.summary{
+        .Unchanged=>{},.Clear=>{b.push("summary",.Null)},
+        .Set{value}=>{
+            let entries=std.buf.new<std.json.Value>()
+            for entry in value{entries.push(entry.to_value()?)}
+            b.push("summary",.List{items:move entries})
+        }
+    }
+    b.push("type",.Str{value:"thought"})
+    v.extensions.merge(b.finish(),["signature","summary","type"])?
+}
+pub fn Thought.decode(text:str)->Thought fails {std.json.Bad,wood.api.wire.WireError}{Thought.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Thought.encode(v:Thought)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

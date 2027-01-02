@@ -1,0 +1,28 @@
+namespace wood.examples.google_interactions_image_thought_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let image=wood.api.google.interactions.ImageContent{
+        data:.Set{value:"AA=="},
+        mime_type:.Set{value:.Png},
+        resolution:.Set{value:.High}
+    }
+    let thought=wood.api.google.interactions.Thought{
+        signature:.Set{value:"opaque-offline"},
+        summary:.Set{value:[wood.api.google.interactions.ThoughtSummaryContent.Image{value:image}]}
+    }
+    let typed=wood.api.google.interactions.Step.Thought{value:thought}
+    let expected=r#"{"signature":"opaque-offline","summary":[{"data":"AA==","mime_type":"image/png","resolution":"high","type":"image"}],"type":"thought"}"#
+    if typed.encode()?!=expected{return false}
+    let decoded=wood.api.google.interactions.Step.decode(expected)?
+    let .Thought{value:step}=decoded else {return false}
+    let .Set{value:summary}=step.summary else {return false}
+    let .Image{value:entry}=summary[0] else {return false}
+    let .Set{value:mime}=entry.mime_type else {return false}
+    mime.wire()=="image/png" && step.signature==.Set{value:"opaque-offline"}
+}
+@export("wood_google_interactions_image_thought_probe")
+pub fn wood_google_interactions_image_thought_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Interactions image and thought summary schema" {assert probe()?}

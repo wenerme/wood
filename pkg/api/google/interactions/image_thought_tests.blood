@@ -1,0 +1,57 @@
+namespace wood.api.google.interactions
+
+test "native image content distinguishes full annotations from image fragments" {
+    let raw=r#"{"annotations":[{"reference_type":"base_image","type":"image_metadata","future":false},{"image_url":"fixture:image","title":"","type":"url_citation","url":null},{"type":"future","extra":1.00e99}],"data":"","mime_type":"image/future","resolution":"future_resolution","type":"image","uri":null,"vendor":false}"#
+    let content=Content.decode(raw)?
+    let .Image{value:image}=content else {assert false;return}
+    let .Set{value:annotations}=image.annotations else {assert false;return}
+    let .Set{value:mime}=image.mime_type else {assert false;return}
+    let .Set{value:resolution}=image.resolution else {assert false;return}
+    let .Metadata{value:metadata}=annotations[0] else {assert false;return}
+    let .Set{value:reference}=metadata.reference_type else {assert false;return}
+    assert reference.wire()=="base_image" && mime.wire()=="image/future" && resolution.wire()=="future_resolution"
+    assert annotations[2] is .Opaque{..} && content.encode()?==raw
+    let fragment=r#"{"data":"AA==","mime_type":"image/png","resolution":"ultra_high","type":"image","uri":null,"annotations":{"future":true}}"#
+    let delta=Delta.decode(fragment)?
+    let .Image{value:typed}=delta else {assert false;return}
+    assert typed.data==.Set{value:"AA=="} && typed.uri is .Clear
+    assert delta.encode()?==fragment
+}
+test "image annotation delta uses the same native annotation contract" {
+    let annotation=ImageAnnotation.Metadata{value:ImageMetadata{reference_type:.Set{value:.Mask}}}
+    let payload=ImageAnnotationDelta{annotations:.Set{value:[annotation]}}
+    let delta=Delta.ImageAnnotations{value:payload}
+    assert delta.encode()?==r#"{"annotations":[{"reference_type":"mask","type":"image_metadata"}],"type":"image_annotation_delta"}"#
+    let event=Event.decode(r#"{"index":0,"delta":{"annotations":null,"type":"image_annotation_delta"},"event_type":"step.delta"}"#)?
+    let .StepDelta{value:step}=event else {assert false;return}
+    let .ImageAnnotations{value:change}=step.delta else {assert false;return}
+    assert change.annotations is .Clear
+}
+test "completed thought and streamed summary use distinct native union domains" {
+    let raw=r#"{"signature":"opaque-provider-signature","summary":[{"text":"fixture","type":"text"},{"data":"","mime_type":"image/jpeg","type":"image"},{"type":"audio","future":1.00e99}],"type":"thought","extra":false}"#
+    let step=Step.decode(raw)?
+    let .Thought{value:thought}=step else {assert false;return}
+    let .Set{value:items}=thought.summary else {assert false;return}
+    assert items[0] is .Text{..} && items[1] is .Image{..} && items[2] is .Opaque{..}
+    assert thought.signature==.Set{value:"opaque-provider-signature"} && step.encode()?==raw
+    assert Thought.decode(r#"{"signature":"","summary":[],"type":"thought"}"#)?.encode()?==r#"{"signature":"","summary":[],"type":"thought"}"#
+    assert Thought.new().encode()?==r#"{"type":"thought"}"#
+    let delta=Delta.decode(r#"{"content":{"type":"audio","future":false},"type":"thought_summary"}"#)?
+    let .ThoughtSummary{content,..}=delta else {assert false;return}
+    let .Set{value:entry}=content else {assert false;return}
+    assert entry is .Opaque{..}
+}
+test "typed image and thought reject malformed known wire and preserve unknown discriminator boundaries" {
+    for raw in [r#"{"type":"image","annotations":[false]}"#,r#"{"type":"image","annotations":[{"type":"image_metadata","reference_type":false}]}"#,r#"{"type":"image","mime_type":1}"#,r#"{"type":"image","data":{}}"#]{
+        let bad:Option<Content> = try Content.decode(raw)
+        assert bad is .None
+    }
+    for raw in [r#"{"type":"thought","summary":[{"type":"text"}]}"#,r#"{"type":"thought","signature":0}"#,r#"{"type":"thought","summary":false}"#]{
+        let bad:Option<Step> = try Step.decode(raw)
+        assert bad is .None
+    }
+    let forged=ThoughtSummaryContent.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"image"}"#)?}
+    assert (try forged.to_value()).is_err()
+    let fake=ImageAnnotation.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"url_citation"}"#)?}
+    assert (try fake.to_value()).is_err()
+}

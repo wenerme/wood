@@ -1,0 +1,88 @@
+namespace wood.api.google.interactions
+
+/// Metadata about the supplied image's role.
+pub struct ImageMetadata {
+    pub reference_type:std.FieldPatch<ImageReference> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ImageMetadata.new()->ImageMetadata{ImageMetadata{}}
+/// Image grounding citation differs from text citation: no text offsets.
+pub struct ImageUrlCitation {
+    pub image_url:std.FieldPatch<str> = .Unchanged
+    pub title:std.FieldPatch<str> = .Unchanged
+    pub url:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ImageUrlCitation.new()->ImageUrlCitation{ImageUrlCitation{}}
+pub enum ImageAnnotation {
+    Metadata{value:ImageMetadata}
+    UrlCitation{value:ImageUrlCitation}
+    Opaque{wire:std.json.Value}
+}
+pub fn ImageAnnotation.from_value(v:std.json.Value)->ImageAnnotation fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    match kind{
+        "image_metadata"=>.Metadata{value:ImageMetadata{
+            reference_type:match wood.api.wire.field_string(v,"reference_type")?{
+                .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ImageReference.from_wire(value)}
+            },
+            extensions:wood.api.wire.Extensions.from_object(v,["reference_type","type"])?
+        }},
+        "url_citation"=>.UrlCitation{value:ImageUrlCitation{
+            image_url:wood.api.wire.field_string(v,"image_url")?,
+            title:wood.api.wire.field_string(v,"title")?,
+            url:wood.api.wire.field_string(v,"url")?,
+            extensions:wood.api.wire.Extensions.from_object(v,["image_url","title","type","url"])?
+        }},
+        _=>.Opaque{wire:v.clone()}
+    }
+}
+pub fn ImageAnnotation.to_value(v:ImageAnnotation)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v{
+        .Metadata{value}=>{
+            match value.reference_type{
+                .Unchanged=>{},.Clear=>{b.push("reference_type",.Null)},
+                .Set{value:kind}=>{b.push("reference_type",.Str{value:kind.wire()})}
+            }
+            b.push("type",.Str{value:"image_metadata"})
+            value.extensions.merge(b.finish(),["reference_type","type"])?
+        },
+        .UrlCitation{value}=>{
+            emit_string(mut b,"image_url",value.image_url)
+            emit_string(mut b,"title",value.title)
+            b.push("type",.Str{value:"url_citation"})
+            emit_string(mut b,"url",value.url)
+            value.extensions.merge(b.finish(),["image_url","title","type","url"])?
+        },
+        .Opaque{wire}=>{
+            let kind=wood.api.wire.required_string(wire,"type")?
+            if kind=="image_metadata" || kind=="url_citation"{fail .WrongProtocol{expected:"unknown image annotation type"}}
+            wire.clone()
+        }
+    }
+}
+pub fn ImageAnnotation.decode(text:str)->ImageAnnotation fails {std.json.Bad,wood.api.wire.WireError}{ImageAnnotation.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ImageAnnotation.encode(v:ImageAnnotation)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+priv fn read_image_annotations(v:std.json.Value)->std.FieldPatch<Vec<ImageAnnotation>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"annotations")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:"annotations",expected:"array"}}
+            let entries=Vec.new<ImageAnnotation>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"annotations"}}
+                entries.push(ImageAnnotation.from_value(entry.to_owned())?)
+            }
+            .Set{value:move entries}
+        }
+    }
+}
+priv fn emit_image_annotations(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<ImageAnnotation>>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("annotations",.Null)},.Set{value}=>{
+            let entries=std.buf.new<std.json.Value>()
+            for entry in value{entries.push(entry.to_value()?)}
+            b.push("annotations",.List{items:move entries})
+        }
+    }
+}

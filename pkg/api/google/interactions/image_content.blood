@@ -1,0 +1,37 @@
+namespace wood.api.google.interactions
+
+/// Native complete image content; annotations are part of this contract.
+/// Data is the literal wire base64 string. No decoding, download, or media behavior.
+pub struct ImageContent {
+    pub annotations:std.FieldPatch<Vec<ImageAnnotation>> = .Unchanged
+    pub data:std.FieldPatch<str> = .Unchanged
+    pub mime_type:std.FieldPatch<ImageMime> = .Unchanged
+    pub resolution:std.FieldPatch<MediaResolution> = .Unchanged
+    pub uri:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ImageContent.new()->ImageContent{ImageContent{}}
+priv fn image_content_fields()->Vec<str>{["annotations","data","mime_type","resolution","type","uri"]}
+pub fn ImageContent.from_value(v:std.json.Value)->ImageContent fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="image"{fail .WrongProtocol{expected:"image"}}
+    ImageContent{
+        annotations:read_image_annotations(v)?,
+        data:wood.api.wire.field_string(v,"data")?,
+        mime_type:read_image_mime(v)?,
+        resolution:read_media_resolution(v)?,
+        uri:wood.api.wire.field_string(v,"uri")?,
+        extensions:wood.api.wire.Extensions.from_object(v,image_content_fields())?
+    }
+}
+pub fn ImageContent.to_value(v:ImageContent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_image_annotations(mut b,v.annotations)?
+    emit_string(mut b,"data",v.data)
+    emit_image_mime(mut b,v.mime_type)
+    emit_media_resolution(mut b,v.resolution)
+    b.push("type",.Str{value:"image"})
+    emit_string(mut b,"uri",v.uri)
+    v.extensions.merge(b.finish(),image_content_fields())?
+}
+pub fn ImageContent.decode(text:str)->ImageContent fails {std.json.Bad,wood.api.wire.WireError}{ImageContent.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ImageContent.encode(v:ImageContent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
