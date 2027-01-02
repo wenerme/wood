@@ -1,0 +1,57 @@
+namespace wood.lang.miniquery
+
+// Independent test expectation: exact pinned Wode KEYWORDS set, not packed keys.
+priv fn keyword_reference(units:Vec<u16>)->bool{
+    let upper=Vec.new<u16>()
+    for unit in units{upper.push(if unit>=97u16&&unit<=122u16{unit-32u16}else{unit})}
+    for word in ["FALSE","NULL","TRUE","AND","AS","BETWEEN","CASE","ELSE","END","ILIKE","IN","IS","LIKE","NOT","OR","RLIKE","THEN","WHEN"]{
+        if upper==std.utf16.utf8_to_utf16(word){return true}
+    }
+    false
+}
+priv fn keyword_hook(units:Vec<u16>)->bool{
+    hook_reserved([],0u64,[NamedCapture{name:[110u16,97u16,109u16,101u16],value:.Text{units:units.clone()}}])
+}
+
+test "reserved keyword lookup preserves every ASCII case and nearby word" {
+    for word in ["FALSE","NULL","TRUE","AND","AS","BETWEEN","CASE","ELSE","END","ILIKE","IN","IS","LIKE","NOT","OR","RLIKE","THEN","WHEN"]{
+        let upper=std.utf16.utf8_to_utf16(word)
+        for mask in 0u64..(1u64<<upper.len()){
+            let mixed=upper.clone()
+            for i in 0u64..mixed.len(){
+                if (mask&(1u64<<i))!=0u64{mixed[i]=mixed[i]+32u16}
+            }
+            assert keyword_hook(mixed)
+        }
+        for i in 0u64..upper.len(){
+            for replacement in 0u64..128u64{
+                let edited=upper.clone()
+                edited[i]=replacement.to_u16()
+                assert keyword_hook(edited)==keyword_reference(edited)
+            }
+            let unicode=upper.clone()
+            unicode[i]=55296u16
+            assert !keyword_hook(unicode)
+        }
+        let suffix=upper.clone();suffix.push(88u16)
+        assert keyword_hook(suffix)==keyword_reference(suffix)
+        let prefix=Vec.new<u16>();prefix.push(88u16)
+        for unit in upper{prefix.push(unit)}
+        assert keyword_hook(prefix)==keyword_reference(prefix)
+        let truncated=upper.clone()
+        let discarded:Option<u16> = try truncated.pop()
+        assert discarded.is_some()
+        assert keyword_hook(truncated)==keyword_reference(truncated)
+    }
+    assert !keyword_hook([])
+    assert !keyword_hook([0u16])
+    assert !keyword_hook([78u16,85u16,76u16,76u16,0u16])
+    assert !keyword_hook([78u16,85u16,76u16,76u16,65535u16])
+}
+
+test "reserved predicate preserves malformed internal capture shape behavior" {
+    assert hook_reserved([],0u64,[])
+    assert hook_reserved([],0u64,[NamedCapture{name:[],value:.Text{units:[]}}])
+    assert hook_reserved([],0u64,[NamedCapture{name:[110u16,97u16,109u16,101u16],value:.Null}])
+    assert !keyword_hook([97u16,49u16])
+}
