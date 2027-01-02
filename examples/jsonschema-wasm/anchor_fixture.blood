@@ -1,0 +1,19 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn anchor_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let target=wood.jsonschema.Schema.with_anchor(wood.jsonschema.Schema.typed(.Number),"amount")?
+    let schema=wood.jsonschema.Schema.with_definition(wood.jsonschema.Schema.any(),"a/b",move target)?
+    let schema=wood.jsonschema.Schema.with_ref(move schema,"#amount")?
+    let prepared=wood.jsonschema.prepare_schema(move schema,100000u64)?
+    wood.jsonschema.validate_prepared(prepared,std.json.Value.from_u64(1u64),100000u64)?
+    let mismatch=try {wood.jsonschema.validate_prepared(prepared,.Null,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path==""&&schema_path=="/$$defs/a~1b/type"&&keyword=="type",_=>?,
+    }
+    let bad=wood.jsonschema.Schema.parse(r#"{"$ref":"\u0023name","$defs":{"A":{"$id":"other","$anchor":"name"}}}"#)?
+    let unsupported=try {wood.jsonschema.check_schema(bad,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Unsupported{schema_path}=>schema_path=="/$$defs/A/$$id",_=>?,
+    }
+    mismatch&&unsupported
+}
+
+test "portable static same-document anchor and canonical diagnostic" {assert anchor_fixture()?}

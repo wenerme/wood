@@ -1,11 +1,11 @@
 namespace wood.jsonschema
 
-// Self-contained JSON Pointer references through admitted schema locations.
-// Never follow pointers into arbitrary annotation/instance data, resource
-// IDs, anchor scopes, or external documents.
+// Self-contained JSON Pointer and static named-anchor references through
+// admitted schema locations. No resource IDs, dynamic scopes or external data.
 priv struct LocalReference {
     pub tokens: Vec<str>
     pub target_path: str
+    pub anchor: Option<str> = .None
 }
 priv fn hex_digit(c:u8)->Option<u8> {
     if c>=48u8 && c<=57u8 {return .Some(c-48u8)}
@@ -46,6 +46,16 @@ priv fn parse_reference(value:std.json.Value,path:str,mut budget:u64)->LocalRefe
         }
     }
     let fragment=std.text.from_utf8_slice(bytes.view_of()) catch {_=>fail .InvalidSchema{schema_path:path.clone()}}
+    if !fragment.is_empty() && !fragment.starts_with("/") {
+        validate_anchor_name(fragment,path,mut budget)?
+        return LocalReference{tokens:Vec.new<str>(),target_path:"",anchor:.Some(move fragment)}
+    }
+    parse_pointer_fragment(fragment,path,mut budget)?
+}
+
+// The same decoded JSON Pointer token handling is used for ordinary
+// reference fragments and the canonical path of a discovered local anchor.
+priv fn parse_pointer_fragment(fragment:str,path:str,mut budget:u64)->LocalReference fails {ValidationError} {
     let tokens=Vec.new<str>()
     let canonical=""
     if fragment.is_empty() {return LocalReference{tokens:move tokens,target_path:move canonical}}
@@ -53,7 +63,7 @@ priv fn parse_reference(value:std.json.Value,path:str,mut budget:u64)->LocalRefe
 
     // A slash in the percent-decoded fragment is a separator; ~1 is a
     // literal slash. Decode tokens exactly once and preserve empty names.
-    i=1u64
+    let i=1u64
     let token=Vec.new<u8>()
     while true {
         if i==fragment.len() || fragment.byte(i)==47u8 {
@@ -122,7 +132,7 @@ priv fn resolve_reference(
     match keyword {
         "properties" | "dependentSchemas" | "$$defs" => {
             // Nested definitions are ordinary schema-map locations.
-            // They do not establish a resource/anchor scope.
+            // They do not establish a new schema resource.
             if index+1u64>=reference.tokens.len() {fail .Unsupported{schema_path:ref_path.clone()}}
             lookup_cost(current,keyword,mut budget)?
             let .Some(container)=current.get_view(keyword) else {fail .InvalidSchema{schema_path:ref_path.clone()}}
@@ -148,6 +158,21 @@ priv fn resolve_reference(
         _ => fail .Unsupported{schema_path:ref_path.clone()},
     }
 }
+// Static named anchors are translated to the canonical root-relative
+// pointer after a bounded, non-evaluating schema-location search. Search
+// recursion unwinds before evaluating the target; pointer traversal and
+// evaluation still share the original combined depth limit.
+priv fn resolve_local_reference(root:std.json.Value,reference:LocalReference,ref_path:str,
+    instance:std.json.Value,instance_path:str,depth:u64,check_only:bool,mut budget:u64,
+)->Option<Nonmatch> fails {ValidationError} {
+    if reference.anchor is .Some(name) {
+        let target=locate_anchor(root,name,ref_path,depth,mut budget)?
+        spend(mut budget,target.len()+1u64)?
+        let pointer_ref=parse_pointer_fragment(target,ref_path,mut budget)?
+        return resolve_reference(root,root,pointer_ref,0u64,ref_path,instance,instance_path,depth,check_only,mut budget)?
+    }
+    resolve_reference(root,root,reference,0u64,ref_path,instance,instance_path,depth,check_only,mut budget)?
+}
 priv fn check_target(root:std.json.Value,reference:LocalReference,path:str,mut budget:u64) fails {ValidationError} {
-    let _=resolve_reference(root,root,reference,0u64,path,.Null,"",0u64,true,mut budget)?
+    let _=resolve_local_reference(root,reference,path,.Null,"",0u64,true,mut budget)?
 }

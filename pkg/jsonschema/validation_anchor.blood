@@ -1,0 +1,104 @@
+namespace wood.jsonschema
+
+priv fn anchor_letter(byte:u8)->bool {
+    (byte>=65u8 && byte<=90u8)||(byte>=97u8 && byte<=122u8)
+}
+
+// Draft 2020-12 core §8.2.2, ASCII plain-name anchors. This does not
+// recognize 2019-09's colon-containing anchor spelling.
+priv fn anchor_name_valid(name:str)->bool {
+    if name.is_empty(){return false}
+    let first=name.byte(0u64)
+    if !anchor_letter(first)&&first!=95u8{return false}
+    for i in 1u64..name.len() {
+        let byte=name.byte(i)
+        if !anchor_letter(byte)&&!(byte>=48u8&&byte<=57u8)&&byte!=45u8&&byte!=95u8&&byte!=46u8 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn validate_anchor_name(name:str,path:str,mut budget:u64) fails {ValidationError} {
+    spend(mut budget,name.len()+1u64)?
+    // Reserve the leading # in a usable local fragment. No name with an
+    // unrepresentably large local reference is admitted by this subset.
+    if name.len()>4095u64 {fail .Limit}
+    if !anchor_name_valid(name){fail .InvalidSchema{schema_path:path.clone()}}
+}
+
+// All search-created paths are bounded and charged before constructing
+// them. A single escaped slash/tilde may add one extra output byte; this
+// conservative charge covers the input path, token and worst-case escaping.
+priv fn anchor_child_path(path:str,member:str,mut budget:u64)->str fails {ValidationError} {
+    spend(mut budget,path.len()+2u64*member.len()+1u64)?
+    let child=pointer(path,member)
+    if child.len()>4096u64 {fail .Limit}
+    child
+}
+
+// Only recognized schema-valued positions are traversed, not arbitrary
+// JSON object members under literal keywords such as default/enum/const.
+// No evaluation or ref following occurs here. Duplicate detection scans
+// the whole admitted shape instead of taking an arbitrary first match.
+priv fn search_anchor(current:std.json.Value,name:str,path:str,depth:u64,mut found:Option<str>,mut budget:u64) fails {ValidationError} {
+    // DOM admission already limits tree depth. During evaluation the
+    // search counts from the caller's existing evaluation depth, so its
+    // temporary stack cannot exceed the shared recursion bound.
+    if depth>128u64 {fail .Limit}
+    spend(mut budget,1u64)?
+    let .Object{keys,values}=current else {return}
+    for i in 0u64..keys.len(){
+        let key=keys.get(i)
+        let value=values.get(i)
+        spend(mut budget,key.len()+1u64)?
+        match key {
+            "$$anchor"=>{
+                if value is .Str{value:declared} {
+                    spend(mut budget,declared.len()+name.len()+1u64)?
+                    if declared==name {
+                        if found.is_some(){fail .InvalidSchema{schema_path:anchor_child_path(path,key,mut budget)?}}
+                        spend(mut budget,path.len()+1u64)?
+                        found=.Some(path.clone())
+                    }
+                }
+            },
+            // Resource and dynamic resolution are explicitly unsupported
+            // even if a reference is encountered before these declarations.
+            "$$id" | "$$dynamicAnchor" | "$$dynamicRef" => fail .Unsupported{schema_path:anchor_child_path(path,key,mut budget)?},
+            "$$schema"=>{
+                if !path.is_empty(){fail .Unsupported{schema_path:anchor_child_path(path,key,mut budget)?}}
+            },
+            "properties" | "dependentSchemas" | "$$defs"=>{
+                if value is .Object{keys:names,values:schemas} {
+                    let container=anchor_child_path(path,key,mut budget)?
+                    for j in 0u64..names.len(){
+                        let child=anchor_child_path(container,names.get(j),mut budget)?
+                        search_anchor(schemas.get(j),name,child,depth+1u64,mut found,mut budget)?
+                    }
+                }
+            },
+            "allOf" | "anyOf" | "oneOf" | "prefixItems"=>{
+                if value is .List{items} {
+                    let container=anchor_child_path(path,key,mut budget)?
+                    for j in 0u64..items.len(){
+                        let child=anchor_child_path(container,std.text.show(j),mut budget)?
+                        search_anchor(items.get(j),name,child,depth+1u64,mut found,mut budget)?
+                    }
+                }
+            },
+            "items" | "contains" | "additionalProperties" | "propertyNames" | "not" | "if" | "then" | "else" | "contentSchema"=>{
+                let child=anchor_child_path(path,key,mut budget)?
+                search_anchor(value,name,child,depth+1u64,mut found,mut budget)?
+            },
+            _=>{}, // Other values are never interpreted as subschemas.
+        }
+    }
+}
+
+priv fn locate_anchor(root:std.json.Value,name:str,ref_path:str,depth:u64,mut budget:u64)->str fails {ValidationError} {
+    let found:Option<str>=.None
+    search_anchor(root,name,"",depth,mut found,mut budget)?
+    let .Some(path)=found else {fail .InvalidSchema{schema_path:ref_path.clone()}}
+    move path
+}

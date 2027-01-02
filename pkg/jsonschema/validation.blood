@@ -148,6 +148,12 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
                 let .Object{keys:ks,values:vs}=x else {fail .InvalidSchema{schema_path:p}}
                 for j in 0u64..ks.len() {preflight(root,vs.get(j),pointer(p,ks.get(j)),mut budget)?}
             },
+            "$$anchor" => {
+                let .Str{value:name}=x else {fail .InvalidSchema{schema_path:p}}
+                validate_anchor_name(name,p,mut budget)?
+                // Even unreferenced duplicate declarations fail closed.
+                let _=locate_anchor(root,name,p,0u64,mut budget)?
+            },
             "$$ref" => {
                 let reference=parse_reference(x,p,mut budget)?
                 check_target(root,reference,p,mut budget)?
@@ -456,7 +462,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
 
             "$$ref" => {
                 let reference=parse_reference(x,p,mut budget)?
-                if resolve_reference(root,root,reference,0u64,p,value,ip,depth+1u64,false,mut budget)? is .Some(f) {return .Some(f)}
+                if resolve_local_reference(root,reference,p,value,ip,depth+1u64,false,mut budget)? is .Some(f) {return .Some(f)}
             },
             // These are Draft 2020-12 annotations only. Do not decode or
             // parse annotated payloads, or apply contentSchema to the instance.

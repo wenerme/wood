@@ -145,7 +145,8 @@ match or a structured `ValidationError`. The supported constraints are:
 - Match-count applicator `contains`, with `minContains` and `maxContains`.
 - Logical applicators `allOf`, `anyOf`, `oneOf`, `not` and conditional
   `if`, `then`, `else`.
-- Bounded local `$ref` via root (`#`) and recognized schema-location JSON Pointers.
+- Bounded local `$ref` via root (`#`), recognized schema-location JSON Pointers
+  and static same-document anchors.
 - Non-asserting `title`, `description`, `$comment`, `default`, `examples`,
   `deprecated`, `readOnly`, `writeOnly`, `format`,
   `contentMediaType`, `contentEncoding`, and `contentSchema`.
@@ -155,7 +156,7 @@ All schema positions are preflighted **before** instance evaluation; even an
 unsupported keyword inside an absent property fails with `Unsupported`. This
 is deliberately stricter than a general dialect implementation that can treat
 unknown vocabulary as annotations. External and non-schema-location references,
-resource IDs/anchors, legacy dependencies, format assertions,
+resource IDs, dynamic anchors/references, legacy dependencies, format assertions,
 regex/patterns, legacy array-form items, additionalItems, unevaluatedItems
 and any other keyword are currently
 unsupported. Representation remains able to carry these keywords. Invalid
@@ -206,7 +207,7 @@ names retain their identity. At each step from a schema object:
 
 The target must be a schema, not a map/array of schemas or arbitrary
 JSON data under annotations, enum or const. No network, resource loading,
-ID/anchor scopes, dynamic references or nested dialect declarations are supported.
+ID-based resource scopes, dynamic anchors/references or nested dialect declarations are supported.
 An optional **root-only** dialect marker must be exactly
 `https://json-schema.org/draft/2020-12/schema`. URIs over 4096 bytes or
 pointers exceeding 64 tokens are resource limits. Malformed or missing
@@ -809,7 +810,7 @@ supported resource identifiers, each fragment pointer starts from the
 same document root: a reference to `#/$defs/A` always selects the root's
 definition A, even when a nearer nested definition shares that name.
 References needing the nested definition must use its full root-relative
-path. Nested `$schema`, `$id`, anchors, dynamic/external references and
+path. Nested `$schema`, `$id`, dynamic anchors/references, external references and
 pointers into arbitrary literal data remain unsupported.
 
 The same schema preflight, root-relative resolver, combined recursion
@@ -822,3 +823,50 @@ official vectors and 20 Wood controls, including inert definitions,
 shadowed names, root-only reference semantics, recursion, exact numbers
 and escaped paths. Unsupported resources, missing targets, malformed
 nested maps and shared depth/work failures are separate Wood tests.
+
+
+### Static named anchors, single document resource
+
+Draft 2020-12 [Core §8.2.2](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.2)
+allows location-independent plain-name fragments. A schema object may declare
+`"$anchor":"amount"`; a local `"$ref":"#amount"` identifies that schema
+regardless of its admitted document location. Use
+`Schema.with_anchor(move schema, "amount")` to author a declaration
+without raw JSON manipulation. Names follow the 2020-12 ASCII grammar:
+start with letter or underscore; remaining characters may also include
+digits, hyphens and periods. A name alone creates neither a resource ID
+nor a dynamic scope. Identifiers, namespaces of external documents,
+`$id`, nested dialect declarations, `$dynamicAnchor`, `$dynamicRef`
+and external references remain unsupported.
+
+The implementation searches only recognized schema-valued positions
+in the single admitted document, never arbitrary literal values under
+`default`, `const` or `enum`. It does not evaluate references while
+searching. Percent decoding of a valid URI fragment happens before deciding
+between an anchor name and a JSON Pointer. A named anchor lookup is
+translated to its canonical root-relative JSON Pointer and uses the
+existing resolver/evaluator, so mismatch paths identify the actual target
+location and not the anchor spelling.
+
+Every anchor declaration, even unreferenced, is checked for duplicate
+names in the single resource (undefined by the standard, rejected by
+Wood). A missing or malformed plain-name target is invalid schema.
+All scan paths and local fragments are bounded to 4096 bytes, names to
+4095 bytes (including room for the fragment marker), and resolved pointer
+tokens to 64. Every candidate search, comparison, escaped path
+construction and token resolution spends the existing shared work budget.
+The temporary search stack counts from the caller's evaluation depth;
+it unwinds before evaluating the target and retains the original combined
+depth bound. Anchor-free documents do not run the named-anchor scan.
+The current implementation deliberately has no persistent anchor index;
+multiple named references/declarations may rescan the schema and exhaust
+work for large documents. No performance claim is made.
+
+Independent jsonschema 4.26.0 fixtures include the two pinned official
+[anchor.json revision 8f7e745](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/anchor.json)
+“Location-independent identifier” vectors and 20 Wood controls without
+external retrieval. Encoded anchor spelling, duplicate ambiguity,
+malformed names, unsupported scopes, work exhaustion and recursive
+references are separate Wood controls. This is intentionally limited to
+static same-document anchors, not the general JSON Schema resource
+resolution model.

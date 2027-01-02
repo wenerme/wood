@@ -1,0 +1,108 @@
+namespace wood.jsonschema
+
+priv fn anchor_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+test "pinned official same-document static anchor" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/anchor.json,
+    // "Location-independent identifier"; exact two modern raw vectors.
+    // MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE.
+    anchor_case(r#"{"$ref":"\u0023foo","$defs":{"A":{"$anchor":"foo","type":"integer"}}}"#,r#"1"#,true)?
+    anchor_case(r#"{"$ref":"\u0023foo","$defs":{"A":{"$anchor":"foo","type":"integer"}}}"#,r#""a""#,false)?
+}
+
+test "static named anchors resolve through recognized schema positions" {
+    anchor_case(r#"{"$anchor":"root","type":"integer"}"#,r#"1"#,true)?
+    anchor_case(r#"{"$anchor":"root","type":"integer"}"#,r#""1""#,false)?
+    anchor_case(r#"{"properties":{"holder":{"$defs":{"a":{"$anchor":"_A-1.b","type":"string"}}},"value":{"$ref":"\u0023_A-1.b"}}}"#,r#"{"value":"x"}"#,true)?
+    anchor_case(r#"{"properties":{"holder":{"$defs":{"a":{"$anchor":"_A-1.b","type":"string"}}},"value":{"$ref":"\u0023_A-1.b"}}}"#,r#"{"value":false}"#,false)?
+    anchor_case(r#"{"allOf":[{"$defs":{"a":{"$anchor":"amount","minimum":0}}},{"$ref":"\u0023amount"}]}"#,r#"1"#,true)?
+    anchor_case(r#"{"allOf":[{"$defs":{"a":{"$anchor":"amount","minimum":0}}},{"$ref":"\u0023amount"}]}"#,r#"-1"#,false)?
+    anchor_case(r#"{"prefixItems":[{"$anchor":"item","type":"integer"},{"$ref":"\u0023item"}]}"#,r#"[0,1]"#,true)?
+    anchor_case(r#"{"prefixItems":[{"$anchor":"item","type":"integer"},{"$ref":"\u0023item"}]}"#,r#"[0,"1"]"#,false)?
+    anchor_case(r#"{"if":{"$anchor":"condition","type":"integer"},"allOf":[{"$ref":"\u0023condition"}]}"#,r#"1"#,true)?
+    anchor_case(r#"{"if":{"$anchor":"condition","type":"integer"},"allOf":[{"$ref":"\u0023condition"}]}"#,r#""x""#,false)?
+    anchor_case(r#"{"dependentSchemas":{"trigger":{"$defs":{"a":{"$anchor":"A","const":1}}}},"$ref":"\u0023A"}"#,r#"1"#,true)?
+    anchor_case(r#"{"dependentSchemas":{"trigger":{"$defs":{"a":{"$anchor":"A","const":1}}}},"$ref":"\u0023A"}"#,r#"0"#,false)?
+    anchor_case(r#"{"$defs":{"holder":{"$defs":{"a/b":{"$anchor":"amount","const":184467440737095516160000}}}},"$ref":"\u0023amount"}"#,r#"184467440737095516160000"#,true)?
+    anchor_case(r#"{"$defs":{"holder":{"$defs":{"a/b":{"$anchor":"amount","const":184467440737095516160000}}}},"$ref":"\u0023amount"}"#,r#"184467440737095516159999"#,false)?
+    anchor_case(r#"{"default":{"$anchor":"ignored","type":"string"},"$defs":{"actual":{"$anchor":"ignored","type":"number"}},"$ref":"\u0023ignored"}"#,r#"1"#,true)?
+    anchor_case(r#"{"default":{"$anchor":"ignored","type":"string"},"$defs":{"actual":{"$anchor":"ignored","type":"number"}},"$ref":"\u0023ignored"}"#,r#""x""#,false)?
+    anchor_case(r#"{"$defs":{"node":{"$anchor":"node","properties":{"next":{"$ref":"\u0023node"}},"additionalProperties":false}},"$ref":"\u0023node"}"#,r#"{"next":{"next":{}}}"#,true)?
+    anchor_case(r#"{"$defs":{"node":{"$anchor":"node","properties":{"next":{"$ref":"\u0023node"}},"additionalProperties":false}},"$ref":"\u0023node"}"#,r#"{"next":{"other":1}}"#,false)?
+    anchor_case(r#"{"$anchor":"root","type":"object","properties":{"next":{"$ref":"\u0023root"}},"additionalProperties":false}"#,r#"{"next":{}}"#,true)?
+    anchor_case(r#"{"$anchor":"root","type":"object","properties":{"next":{"$ref":"\u0023root"}},"additionalProperties":false}"#,r#"{"next":false}"#,false)?
+}
+
+test "static anchor typed authoring and canonical escaped target diagnostics" {
+    let target=Schema.with_anchor(Schema.typed(.Number),"amount")?
+    let root=Schema.with_definition(Schema.any(),"雪~/ %",move target)?
+    let root=Schema.with_ref(move root,"#amount")?
+    validate(root,std.json.Value.from_u64(1u64),100000u64)?
+    let invalid=try {validate(root,.Null,100000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path==""&&schema_path=="/$$defs/雪~0~1 %/type"&&keyword=="type",_=>?,
+    }
+    assert invalid
+    // RFC3986 URI fragment's encoded ASCII name is decoded before anchor
+    // spelling validation; Python referencing resolves anchors before
+    // percent unquoting, so this remains a Wood-specific control.
+    let encoded=Schema.parse(r#"{"$defs":{"A":{"$anchor":"name","type":"integer"}},"$ref":"\u0023%6Eame"}"#)?
+    validate(encoded,std.json.Value.from_u64(1u64),100000u64)?
+    assert (try Schema.with_anchor(Schema.any(),"1bad")).is_err()
+    assert (try Schema.with_anchor(Schema.boolean(true),"name")).is_err()
+}
+
+test "same document anchor duplicates malformed names and missing targets fail closed" {
+    for pair in [
+        (r#"{"$anchor":""}"#,"/$$anchor"),
+        (r#"{"$anchor":"1name"}"#,"/$$anchor"),
+        (r#"{"$anchor":"a:b"}"#,"/$$anchor"),
+        (r#"{"$anchor":"snow雪"}"#,"/$$anchor"),
+        (r#"{"$anchor":true}"#,"/$$anchor"),
+        (r#"{"$anchor":"name","$defs":{"a":{"$anchor":"name"}}}"#,"/$$defs/a/$$anchor"),
+        (r#"{"$defs":{"a":{"$anchor":"name"},"b":{"$anchor":"name"}}}"#,"/$$defs/b/$$anchor"),
+        (r#"{"$ref":"\u0023missing"}"#,"/$$ref"),
+        (r#"{"$ref":"\u0023foo/bar"}"#,"/$$ref"),
+        (r#"{"default":{"$anchor":"hidden"},"$ref":"\u0023hidden"}"#,"/$$ref"),
+        (r#"{"enum":[{"$anchor":"hidden"}],"$ref":"\u0023hidden"}"#,"/$$ref"),
+        (r#"{"if":true,"else":{"$ref":"\u0023absent"}}"#,"/else/$$ref"),
+    ] {
+        let (source,path)=pair
+        let invalid=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path==path,_=>?,
+        }
+        assert invalid
+    }
+}
+
+test "resource identifiers dynamic anchors nested dialects remain unsupported before evaluation" {
+    for pair in [
+        (r#"{"$ref":"\u0023name","$defs":{"A":{"$id":"other","$anchor":"name"}}}"#,"/$$defs/A/$$id"),
+        (r#"{"$ref":"\u0023name","$defs":{"A":{"$dynamicAnchor":"name"}}}"#,"/$$defs/A/$$dynamicAnchor"),
+        (r#"{"$ref":"\u0023name","$defs":{"A":{"$anchor":"name","$dynamicRef":"\u0023name"}}}"#,"/$$defs/A/$$dynamicRef"),
+        (r#"{"$ref":"\u0023name","$defs":{"A":{"$anchor":"name","$schema":"https://json-schema.org/draft/2020-12/schema"}}}"#,"/$$defs/A/$$schema"),
+        (r#"{"$ref":"https://example.invalid/other\u0023name"}"#,"/$$ref"),
+    ] {
+        let (source,path)=pair
+        let unsupported=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {
+            ValidationError.Unsupported{schema_path}=>schema_path==path,_=>?,
+        }
+        assert unsupported
+    }
+    let cycle=Schema.parse(r#"{"$defs":{"loop":{"$anchor":"loop","$ref":"\u0023loop"}},"not":{"$ref":"\u0023loop"}}"#)?
+    check_schema(cycle,100000u64)?
+    let capped=try {validate(cycle,.Null,1000000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert capped
+    let prepared=prepare_schema(cycle,100000u64)?
+    let capped=try {validate_prepared(prepared,.Null,1000000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert capped
+    let finite=Schema.parse(r#"{"$defs":{"A":{"$anchor":"name","type":"integer"}},"$ref":"\u0023name"}"#)?
+    let limited=try {check_schema(finite,5u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limited
+}
