@@ -1,0 +1,65 @@
+namespace wood.api.openai.responses
+
+/// Inert provider response/replay metadata. Result is an opaque wire string.
+pub struct ImageGenerationCall {
+    pub id:str
+    pub result:std.FieldPatch<str> = .Unchanged
+    pub status:ImageGenerationStatus
+    pub action:std.FieldPatch<ImageGenerationAction> = .Unchanged
+    pub background:std.FieldPatch<ImageGenerationBackground> = .Unchanged
+    pub error:std.FieldPatch<ImageGenerationError> = .Unchanged
+    pub output_format:std.FieldPatch<ImageGenerationFormat> = .Unchanged
+    pub quality:std.FieldPatch<ImageGenerationQuality> = .Unchanged
+    pub revised_prompt:std.FieldPatch<str> = .Unchanged
+    pub size:std.FieldPatch<str> = .Unchanged
+    pub svg_usage:std.FieldPatch<ImageGenerationSvgUsage> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ImageGenerationCall.from_value(v:std.json.Value)->ImageGenerationCall fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="image_generation_call"{fail .WrongProtocol{expected:"image_generation_call"}}
+    ImageGenerationCall{
+        id:wood.api.wire.required_string(v,"id")?,
+        result:wood.api.wire.field_string(v,"result")?,
+        status:ImageGenerationStatus.from_wire(wood.api.wire.required_string(v,"status")?),
+        action:match wood.api.wire.field_string(v,"action")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ImageGenerationAction.from_wire(value)}},
+        background:match wood.api.wire.field_string(v,"background")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ImageGenerationBackground.from_wire(value)}},
+        error:match read_shape(v,"error",.Object)?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ImageGenerationError.from_value(value)?}},
+        output_format:match wood.api.wire.field_string(v,"output_format")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ImageGenerationFormat.from_wire(value)}},
+        quality:match wood.api.wire.field_string(v,"quality")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ImageGenerationQuality.from_wire(value)}},
+        revised_prompt:wood.api.wire.field_string(v,"revised_prompt")?,
+        size:wood.api.wire.field_string(v,"size")?,
+        svg_usage:match read_shape(v,"svg_usage",.Object)?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ImageGenerationSvgUsage.from_value(value)?}},
+        extensions:wood.api.wire.Extensions.from_object(v,["type","id","result","status","action","background","error","output_format","quality","revised_prompt","size","svg_usage"])?,
+    }
+}
+pub fn ImageGenerationCall.to_value(v:ImageGenerationCall)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:"image_generation_call"})
+    b.push("id",.Str{value:v.id.clone()})
+    emit_str(mut b,"result",v.result)
+    b.push("status",.Str{value:v.status.wire()})
+    match v.action{.Unchanged=>{},.Clear=>{b.push("action",.Null)},.Set{value}=>{b.push("action",.Str{value:value.wire()})}}
+    match v.background{.Unchanged=>{},.Clear=>{b.push("background",.Null)},.Set{value}=>{b.push("background",.Str{value:value.wire()})}}
+    match v.error{.Unchanged=>{},.Clear=>{b.push("error",.Null)},.Set{value}=>{b.push("error",value.to_value()?)}}
+    match v.output_format{.Unchanged=>{},.Clear=>{b.push("output_format",.Null)},.Set{value}=>{b.push("output_format",.Str{value:value.wire()})}}
+    match v.quality{.Unchanged=>{},.Clear=>{b.push("quality",.Null)},.Set{value}=>{b.push("quality",.Str{value:value.wire()})}}
+    emit_str(mut b,"revised_prompt",v.revised_prompt)
+    emit_str(mut b,"size",v.size)
+    match v.svg_usage{.Unchanged=>{},.Clear=>{b.push("svg_usage",.Null)},.Set{value}=>{b.push("svg_usage",value.to_value()?)}}
+    v.extensions.merge(b.finish(),["type","id","result","status","action","background","error","output_format","quality","revised_prompt","size","svg_usage"])?
+}
+pub fn ImageGenerationCall.decode(text:str)->ImageGenerationCall fails {std.json.Bad,wood.api.wire.WireError}{ImageGenerationCall.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ImageGenerationCall.encode(v:ImageGenerationCall)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+
+pub fn ImageGenerationCall.new(id:str,status:ImageGenerationStatus)->ImageGenerationCall{
+    ImageGenerationCall{id:id.clone(),status:status.clone()}
+}
+
+/// Validate replay direction independently of tolerant output decoding.
+pub fn ImageGenerationCall.validate_param_shape(v:ImageGenerationCall) fails {wood.api.wire.WireError}{
+    if v.result is .Unchanged{fail .Missing{field:"result"}}
+    if v.error is .Clear{fail .WrongType{field:"error",expected:"object"}}
+    if v.svg_usage is .Clear{fail .WrongType{field:"svg_usage",expected:"object"}}
+    if v.error is .Set{value}{value.validate_param_shape()?}
+}

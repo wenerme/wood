@@ -1,0 +1,205 @@
+namespace wood.api.openai.responses
+
+test "image generation typed metadata in response and replay" {
+    let call=ImageGenerationCall.new("image_fixture",.Failed)
+    call.result=.Clear
+    call.action=.Set{value:.Generate}
+    call.background=.Set{value:.Transparent}
+    call.error=.Set{value:ImageGenerationError{
+        code:.Set{value:"moderation_blocked"},
+        message:"fixture",
+        param:.Clear,
+        kind:"fixture_error",
+        moderation_details:.Set{value:ImageGenerationModerationDetails{categories:["fixture"],moderation_stage:.Input}},
+    }}
+    call.output_format=.Set{value:.Svg}
+    call.quality=.Set{value:.Xhigh}
+    call.revised_prompt=.Set{value:""}
+    call.size=.Set{value:"1536x1024"}
+    call.svg_usage=.Set{value:ImageGenerationSvgUsage{input_tokens:9007199254740993,model:"fixture",output_tokens:0,reasoning_tokens:1,total_tokens:9007199254740994}}
+    call.validate_param_shape()?
+    let golden="{\"type\":\"image_generation_call\",\"id\":\"image_fixture\",\"result\":null,\"status\":\"failed\",\"action\":\"generate\",\"background\":\"transparent\",\"error\":{\"code\":\"moderation_blocked\",\"message\":\"fixture\",\"param\":null,\"type\":\"fixture_error\",\"moderation_details\":{\"categories\":[\"fixture\"],\"moderation_stage\":\"input\"}},\"output_format\":\"svg\",\"quality\":\"xhigh\",\"revised_prompt\":\"\",\"size\":\"1536x1024\",\"svg_usage\":{\"input_tokens\":9007199254740993,\"model\":\"fixture\",\"output_tokens\":0,\"reasoning_tokens\":1,\"total_tokens\":9007199254740994}}"
+    assert call.encode()?==golden
+    let response=Response.decode("{\"id\":\"r\",\"object\":\"response\",\"output\":[${golden}]}")?
+    let .ImageGenerationCall{value:returned}=response.output[0] else {assert false;return}
+    assert returned.id=="image_fixture"&&returned.result is .Clear&&returned.status is .Failed
+    assert returned.action is .Set{value:.Generate}&&returned.background is .Set{value:.Transparent}
+    assert returned.output_format is .Set{value:.Svg}&&returned.quality is .Set{value:.Xhigh}
+    assert returned.revised_prompt==.Set{value:""}&&returned.size==.Set{value:"1536x1024"}
+    let .Set{value:e}=returned.error else {assert false;return}
+    assert e.code==.Set{value:"moderation_blocked"}&&e.message=="fixture"&&e.param is .Clear&&e.kind=="fixture_error"
+    let .Set{value:m}=e.moderation_details else {assert false;return}
+    assert m.categories[0]=="fixture"&&m.moderation_stage is .Input
+    let .Set{value:u}=returned.svg_usage else {assert false;return}
+    assert u.input_tokens==9007199254740993u64&&u.model=="fixture"&&u.output_tokens==0u64&&u.reasoning_tokens==1u64&&u.total_tokens==9007199254740994u64
+    let follow=CreateRequest.new()
+    follow.input=.Set{value:.Items{items:[.ImageGenerationCall{value:call}]}}
+    let decoded=CreateRequest.decode(follow.encode()?)?
+    let .Set{value:.Items{items}}=decoded.input else {assert false;return}
+    let .ImageGenerationCall{value:replay}=items[0] else {assert false;return}
+    replay.validate_param_shape()?
+    assert replay.encode()?==golden
+}
+test "image generation absence null and nested unknowns preserve wire" {
+    let missing=ImageGenerationCall.new("fixture",.InProgress)
+    assert missing.result is .Unchanged
+    assert (try missing.validate_param_shape()).is_err()
+    missing.result=.Clear
+    missing.validate_param_shape()?
+    missing.error=.Clear
+    assert (try missing.validate_param_shape()).is_err()
+    missing.error=.Unchanged
+    missing.svg_usage=.Clear
+    assert (try missing.validate_param_shape()).is_err()
+    missing.svg_usage=.Unchanged
+    let err=ImageGenerationError.decode("{\"message\":\"fixture\",\"type\":\"error\"}")?
+    assert (try err.validate_param_shape()).is_err()
+    err.code=.Clear
+    assert (try err.validate_param_shape()).is_err()
+    err.param=.Clear
+    err.validate_param_shape()?
+    err.moderation_details=.Clear
+    assert (try err.validate_param_shape()).is_err()
+    let raw="{\"type\":\"image_generation_call\",\"id\":\"fixture\",\"result\":\"opaque fixture text\",\"status\":\"future_status\",\"action\":\"future_action\",\"background\":null,\"error\":{\"code\":null,\"message\":\"fixture\",\"param\":null,\"type\":\"future_error\",\"moderation_details\":{\"categories\":[],\"moderation_stage\":\"future_stage\",\"extension\":1.00e50},\"vendor\":false},\"output_format\":\"future_format\",\"quality\":\"future_quality\",\"size\":\"future_size\",\"svg_usage\":null,\"vendor\":9007199254740993}"
+    let call=ImageGenerationCall.decode(raw)?
+    assert call.encode()?==raw
+    assert call.status is .Unknown{..}&&call.result==.Set{value:"opaque fixture text"}
+    call.size=.Set{value:"other"}
+    assert ImageGenerationCall.decode(call.encode()?)?.size==.Set{value:"other"}
+}
+test "image generation known metadata literals remain typed" {
+    assert ImageGenerationStatus.from_wire("in_progress") is .InProgress
+    let status_in_progress=ImageGenerationStatus.InProgress
+    assert status_in_progress.wire()=="in_progress"
+    assert ImageGenerationStatus.from_wire("generating") is .Generating
+    let status_generating=ImageGenerationStatus.Generating
+    assert status_generating.wire()=="generating"
+    assert ImageGenerationStatus.from_wire("completed") is .Completed
+    let status_completed=ImageGenerationStatus.Completed
+    assert status_completed.wire()=="completed"
+    assert ImageGenerationStatus.from_wire("failed") is .Failed
+    let status_failed=ImageGenerationStatus.Failed
+    assert status_failed.wire()=="failed"
+    assert ImageGenerationStatus.from_wire("future_fixture") is .Unknown{..}
+    assert ImageGenerationStatus.from_wire("future_fixture").wire()=="future_fixture"
+    assert ImageGenerationAction.from_wire("generate") is .Generate
+    let action_generate=ImageGenerationAction.Generate
+    assert action_generate.wire()=="generate"
+    assert ImageGenerationAction.from_wire("edit") is .Edit
+    let action_edit=ImageGenerationAction.Edit
+    assert action_edit.wire()=="edit"
+    assert ImageGenerationAction.from_wire("auto") is .Auto
+    let action_auto=ImageGenerationAction.Auto
+    assert action_auto.wire()=="auto"
+    assert ImageGenerationAction.from_wire("future_fixture") is .Unknown{..}
+    assert ImageGenerationAction.from_wire("future_fixture").wire()=="future_fixture"
+    assert ImageGenerationBackground.from_wire("transparent") is .Transparent
+    let background_transparent=ImageGenerationBackground.Transparent
+    assert background_transparent.wire()=="transparent"
+    assert ImageGenerationBackground.from_wire("opaque") is .Opaque
+    let background_opaque=ImageGenerationBackground.Opaque
+    assert background_opaque.wire()=="opaque"
+    assert ImageGenerationBackground.from_wire("auto") is .Auto
+    let background_auto=ImageGenerationBackground.Auto
+    assert background_auto.wire()=="auto"
+    assert ImageGenerationBackground.from_wire("future_fixture") is .Unknown{..}
+    assert ImageGenerationBackground.from_wire("future_fixture").wire()=="future_fixture"
+    assert ImageGenerationFormat.from_wire("png") is .Png
+    let format_png=ImageGenerationFormat.Png
+    assert format_png.wire()=="png"
+    assert ImageGenerationFormat.from_wire("webp") is .Webp
+    let format_webp=ImageGenerationFormat.Webp
+    assert format_webp.wire()=="webp"
+    assert ImageGenerationFormat.from_wire("jpeg") is .Jpeg
+    let format_jpeg=ImageGenerationFormat.Jpeg
+    assert format_jpeg.wire()=="jpeg"
+    assert ImageGenerationFormat.from_wire("gif") is .Gif
+    let format_gif=ImageGenerationFormat.Gif
+    assert format_gif.wire()=="gif"
+    assert ImageGenerationFormat.from_wire("svg") is .Svg
+    let format_svg=ImageGenerationFormat.Svg
+    assert format_svg.wire()=="svg"
+    assert ImageGenerationFormat.from_wire("future_fixture") is .Unknown{..}
+    assert ImageGenerationFormat.from_wire("future_fixture").wire()=="future_fixture"
+    assert ImageGenerationQuality.from_wire("low") is .Low
+    let quality_low=ImageGenerationQuality.Low
+    assert quality_low.wire()=="low"
+    assert ImageGenerationQuality.from_wire("medium") is .Medium
+    let quality_medium=ImageGenerationQuality.Medium
+    assert quality_medium.wire()=="medium"
+    assert ImageGenerationQuality.from_wire("high") is .High
+    let quality_high=ImageGenerationQuality.High
+    assert quality_high.wire()=="high"
+    assert ImageGenerationQuality.from_wire("xhigh") is .Xhigh
+    let quality_xhigh=ImageGenerationQuality.Xhigh
+    assert quality_xhigh.wire()=="xhigh"
+    assert ImageGenerationQuality.from_wire("max") is .Max
+    let quality_max=ImageGenerationQuality.Max
+    assert quality_max.wire()=="max"
+    assert ImageGenerationQuality.from_wire("auto") is .Auto
+    let quality_auto=ImageGenerationQuality.Auto
+    assert quality_auto.wire()=="auto"
+    assert ImageGenerationQuality.from_wire("future_fixture") is .Unknown{..}
+    assert ImageGenerationQuality.from_wire("future_fixture").wire()=="future_fixture"
+    assert ImageGenerationModerationStage.from_wire("input") is .Input
+    let moderation_stage_input=ImageGenerationModerationStage.Input
+    assert moderation_stage_input.wire()=="input"
+    assert ImageGenerationModerationStage.from_wire("output") is .Output
+    let moderation_stage_output=ImageGenerationModerationStage.Output
+    assert moderation_stage_output.wire()=="output"
+    assert ImageGenerationModerationStage.from_wire("unknown") is .Unspecified
+    let moderation_stage_unknown=ImageGenerationModerationStage.Unspecified
+    assert moderation_stage_unknown.wire()=="unknown"
+    assert ImageGenerationModerationStage.from_wire("future_fixture") is .Unknown{..}
+    assert ImageGenerationModerationStage.from_wire("future_fixture").wire()=="future_fixture"
+}
+test "image generation lifecycle and partial envelopes preserve inert text" {
+    let in_progress=ImageGenerationEvent{kind:.InProgress,item_id:"fixture",output_index:0,sequence_number:9007199254740993}
+    let gold_in_progress="{\"type\":\"response.image_generation_call.in_progress\",\"item_id\":\"fixture\",\"output_index\":0,\"sequence_number\":9007199254740993}"
+    assert in_progress.encode()?==gold_in_progress
+    let read_in_progress=ImageGenerationEvent.decode(gold_in_progress)?
+    assert read_in_progress.kind is .InProgress&&read_in_progress.item_id=="fixture"&&read_in_progress.output_index==0u64&&read_in_progress.sequence_number==9007199254740993u64
+    let generating=ImageGenerationEvent{kind:.Generating,item_id:"fixture",output_index:0,sequence_number:9007199254740993}
+    let gold_generating="{\"type\":\"response.image_generation_call.generating\",\"item_id\":\"fixture\",\"output_index\":0,\"sequence_number\":9007199254740993}"
+    assert generating.encode()?==gold_generating
+    let read_generating=ImageGenerationEvent.decode(gold_generating)?
+    assert read_generating.kind is .Generating&&read_generating.item_id=="fixture"&&read_generating.output_index==0u64&&read_generating.sequence_number==9007199254740993u64
+    let completed=ImageGenerationEvent{kind:.Completed,item_id:"fixture",output_index:0,sequence_number:9007199254740993}
+    let gold_completed="{\"type\":\"response.image_generation_call.completed\",\"item_id\":\"fixture\",\"output_index\":0,\"sequence_number\":9007199254740993}"
+    assert completed.encode()?==gold_completed
+    let read_completed=ImageGenerationEvent.decode(gold_completed)?
+    assert read_completed.kind is .Completed&&read_completed.item_id=="fixture"&&read_completed.output_index==0u64&&read_completed.sequence_number==9007199254740993u64
+    for tag in ["response.image_generation_call.in_progress","response.image_generation_call.generating","response.image_generation_call.completed"] {
+        let raw="{\"type\":\"${tag}\",\"item_id\":\"fixture\",\"output_index\":0,\"sequence_number\":9007199254740993,\"vendor\":false}"
+        let ev=ImageGenerationEvent.decode(raw)?
+        assert ev.kind.wire()==tag&&ev.item_id=="fixture"&&ev.output_index==0u64&&ev.sequence_number==9007199254740993u64&&ev.encode()?==raw
+    }
+    let ev=ImageGenerationEvent{kind:.PartialImage{value:ImageGenerationPartial{
+        partial_image_b64:"opaque fixture text",
+        partial_image_index:9007199254740993,
+        background:.Set{value:"future"},
+        output_format:.Clear,
+        quality:.Set{value:"future_quality"},
+        size:.Set{value:""},
+    }},item_id:"fixture",output_index:0,sequence_number:1}
+    let gold="{\"type\":\"response.image_generation_call.partial_image\",\"item_id\":\"fixture\",\"output_index\":0,\"sequence_number\":1,\"partial_image_b64\":\"opaque fixture text\",\"partial_image_index\":9007199254740993,\"background\":\"future\",\"output_format\":null,\"quality\":\"future_quality\",\"size\":\"\"}"
+    assert ev.encode()?==gold
+    let e=ImageGenerationEvent.decode(gold)?
+    let .PartialImage{value:p}=e.kind else {assert false;return}
+    assert p.partial_image_b64=="opaque fixture text"&&p.partial_image_index==9007199254740993u64
+    assert p.background==.Set{value:"future"}&&p.output_format is .Clear&&p.quality==.Set{value:"future_quality"}&&p.size==.Set{value:""}
+    let output=OutputItemEvent.decode("{\"type\":\"response.output_item.added\",\"sequence_number\":0,\"output_index\":0,\"item\":{\"type\":\"image_generation_call\",\"id\":\"fixture\",\"status\":\"in_progress\"}}")?
+    assert output.item is .ImageGenerationCall{..}
+}
+test "image generation rejects malformed documented fields and opaque lookalikes" {
+    for raw in ["{\"type\":\"image_generation_call\",\"id\":\"i\"}","{\"type\":\"image_generation_call\",\"id\":\"i\",\"status\":\"completed\",\"result\":0}","{\"type\":\"image_generation_call\",\"id\":\"i\",\"status\":\"completed\",\"svg_usage\":{\"input_tokens\":-1,\"model\":\"fixture\",\"output_tokens\":0,\"reasoning_tokens\":0,\"total_tokens\":0}}","{\"type\":\"image_generation_call\",\"id\":\"i\",\"status\":\"completed\",\"error\":{\"message\":\"fixture\",\"type\":\"fixture\",\"moderation_details\":{\"categories\":[0],\"moderation_stage\":\"input\"}}}"] {
+        let bad:Option<ImageGenerationCall> = try ImageGenerationCall.decode(raw)
+        assert bad.is_none()
+    }
+    for raw in ["{\"type\":\"response.image_generation_call.partial_image\",\"item_id\":\"i\",\"output_index\":0,\"sequence_number\":1,\"partial_image_b64\":\"fixture\"}","{\"type\":\"response.image_generation_call.partial_image\",\"item_id\":\"i\",\"output_index\":-1,\"sequence_number\":1,\"partial_image_b64\":\"fixture\",\"partial_image_index\":0}","{\"type\":\"response.image_generation_call.partial_image\",\"item_id\":\"i\",\"output_index\":0,\"sequence_number\":1,\"partial_image_b64\":null,\"partial_image_index\":0}"] {
+        let bad:Option<ImageGenerationEvent> = try ImageGenerationEvent.decode(raw)
+        assert bad.is_none()
+    }
+    let item:OutputItem=.Opaque{value:wood.api.wire.parse_object("{\"type\":\"image_generation_call\"}")?}
+    assert (try item.wire()).is_err()
+}

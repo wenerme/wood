@@ -220,3 +220,15 @@ file, network, caller access or execution is provisioned. Independent
 offline Native/WASM verifies a stable request declaration with a disabled
 policy and empty file ID list. Duplicate SDK ToolDefinition aliases remain
 outside this integrated Tool/ToolParam slice.
+
+
+Native Responses image-generation output/replay now exposes a typed call,
+error details, moderation and SVG-usage metadata, all inert wire values.
+Replay requires nullable result/code/param and rejects null nonnullable
+optional details on opt-in validation; tolerant output preserves omission,
+null and future enum values. Four standalone image-generation event codecs
+represent the three lifecycle tags and partial-image payload metadata.
+These do not implement the full stream/event union or media operations.
+An independent importing example tests the portable typed construction path.
+The 136 additional independently asserted SDK declaration/field/variant
+sites exclude duplicate aliases, WebSocket-only and open-string size variants.

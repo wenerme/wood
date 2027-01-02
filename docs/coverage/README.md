@@ -8,7 +8,13 @@
 
 These are pinned SDK AST declaration facts, not unique wire types, endpoint denominators or a completion percentage. Scope/provenance and per-dimension evidence: [inventory](../../fixtures/schema-inventory/README.md). `just schema-inventory` reports actual reviewed claims across declaration, field and variant sites. Unknown passthrough, public raw DOM and metadata do not count as fully typed.
 
-The independently recorded endpoint denominator is 6 Chat, 7 Responses, 2 stable Messages plus 6 P1 batch methods. Current reviewed field-site typed construct/read claims: Chat 108 independently reviewed implemented and 35 partial, 2 typed variant sites; Responses 135 implemented and 46 partial, 11 typed variant sites; Anthropic 72 implemented, 14 partial construct / 16 partial read and 16 typed variant sites (includes prior view evidence). All other field sites unassessed, no declaration marked wholly implemented. These are conservative reviewed evidence claims, not a percent of unique wire fields.
+The independently recorded endpoint denominator is 6 Chat, 7 Responses, 2 stable Messages plus 6 P1 batch methods. The current reviewed implementation counts below are **SDK AST sites**, not unique wire contracts or completion percentages. They intentionally exclude unassessed or partial entries. Run `just schema-inventory` for every dimension and partial/missing counts.
+
+| Implemented sites | Declarations construct/read | Fields construct/read | Variants construct/read |
+|---|---:|---:|---:|
+| OpenAI Chat | 28/28 | 203/207 | 47/47 |
+| OpenAI Responses | 80/80 | 484/524 | 228/224 |
+| Anthropic Messages | 128/128 | 507/532 | 337/337 |
 
 Initial DTO prototype coverage is intentionally separated from the broad inventory:
 
