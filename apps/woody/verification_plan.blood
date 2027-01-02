@@ -1,0 +1,187 @@
+namespace wood.app.woody
+
+@derive(Copy)
+priv enum VerifyRegistryError { Invalid, Limit }
+
+/// Metadata projection of the existing WASM verification registry. The
+/// repository's wasm-plan/wasm-test interpreter remains authoritative for
+/// validation of assertion bodies, ABI, actual builds and host execution.
+priv struct VerifyRegistryRow {
+    group:str
+    artifact:str
+    entrypoint:str
+    mode:str
+    host_only:bool
+}
+
+@derive(std.Json)
+priv struct VerifyWasmTarget {
+    pub group:str
+    pub artifact:str
+    pub entrypoint:str
+    pub mode:str
+    pub host_only:bool
+    pub package_name:Option<str>
+}
+
+/// Advisory selection only. No test execution, build, Git invocation or
+/// reduction of the full native/repository-wide CI contract.
+@derive(std.Json)
+priv struct VerificationPlan {
+    pub schema_version:u64
+    pub impact:WorkspaceImpact
+    pub native_scope:str
+    pub default_ci:str
+    pub wasm_scope:str
+    pub wasm_reason:str
+    pub registry_count:u64
+    pub unresolved_artifacts:Vec<str>
+    pub wasm_targets:Vec<VerifyWasmTarget>
+}
+
+priv fn verify_registry_token(value:str)->bool {
+    if value.is_empty(){return false}
+    let first=true
+    for unit in std.utf16.utf8_to_utf16(value){
+        let letter=unit>=97u16&&unit<=122u16
+        if first{
+            if !letter{return false};first=false
+        }else if !letter && !(unit>=48u16&&unit<=57u16) && unit!=45u16{return false}
+    }
+    true
+}
+
+priv fn verify_registry_identifier(value:str)->bool {
+    if value.is_empty(){return false}
+    let first=true
+    for unit in std.utf16.utf8_to_utf16(value){
+        let letter=(unit>=65u16&&unit<=90u16)||(unit>=97u16&&unit<=122u16)||unit==95u16
+        if first{
+            if !letter{return false};first=false
+        }else if !letter && !(unit>=48u16&&unit<=57u16){return false}
+    }
+    true
+}
+
+priv fn verify_registry_entrypoint(value:str)->bool {
+    if !value.starts_with("wood.examples."){return false}
+    let count=0u64
+    for segment in value.split("."){
+        if !verify_registry_identifier(segment){return false}
+        count=count+1u64
+    }
+    count>=4u64
+}
+
+priv fn decode_verify_registry(text:str)->Vec<VerifyRegistryRow> fails {VerifyRegistryError}{
+    if text.len()>262144u64{fail .Limit}
+    let rows=Vec.new<VerifyRegistryRow>()
+    let artifacts=std.Set.new<str>()
+    for line in text.split("\n"){
+        if line.is_empty() || line.starts_with("#"){continue}
+        if line.len()>4096u64 || rows.len()>=512u64{fail .Limit}
+        for unit in std.utf16.utf8_to_utf16(line){
+            if unit<32u16 || unit>126u16{fail .Invalid}
+        }
+        let fields=line.split("|")
+        if fields.len()!=6u64{fail .Invalid}
+        let group=fields[0]
+        let artifact=fields[1]
+        let entrypoint=fields[2]
+        let mode=fields[3]
+        let exported=fields[4]
+        let assertions=fields[5]
+        if !verify_registry_token(group) || !verify_registry_token(artifact) || !verify_registry_entrypoint(entrypoint){fail .Invalid}
+        if mode!="freestanding" && mode!="wasi"{fail .Invalid}
+        // Only validate the metadata needed for reliable selection. The full
+        // assertion grammar and expected host values are not interpreted.
+        if exported.is_empty() || assertions.is_empty() || artifacts.contains(artifact){fail .Invalid}
+        let host_only=assertions=="-"
+        if host_only && (group!="browser" || mode!="freestanding" || exported!="-"){fail .Invalid}
+        artifacts.insert(artifact.clone())
+        rows.push(VerifyRegistryRow{group:group.clone(),artifact:artifact.clone(),entrypoint:entrypoint.clone(),mode:mode.clone(),host_only:host_only})
+    }
+    if rows.is_empty(){fail .Invalid}
+    rows
+}
+
+priv fn verify_target_package(graph:WorkspaceGraph,entrypoint:str)->Option<str>{
+    // Registry entrypoints follow package-name plus one final function
+    // segment. Never infer a target from a prefix or group alone.
+    for member in graph.members{
+        if member.dir.starts_with("examples/") && entrypoint.starts_with("${member.name}."){
+            if entrypoint.split(".").len()==member.name.split(".").len()+1u64{
+                return .Some(member.name.clone())
+            }
+        }
+    }
+    .None
+}
+
+priv fn verification_plan(graph:WorkspaceGraph,impact:WorkspaceImpact,rows:Vec<VerifyRegistryRow>)->VerificationPlan{
+    let affected=std.Set.new<str>()
+    for name in impact.affected{affected.insert(name.clone())}
+    let unresolved=Vec.new<str>()
+    let targets=Vec.new<VerifyWasmTarget>()
+    for row in rows{
+        let owner=verify_target_package(graph,row.entrypoint)
+        if owner.is_none(){unresolved.push(row.artifact.clone())}
+        targets.push(VerifyWasmTarget{
+            group:row.group.clone(),
+            artifact:row.artifact.clone(),
+            entrypoint:row.entrypoint.clone(),
+            mode:row.mode.clone(),
+            host_only:row.host_only,
+            package_name:owner,
+        })
+    }
+    let all=impact.mode!="packages" || !unresolved.is_empty()
+    let selected=Vec.new<VerifyWasmTarget>()
+    // Registry ordering is authoritative; no group heuristic.
+    for target in targets{
+        let include=all
+        if target.package_name is .Some(name){if affected.contains(name){include=true}}
+        if include{selected.push(target.clone())}
+    }
+    let reason=if impact.mode!="packages"{"global-paths"}else if !unresolved.is_empty(){"unmapped-entrypoint"}else{"affected-packages"}
+    VerificationPlan{
+        schema_version:1u64,
+        impact:impact.clone(),
+        native_scope:"all",
+        default_ci:"just ci",
+        wasm_scope:if all{"all"}else{"packages"},
+        wasm_reason:reason,
+        registry_count:rows.len(),
+        unresolved_artifacts:move unresolved,
+        wasm_targets:move selected,
+    }
+}
+
+priv fn verify_plan_inner(temp:str,workspace:str,blood:str,paths:Vec<str>)->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Process,std.sys.Stdio} fails {std.sys.IoError,ScriptRunError,VerifyRegistryError}{
+    if paths.is_empty(){fail ScriptRunError.InvalidPath}
+    let snapshot=read_workspace_snapshot(temp,workspace,blood)?
+    let bytes=std.sys.Fs.read_regular_bounded_nofollow(std.path.join(snapshot.root,"scripts/wasm-targets.txt"),262145u64)?
+    if bytes.len()>262144u64{fail VerifyRegistryError.Limit}
+    let text=bytes.to_str() catch {_=>fail VerifyRegistryError.Invalid}
+    let registry=decode_verify_registry(text)?
+    let impact=workspace_impact(snapshot.graph,paths)?
+    let plan=verification_plan(snapshot.graph,impact,registry)
+    let encoded=std.json.encode(plan)
+    std.sys.Stdio.write_out("$encoded\n")?
+    0u8
+}
+
+priv fn run_verify_command(command:VerifyCommand)->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Process,std.sys.Stdio}{
+    let .Plan{workspace,blood,path}=command else{return 2u8}
+    let temp=std.test.TempDir.new_in("/tmp","woody-verify") catch {_=>{std.sys.Stdio.eprintln("woody verify: temporary environment unavailable");return 1u8}}
+    let result=verify_plan_inner(temp.path(),workspace,blood,path) catch {
+        ScriptRunError.Compiler=>{std.sys.Stdio.eprintln("woody verify: expected pinned Blood 0.0.30");2u8},
+        ScriptRunError.Metadata|ScriptRunError.UnsupportedDependency=>{std.sys.Stdio.eprintln("woody verify: invalid Blood workspace metadata");2u8},
+        ScriptRunError.Limit|VerifyRegistryError.Limit=>{std.sys.Stdio.eprintln("woody verify: metadata limit exceeded");2u8},
+        ScriptRunError.InvalidPath|ScriptRunError.DuplicateDependency=>{std.sys.Stdio.eprintln("woody verify: invalid or missing changed path");2u8},
+        VerifyRegistryError.Invalid=>{std.sys.Stdio.eprintln("woody verify: invalid WASM registry metadata");2u8},
+        std.sys.IoError{..}=>{std.sys.Stdio.eprintln("woody verify: could not inspect local workspace or registry");1u8},
+    }
+    std.test.TempDir.close_quiet(move temp)
+    result
+}

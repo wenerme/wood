@@ -1,0 +1,33 @@
+namespace wood.examples.query_jsonl
+
+priv service Count {
+    fn count()->u64;
+}
+priv layer wood.query.jsonl.RecordSink.Exact:wood.query.jsonl.RecordSink,Count {
+    let counter:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0u64)
+    fn record(bytes:[u8]) fails {wood.query.jsonl.SinkError} {
+        let text=std.bytes.to_str(bytes) catch {_=>fail .Failed}
+        if text!="{\"keep\":true,\"text\":\"雪\",\"n\":9007199254740993}\r\n" {fail .Failed}
+        std.sync.Shared.with_mutex<u64,()>(counter,|mut c:u64|{c=c+1u64})
+    }
+    fn count()->u64 {std.sync.Shared.with_mutex<u64,u64>(counter,|mut c:u64|->u64{c})}
+}
+@export("wood_query_jsonl_smoke")
+pub fn wood_query_jsonl_smoke()->u32 {
+    let valid:Option<bool>=try {
+        let query=wood.json.parse(r#"{"keep":true}"#)?
+        let predicate=wood.query.doc.compile(query)?
+        let filter=wood.query.jsonl.Filter.new(move predicate,256u64)?
+        let input=std.bytes.of_str("{\"keep\":true,\"text\":\"雪\",\"n\":9007199254740993}\r\n{\"keep\":false}")
+        provide {wood.query.jsonl.RecordSink.Exact} {
+            for i in 0u64..input.len() {filter.push(input.view_of()[i..i+1u64])?}
+            let early=Count.count()==1u64
+            filter.finish()?
+            early && Count.count()==1u64 && filter.is_closed()
+        }
+    }
+    if valid==.Some(true){1u32}else{0u32}
+}
+test "independent JSONL consumer receives bytes before EOF" {
+    assert wood_query_jsonl_smoke()==1u32
+}

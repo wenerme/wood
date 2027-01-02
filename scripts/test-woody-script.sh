@@ -108,6 +108,40 @@ test ! -s "$work/err"
 grep -q '"command":"info"' "$work/out"
 grep -q '"test_deps":' "$work/out"
 test ! -s "$work/err"
+# Selection is advisory: real native graph results are machine-readable, and
+# deleted paths require no filesystem existence. Full workspace gates remain.
+"$WOOD_WOODY_BINARY" workspace affected --path pkg/api/openai/operations/deleted-old.blood >"$work/out" 2>"$work/err"
+grep -q '"mode":"packages"' "$work/out"
+grep -Fq '"direct":["wood.api.openai.operations"]' "$work/out"
+test ! -s "$work/err"
+"$WOOD_WOODY_BINARY" workspace affected --path pkg/api/openai/old.blood --path pkg/api/anthropic/new.blood >"$work/out" 2>"$work/err"
+grep -q '"mode":"packages"' "$work/out"
+grep -Fq '"direct":["wood.api.anthropic","wood.api.openai"]' "$work/out"
+test ! -s "$work/err"
+"$WOOD_WOODY_BINARY" workspace affected --path package.lock >"$work/out" 2>"$work/err"
+grep -q '"mode":"all"' "$work/out"
+grep -Fq '"global_paths":["package.lock"]' "$work/out"
+test ! -s "$work/err"
+code=0
+"$WOOD_WOODY_BINARY" workspace affected --path pkg/api/../query/a.blood >"$work/out" 2>"$work/err" || code=$?
+test "$code" = 2
+test ! -s "$work/out"
+# Advisory selection never replaces the full native/CI policy.
+"$WOOD_WOODY_BINARY" verify plan --path pkg/api/openai/operations/deleted-old.blood >"$work/out" 2>"$work/err"
+grep -Fq '"native_scope":"all"' "$work/out"
+grep -Fq '"default_ci":"just ci"' "$work/out"
+grep -Fq '"wasm_scope":"packages"' "$work/out"
+grep -Fq '"artifact":"typed-openai-operations"' "$work/out"
+test ! -s "$work/err"
+"$WOOD_WOODY_BINARY" verify plan --path package.lock >"$work/out" 2>"$work/err"
+grep -Fq '"wasm_scope":"all"' "$work/out"
+grep -Fq '"wasm_reason":"global-paths"' "$work/out"
+grep -Fq '"artifact":"woctl-browser"' "$work/out"
+test ! -s "$work/err"
+code=0
+"$WOOD_WOODY_BINARY" verify plan --path ../invalid.blood >"$work/out" 2>"$work/err" || code=$?
+test "$code" = 2
+test ! -s "$work/out"
 # No cache directory is created inside the original checkout.
 cache_inside="$root/.woody-script-cache-must-not-exist"
 test ! -e "$cache_inside"

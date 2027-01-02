@@ -1,0 +1,55 @@
+namespace wood.app.woody
+
+priv layer wood.query.jsonl.RecordSink.Stdout:wood.query.jsonl.RecordSink needs {std.sys.Stdio} {
+    fn record(bytes:[u8]) fails {wood.query.jsonl.SinkError} {
+        std.sys.Stdio.write_out_no_sigpipe(bytes) catch {
+            std.sys.IoError{kind:.BrokenPipe,..}=>fail .Cancelled,
+            _=>fail .Failed,
+        }
+    }
+}
+
+priv fn jsonl_diagnostic(error:wood.query.jsonl.Error)->u8 needs {std.sys.Stdio} {
+    let (code,line)=match error {
+        .InvalidLimit=>("invalid_limit",0u64),
+        .Closed=>("closed",0u64),
+        .RecordCounterLimit=>("record_counter_limit",0u64),
+        .LineLimit{line,..}=>("line_limit",line),
+        .InvalidUtf8{line}=>("invalid_utf8",line),
+        .InvalidRecord{line}=>("invalid_record",line),
+        .Evaluation{line}=>("evaluation",line),
+        .SinkFailed{line}=>("output_failed",line),
+        .Cancelled{line}=>("cancelled",line),
+    }
+    let b=std.json.object()
+    b.push("format",.Str{value:"wood.query.jsonl.diagnostic/1"})
+    b.push("code",.Str{value:code.clone()})
+    if line>0u64{b.push("line",.Number{value:std.json.Number{text:std.text.show(line)}})}
+    std.sys.Stdio.eprintln(b.finish().encode())
+    if error is .Cancelled{130u8}else{2u8}
+}
+
+/// Query file uses the existing bounded no-follow JSON file admission.
+/// Input is explicitly stdin (shell redirection is supported), consumed
+/// incrementally and never read until the query compiles successfully.
+priv fn filter_document_jsonl(query_path:str,input_path:str)->u8 needs {std.sys.Stdio,std.sys.Fs} {
+    if input_path!="-" {return query_error("input","JSONL filter requires --input -")}
+    if query_path=="-" {return query_error("input","Query and JSONL input cannot both use stdin")}
+    let query=read_query_json(query_path) catch {e=>return query_error("query",std.text.show(e))}
+    let expr=wood.query.doc.lower(query) catch {e=>return query_error("lower",std.text.show(e))}
+    let predicate=wood.query.eval.compile(expr) catch {e=>return query_error("compile",std.text.show(e))}
+    let filter=wood.query.jsonl.Filter.new(move predicate,wood.query.jsonl.MAX_LINE_BYTES) catch {e=>return jsonl_diagnostic(e)}
+    provide {wood.query.jsonl.RecordSink.Stdout} {
+        loop {
+            let buffer=std.bytes.Bytes.new()
+            let count=std.sys.Stdio.read_in_max(mut buffer,65536u64) catch {std.sys.IoError{..}=>return query_error("input","JSONL input read failed")}
+            if count!=buffer.len() || count>65536u64{return query_error("input","Invalid JSONL stream read")}
+            if count==0u64 {
+                filter.finish() catch {e=>return jsonl_diagnostic(e)}
+                return 0u8
+            }
+            let bytes=buffer.into_vec()
+            filter.push(bytes.view_of()) catch {e=>return jsonl_diagnostic(e)}
+        }
+    }
+}

@@ -1,0 +1,57 @@
+namespace common.woctl
+
+priv layer wood.service.search.Engine.Fixture:wood.service.search.Engine {
+    fn search(request:wood.service.search.Request)->wood.service.search.Response fails {wood.service.Error} {
+        let records=[wood.service.search.Item{url:"https://fixture.test/wood",title:.Set("Wood"),summary:.Set("portable typed tools")},
+            wood.service.search.Item{url:"https://fixture.test/blood",title:.Set("Blood"),summary:.Set("portable language")}]
+        let matched=Vec.new<wood.service.search.Item>()
+        let skipped=0u64
+        for record in records {
+            let .Set{value}=record.summary else {continue}
+            if value.contains(request.query) {
+                if skipped<request.offset{skipped=skipped+1u64}
+                else if matched.len()<request.limit {matched.push(record.clone())}
+            }
+        }
+        wood.service.search.Response{items:move matched}
+    }
+}
+priv layer wood.config.Store.SearchFixture:wood.config.Store {
+    fn load()->wood.config.Document fails {wood.config.StoreError} {
+        wood.config.Document{current_context:"local",defaults:[],profiles:[wood.config.Profile{name:"local",entries:[]}]}
+    }
+    fn save(_document:wood.config.Document) fails {wood.config.StoreError} {assert false;fail .Unavailable}
+}
+priv fn search_buffer()->wood.cli.io.BufferConfig {
+    wood.cli.io.BufferConfig{input:[255u8],read_chunk_bytes:1u64,stdout_limit:8192u64,stderr_limit:8192u64}
+}
+
+test "woctl search explicitly invokes selected typed local service and preserves pagination" {
+    let environment=std.sys.EnvMap.from_in(.Exact,[])?
+    provide {wood.cli.io.Stdio.Buffered(search_buffer()),wood.config.Store.SearchFixture,wood.service.search.Engine.Fixture,wood.service.Runtime.Search("docs")} {
+        assert run(["search","portable","--service","docs","--limit","1","--offset","1"],environment,local_catalog(),"local")?==0u8
+        assert run(["search","portable","--service","wrong"],environment,local_catalog(),"local")?==2u8
+        let captured=wood.cli.io.Capture.snapshot()
+        let expected=r#"{"items":[{"url":"https://fixture.test/blood","title":"Blood","summary":"portable language"}]}"#
+        expected.push("\n")
+        assert std.bytes.to_str(captured.stdout.view_of())?==expected
+        assert std.bytes.to_str(captured.stderr.view_of())?=="unknown service\n"
+        assert captured.stdin_remaining==1u64
+    }
+    assert service_executes_runtime(["search","portable","--service","docs"],environment)
+}
+
+test "search invalid input is refused before touching runtime and response extensions are retained" {
+    let environment=std.sys.EnvMap.from_in(.Exact,[])?
+    let raw=std.json.Value.parse(r#"{"items":[{"url":"fixture","vendor":1.00e+2}],"unknown":9007199254740993}"#)?
+    let expected=r#"{"items":[{"url":"fixture","vendor":1.00e+2}],"unknown":9007199254740993}"#
+    expected.push("\n")
+    assert search_output(raw).stdout==expected
+    assert search_output(.Null).code==1u8
+    let absent:Option<str>=.None
+    assert (try {let _=search_declaration(absent,"query",10u64,0u64)?;false} catch {wood.service.Error.InvalidInput=>true,_=>?})
+    assert (try {let _=search_declaration(.Some("docs")," ",10u64,0u64)?;false} catch {wood.service.Error.InvalidInput=>true,_=>?})
+    assert (try {let _=search_declaration(.Some("docs"),"query",0u64,0u64)?;false} catch {wood.service.Error.InvalidInput=>true,_=>?})
+    assert !service_executes_runtime(["search","query"],environment)
+    assert !service_executes_runtime(["search","query","--service","docs","--limit","0"],environment)
+}

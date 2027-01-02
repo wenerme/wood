@@ -1,6 +1,6 @@
 # Development roadmap
 
-Wood's long-term goals remain Schema First, Grammar First, Service First,
+Wood's long-term goals remain Schema First, Declarative First, Grammar First, Service First,
 Library First, Blood-native, Reference-driven Development, Portable by
 Design, Dogfooding, Minimal Runtime Dependencies, Developer Productivity
 and Capability Completion.
@@ -25,6 +25,12 @@ updated status dashboard.
 These are coordinated tracks, not prerequisites that block one another.
 Milestone acceptance is a verified usable workflow, not the number of types,
 files or commits. Record unresolved limits before migrating defaults.
+
+## Declarative First (parallel priority)
+
+- Simplify ordinary HTTP declarations, predictable API-base URL joining and absolute overrides, deterministic composition and explicit origin isolation. Preserve the current operation path.
+- Move WeCom optional client into its provider domain; validate typed and direct requests through shared token/error handling. Prove OpenAI direct and typed use, Anthropic Messages/Count Tokens, and Google GenerateContent/Interactions through offline consumer workflows.
+- Follow [ADR 0016](../.agents/adr/0016-declarative-first.md); demonstrate actual compiled before/after examples and keep Schema First/C0–C5 moving.
 
 ## Continue independent foundations
 

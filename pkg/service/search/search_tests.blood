@@ -1,0 +1,47 @@
+namespace wood.service.search
+
+priv layer Engine.Offline:Engine {
+    fn search(request:Request)->Response fails {wood.service.Error} {
+        let all=[Item{url:"https://fixture.test/wood",title:.Set("Wood"),summary:.Set("Typed portable service")},
+            Item{url:"https://fixture.test/blood",title:.Set("Blood"),summary:.Set("Typed language")}]
+        let matched=Vec.new<Item>()
+        let skipped=0u64
+        for item in all {
+            let .Set{value}=item.summary else {continue}
+            if value.contains(request.query) {
+                if skipped<request.offset{skipped=skipped+1u64}
+                else if matched.len()<request.limit {matched.push(item.clone())}
+            }
+        }
+        Response{items:move matched}
+    }
+}
+
+test "typed local search adapter uses selected service and returns paged offline matches" {
+    provide {Engine.Offline,wood.service.Runtime.Search("fixture")} {
+        let request=Request{query:"Typed",limit:1u64,offset:1u64}
+        let raw=wood.service.invoke(request.call("fixture")?)?
+        assert raw.encode()==r#"{"items":[{"url":"https://fixture.test/blood","title":"Blood","summary":"Typed language"}]}"#
+        let response=decode_response(raw)?
+        assert response.items.len()==1u64 && response.items[0].url=="https://fixture.test/blood"
+        let schema=wood.service.describe("fixture")?
+        let .Some(op)=schema.find("search") else {assert false;return}
+        assert op.read_only
+        assert (try {let _=wood.service.invoke(request.call("wrong")?)?;false} catch {wood.service.Error.UnknownService=>true,_=>?})
+    }
+}
+
+test "search minimal request and open normalized response admission are explicit" {
+    let request=Request{query:"雪",limit:10u64,offset:0u64}
+    assert request.call("fixture")?.input.encode()==r#"{"query":"雪","limit":10,"offset":0}"#
+    for invalid in [Request{query:" ",limit:10u64,offset:0u64},Request{query:"q",limit:0u64,offset:0u64},Request{query:"q",limit:9007199254740992u64,offset:0u64}] {
+        assert (try {let _=invalid.call("fixture")?;false} catch {wood.service.Error.InvalidInput=>true,_=>?})
+    }
+    let wire=r#"{"items":[{"url":"https://fixture.test/one","title":"Result","score":1.00e+2,"metadata":{"n":9007199254740993},"highlights":["line"],"vendor":true}],"nextCursor":"opaque","raw":{"unknown":null},"extension":false}"#
+    let raw=std.json.Value.parse(wire)?
+    let result=decode_response(raw)?
+    assert result.items[0].title==.Set("Result") && raw.encode()==wire
+    for invalid in [r#"{}"#,r#"{"items":null}"#,r#"{"items":[{"url":null}]}"#,r#"{"items":[{"url":"text","title":null}]}"#,r#"{"items":[{"url":"text","highlights":[1]}]}"#,r#"{"items":[{"url":"text","vendor":1,"vendor":2}]}"#] {
+        assert (try {validate_response(std.json.Value.parse(invalid)?)?;false} catch {wood.service.Error.InvalidOutput=>true,_=>?})
+    }
+}

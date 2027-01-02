@@ -110,6 +110,22 @@ remote execution service. Concurrent edits to the original trusted source
 are not a transactional snapshot; rerun after edits if staging detects a
 metadata change.
 
+### Changed-package selection
+
+`woody workspace affected --path pkg/api/openai/chat/request.blood --path pkg/api/anthropic/messages/request.blood` emits versioned JSON with `mode`, `direct`, `affected` and `global_paths`. It reads the pinned compiler's native workspace graph, uses the nearest nested package directory as each file's owner, and includes transitive consumers through both runtime and test dependency edges. Package names remain in native graph order.
+
+Supply the **complete** list of changed paths, including both the deleted and added paths for renames and the old path for a deletion. Paths are repository-relative, not filesystem probes; no Git invocation or implicit diff base is used. An empty CLI path list, absolute path, dot component or ambiguous separator is invalid.
+
+Changes to any `package.blood`, or paths not owned by a current package (including the workspace manifest, lock file, CI, repository-wide scripts or fixtures), widen the result to `mode: "all"`, with every current workspace member in `affected`. A pure package-local change returns `mode: "packages"`. This is conservative package selection, not a guarantee that every non-package-specific verification is redundant: repository-level gates, reference fixtures and independent WASM/build checks remain necessary. No verification coverage is reduced by this command.
+
+### Advisory verification plans
+
+`woody verify plan --path pkg/api/openai/chat/request.blood` produces versioned JSON describing the existing native-graph impact, the full native policy (`native_scope: "all"`), the unchanged default repository verification command (`default_ci: "just ci"`), and selected WASM targets. Supply all changed paths exactly as for `workspace affected`.
+
+The command reads `scripts/wasm-targets.txt` as bounded declarative metadata, matches each entrypoint's package name exactly against a current example package in Blood's graph, and retains affected targets in registry order. `wasm_scope: "all"` widens to every registered target for global paths or an unmapped entrypoint. `unresolved_artifacts` reports mappings that need review; `host_only: true` marks browser-only targets requiring their own host checks. Malformed selection metadata produces an error instead of a partial plan.
+
+The plan never invokes Git, runs a target workspace script, builds an artifact, or executes a check. It is an advisory subset for development iteration, **not a replacement for full CI**. `scripts/wood wasm-plan` and `wasm-test` remain authoritative for registry assertion grammar, build arguments and Wasmtime results. Native tests, package-boundary checks, generation/reference checks, browser verification, and normal full CI remain unchanged.
+
 ## MiniQuery inspection, evaluation and formatting
 
     woody lang miniquery parse "CASE WHEN a > 0 THEN a*2 ELSE 0 END"
@@ -143,3 +159,7 @@ lexical label names for the supported scoped subset. Generation validates bindin
 the grammar code or the compiled hooks. The generated module and the
 developer's separately written hooks must be compiled together. See
 [semantic fixture and limitations](../tools/peg-semantic/README.md).
+
+## Streaming document filters
+
+`woody query doc filter --query query.json --input - < records.jsonl` compiles the predicate once and emits matching original JSONL records before EOF. Input is bounded per record; malformed records fail explicitly. The portable library `wood.query.jsonl` separates incremental byte framing from the output sink.

@@ -82,6 +82,28 @@ priv enum WorkspaceCommand {
         @cli.Command(positional:true)
         name:str
     }
+    @cli.Command(help:"Select changed local packages and all transitive dependents as JSON")
+    Affected {
+        @cli.Command(help:"Wood checkout root",default:".")
+        workspace:str
+        @cli.Command(help:"Pinned Blood compiler; otherwise discover local release or PATH",default:"")
+        blood:str
+        @cli.Command(help:"Repository-relative changed path; repeat for all changes including both sides of renames")
+        path:Vec<str>
+    }
+}
+
+@derive(cli.Command)
+priv enum VerifyCommand {
+    @cli.Command(help:"Plan advisory changed-package WASM targets; full native and CI checks remain required")
+    Plan {
+        @cli.Command(help:"Wood checkout root",default:".")
+        workspace:str
+        @cli.Command(help:"Pinned Blood compiler; otherwise discover local release or PATH",default:"")
+        blood:str
+        @cli.Command(help:"Repository-relative changed path; repeat for all changes including both sides of renames")
+        path:Vec<str>
+    }
 }
 
 @derive(cli.Command)
@@ -97,6 +119,9 @@ priv enum Command {
 
     @cli.Command(help:"Inspect native workspace package metadata")
     Workspace { command:WorkspaceCommand }
+
+    @cli.Command(help:"Plan repository verification using native workspace metadata")
+    Verify { command:VerifyCommand }
 
     @cli.Command(help: "Run a trusted local Blood script with explicit offline local dependencies")
     Run {
@@ -185,6 +210,7 @@ priv fn run_command(selected: Command) -> u8 needs {std.sys.Stdio, std.sys.Fs} f
         .Lang {command} => run_lang(command)?,
         .Run {..} => {std.sys.Stdio.eprintln("woody run requires a native process host");2u8},
         .Workspace {..} => {std.sys.Stdio.eprintln("woody workspace requires a native process host");2u8},
+        .Verify {..} => {std.sys.Stdio.eprintln("woody verify requires a native process host");2u8},
         .RetryDelay {attempt} => retry_delay(attempt)?,
         .ApiInfo {api_type} => api_info(api_type)?,
         .ProtocolRoundtrip {document_kind} => protocol_roundtrip(document_kind)?,
@@ -206,6 +232,11 @@ pub fn main() -> u8 needs {std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proce
         let options=parse_options(args) catch {usage=>{return cli.report(usage)}}
         let .Workspace{command}=options.command else{return 2u8}
         return run_workspace_command(command)
+    }
+    if args.len()>0u64&&args[0]=="verify"{
+        let options=parse_options(args) catch {usage=>{return cli.report(usage)}}
+        let .Verify{command}=options.command else{return 2u8}
+        return run_verify_command(command)
     }
     run(args)?
 }

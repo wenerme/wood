@@ -1,0 +1,59 @@
+namespace wood.app.woody
+
+priv fn verification_fixture()->WorkspaceGraph fails {ScriptRunError}{
+    decode_workspace_graph(r#"{"schema_version":1,"ok":true,"command":"graph","workspace":true,"root":"/fixture","toolchain":"0.0.30","members":[{"name":"wood.retry","dir":"pkg/retry","version":"0.1.0","deps":[],"test_deps":[]},{"name":"wood.peg","dir":"pkg/peg","version":"0.1.0","deps":[],"test_deps":[]},{"name":"wood.examples.retry_wasm","dir":"examples/retry-wasm","version":"0.1.0","deps":[{"name":"wood.retry","kind":"workspace","target":"wood.retry"}],"test_deps":[]},{"name":"wood.examples.peg_parse_probe","dir":"examples/peg-parse-probe","version":"0.1.0","deps":[{"name":"wood.peg","kind":"workspace","target":"wood.peg"}],"test_deps":[{"name":"wood.retry","kind":"workspace","target":"wood.retry"}]},{"name":"wood.examples.woctl_browser","dir":"examples/woctl-browser","version":"0.1.0","deps":[],"test_deps":[]}]}"#,"/fixture")?
+}
+
+priv fn verification_registry_fixture()->str{
+    "# projection only\npeg|peg-parse|wood.examples.peg_parse_probe.wood_peg_parse_probe|freestanding|wood_peg_parse_probe|-:1\ncore|retry|wood.examples.retry_wasm.wood_retry_delay_ms|freestanding|wood_retry_delay_ms|0:250;3:2000\nbrowser|woctl-browser|wood.examples.woctl_browser.run|freestanding|-|-\n"
+}
+
+test "verification plan uses exact affected example packages and registry order"{
+    let graph=verification_fixture()?
+    let rows=decode_verify_registry(verification_registry_fixture())?
+    let impact=workspace_impact(graph,["pkg/retry/removed.blood"])?
+    let plan=verification_plan(graph,impact,rows)
+    assert plan.schema_version==1u64 && plan.registry_count==3u64
+    assert plan.native_scope=="all" && plan.default_ci=="just ci"
+    assert plan.wasm_scope=="packages" && plan.wasm_reason=="affected-packages"
+    assert plan.wasm_targets.len()==2u64 && plan.unresolved_artifacts.is_empty()
+    assert plan.wasm_targets[0].artifact=="peg-parse" && plan.wasm_targets[1].artifact=="retry"
+    assert plan.wasm_targets[0].package_name==.Some("wood.examples.peg_parse_probe")
+    assert !plan.wasm_targets[0].host_only
+    let only=verification_plan(graph,workspace_impact(graph,["examples/woctl-browser/main.blood"])?,rows)
+    assert only.wasm_targets.len()==1u64 && only.wasm_targets[0].host_only
+    assert only.wasm_targets[0].artifact=="woctl-browser"
+}
+
+test "verification plan widens global paths and uncertain package mappings"{
+    let graph=verification_fixture()?
+    let rows=decode_verify_registry(verification_registry_fixture())?
+    let global_plan=verification_plan(graph,workspace_impact(graph,["scripts/wasm-targets.txt"])?,rows)
+    assert global_plan.wasm_scope=="all" && global_plan.wasm_reason=="global-paths"
+    assert global_plan.wasm_targets.len()==3u64 && global_plan.wasm_targets[2].host_only
+    let uncertain=verification_registry_fixture()
+    uncertain.push("core|unknown|wood.examples.retry_wasm.extra.run|freestanding|run|-:1\n")
+    let unknown_rows=decode_verify_registry(uncertain)?
+    let uncertain_plan=verification_plan(graph,workspace_impact(graph,["pkg/peg/peg.blood"])?,unknown_rows)
+    assert uncertain_plan.wasm_scope=="all" && uncertain_plan.wasm_reason=="unmapped-entrypoint"
+    assert uncertain_plan.unresolved_artifacts==["unknown"] && uncertain_plan.wasm_targets.len()==4u64
+    assert uncertain_plan.wasm_targets[3].package_name.is_none()
+}
+
+test "verification registry projection refuses malformed and duplicate metadata"{
+    let valid="core|retry|wood.examples.retry_wasm.wood_retry_delay_ms|freestanding|wood_retry_delay_ms|0:250"
+    let malformed:Result<Vec<VerifyRegistryRow>,VerifyRegistryError> =try decode_verify_registry("core|retry|wood.examples.retry_wasm.wood_retry_delay_ms|bogus|run|-:1")
+    assert malformed is .Err(.Invalid)
+    let duplicate:Result<Vec<VerifyRegistryRow>,VerifyRegistryError> =try decode_verify_registry("$valid\n$valid\n")
+    assert duplicate is .Err(.Invalid)
+    let truncated:Result<Vec<VerifyRegistryRow>,VerifyRegistryError> =try decode_verify_registry("core|retry|wood.examples.retry_wasm.wood_retry_delay_ms|freestanding")
+    assert truncated is .Err(.Invalid)
+    let empty:Result<Vec<VerifyRegistryRow>,VerifyRegistryError> =try decode_verify_registry("# nothing\n")
+    assert empty is .Err(.Invalid)
+}
+
+test "verification plan command requires explicit repeated changed paths"{
+    let options=parse_options(["verify","plan","--path","pkg/peg/old.blood","--path","pkg/peg/new.blood"])?
+    let .Verify{command:.Plan{path,..}}=options.command else{assert false;return}
+    assert path==["pkg/peg/old.blood","pkg/peg/new.blood"]
+}

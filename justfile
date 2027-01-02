@@ -115,6 +115,9 @@ reference-test: build-woody
     node tools/peg-wode-search-wrapper/prepare-reference.mjs
     node tools/peg-wode-search-wrapper/oracle.mjs
 
+query-jsonl-test: build-woody
+    python3 scripts/check-query-jsonl.py target/woody
+
 # Native script host smoke; caller supplies external pinned compiler/cache.
 woody-script-test: build-woody
     ./scripts/test-woody-script.sh

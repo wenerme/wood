@@ -153,6 +153,17 @@ priv enum Command {
         @cli.Command(positional: true)
         name: str
     }
+    @cli.Command(help:"Search through an explicitly selected configured service (no default provider)")
+    Search {
+        @cli.Command(positional:true)
+        query:str
+        @cli.Command(long:"service",help:"Explicit configured search service ID")
+        service_id:Option<str>
+        @cli.Command(help:"Positive result count",default:"10")
+        limit:u64
+        @cli.Command(help:"Nonnegative result offset",default:"0")
+        offset:u64
+    }
     @cli.Command(help: "Calculate retry delay through a service")
     RetryDelay {
         @cli.Command(positional: true)
@@ -377,7 +388,7 @@ priv fn backend_matches(selected: wood.config.SelectedContext, environment: std.
 pub fn service_context(args: Vec<str>, environment: std.sys.EnvMap) -> Option<wood.config.SelectedContext> needs {wood.config.Store} fails {cli.Usage, wood.config.Error, wood.config.StoreError} {
     let options = wood.cli.parse.parse<Options>(args.clone(), environment.clone())?
     match options.command {
-        .Service { .. } | .RetryDelay { .. } => .Some(wood.config.load_selected(wood.config.Selection { flag: options.context.clone(), environment: environment.get("WOCTL_CONTEXT") })?),
+        .Service { .. } | .RetryDelay { .. } | .Search { .. } => .Some(wood.config.load_selected(wood.config.Selection { flag: options.context.clone(), environment: environment.get("WOCTL_CONTEXT") })?),
         _ => .None,
     }
 }
@@ -389,6 +400,10 @@ pub fn service_executes_runtime(args: Vec<str>, environment: std.sys.EnvMap) -> 
     let .Some(options) = parsed else {return false}
     match options.command {
         .RetryDelay { .. } => true,
+        .Search{query,service_id,limit,offset}=>{
+            let admitted:Option<wood.service.Call>=try search_declaration(service_id,query,limit,offset)
+            admitted.is_some()
+        },
         .Service { action } => match action {
             .List { .. } | .Get { .. } | .Type { .. } => false,
             .Describe { .. } | .Validate { .. } | .Call { .. } => true,
@@ -423,6 +438,18 @@ pub fn run_selected(args: Vec<str>, environment: std.sys.EnvMap, catalog: wood.s
                     .None => wood.config.load_selected(wood.config.Selection { flag: flag.clone(), environment: environment.get("WOCTL_CONTEXT") })?,
                 }
                 run_service(action,catalog,selected,environment,backend)?
+            },
+            .Search{query,service_id,limit,offset}=>{
+                let admitted:Option<wood.service.Call>=try search_declaration(service_id,query,limit,offset)
+                let .Some(call)=admitted else {return usage_error("invalid search request")?}
+                let selected=match selection {
+                    .Some(value)=>value.clone(),
+                    .None=>wood.config.load_selected(wood.config.Selection{flag:flag.clone(),environment:environment.get("WOCTL_CONTEXT")})?,
+                }
+                if !backend_matches(selected,environment,backend)? {
+                    return usage_error("selected service backend is not available in this host")?
+                }
+                invoke_search(call)?
             },
             .RetryDelay { attempt } => {
                 let selected = match selection {
@@ -512,6 +539,13 @@ pub fn start_remote_with_stdin(args:Vec<str>,environment:std.sys.EnvMap,document
             },
             _ => return .None,
         },
+        .Search{query,service_id,limit,offset}=>{
+            let body:Option<wood.service.Call>=try search_declaration(service_id,query,limit,offset)
+            let .Some(request)=body else {return .None}
+            if request.service!=service.value{return .None}
+            presentation=.SearchResult
+            .Call{body:move request,context:wood.service.remote.Context.new()}
+        },
         _ => return .None,
     }
     let session:Option<wood.service.remote.Session> = try wood.service.remote.Session.new(wood.service.remote.Config.new(url.value,.None),goal)
@@ -525,7 +559,10 @@ pub fn remote_output(outcome:wood.service.remote.Outcome) -> RemoteOutput {
 pub fn remote_output_with_view(outcome:wood.service.remote.Outcome,presentation:DescriptionView) -> RemoteOutput {
     match outcome {
         .Described{schema} => describe_output(schema,presentation),
-        .Called{value} => { let text=value.encode(); RemoteOutput{code:0u8,stdout:"$text\n",stderr:""} },
+        .Called{value} => {
+            if presentation is .SearchResult {search_output(value)}
+            else {let text=value.encode();RemoteOutput{code:0u8,stdout:"$text\n",stderr:""}}
+        },
         .InvalidOutput => RemoteOutput{code:1u8,stdout:"",stderr:"service invocation failed: invalid output\n"},
         .InvalidDefinition => RemoteOutput{code:1u8,stdout:"",stderr:"service discovery failed: invalid definition\n"},
         .Failed{describe} => RemoteOutput{code:1u8,stdout:"",stderr:if describe {"service discovery failed\n"} else {"service invocation failed\n"}},

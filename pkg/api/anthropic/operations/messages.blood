@@ -1,0 +1,44 @@
+namespace wood.api.anthropic.operations
+
+/// Base includes the API version path, not the anthropic-version header.
+/// The caller supplies version and any other request headers explicitly.
+pub fn default_client()->wood.req.Client {
+    wood.req.Client.new("https://api.anthropic.com/v1")
+}
+pub fn messages_operation(stream:bool)->wood.req.Operation {
+    wood.req.Operation {
+        id:"messages",method:.Some("POST"),path:[.Literal{value:"messages"}],
+        response_format:if stream {.Stream} else {.Json},replay:.NonIdempotent,
+    }
+}
+/// The typed document owns method/body. No automatic credentials,
+/// retries, redirection, tool execution or provider-specific client state.
+pub fn prepare_messages(client:wood.req.Client,options:wood.req.Options,value:wood.api.anthropic.messages.Request)->wood.req.Request fails {wood.req.RequestError,wood.api.wire.WireError} {
+    let body=value.to_value()?
+    let stream=match value.stream {.Set{value:enabled}=>enabled,_=>false}
+    let configured=options.clone()
+    configured.method=.Set{value:"POST"}
+    configured.body=.Set{value:.Json{value:move body}}
+    wood.req.resolve(client,messages_operation(stream),configured,[])?
+}
+@derive(Copy,std.Eq)
+pub enum InvalidResponse { InvalidUtf8, InvalidNativeBody }
+/// Raw status, headers and bytes retained in every outcome.
+pub enum Outcome {
+    Success{raw:wood.req.Response,value:wood.api.anthropic.messages.Response}
+    HttpError{raw:wood.req.Response,native:Option<wood.api.anthropic.ErrorResponse>}
+    InvalidBody{raw:wood.req.Response,reason:InvalidResponse}
+}
+pub fn decode_messages(raw:wood.req.Response)->Outcome {
+    let text:Option<str> = try raw.body.clone().into_str()
+    if raw.status<200u16 || raw.status>299u16 {
+        let native:Option<wood.api.anthropic.ErrorResponse> = match text {
+            .Some(s)=>try wood.api.anthropic.ErrorResponse.decode(s),.None=>.None,
+        }
+        return .HttpError{raw:raw.clone(),native:move native}
+    }
+    let .Some(s)=text else {return .InvalidBody{raw:raw.clone(),reason:.InvalidUtf8}}
+    let value:Option<wood.api.anthropic.messages.Response> = try wood.api.anthropic.messages.Response.decode(s)
+    let .Some(parsed)=value else {return .InvalidBody{raw:raw.clone(),reason:.InvalidNativeBody}}
+    .Success{raw:raw.clone(),value:move parsed}
+}

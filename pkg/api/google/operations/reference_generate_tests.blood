@@ -1,0 +1,39 @@
+// Generated from fixtures/reference/google/generate-tool-stream.json.
+// Regenerate: node tests/reference/google-replay.ts
+namespace wood.api.google.operations
+
+test "pinned Google SDK fixture binds both native request bodies and decodes stream observations" {
+    let bodies=["{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Color?\"}]}],\"generationConfig\":{},\"tools\":[{\"functionDeclarations\":[{\"name\":\"fixture_color\",\"description\":\"Fixture\",\"parametersJsonSchema\":{\"type\":\"object\",\"properties\":{\"kind\":{\"type\":\"string\"}},\"required\":[\"kind\"]}}]}]}","{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Color?\"}]},{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"fixture_color\",\"args\":{\"kind\":\"fixture\"}}}]},{\"role\":\"user\",\"parts\":[{\"functionResponse\":{\"name\":\"fixture_color\",\"response\":{\"color\":\"blue\"}}}]}],\"generationConfig\":{},\"tools\":[{\"functionDeclarations\":[{\"name\":\"fixture_color\",\"description\":\"Fixture\",\"parametersJsonSchema\":{\"type\":\"object\",\"properties\":{\"kind\":{\"type\":\"string\"}},\"required\":[\"kind\"]}}]}]}"]
+    let events=["data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"fixture_color\",\"args\":{\"kind\":\"fixture\"}}}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":2,\"totalTokenCount\":5}}\r\n\r\n","data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Blue.\"}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":8,\"candidatesTokenCount\":1,\"totalTokenCount\":9}}\r\n\r\n"]
+    for i in 0u64..2u64{
+        let request=wood.api.google.generate_content.Request.decode(bodies[i])?
+        let prepared=prepare_generate(wood.req.Client.new("https://fixture.invalid/v1beta"),wood.req.Options.new(),"models/fixture",request,true)?
+        assert prepared.url=="https://fixture.invalid/v1beta/models/fixture:streamGenerateContent?alt=sse" && prepared.method=="POST"
+        let .Some(body)=prepared.body else {assert false;return}
+        assert body.into_str()?==bodies[i]
+        let reader=GenerateStreamReader.new(wood.req.ResponseHead{status:200u16,headers:[wood.req.Field{name:"content-type",value:"text/event-stream"}]},GenerateStreamLimits{max_line_bytes:4096,max_event_bytes:4096,max_stream_bytes:8192,max_frames:2})?
+        let wire=std.text.into_bytes(events[i].clone())
+        let seen=0u64
+        for byte in wire.view_of(){
+            let step=reader.push_one([byte])?
+            if step.frame is .Some(.Chunk{value,..}){
+                seen=seen+1u64
+                let .Set{value:candidates}=value.candidates else {assert false;return}
+                let .Set{value:content}=candidates[0].content else {assert false;return}
+                let .Set{value:parts}=content.parts else {assert false;return}
+                let .Set{value:usage}=value.usage_metadata else {assert false;return}
+                assert candidates[0].finish_reason==.Set{value:"STOP"}
+                if i==0u64{
+                    let .Set{value:call}=parts[0].function_call else {assert false;return}
+                    let .Set{value:args}=call.args else {assert false;return}
+                    assert call.name=="fixture_color" && args.encode()=="{\"kind\":\"fixture\"}" && call.id is .Unchanged
+                    assert usage.prompt_token_count==.Set{value:3} && usage.candidates_token_count==.Set{value:2} && usage.total_token_count==.Set{value:5}
+                }else{
+                    assert parts[0].text==.Set{value:"Blue."}
+                    assert usage.prompt_token_count==.Set{value:8} && usage.candidates_token_count==.Set{value:1} && usage.total_token_count==.Set{value:9}
+                }
+            }
+        }
+        assert seen==1u64 && reader.finish()?.responses==1u64
+    }
+}

@@ -24,13 +24,17 @@ does not establish application-level completeness.
 - `wood.lang.search` has independent comparison normalization and an opt-in
   bounded AST optimizer. `wood.query.doc` lowers structured query data
   directly to `wood.query.expr`; `wood.query.eval` compiles reusable
-  predicates and value programs. Woody's single-record query adapter exists;
-  streaming multi-record JSONL is next.
+  predicates and value programs. `woody query doc filter --query query.json
+  --input -` compiles once and writes matching raw JSONL records before EOF.
 - Public SQL lexical packages expose verified SQLite and PostgreSQL
   components (names, numbers, strings, paths, operator/type/scalar subsets).
   These do not constitute full SQL statement parsers or execution.
 - `woody workspace list` and `woody workspace inspect` present native
-  Blood package metadata. `woody run` resolves explicitly selected public
+  Blood package metadata; `woody workspace affected --path ...` computes a
+  conservative reverse dependency closure from explicit changed paths.
+  `woody verify plan --path ...` maps that impact to registered WASM
+  targets; it is advisory and does not replace full CI.
+  `woody run` resolves explicitly selected public
   pure-library dependencies and their runtime/test closure using this metadata,
   stages a temporary offline workspace and preserves the original checkout.
   It denies unsupported host/FFI/external dependencies; it is not an OS
@@ -57,6 +61,8 @@ workflows are not universally complete.
 
 An offline end-to-end [Responses function workflow](../examples/responses-function-workflow/README.md) demonstrates the two typed operations, deterministic mock transport, incremental SSE collector and explicit tool-result continuation; the separate executable Vercel AI SDK test asserts the corresponding SDK behavior without making real requests.
 
+An offline [Anthropic Messages function workflow](../examples/anthropic-function-workflow/README.md) demonstrates typed operation dispatch and tool-result continuation; [Google SDK references](google-sdk-reference.md) compare official and Vercel SDK requests and native replay fixtures.
+
 ## JSON and JSON Schema
 
 Strict JSON preserves lexical numeric/presence distinctions, rejects
@@ -82,8 +88,9 @@ policy. The standard retry service has a public configuration contract;
 typed cross-field invariants and structural validation are distinct.
 
 See [woctl](woctl.md), [config](config.md), and [development](development.md).
-Useful nontrivial typed Search/service and document-filter workflows are
-currently under completion; no default paid provider is installed.
+`woctl search QUERY --service ID` invokes a typed Search contract through
+an explicitly selected configured service. Local fixtures and remote host
+fixtures exercise the same contract; no default paid provider is installed.
 
 ## Verification
 

@@ -167,25 +167,43 @@ priv fn verify_script_members(blood:str,root:str,plan:ScriptPlan,env:Vec<str>) n
     }
 }
 
-/// Workspace inspection shares the same actual pinned metadata path, without
-/// staging or running a script. Inspect may describe any local member; this
-/// is discovery only, not a grant to use capability-bearing packages.
-priv fn workspace_command_inner(temp:str,command:WorkspaceCommand)->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Process,std.sys.Stdio} fails {std.sys.IoError,ScriptRunError}{
-    let workspace=match command{.List{workspace,..}|.Inspect{workspace,..}=>workspace.clone()}
-    let explicit=match command{.List{blood,..}|.Inspect{blood,..}=>blood.clone()}
+/// Shared read-only native compiler view used for workspace discovery and
+/// advisory verification planning. No staged script or registry execution.
+priv struct WorkspaceSnapshot {
+    root:str
+    blood:str
+    env:Vec<str>
+    raw:str
+    graph:WorkspaceGraph
+}
+priv fn read_workspace_snapshot(temp:str,workspace:str,explicit:str)->WorkspaceSnapshot needs {std.sys.Env,std.sys.Fs,std.sys.Process} fails {std.sys.IoError,ScriptRunError}{
     let root=std.path.resolve(workspace)?
     let _=std.sys.Fs.read_regular_bounded_nofollow(std.path.join(root,"workspace.blood"),1048576u64)?
     let env=script_environment(temp,std.path.join(temp,"cache"))?
     let blood=script_compiler(root,temp,explicit,env)?
     let raw=read_workspace_graph(blood,root,env)?
     let graph=decode_workspace_graph(raw,root)?
+    WorkspaceSnapshot{root:move root,blood:move blood,env:move env,raw:move raw,graph:move graph}
+}
+/// Inspect may describe any local member; this is discovery only, not a
+/// grant to use capability-bearing packages.
+priv fn workspace_command_inner(temp:str,command:WorkspaceCommand)->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Process,std.sys.Stdio} fails {std.sys.IoError,ScriptRunError}{
+    let workspace=match command{.List{workspace,..}|.Inspect{workspace,..}|.Affected{workspace,..}=>workspace.clone()}
+    let explicit=match command{.List{blood,..}|.Inspect{blood,..}|.Affected{blood,..}=>blood.clone()}
+    let snapshot=read_workspace_snapshot(temp,workspace,explicit)?
     match command{
-        .List{..}=>{std.sys.Stdio.write_out(raw)?},
+        .List{..}=>{std.sys.Stdio.write_out(snapshot.raw)?},
         .Inspect{name,..}=>{
-            let .Some(member)=graph_member(graph,name) else{fail .UnsupportedDependency}
-            let info=read_workspace_info(blood,root,member.name,env)?
+            let .Some(member)=graph_member(snapshot.graph,name) else{fail .UnsupportedDependency}
+            let info=read_workspace_info(snapshot.blood,snapshot.root,member.name,snapshot.env)?
             let _=decode_workspace_info(info,member.name)?
             std.sys.Stdio.write_out(info)?
+        },
+        .Affected{path,..}=>{
+            if path.is_empty(){fail .InvalidPath}
+            let impact=workspace_impact(snapshot.graph,path)?
+            let encoded=std.json.encode(impact)
+            std.sys.Stdio.write_out("$encoded\n")?
         },
     }
     0u8
