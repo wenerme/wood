@@ -89,6 +89,13 @@ priv enum ServiceCommand {
         @cli.Command(help: "Filter public metadata using an ASCII-case-insensitive substring")
         query:Option<str>
     }
+    @cli.Command(help: "Show one public configured instance descriptor without a connection")
+    Get {
+        @cli.Command(positional:true)
+        selector:str
+        @cli.Command(help:"Use exact configured short key instead of instance ID",default:"false")
+        key:bool
+    }
     @cli.Command(help: "Inspect registered service types without connecting to an instance")
     Type { action: ServiceTypeCommand }
     @cli.Command(help: "Describe a service as JSON")
@@ -252,6 +259,7 @@ priv fn run_service(command: ServiceCommand, catalog: wood.service.Catalog, sele
     needs { wood.cli.io.Stdio, wood.service.Runtime } fails { wood.cli.io.Error, wood.config.Error } {
     match command {
         .List { details,type_id,query } => list_configured_services(catalog,selected,environment,backend,details,type_id,query)?,
+        .Get{selector,key}=>get_configured_instance(catalog,selected,environment,backend,selector,key)?,
         .Type {action}=>match action {
             .List{query}=>list_registered_types(catalog,selected,environment,backend,query)?,
             .Info{id,schema,methods}=>{
@@ -372,7 +380,7 @@ pub fn service_executes_runtime(args: Vec<str>, environment: std.sys.EnvMap) -> 
     match options.command {
         .RetryDelay { .. } => true,
         .Service { action } => match action {
-            .List { .. } | .Type { .. } => false,
+            .List { .. } | .Get { .. } | .Type { .. } => false,
             .Describe { .. } | .Validate { .. } | .Call { .. } => true,
         },
         _ => false,

@@ -1,0 +1,63 @@
+namespace wood.api.openai.responses
+
+test "shared typed request image options construct and read both generation and compact routes" {
+    let modes:Vec<ImageContextCompression> = [.Auto,.Enabled,.Disabled]
+    let names:Vec<str> = ["auto","enabled","disabled"]
+    for i in 0u64..modes.len(){
+        let mode=modes[i].clone()
+        let name=names[i].clone()
+        let image=ImageOptions{context_compression:.Set{value:mode.clone()}}
+        image.validate_param_shape()?
+        let create=CreateRequest.new();create.image=.Set{value:image.clone()}
+        let compact=CompactRequest.new(.None);compact.image=.Set{value:image}
+        let img="{\"context_compression\":\"${name}\"}"
+        let create_gold="{\"image\":${img}}"
+        let compact_gold="{\"model\":null,\"image\":${img}}"
+        assert create.encode()?==create_gold&&compact.encode()?==compact_gold
+        let .Set{value:observed}=CreateRequest.decode(create_gold)?.image else{assert false;return}
+        let .Set{value:counted}=decode_compact_request(compact_gold)?.image else{assert false;return}
+        assert observed.context_compression==.Set{value:mode.clone()}&&counted.context_compression==.Set{value:mode}
+        assert observed.encode()?==img&&counted.encode()?==img
+    }
+}
+test "shared effective image options distinguish response modes across both envelopes" {
+    let modes:Vec<EffectiveImageContextCompression> = [.Enabled,.Disabled]
+    let names:Vec<str> = ["enabled","disabled"]
+    for i in 0u64..modes.len(){
+        let mode=modes[i].clone()
+        let name=names[i].clone()
+        let image=EffectiveImageOptions.new(mode.clone())
+        let reply=Response.new("fixture",[]);reply.image=.Set{value:image.clone()}
+        let compacted=CompactedResponse.new("fixture",0,[],Usage.new(0,0,0));compacted.image=.Set{value:image}
+        let img="{\"context_compression\":\"${name}\"}"
+        let reply_gold="{\"id\":\"fixture\",\"object\":\"response\",\"output\":[],\"image\":${img}}"
+        let compact_gold="{\"id\":\"fixture\",\"created_at\":0,\"object\":\"response.compaction\",\"output\":[],\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"total_tokens\":0},\"image\":${img}}"
+        assert reply.encode()?==reply_gold&&compacted.encode()?==compact_gold
+        let .Set{value:a}=Response.decode(reply_gold)?.image else{assert false;return}
+        let .Set{value:b}=decode_compacted_response(compact_gold)?.image else{assert false;return}
+        assert a.context_compression==mode&&b.context_compression==mode&&a.encode()?==img&&b.encode()?==img
+    }
+}
+test "image options keep future unknowns null and extensions without interpreting state" {
+    let empty=CreateRequest.new()
+    assert empty.image is .Unchanged
+    assert CreateRequest.decode(r#"{"image":null}"#)?.image is .Clear
+    let .Set{value:missing}=CreateRequest.decode(r#"{"image":{}}"#)?.image else{assert false;return}
+    assert missing.context_compression is .Unchanged&&missing.encode()?=="{}"
+    let nullable=ImageOptions.decode(r#"{"context_compression":null}"#)?
+    assert nullable.context_compression is .Clear&&(try nullable.validate_param_shape()).is_err()
+    let future=ImageOptions.decode(r#"{"context_compression":"future","vendor":9007199254740993,"vendor":false}"#)?
+    let .Set{value:.Unknown{wire}}=future.context_compression else{assert false;return}
+    assert wire=="future"&&future.encode()?==r#"{"context_compression":"future","vendor":9007199254740993,"vendor":false}"#
+    let effective=EffectiveImageOptions.decode(r#"{"context_compression":"auto","future":null}"#)?
+    let .Unknown{wire:mode}=effective.context_compression else{assert false;return}
+    assert mode=="auto"&&effective.encode()?==r#"{"context_compression":"auto","future":null}"#
+    for raw in [
+        r#"{"context_compression":null}"#,
+        r#"{}"#,
+        r#"{"context_compression":false}"#,
+        r#"{"context_compression":"enabled","context_compression":"disabled"}"#,
+    ] {let invalid:Option<EffectiveImageOptions> = try EffectiveImageOptions.decode(raw);assert invalid.is_none()}
+    let reply=r#"{"id":"fixture","object":"response","output":[],"image":null}"#
+    assert Response.decode(reply)?.image is .Clear&&Response.decode(reply)?.encode()?==reply
+}

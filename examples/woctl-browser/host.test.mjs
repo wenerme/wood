@@ -16,6 +16,7 @@ test('native and freestanding WebAssembly execute the same Blood command definit
   const cli = await loadWoodCli(module);
   const cases = [
     ['--help'], ['--version'], ['context','list'], ['context','current'], ['service','list'], ['service','list','--details'],
+    ['service','get','retry'], ['service','get','retry','--key'], ['service','get','missing'], ['service','get',''],
     ['service','list','--query','RETRY'], ['service','list','--query','missing','--details'],
     ['service','list','--type','builtin.retry','--query','POLICY'],
     ['service','list','--type','builtin.retry','--query','missing'],
@@ -69,6 +70,9 @@ test('native and freestanding WebAssembly execute the same Blood command definit
     assert.deepEqual(guest.stdout, new Uint8Array(process.stdout),args.join(' '));
     assert.deepEqual(guest.stderr, new Uint8Array(process.stderr),args.join(' '));
   }
+  const getInstance=cli.run(['service','get','retry'],{env});
+  assert.equal(getInstance.exitCode,0);
+  assert.deepEqual(JSON.parse(text(getInstance.stdout)),{id:'retry',type:'builtin.retry',description:'Retry policy',readOnly:true});
   const queryMatch=cli.run(['service','list','--query','  RETRY '],{env});
   assert.equal(queryMatch.exitCode,0);assert.equal(text(queryMatch.stdout),'["retry"]\n');
   const typeMatch=cli.run(['service','list','--type','builtin.retry'],{env});

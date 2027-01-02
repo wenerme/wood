@@ -114,6 +114,12 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
         assert json.loads(run('--context','loopback','service','list')) == ['demo'] and not requests
         assert json.loads(run('service','list','--type','builtin.retry')) == ['retry']
         assert json.loads(run('service','list','--query','RETRY')) == ['retry']
+        assert json.loads(run('service','get','retry'))=={'id':'retry','type':'builtin.retry','description':'Retry policy','readOnly':True}
+        run('service','get','retry','--key',code=2)
+        run('service','get','unknown',code=2)
+        assert json.loads(run('--context','invalid-http','service','get','demo',auth=False))=={'id':'demo','type':'remote','readOnly':False}
+        run('--context','invalid-http','service','get','demo','--key',auth=False,code=2)
+        assert not requests
         assert json.loads(run('service','list','--type','builtin.retry','--query','missing')) == []
         assert json.loads(run('--context','invalid-http','service','list','--query','DEMO',auth=False)) == ['demo']
         assert json.loads(run('--context','invalid-http','service','list','--query','example.test',auth=False)) == []

@@ -3,7 +3,7 @@ namespace wood.api.openai.responses
 /// Compact API uses a required nullable model and distinct 12-field body.
 pub struct CompactRequest {
     pub model:Option<str>
-    pub image:std.FieldPatch<CompactImageOptions> = .Unchanged
+    pub image:std.FieldPatch<ImageOptions> = .Unchanged
     pub input:std.FieldPatch<Input> = .Unchanged
     pub instructions:std.FieldPatch<str> = .Unchanged
     pub previous_response_id:std.FieldPatch<str> = .Unchanged
@@ -21,7 +21,7 @@ priv fn compact_request_keys()->Vec<str>{["model","image","input","instructions"
 pub fn decode_compact_request_value(v:std.json.Value)->CompactRequest fails {wood.api.wire.WireError}{
     let model:Option<str> = match wood.api.wire.field_string(v,"model")?{.Unchanged=>fail .Missing{field:"model"},.Clear=>.None,.Set{value}=>.Some(value.clone())}
     CompactRequest{model,
-        image:match wood.api.wire.wire_field(v,"image")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CompactImageOptions.from_value(value)?}},
+        image:read_image_options(v)?,
         input:read_input(v)?,instructions:wood.api.wire.field_string(v,"instructions")?,previous_response_id:wood.api.wire.field_string(v,"previous_response_id")?,
         prompt_cache_key:wood.api.wire.field_string(v,"prompt_cache_key")?,prompt_cache_options:match wood.api.wire.wire_field(v,"prompt_cache_options")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CompactPromptCacheOptions.from_value(value)?}},
         prompt_cache_retention:read_prompt_cache_retention(v)?,reasoning:read_reasoning(v)?,safety_identifier:wood.api.wire.field_string(v,"safety_identifier")?,service_tier:wood.api.wire.field_string(v,"service_tier")?,tools:read_tools(v,true)?,extensions:wood.api.wire.Extensions.from_object(v,compact_request_keys().view_of())?}
@@ -29,7 +29,7 @@ pub fn decode_compact_request_value(v:std.json.Value)->CompactRequest fails {woo
 pub fn decode_compact_request(text:str)->CompactRequest fails {std.json.Bad,wood.api.wire.WireError}{decode_compact_request_value(wood.api.wire.parse_object(text)?)?}
 pub fn CompactRequest.wire(v:CompactRequest)->std.json.Value fails {wood.api.wire.WireError}{
     let b=std.json.object();match v.model{.None=>{b.push("model",.Null)},.Some(model)=>{b.push("model",.Str{value:model.clone()})}}
-    match v.image{.Unchanged=>{},.Clear=>{b.push("image",.Null)},.Set{value}=>{b.push("image",value.wire()?)}}
+    emit_image_options(mut b,v.image)?
     emit_input(mut b,v.input)?;emit_str(mut b,"instructions",v.instructions);emit_str(mut b,"previous_response_id",v.previous_response_id);emit_str(mut b,"prompt_cache_key",v.prompt_cache_key)
     match v.prompt_cache_options{.Unchanged=>{},.Clear=>{b.push("prompt_cache_options",.Null)},.Set{value}=>{b.push("prompt_cache_options",value.wire()?)}}
     emit_prompt_cache_retention(mut b,v.prompt_cache_retention);emit_reasoning(mut b,v.reasoning)?;emit_str(mut b,"safety_identifier",v.safety_identifier);emit_str(mut b,"service_tier",v.service_tier);emit_tools(mut b,v.tools,true)?

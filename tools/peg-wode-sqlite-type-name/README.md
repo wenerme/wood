@@ -56,7 +56,36 @@ tools/peg-wode-sqlite-type-name/generate.sh /path/to/woody
 Actual D1 Woody generator admitted unchanged six-start closure and exact
 bindings, two outputs byte-identical192,464 bytes SHA-256
 `4f0a3a439ae57efa073d3dcaf705d1f44ddebb61aae81e3c2e67a349c5762c68`.
-Existing path regeneration delegates to this canonical generator. Native
-facade/hook, existing number helper refactor and independent importer are
-source-only pending actual compiler/Native/WASM and old-interface regression
-checks. No runtime PEG/host dependency.
+Existing path regeneration delegates to this canonical generator. Native facade/hook, number helper refactor and independent importer verified below. No runtime PEG/host dependency.
+
+
+## Verified implementation receipt
+
+Exact Wood `5b8b56b6d44c047a0ae7d12dfa7442ef46dd6efa`, tree
+`ee2db1bb90aae07eef05f9eb90820087a8204a6c` plus this isolated overlay,
+pinned Blood 0.0.30: library and new independent importer checked and
+linted with zero findings; Native lexical suite 20/20 includes 1,558 new
+outcomes and all prior unsigned/signed number and identifier/path fixtures.
+Five separate old/new importing examples each 1/1. All five independent
+oracles check byte-identical; D1 and D2 regeneration identical. No actual
+compiler fixes. `blood pkg lock` five dependencies verified, byte-identical.
+
+Freestanding release `wasm32-unknown-unknown` actual Wasmtime and Node:
+each independently returned 1 with zero imports.
+
+| Export prefix `wood.examples.` and smoke export | Bytes | SHA-256 |
+|---|---:|---|
+| `sqlite_type_name.wood_sqlite_type_name_smoke` | 102429 | `042c4c428b2ea937f9ea32cb3b8dc8a0e4e1f0c112c89643a0732b9901f427b1` |
+| `sqlite_identifier.wood_sqlite_identifier_smoke` | 43808 | `b32606a54e3e3f27f6e2ff22607f5d6f520b7839a4e1d5dfbc5a81fc51c82ecd` |
+| `sqlite_name_path.wood_sqlite_name_path_smoke` | 96496 | `cc24f9b40feabc85982b588d6b16057a5c4707a9b24faaca2d48c0165137ced9` |
+| `sqlite_number.wood_sqlite_number_smoke` | 34717 | `7b495598c10314007c8136db339189860e8a458ce4bc6c68c5353b9b53e1d15e` |
+| `sqlite_signed_number.wood_sqlite_signed_number_smoke` | 47401 | `0d0f0a252cdc785325bfc0d0251289719122f66777064facd1e8cc3a0dbb8cf6` |
+
+Previous four-start path module was 70,613 bytes; the new 96,496-byte
+measurement is a real size tradeoff (+25,883 bytes / ~36.7%) with no
+behavior change. Identifier-only default path remains essentially unchanged
+(43,809 to 43,808). This suggests a future independently generated static
+start entry design may improve selective linking; no universal DCE or
+performance claim is made. Number-only modules each increased 261 bytes
+with the new shared validating width helper. No full SQL, affinity,
+execution, or browser compatibility claim.

@@ -884,3 +884,20 @@ exports. The selected backend's registered types are independent of invalid
 or missing instance configuration; lookup does not resolve credentials,
 endpoints or grant access. Duplicate returned type IDs or invalid declared
 method sets fail closed before an output array is emitted.
+
+### Exact configured-entry inspection
+
+`woctl service get retry` emits one public configured instance metadata
+descriptor, the same shape as an item in detailed catalog listing. Use
+`service get NAME --key` to select an explicitly configured short key
+instead of the instance ID. Wode's actual
+[service get command](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/apps/woctl/src/createCli.ts)
+uses its catalog key. Wood defaults to instance ID because its existing
+IDs-only listing already exposes those IDs, and keeps key selection explicit
+rather than substituting identifiers. Missing and ambiguous entries return
+a fixed diagnostic, including an ambiguous instance ID selected through an
+otherwise unique key. An unregistered type does not hide its visible
+instance metadata. This is independent of discovery or invocation:
+`service describe NAME` is still the explicit discovery command.
+No endpoint/connection settings, configuration values, credentials or
+authority are loaded or inferred.

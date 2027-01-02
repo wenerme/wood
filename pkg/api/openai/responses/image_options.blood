@@ -1,0 +1,62 @@
+namespace wood.api.openai.responses
+
+/// Request preference. Auto is a request-only known choice.
+@derive(std.Eq)
+pub enum ImageContextCompression { Auto, Enabled, Disabled, Unknown{wire:str} }
+pub fn ImageContextCompression.from_wire(v:str)->ImageContextCompression{if v=="auto"{return .Auto};if v=="enabled"{return .Enabled};if v=="disabled"{return .Disabled};.Unknown{wire:v.clone()}}
+pub fn ImageContextCompression.wire(v:ImageContextCompression)->str{match v{.Auto=>"auto",.Enabled=>"enabled",.Disabled=>"disabled",.Unknown{wire}=>wire.clone()}}
+/// Applied response mode. Only enabled/disabled are known response literals.
+@derive(std.Eq)
+pub enum EffectiveImageContextCompression { Enabled, Disabled, Unknown{wire:str} }
+pub fn EffectiveImageContextCompression.from_wire(v:str)->EffectiveImageContextCompression{if v=="enabled"{return .Enabled};if v=="disabled"{return .Disabled};.Unknown{wire:v.clone()}}
+pub fn EffectiveImageContextCompression.wire(v:EffectiveImageContextCompression)->str{match v{.Enabled=>"enabled",.Disabled=>"disabled",.Unknown{wire}=>wire.clone()}}
+pub struct ImageOptions {
+    pub context_compression:std.FieldPatch<ImageContextCompression> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ImageOptions.new()->ImageOptions{ImageOptions{extensions:wood.api.wire.Extensions.empty()}}
+pub fn ImageOptions.from_value(v:std.json.Value)->ImageOptions fails {wood.api.wire.WireError}{
+    ImageOptions{context_compression:match wood.api.wire.field_string(v,"context_compression")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ImageContextCompression.from_wire(value)}},extensions:wood.api.wire.Extensions.from_object(v,["context_compression"])?}
+}
+pub fn ImageOptions.wire(v:ImageOptions)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();match v.context_compression{.Unchanged=>{},.Clear=>{b.push("context_compression",.Null)},.Set{value}=>{b.push("context_compression",.Str{value:value.wire()})}};v.extensions.merge(b.finish(),["context_compression"])?
+}
+pub struct EffectiveImageOptions {
+    pub context_compression:EffectiveImageContextCompression
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn EffectiveImageOptions.new(mode:EffectiveImageContextCompression)->EffectiveImageOptions{EffectiveImageOptions{context_compression:mode.clone(),extensions:wood.api.wire.Extensions.empty()}}
+pub fn EffectiveImageOptions.from_value(v:std.json.Value)->EffectiveImageOptions fails {wood.api.wire.WireError}{
+    EffectiveImageOptions{context_compression:EffectiveImageContextCompression.from_wire(wood.api.wire.required_string(v,"context_compression")?),extensions:wood.api.wire.Extensions.from_object(v,["context_compression"])?}
+}
+pub fn EffectiveImageOptions.wire(v:EffectiveImageOptions)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("context_compression",.Str{value:v.context_compression.wire()});v.extensions.merge(b.finish(),["context_compression"])?
+}
+
+pub fn ImageOptions.to_value(v:ImageOptions)->std.json.Value fails {wood.api.wire.WireError}{v.wire()?}
+pub fn ImageOptions.decode(v:str)->ImageOptions fails {std.json.Bad,wood.api.wire.WireError}{ImageOptions.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn ImageOptions.encode(v:ImageOptions)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+/// The request notation permits omission, not explicit null of the known
+/// mode. Wire decode retains null for tolerant compatibility.
+pub fn ImageOptions.validate_param_shape(v:ImageOptions) fails {wood.api.wire.WireError}{
+    if v.context_compression is .Clear{fail .WrongType{field:"context_compression",expected:"string or omitted"}}
+}
+pub fn EffectiveImageOptions.to_value(v:EffectiveImageOptions)->std.json.Value fails {wood.api.wire.WireError}{v.wire()?}
+pub fn EffectiveImageOptions.decode(v:str)->EffectiveImageOptions fails {std.json.Bad,wood.api.wire.WireError}{EffectiveImageOptions.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn EffectiveImageOptions.encode(v:EffectiveImageOptions)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+priv fn read_image_options(v:std.json.Value)->std.FieldPatch<ImageOptions> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"image")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ImageOptions.from_value(value)?},
+    }
+}
+priv fn emit_image_options(mut b:std.json.ObjectBuilder,p:std.FieldPatch<ImageOptions>) fails {wood.api.wire.WireError}{
+    match p{.Unchanged=>{},.Clear=>{b.push("image",.Null)},.Set{value}=>{b.push("image",value.to_value()?)}}
+}
+priv fn read_effective_image(v:std.json.Value)->std.FieldPatch<EffectiveImageOptions> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"image")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:EffectiveImageOptions.from_value(value)?},
+    }
+}
+priv fn emit_effective_image(mut b:std.json.ObjectBuilder,p:std.FieldPatch<EffectiveImageOptions>) fails {wood.api.wire.WireError}{
+    match p{.Unchanged=>{},.Clear=>{b.push("image",.Null)},.Set{value}=>{b.push("image",value.to_value()?)}}
+}
