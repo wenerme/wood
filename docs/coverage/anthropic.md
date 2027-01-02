@@ -262,3 +262,9 @@ and stream error representations reuse canonical validation through typed
 adapters, while collector faults preserve their existing wire behavior.
 Forty-six new SDK sites and two previous partial sites are independently
 verified; this does not implement retry decisions or provider requests.
+
+Native Memory and Wait tool declarations now have typed version/name
+and configuration fields using the existing cache, caller and examples
+codecs. Inert history fixtures exercise running and completed tool results
+without executing storage, scheduling or waiting. Twenty-three new reviewed
+SDK sites have independent typed and portable codec evidence.
