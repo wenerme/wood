@@ -1,0 +1,23 @@
+namespace wood.examples.wkt_expiring
+
+/// External user of the public WKT package. No clock, cache, provider or
+/// wire serialization dependency. One scalar and one owned collection.
+pub fn run()->bool fails {wood.wkt.TimeError}{
+    let credential=wood.wkt.Expiring.new("offline-fixture",.Wall{at:std.time.Timestamp{ns:1000i64}})
+    if credential.value!="offline-fixture" || !credential.is_valid_at(.Wall{at:std.time.Timestamp{ns:999i64}})?{return false}
+    if credential.is_valid_at(.Wall{at:std.time.Timestamp{ns:1000i64}})?{return false}
+    let payload=Vec.new<u64>()
+    payload.push(42u64)
+    payload.push(99u64)
+    let data=wood.wkt.Expiring.new(move payload,wood.wkt.TimePoint.monotonic_seconds_after(100u64,20u64))
+    if !data.is_valid_at(.MonotonicSeconds{seconds:119u64})? || data.is_valid_at(.MonotonicSeconds{seconds:120u64})?{return false}
+    if data.value[0]!=42u64{return false}
+    let values=wood.wkt.Expiring.into_value(move data)
+    values==[42u64,99u64]
+}
+
+@export("wood_wkt_expiring_smoke")
+pub fn wood_wkt_expiring_smoke()->u32{
+    let ok:Option<bool> =try run()
+    if ok==.Some(true){1u32}else{0u32}
+}

@@ -278,3 +278,44 @@ test "direct business expiry shares cache eviction and no replay with typed oper
     // The expiry response was not transparently replayed. New call refreshes.
     provide {Clock.First,wood.req.Transport.Second}{assert c.token()?=="second"}
 }
+
+priv layer Clock.NearMax: Clock {fn now_seconds()->u64 {std.u64.MAX-50u64}}
+priv layer Clock.BeforeMax: Clock {fn now_seconds()->u64 {std.u64.MAX-1u64}}
+priv layer Clock.AtMax: Clock {fn now_seconds()->u64 {std.u64.MAX}}
+priv layer wood.req.Transport.ShortLifetime: wood.req.Transport {
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        assert request.operation_id=="wecom.gettoken"
+        ok(r#"{"errcode":0,"access_token":"too-short","expires_in":10}"#)
+    }
+}
+
+test "seconds expiry saturates at max and never grants a longer clock window"{
+    let c=client()
+    provide {Clock.NearMax,wood.req.Transport.First}{assert c.token()?=="first"}
+    provide {Clock.BeforeMax,wood.req.Transport.Cached}{
+        assert c.get_user(wood.api.wecom.UserRequest{userid:"alice"})?.userid()?=="alice"
+    }
+    provide {Clock.AtMax,wood.req.Transport.Second}{
+        // The old cache expires exactly at max; a replacement cannot have
+        // positive representable lifetime from this observed tick either.
+        let expired=false
+        let _=c.token() catch{
+            CacheError.TokenTooShort=>{expired=true;""},
+            _=>?,
+        }
+        assert expired
+    }
+}
+
+test "client refresh skew is policy, not part of the reusable expiry value"{
+    let c=client()
+    provide {Clock.First,wood.req.Transport.ShortLifetime}{
+        let short=false
+        let _=c.token() catch{
+            CacheError.TokenTooShort=>{short=true;""},
+            _=>?,
+        }
+        assert short
+    }
+    provide {Clock.First,wood.req.Transport.First}{assert c.token()?=="first"}
+}

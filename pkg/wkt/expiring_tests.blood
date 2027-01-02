@@ -1,0 +1,60 @@
+namespace wood.wkt
+
+test "owned payload transfers without clone and expires at equality"{
+    let payload=Vec.new<str>()
+    payload.push("owned alpha")
+    payload.push("owned beta")
+    let item=Expiring.new(move payload,.Monotonic{at:std.time.Instant{ns:42u64}})
+    assert item.value.len()==2u64 && item.value[0]=="owned alpha"
+    assert item.is_valid_at(.Monotonic{at:std.time.Instant{ns:41u64}})?
+    assert !item.is_valid_at(.Monotonic{at:std.time.Instant{ns:42u64}})?
+    assert !item.is_valid_at(.Monotonic{at:std.time.Instant{ns:43u64}})?
+    let recovered=Expiring.into_value(move item)
+    assert recovered==["owned alpha","owned beta"]
+}
+
+test "wall time and monotonic units cannot be interchanged"{
+    let wall=Expiring.new("wall-value",.Wall{at:std.time.Timestamp{ns:0i64}})
+    assert wall.is_valid_at(.Wall{at:std.time.Timestamp{ns:-1i64}})?
+    assert !wall.is_valid_at(.Wall{at:std.time.Timestamp{ns:0i64}})?
+    let incompatible:Result<bool,TimeError> =try wall.is_valid_at(.Monotonic{at:std.time.Instant{ns:0u64}})
+    assert incompatible is .Err(.DomainMismatch)
+    let seconds=Expiring.new(42u64,.MonotonicSeconds{seconds:10u64})
+    let wrong_unit:Result<bool,TimeError> =try seconds.is_valid_at(.Monotonic{at:std.time.Instant{ns:9u64}})
+    assert wrong_unit is .Err(.DomainMismatch)
+    assert seconds.is_valid_at(.MonotonicSeconds{seconds:9u64})?
+    assert !seconds.is_valid_at(.MonotonicSeconds{seconds:10u64})?
+}
+
+test "seconds deadline saturates conservatively and zero is immediately expired"{
+    let deadline=TimePoint.monotonic_seconds_after(100u64,90u64)
+    let normal=Expiring.new("token",deadline)
+    assert normal.is_valid_at(.MonotonicSeconds{seconds:189u64})?
+    assert !normal.is_valid_at(.MonotonicSeconds{seconds:190u64})?
+    let max=TimePoint.monotonic_seconds_after(std.u64.MAX-5u64,10u64)
+    let saturated=Expiring.new("token",max)
+    assert saturated.is_valid_at(.MonotonicSeconds{seconds:std.u64.MAX-1u64})?
+    assert !saturated.is_valid_at(.MonotonicSeconds{seconds:std.u64.MAX})?
+    let zero=Expiring.new(1u64,TimePoint.monotonic_seconds_after(100u64,0u64))
+    assert !zero.is_valid_at(.MonotonicSeconds{seconds:100u64})?
+}
+
+test "caller-owned monotonic observations detect rollback, not wall adjustments"{
+    let a:TimePoint=.MonotonicSeconds{seconds:100u64}
+    let b:TimePoint=.MonotonicSeconds{seconds:101u64}
+    a.require_monotonic(a)?
+    a.require_monotonic(b)?
+    let reverse:Result<(),TimeError> =try b.require_monotonic(a)
+    assert reverse is .Err(.ClockMovedBackward)
+    let wrong_unit:Result<(),TimeError> =try a.require_monotonic(.Monotonic{at:std.time.Instant{ns:100000000000u64}})
+    assert wrong_unit is .Err(.DomainMismatch)
+    let ns0:TimePoint=.Monotonic{at:std.time.Instant{ns:10u64}}
+    let ns1:TimePoint=.Monotonic{at:std.time.Instant{ns:11u64}}
+    ns0.require_monotonic(ns1)?
+    let rollback:Result<(),TimeError> =try ns1.require_monotonic(ns0)
+    assert rollback is .Err(.ClockMovedBackward)
+    let wall0:TimePoint=.Wall{at:std.time.Timestamp{ns:10i64}}
+    let wall1:TimePoint=.Wall{at:std.time.Timestamp{ns:11i64}}
+    let wall:Result<(),TimeError> =try wall0.require_monotonic(wall1)
+    assert wall is .Err(.NotMonotonic)
+}
