@@ -4,7 +4,7 @@ namespace wood.examples.req_declaration
 // Operation, provider SDK, ambient auth, socket or external request.
 priv layer wood.req.Transport.Fixture:wood.req.Transport {
     fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError} {
-        if request.method!="POST" || request.url!="https://fixture.test/api/items/?q=%E9%9B%AA" {fail .Unavailable}
+        if request.method!="POST" || request.url!="https://fixture.test/api/items/%E9%9B%AA:fetch/?q=%E9%9B%AA" {fail .Unavailable}
         if request.operation_id!="request" || request.headers.len()!=1u64 {fail .Unavailable}
         if request.headers[0].name!="content-type" || request.headers[0].value!="application/json" {fail .Unavailable}
         let .Some(bytes)=request.body else {fail .Unavailable}
@@ -19,7 +19,7 @@ priv layer wood.req.StreamSink.Stop:wood.req.StreamSink {
 }
 priv layer wood.req.StreamTransport.Fixture:wood.req.StreamTransport needs {wood.req.StreamSink} {
     fn stream(request:wood.req.Request) fails {wood.req.TransportError} {
-        if request.method!="GET" || request.url!="https://fixture.test/api/feed" || request.response_format!=.Stream {fail .Unavailable}
+        if request.method!="GET" || request.url!="https://fixture.test/api/feed:watch" || request.response_format!=.Stream {fail .Unavailable}
         if !wood.req.StreamSink.head(wood.req.ResponseHead{status:200u16,headers:[]}) {fail .Cancelled}
         if !wood.req.StreamSink.chunk([123u8,125u8]) {fail .Cancelled}
         assert false
@@ -29,7 +29,7 @@ priv layer wood.req.StreamTransport.Fixture:wood.req.StreamTransport needs {wood
 pub fn wood_req_declaration_smoke()->u32 {
     let ok:Option<bool>=try {
         let client=wood.req.Client.new("https://fixture.test/api/")
-        let declaration=wood.req.Declaration.post("/items/")
+        let declaration=wood.req.Declaration.post("/items/%e9%9b%aa:fetch/")
         declaration.options.body=.Set{value:.Json{value:wood.json.parse(r#"{"n":9007199254740993}"#)?}}
         declaration.options.query=[.Set{name:"q",value:"雪"}]
         declaration.response_format=.Json
@@ -39,7 +39,7 @@ pub fn wood_req_declaration_smoke()->u32 {
             wood.req.require_success(response)?
             wood.req.decode_json(response)?.encode()==r#"{"ok":true,"n":9007199254740993}"#
         }
-        let feed=wood.req.Declaration.new("feed")
+        let feed=wood.req.Declaration.new("feed:watch")
         feed.response_format=.Stream
         let streaming=feed.resolve(client)?
         let cancelled=provide {wood.req.StreamSink.Stop,wood.req.StreamTransport.Fixture} {

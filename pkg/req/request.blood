@@ -349,12 +349,13 @@ priv fn path_value(segment: PathSegment, parameters: Vec<Field>) -> str fails { 
 }
 
 pub fn resolve(client: Client, operation: Operation, options: Options, parameters: Vec<Field>) -> Request fails { RequestError } {
-    resolve_request(client,operation,options,parameters,false)?
+    resolve_request(client,operation,options,parameters,.None)?
 }
 
-// Shared declaration/operation resolution. trailing_slash is separate from
-// the segment representation so a literal empty segment is never admitted.
-priv fn resolve_request(client: Client, operation: Operation, options: Options, parameters: Vec<Field>, trailing_slash: bool) -> Request fails { RequestError } {
+// Shared declaration/operation resolution. Only the private ordinary
+// declaration path may supply an already validated/canonical URI path.
+// Named-operation literals and dynamic parameters are always encoded.
+priv fn resolve_request(client: Client, operation: Operation, options: Options, parameters: Vec<Field>, direct_path: Option<str>) -> Request fails { RequestError } {
     if operation.id.len() == 0 { fail .InvalidOperation }
     let defaults = client.defaults
     let .Some(base) = patched(patched(.None, defaults.base_url), options.base_url) else { fail .MissingBaseUrl }
@@ -391,7 +392,7 @@ priv fn resolve_request(client: Client, operation: Operation, options: Options, 
         }
         index = index + 1u64
     }
-    if trailing_slash {url.push_byte(47u8)}
+    if direct_path is .Some(path) {url.push_str(path)}
     let inherited_query: Vec<Field> = if inherit {apply_edits([], defaults.query, false)?} else {[]}
     let query = apply_edits(inherited_query, options.query, false)?
     if query.len() > 0 { url.push_byte(63u8); url.push_str(encode_query(query)) }

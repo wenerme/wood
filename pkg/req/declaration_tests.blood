@@ -97,3 +97,44 @@ test "embedded query parses repeated values and applies explicit edits last" {
         assert (try Declaration.new(url).resolve(client)).is_err()
     }
 }
+
+
+test "ordinary URI paths preserve raw pchar and normalize only hexadecimal escape spelling" {
+    let client=Client.new("https://example.test/api/v1/")
+    let path="models/gemini:generateContent/a@b!$&'()*+,;=~/%e9%9b%aa/%3a%40%2b/a%2eb/雪/"
+    let expected="https://example.test/api/v1/models/gemini:generateContent/a@b!$&'()*+,;=~/%E9%9B%AA/%3A%40%2B/a%2Eb/%E9%9B%AA/"
+    assert Declaration.get(path).resolve(client)?.url==expected
+    assert Declaration.get("/models/a:b%3a").resolve(client)?.url=="https://example.test/api/v1/models/a:b%3A"
+    assert Declaration.get("/files/name%20with%20spaces").resolve(client)?.url=="https://example.test/api/v1/files/name%20with%20spaces"
+    assert Declaration.get("https://another.test:8443/v1/models/%e9%9b%aa:generateContent/?tag=a+b").resolve(client)?.url=="https://another.test:8443/v1/models/%E9%9B%AA:generateContent/?tag=a%20b"
+    assert Declaration.get("https://another.test/path%3f%23").resolve(client)?.url=="https://another.test/path%3F%23"
+    // Legacy named operations still encode literal colons and arbitrary
+    // dynamic segment data; no public raw-path escape was added.
+    let operation=Operation{id:"legacy",method:.Some("GET"),path:[.Literal{value:"x:y"},.Parameter{name:"id"}],response_format:.Bytes,replay:.Unknown}
+    assert resolve(client,operation,Options.new(),[Field{name:"id",value:"a/b%"}])?.url=="https://example.test/api/v1/x%3Ay/a%2Fb%25"
+    // A configured base remains the narrower static-path subset.
+    assert (try Declaration.get("model").resolve(Client.new("https://example.test/api:unsafe"))).is_err()
+}
+
+test "ordinary URI paths reject normalization ambiguity before inheritance or transport" {
+    let client=Client.new("https://example.test/api/")
+    client.defaults.headers=[.Set{name:"X-Fixture-Credential",value:"synthetic"}]
+    for segment in ["%2e","%2E%2e",".%2E","%2E.","..",".","a%2Fb","a%5cb","a%252fb","a%25b","%","%G1","%ff","%C0%AF","%ED%A0%80","%00","%0a","%7F","%C2%85","has space","a\\b","a#frag","a//b"] {
+        let relative=std.text.Builder.from_str("/models/")
+        relative.push_str(segment)
+        assert (try Declaration.get(relative.finish()).resolve(client)).is_err()
+        let absolute=std.text.Builder.from_str("https://example.test/models/")
+        absolute.push_str(segment)
+        assert (try Declaration.get(absolute.finish()).resolve(client)).is_err()
+    }
+    let cross=Declaration.get("https://other.test/models/name%3a:verb?public=ok").resolve(client)?
+    assert cross.url=="https://other.test/models/name%3A:verb?public=ok"
+    assert cross.headers.is_empty()
+    let same=Declaration.get("https://example.test/models/name%3a:verb?public=ok").resolve(client)?
+    assert same.headers.len()==1u64
+}
+
+test "query parsing uses standard next_param without rewriting a literal leading question key" {
+    let declaration=Declaration.get("/models??key=x&plus=%2B&flag&&")
+    assert declaration.resolve(Client.new("https://example.test"))?.url=="https://example.test/models?%3Fkey=x&plus=%2B&flag="
+}
