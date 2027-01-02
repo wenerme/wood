@@ -22,7 +22,7 @@ test "Google request leaves path model and structured instructions unresolved" {
     let other = items.get(1)?
     let .Opaque { .. } = other else { assert false; return }
 }
-test "Google blocked response no fabricated identity; partial usage stays partial" {
+test "Google blocked response no fabricated identity; corroborated usage includes thoughts" {
     let text = "{\"promptFeedback\":{\"blockReason\":\"SAFETY\"},\"usageMetadata\":{\"promptTokenCount\":0,\"candidatesTokenCount\":3,\"thoughtsTokenCount\":7,\"totalTokenCount\":10}}"
     let projected = generate_content_response(wood.api.google.decode_generate_content_response(text)?)?
     assert projected.id == .Unchanged
@@ -30,7 +30,7 @@ test "Google blocked response no fabricated identity; partial usage stays partia
     assert projected.source.wire.encode() == text
     let .Set { value: usage } = projected.usage else { assert false; return }
     assert usage.input_tokens == .Set { value: 0 }
-    assert usage.output_tokens == .Unchanged
+    assert usage.output_tokens == .Set { value: 10 }
     assert usage.total_tokens == .Set { value: 10 }
     let clear = generate_content_response(wood.api.google.decode_generate_content_response("{\"responseId\":null}")?)?
     assert clear.id == .Clear
@@ -46,4 +46,26 @@ test "Google unknown native assistant role does not masquerade as model" {
     let .Opaque { raw, .. } = first else { assert false; return }
     assert wood.api.wire.field_string(raw, "role")? == .Set { value: "assistant" }
     assert projected.notes.len() == 2
+}
+
+test "Google usage corroborates exact prompt, tool, candidate and thought components without double counting cache" {
+    let raw=r#"{"usageMetadata":{"promptTokenCount":10,"cachedContentTokenCount":5,"toolUsePromptTokenCount":2,"candidatesTokenCount":3,"thoughtsTokenCount":4,"totalTokenCount":19}}"#
+    let projected=generate_content_response(wood.api.google.decode_generate_content_response(raw)?)?
+    let .Set{value:u}=projected.usage else {assert false;return}
+    assert u.input_tokens==.Set{value:12} && u.output_tokens==.Set{value:7} && u.total_tokens==.Set{value:19}
+    assert projected.source.wire.encode()==raw
+}
+test "Google usage refuses incomplete, null, inconsistent or overflowing output accounting" {
+    for raw in [
+        r#"{"usageMetadata":{"promptTokenCount":2,"candidatesTokenCount":1}}"#,
+        r#"{"usageMetadata":{"promptTokenCount":2,"candidatesTokenCount":1,"thoughtsTokenCount":null,"totalTokenCount":3}}"#,
+        r#"{"usageMetadata":{"promptTokenCount":2,"candidatesTokenCount":1,"totalTokenCount":4}}"#,
+        r#"{"usageMetadata":{"promptTokenCount":18446744073709551615,"toolUsePromptTokenCount":1,"candidatesTokenCount":0,"totalTokenCount":18446744073709551615}}"#
+    ]{
+        let projected=generate_content_response(wood.api.google.decode_generate_content_response(raw)?)?
+        let .Set{value:u}=projected.usage else {assert false;return}
+        assert u.output_tokens is .Unchanged
+        assert projected.source.wire.encode()==raw
+        assert projected.notes.len()==2u64
+    }
 }

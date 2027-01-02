@@ -20,6 +20,14 @@ A normalized projection is intentionally representative. Optional fields carry F
 
 Responses event projection recognizes item add/done, text/argument deltas and done, terminal/error; other events are retained as opaque. SSE event names, when explicitly set, must match JSON type; OpenAI-compatible data-only frames are accepted. Chat chunk aggregation and conservative text-only outbound emission are implemented. No live provider, automatic retries, tool approval or durable session is implemented; the separate optional native HTTP adapter has a real loopback service fixture and has not been used to contact a provider. The native wire corpus remains unchanged; the independent tests and WASI example exercise the adapter and SSE/collector pipeline. The root justfile is the common developer and CI entry point.
 
+For Google GenerateContent usage, derive aggregate input/output counts
+only when the exact native total corroborates prompt/tool-input and
+candidate/thought counts. Cached content is a subset, not added again.
+Missing/null, inconsistent or overflowed evidence does not cause guessed
+output. The pinned independent SDK mock includes the 12 input / 7 output /
+19 total classification. Missing native tool-call IDs remain explicit
+indexed diagnostics; no synthetic IDs are created.
+
 ## Bounded incremental Chat SSE reading
 
 `wood.sse.Decoder.push_one` accepts arbitrary byte fragmentation and returns

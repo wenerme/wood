@@ -1,0 +1,51 @@
+namespace wood.api.genmsg.adapter.google
+
+// Optional components may be absent in the provider's compact response.
+// Absence is only treated as zero for a *corroborated* total; explicit null
+// always remains unknown, including when other counts happen to balance.
+priv fn optional_component(v:std.FieldPatch<u64>)->Option<u64>{
+    match v{
+        .Set{value}=>.Some(value),
+        .Unchanged=>.Some(0u64),
+        .Clear=>.None
+    }
+}
+priv fn usage_sum(a:u64,b:u64)->Option<u64>{
+    if a>std.u64.MAX-b{return .None}
+    .Some(a+b)
+}
+/// Conservative GenMsg projection follows Google input accounting (prompt +
+/// tool-use prompt) and output accounting (candidate + thought). Unlike the
+/// SDK's nullish-to-zero normalization, omitted optional counts only admit
+/// a complete projection when the provider's exact total corroborates it.
+/// Partial or inconsistent reports retain raw usage; no total is invented.
+priv fn project_usage(v:wood.api.google.UsageMetadata,mut notes:Vec<wood.api.genmsg.ProjectionNote>)->wood.api.genmsg.Usage fails {wood.api.wire.WireError}{
+    let prompt=v.prompt_tokens()?
+    let candidate=v.candidate_tokens()?
+    let tool=v.tool_prompt_tokens()?
+    let thought=v.thoughts_tokens()?
+    let total=v.total_tokens()?
+    let input=prompt
+    let output:std.FieldPatch<u64>=.Unchanged
+    // Preserve legacy prompt count when tool prompt is absent; if a separate
+    // tool prompt count is present, include it only with a known prompt.
+    if tool is .Clear{input=.Unchanged}
+    if tool is .Set{value:t}{
+        input=.Unchanged
+        if prompt is .Set{value:p}{
+            if usage_sum(p,t) is .Some(sum){input=.Set{value:sum}}
+        }
+    }
+    if prompt is .Set{value:p} && candidate is .Set{value:c} && total is .Set{value:n}{
+        if optional_component(tool) is .Some(t) && optional_component(thought) is .Some(r){
+            if usage_sum(p,t) is .Some(i) && usage_sum(c,r) is .Some(o){
+                if usage_sum(i,o)==.Some(n){
+                    notes.push(note("/usageMetadata","Input and output counts corroborated by provider total; cache, thought, tool and modality details retained in raw usage."))
+                    return wood.api.genmsg.Usage{input_tokens:.Set{value:i},output_tokens:.Set{value:o},total_tokens:total,raw:v.wire()}
+                }
+            }
+        }
+    }
+    notes.push(note("/usageMetadata","Incomplete, inconsistent or overflowing token decomposition; output tokens remain unknown, prompt/tool count only when available; raw usage retained."))
+    wood.api.genmsg.Usage{input_tokens:input,output_tokens:output,total_tokens:total,raw:v.wire()}
+}

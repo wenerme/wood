@@ -1,0 +1,32 @@
+// Generated from fixtures/reference/google/generate-tool-stream.json.
+// Regenerate: node tests/reference/google-genmsg-replay.ts
+namespace wood.api.genmsg.adapter.google
+
+test "Google normalized SDK fixture corroborates usage without synthesizing native tool identity" {
+    let raw="{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"fixture_color\",\"args\":{\"kind\":\"fixture\"}}}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":2,\"totalTokenCount\":5}}"
+    let projected=generate_content_response(wood.api.google.decode_generate_content_response(raw)?)?
+    let .Set{value:u}=projected.usage else {assert false;return}
+    assert u.input_tokens==.Set{value:3}
+    assert u.output_tokens==.Set{value:2}
+    assert u.total_tokens==.Set{value:5}
+    assert projected.output[0].finish_reason==.Set{value:"STOP"}
+    let .Message{message}=projected.output[0].items[0] else {assert false;return}
+    let .Set{value:parts}=message.content else {assert false;return}
+    let .Opaque{raw:part,..}=parts[0] else {assert false;return}
+    assert wood.api.wire.required_string(wood.api.wire.required(part,"functionCall")?,"name")?=="fixture_color"
+    assert projected.notes[1].path=="/candidates/0/content/parts/0"
+    assert projected.notes[1].reason.contains("no usable ID")
+    assert projected.source.wire.encode()==raw
+    let raw2="{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Blue.\"}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":8,\"candidatesTokenCount\":1,\"totalTokenCount\":9}}"
+    let last=generate_content_response(wood.api.google.decode_generate_content_response(raw2)?)?
+    let .Set{value:usage}=last.usage else {assert false;return}
+    assert usage.input_tokens==.Set{value:8}
+    assert usage.output_tokens==.Set{value:1}
+    assert usage.total_tokens==.Set{value:9}
+    assert last.source.wire.encode()==raw2
+    let full=generate_content_response(wood.api.google.decode_generate_content_response("{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Fixture.\"}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":10,\"cachedContentTokenCount\":5,\"toolUsePromptTokenCount\":2,\"candidatesTokenCount\":3,\"thoughtsTokenCount\":4,\"totalTokenCount\":19}}")?)?
+    let .Set{value:accounting}=full.usage else {assert false;return}
+    assert accounting.input_tokens==.Set{value:12}
+    assert accounting.output_tokens==.Set{value:7}
+    assert accounting.total_tokens==.Set{value:19}
+}
