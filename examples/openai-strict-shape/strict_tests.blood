@@ -1,0 +1,113 @@
+namespace wood.examples.openai_strict_shape
+
+@derive(std.Json,std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct Weather {
+    priv location:str
+    priv unit:str
+}
+@derive(std.Json,std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct OptionalWeather {
+    priv location:str
+    @std.Json(omit_empty:true)
+    priv unit:std.FieldPatch<str> = .Unchanged
+}
+
+test "typed consumer derives strict object metadata and opt-in check does not change either wire format" {
+    let schema=wood.jsonschema.Schema.from_type<Weather>()?
+    let original=schema.encode()
+    wood.api.openai.schema.check_strict_object_shape(schema,100000u64)?
+    assert schema.encode()==original
+    let chat=wood.api.openai.chat.JsonSchemaFormat.new("weather")
+    chat.schema=.Set{value:schema.clone()}
+    chat.strict=.Set(true)
+    let chat_wire=chat.wire()?
+    assert chat_wire.encode().contains(original)
+    let response=wood.api.openai.responses.JsonSchemaFormat.new("weather",schema)
+    response.strict=.Set(true)
+    let format:wood.api.openai.responses.TextFormat=.JsonSchema{config:response}
+    assert format.wire()?.encode().contains(original)
+    // Optional/omitted field derives correct general DTO semantics but is
+    // not a required-key strict object. Check does not rewrite it.
+    let optional=wood.jsonschema.Schema.from_type<OptionalWeather>()?
+    let refused=try {wood.api.openai.schema.check_strict_object_shape(optional,100000u64)?;false} catch {
+        wood.api.openai.schema.StrictShapeError.MissingRequired{schema_path,property}=>schema_path=="/required"&&property=="unit",
+        _=>?,
+    }
+    assert refused
+    let non_strict=wood.api.openai.chat.JsonSchemaFormat.new("optional")
+    non_strict.schema=.Set{value:optional.clone()}
+    non_strict.strict=.Set(false)
+    assert non_strict.wire()?.encode().contains(optional.encode())
+}
+
+test "official weather schema and nullable required property plus nested array anyOf" {
+    for raw in [
+        r#"{"type":"object","properties":{"location":{"type":"string"},"unit":{"type":"string","enum":["F","C"]}},"additionalProperties":false,"required":["location","unit"]}"#,
+        r#"{"type":"object","properties":{"location":{"type":"string"},"unit":{"type":["string","null"],"enum":["F","C",null]}},"additionalProperties":false,"required":["location","unit"]}"#,
+        r#"{"type":"object","properties":{"values":{"type":"array","items":{"anyOf":[{"type":"object","properties":{"x":{"type":"number"}},"required":["x"],"additionalProperties":false},{"type":"null"}]}}},"required":["values"],"additionalProperties":false}"#,
+        r#"{"type":"object","properties":{"child":{"type":["null","object"],"properties":{},"required":[],"additionalProperties":false}},"required":["child"],"additionalProperties":false}"#,
+    ] {
+        let schema=wood.jsonschema.Schema.parse(raw)?
+        let before=schema.encode()
+        wood.api.openai.schema.check_strict_object_shape(schema,100000u64)?
+        assert before==schema.encode()
+    }
+}
+
+test "strict object shape reports exact nested escaped location and missing extra duplicate required" {
+    let nested=wood.jsonschema.Schema.parse(r#"{"type":"object","properties":{"a/b~":{"type":"array","items":{"type":"object","properties":{"x":{"type":"string"}},"required":["x"]}}},"required":["a/b~"],"additionalProperties":false}"#)?
+    assert (try {wood.api.openai.schema.check_strict_object_shape(nested,100000u64)?;false} catch {
+        wood.api.openai.schema.StrictShapeError.OpenObject{schema_path}=>schema_path=="/properties/a~1b~0/items/additionalProperties",_=>?,
+    })
+    let absent=wood.jsonschema.Schema.parse(r#"{"type":"object","properties":{"name":{"type":"string"}},"required":[],"additionalProperties":false}"#)?
+    assert (try {wood.api.openai.schema.check_strict_object_shape(absent,100000u64)?;false} catch {
+        wood.api.openai.schema.StrictShapeError.MissingRequired{schema_path,property}=>schema_path=="/required"&&property=="name",_=>?,
+    })
+    let extra=wood.jsonschema.Schema.parse(r#"{"type":"object","properties":{},"required":["extra"],"additionalProperties":false}"#)?
+    assert (try {wood.api.openai.schema.check_strict_object_shape(extra,100000u64)?;false} catch {
+        wood.api.openai.schema.StrictShapeError.UnknownRequired{schema_path,property}=>schema_path=="/required/0"&&property=="extra",_=>?,
+    })
+    let duplicate=wood.jsonschema.Schema.parse(r#"{"type":"object","properties":{"name":{"type":"string"}},"required":["name","name"],"additionalProperties":false}"#)?
+    assert (try {wood.api.openai.schema.check_strict_object_shape(duplicate,100000u64)?;false} catch {
+        wood.api.openai.schema.StrictShapeError.DuplicateRequired{schema_path,property}=>schema_path=="/required/1"&&property=="name",_=>?,
+    })
+}
+
+test "root unions and unsupported refs or compositions are explicit and budget cannot be bypassed" {
+    for raw in [
+        r#"{"type":"array","items":{"type":"string"}}"#,
+        r#"{"anyOf":[{"type":"object","properties":{},"required":[],"additionalProperties":false}]}"#,
+        r#"{"type":["object","null"],"properties":{},"required":[],"additionalProperties":false}"#,
+    ] {
+        let schema=wood.jsonschema.Schema.parse(raw)?
+        assert (try {wood.api.openai.schema.check_strict_object_shape(schema,100000u64)?;false} catch {
+            wood.api.openai.schema.StrictShapeError.RootObject=>true,_=>?,
+        })
+    }
+    for raw in [
+        r#"{"type":"object","properties":{"x":{"$ref":"\u0023/properties/y"}},"required":["x"],"additionalProperties":false}"#,
+        r#"{"type":"object","properties":{"x":{"$ref":"https://offline.example.test/schema"}},"required":["x"],"additionalProperties":false}"#,
+        r#"{"type":"object","properties":{"x":{"allOf":[{"type":"string"}]}},"required":["x"],"additionalProperties":false}"#,
+        r#"{"type":"object","properties":{"x":{"vendor_keyword":{"type":"object"}}},"required":["x"],"additionalProperties":false}"#,
+    ] {
+        let schema=wood.jsonschema.Schema.parse(raw)?
+        assert (try {wood.api.openai.schema.check_strict_object_shape(schema,100000u64)?;false} catch {
+            wood.api.openai.schema.StrictShapeError.Unsupported{schema_path}=>schema_path.starts_with("/properties/x/"),_=>?,
+        })
+    }
+    let schema=wood.jsonschema.Schema.parse(r#"{"type":"object","properties":{"x":{"type":"string"}},"required":["x"],"additionalProperties":false}"#)?
+    assert (try {wood.api.openai.schema.check_strict_object_shape(schema,0u64)?;false} catch {
+        wood.api.openai.schema.StrictShapeError.Limit=>true,_=>?,
+    })
+    let saw_refusal=false
+    let saw_success=false
+    for work in 0u64..1024u64 {
+        let pass=try {wood.api.openai.schema.check_strict_object_shape(schema,work)?;true} catch {
+            wood.api.openai.schema.StrictShapeError.Limit=>false,_=>?,
+        }
+        if pass{saw_success=true}else{assert !saw_success;saw_refusal=true}
+    }
+    assert saw_refusal&&saw_success
+}

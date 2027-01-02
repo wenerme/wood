@@ -1,0 +1,172 @@
+namespace wood.api.openai.schema
+
+/// Diagnostic for the opt-in, intentionally limited strict object-shape
+/// contract, not a complete OpenAI Structured Outputs schema validator.
+@derive(std.Show)
+pub enum StrictShapeError {
+    RootObject
+    Malformed {schema_path:str}
+    Unsupported {schema_path:str}
+    OpenObject {schema_path:str}
+    MissingRequired {schema_path:str,property:str}
+    UnknownRequired {schema_path:str,property:str}
+    DuplicateRequired {schema_path:str,property:str}
+    Limit
+}
+
+priv fn charge(mut budget:u64,amount:u64) fails {StrictShapeError} {
+    if amount>budget{fail .Limit}
+    budget=budget-amount
+}
+
+priv fn path_child(path:str,key:str,mut budget:u64)->str fails {StrictShapeError} {
+    charge(mut budget,path.len())?
+    charge(mut budget,key.len())?
+    charge(mut budget,key.len())?
+    charge(mut budget,1u64)?
+    wood.json.pointer_member(path,key)
+}
+
+priv fn is_type(value:str)->bool {
+    value=="object"||value=="array"||value=="string"||value=="number"||
+        value=="integer"||value=="boolean"||value=="null"
+}
+
+/// Charge key scans once per schema/mapping; at most a fixed number of
+/// get_view lookups are performed per visited schema node.
+priv fn object_scan(value:std.json.Value,path:str,mut budget:u64) fails {StrictShapeError} {
+    let .Object{keys,..}=value else {fail .Malformed{schema_path:path.clone()}}
+    for i in 0u64..keys.len() {
+        charge(mut budget,keys.get(i).len()+1u64)?
+    }
+}
+
+priv fn check_object_shape(schema:std.json.Value,path:str,depth:u64,mut budget:u64) fails {StrictShapeError} {
+    let additional=path_child(path,"additionalProperties",mut budget)?
+    let .Some(.Bool{value:false})=schema.get_view("additionalProperties") else {
+        fail .OpenObject{schema_path:move additional}
+    }
+    let prop_path=path_child(path,"properties",mut budget)?
+    let .Some(properties)=schema.get_view("properties") else {fail .Malformed{schema_path:move prop_path}}
+    let .Object{keys,values}=properties else {fail .Malformed{schema_path:move prop_path}}
+    object_scan(properties,prop_path,mut budget)?
+    let required_path=path_child(path,"required",mut budget)?
+    let .Some(.List{items})=schema.get_view("required") else {fail .Malformed{schema_path:move required_path}}
+    let declared=std.Map.new<str,bool>()
+    let seen=std.Map.new<str,bool>()
+    for i in 0u64..keys.len() {
+        let name=keys.get(i)
+        charge(mut budget,name.len()+1u64)?
+        declared.insert(name.clone(),true)
+    }
+    for i in 0u64..items.len() {
+        let index_path=path_child(required_path,std.text.show(i),mut budget)?
+        let .Str{value:name}=items.get(i) else {fail .Malformed{schema_path:move index_path}}
+        charge(mut budget,name.len()+1u64)?
+        if !declared.contains_str(name) {
+            fail .UnknownRequired{schema_path:move index_path,property:name.clone()}
+        }
+        if seen.contains_str(name) {fail .DuplicateRequired{schema_path:move index_path,property:name.clone()}}
+        seen.insert(name.clone(),true)
+    }
+    for i in 0u64..keys.len() {
+        let name=keys.get(i)
+        charge(mut budget,name.len()+1u64)?
+        if !seen.contains_str(name) {
+            fail .MissingRequired{schema_path:required_path.clone(),property:name.clone()}
+        }
+        let nested=path_child(prop_path,name,mut budget)?
+        check_shape(values.get(i),nested,depth+1u64,false,mut budget)?
+    }
+}
+
+priv fn check_shape(schema:std.json.Value,path:str,depth:u64,root:bool,mut budget:u64) fails {StrictShapeError} {
+    if depth>64u64{fail .Limit}
+    charge(mut budget,1u64)?
+    if !schema.is_object(){
+        if root{fail .RootObject}
+        fail .Unsupported{schema_path:path.clone()}
+    }
+    object_scan(schema,path,mut budget)?
+    let .Object{keys,..}=schema else {fail .Malformed{schema_path:path.clone()}}
+    // Unknown keywords could hide an unexamined schema. Reject as beyond
+    // this proof rather than certify a shape we have not traversed.
+    for i in 0u64..keys.len() {
+        let key=keys.get(i)
+        charge(mut budget,1u64)?
+        match key {
+            "type"|"properties"|"required"|"additionalProperties"|"items"|"anyOf"|
+            "title"|"description"|"enum"|"const"|"format"|"pattern"|
+            "minimum"|"maximum"|"exclusiveMinimum"|"exclusiveMaximum"|"multipleOf"|
+            "minLength"|"maxLength"|"minItems"|"maxItems"=>{},
+            _=>fail .Unsupported{schema_path:path_child(path,key,mut budget)?},
+        }
+    }
+    let typing=schema.get_view("type")
+    let choices=schema.get_view("anyOf")
+    if root {
+        if choices.is_some(){fail .RootObject}
+        let .Some(.Str{value:root_kind})=typing else {fail .RootObject}
+        if root_kind!="object"{fail .RootObject}
+    }
+    let kind=""
+    match typing {
+        .Some(.Str{value})=>{
+            charge(mut budget,value.len()+1u64)?
+            if !is_type(value){fail .Malformed{schema_path:path_child(path,"type",mut budget)?}}
+            kind=value.clone()
+        },
+        .Some(.List{items})=>{
+            // Supported subset: one concrete kind and null, either order.
+            if items.len()!=2u64{fail .Unsupported{schema_path:path_child(path,"type",mut budget)?}}
+            let nulls=0u64
+            for i in 0u64..items.len(){
+                let .Str{value}=items.get(i) else {fail .Malformed{schema_path:path_child(path,"type",mut budget)?}}
+                charge(mut budget,value.len()+1u64)?
+                if !is_type(value){fail .Malformed{schema_path:path_child(path,"type",mut budget)?}}
+                if value=="null"{nulls=nulls+1u64}else{kind=value.clone()}
+            }
+            if nulls!=1u64{fail .Unsupported{schema_path:path_child(path,"type",mut budget)?}}
+        },
+        .Some(_)=>fail .Malformed{schema_path:path_child(path,"type",mut budget)?},
+        .None=>{},
+    }
+    if choices is .Some(branches) {
+        let any_path=path_child(path,"anyOf",mut budget)?
+        if typing.is_some(){fail .Unsupported{schema_path:move any_path}}
+        let .List{items}=branches else {fail .Malformed{schema_path:move any_path}}
+        if items.len()==0u64{fail .Malformed{schema_path:move any_path}}
+        for i in 0u64..items.len(){
+            let child=path_child(any_path,std.text.show(i),mut budget)?
+            check_shape(items.get(i),child,depth+1u64,false,mut budget)?
+        }
+    } else if typing.is_none(){
+        fail .Unsupported{schema_path:path.clone()}
+    }
+    if kind=="object"{
+        check_object_shape(schema,path,depth,mut budget)?
+    } else {
+        for key in ["properties","required","additionalProperties"]{
+            if schema.get_view(key).is_some(){fail .Unsupported{schema_path:path_child(path,key,mut budget)?}}
+        }
+    }
+    if kind=="array" {
+        let item_path=path_child(path,"items",mut budget)?
+        let .Some(item)=schema.get_view("items") else {fail .Malformed{schema_path:move item_path}}
+        check_shape(item,item_path,depth+1u64,false,mut budget)?
+    } else if schema.get_view("items").is_some(){
+        fail .Unsupported{schema_path:path_child(path,"items",mut budget)?}
+    }
+}
+
+/// Check the documented common strict-object shape of an already admitted
+/// JSON Schema without mutation. Root object, closed objects, every declared
+/// property required, nested object/array/anyOf and nullable type unions.
+/// References, other compositions, unknown keywords and untyped schemas
+/// are explicit Unsupported. Literal-valued keywords are not interpreted;
+/// a pass is NOT full provider compatibility, a model capability verdict,
+/// JSON Schema assertion validation or permission to submit the schema.
+pub fn check_strict_object_shape(schema:wood.jsonschema.Schema,work_limit:u64) fails {StrictShapeError} {
+    let remaining=work_limit
+    check_shape(schema.as_value(),"",0u64,true,mut remaining)?
+}
