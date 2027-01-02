@@ -125,9 +125,10 @@ independently of typed decoding or dispatch.
 
 Both schema-only preflight and ordinary/staged instance validation use one
 shared schema admission path. The given limit covers DOM admission and
-preflight; invoking validation later starts a separate budget and rechecks
-the schema. A staged instance retains only the remainder of its own
-aggregate work budget.
+preflight; invoking ordinary validation later starts a separate budget and
+rechecks the schema. A staged instance retains only the remainder of its own
+aggregate work budget. For repeated validations of the same schema, callers
+can explicitly prepare it once as described below.
 
 The separate `wood.jsonschema.validate(schema, instance, work_limit)` accepts
 an already admitted `Schema` and a `std.json.Value` and returns unit on a
@@ -729,3 +730,51 @@ motivated by Wode's input/output schema exports
 the native Blood `std.JsonSchema` output contract is still the source of
 derived schema metadata. Wood's existing typed service discovery tests
 exercise this explicit admission without adding a new runtime policy.
+
+
+### Reuse a prepared structural schema
+
+For repeated validation of a stable service contract, tool argument schema
+or configuration schema, `prepare_schema(move schema, work_limit)` performs
+the existing complete schema admission once and returns a privately owned
+`PreparedSchema`. Use `validate_prepared(prepared, instance, work_limit)`
+for a fresh instance, or `validate_prepared_admitted(prepared, admitted)`
+after independent instance admission. These functions borrow the immutable
+preparation receipt; it is reusable across independent calls.
+
+```blood
+let prepared = wood.jsonschema.prepare_schema(move schema, 100000u64)?
+wood.jsonschema.validate_prepared(prepared, first, 100000u64)?
+wood.jsonschema.validate_prepared(prepared, second, 100000u64)?
+```
+
+A prepared call avoids repeating the schema DOM admission and structural
+preflight; it does not cache the instance, build a compiled evaluation graph,
+index references or change the supported vocabulary. The evaluation phase
+still resolves references and obeys the same depth, exact-number and work
+limits. There are no automatic/global caches or service policy side effects.
+This mirrors the motivation for reusing schema metadata in
+[Wode's toJsonSchema exporter at 52f5cf4](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/schema/toJsonSchema.ts),
+not Wode/Zod's validation implementation.
+
+Conservative budget policy: preparation records the exact logical admission
+work consumed. Each validation charges that measured work again against the
+call's aggregate budget even though the physical rescan is omitted.
+Consequently, a schema prepared with a large limit does not force acceptance
+under a smaller per-call budget. `PreparedSchema.admission_work()` reports
+those work units, never wall time or memory. A failed validation does not
+modify the prepared receipt or change later calls. Ordinary and prepared
+paths share the same evaluator and mismatch mapping. Staged validation
+charges the schema against the admitted instance's remaining budget.
+
+`PreparedSchema.into_schema(move prepared)` consumes the receipt and gives
+back the schema for editing; a modified document must be prepared again.
+No borrowed mutable DOM or externally constructible receipt is provided.
+Preparation is descriptive/structural only, not proof that any particular
+instance matches, that a typed decoder will accept it, or that a service is
+authorized to execute. Native and portable tests exercise repeated calls,
+precise mismatch paths, minimum sufficient aggregate work parity, malformed
+instance admission and cyclic reference limits. Independent jsonschema
+4.26.0 compares the semantic fixtures without enabling format assertions
+or allowing external retrieval. No performance speedup is claimed absent
+cold/warm measurement.

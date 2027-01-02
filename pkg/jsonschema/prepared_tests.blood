@@ -1,0 +1,112 @@
+namespace wood.jsonschema
+
+priv fn prepared_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let prepared=prepare_schema(schema.clone(),100000u64)?
+    let raw=wood.json.parse(input)?
+    let ordinary=try {validate(schema,raw,100000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    let reusable=try {validate_prepared(prepared,raw,100000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    let admitted=admit_instance(move raw,100000u64)?
+    let staged=try {validate_prepared_admitted(prepared,admitted)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    assert ordinary==expected && reusable==expected && staged==expected
+}
+
+test "prepared schema semantic parity on independent reference goldens" {
+    prepared_case(r#"false"#,r#"null"#,false)?
+    prepared_case(r#"true"#,r#"null"#,true)?
+    prepared_case(r#"{"type":["string","null"]}"#,r#"null"#,true)?
+    prepared_case(r#"{"type":["string","null"]}"#,r#"false"#,false)?
+    prepared_case(r#"{"properties":{"x":{"type":"integer"},"y":{"$ref":"\u0023/properties/x"}}}"#,r#"{"y":2}"#,true)?
+    prepared_case(r#"{"properties":{"x":{"type":"integer"},"y":{"$ref":"\u0023/properties/x"}}}"#,r#"{"y":false}"#,false)?
+    prepared_case(r#"{"type":"number","multipleOf":0.01,"exclusiveMaximum":100}"#,r#"99.99"#,true)?
+    prepared_case(r#"{"type":"number","multipleOf":0.01,"exclusiveMaximum":100}"#,r#"99.999"#,false)?
+    prepared_case(r#"{"properties":{"flag":{"type":"boolean"}},"dependentRequired":{"flag":["id"]}}"#,r#"{"flag":false,"id":0}"#,true)?
+    prepared_case(r#"{"properties":{"flag":{"type":"boolean"}},"dependentRequired":{"flag":["id"]}}"#,r#"{"flag":false}"#,false)?
+    prepared_case(r#"{"if":{"required":["flag"]},"then":{"required":["id"]},"else":{"not":{"required":["id"]}}}"#,r#"{"flag":null,"id":0}"#,true)?
+    prepared_case(r#"{"if":{"required":["flag"]},"then":{"required":["id"]},"else":{"not":{"required":["id"]}}}"#,r#"{"id":0}"#,false)?
+    prepared_case(r#"{"contains":{"const":"x"},"minContains":1,"maxContains":1,"uniqueItems":true}"#,r#"["x","y"]"#,true)?
+    prepared_case(r#"{"contains":{"const":"x"},"minContains":1,"maxContains":1,"uniqueItems":true}"#,r#"["x","x"]"#,false)?
+    prepared_case(r#"{"type":"string","format":"date-time"}"#,r#""not a datetime""#,true)?
+    prepared_case(r#"{"type":"string","format":"date-time"}"#,r#"0"#,false)?
+    prepared_case(r#"{"$defs":{"node":{"properties":{"next":{"$ref":"\u0023/$defs/node"}},"additionalProperties":false}},"$ref":"\u0023/$defs/node"}"#,r#"{"next":{"next":{}}}"#,true)?
+    prepared_case(r#"{"$defs":{"node":{"properties":{"next":{"$ref":"\u0023/$defs/node"}},"additionalProperties":false}},"$ref":"\u0023/$defs/node"}"#,r#"{"next":{"other":null}}"#,false)?
+}
+
+test "prepared schema is reusable and original aggregate budget remains exact" {
+    let source=r#"{"properties":{"x":{"type":"integer"},"y":{"$ref":"\u0023/properties/x"}},"required":["y"]}"#
+    let schema=Schema.parse(source)?
+    let prepared=prepare_schema(schema.clone(),100000u64)?
+    let cost=prepared.admission_work()
+    assert cost>0u64
+    assert (try {let _=prepare_schema(schema.clone(),cost-1u64)?;false} catch {ValidationError.Limit=>true,_=>?})
+    check_schema(schema,cost)?
+    let same_cost=prepare_schema(schema.clone(),cost)?
+    assert same_cost.admission_work()==cost
+    let value=wood.json.parse(r#"{"y":1}"#)?
+    let threshold=cost
+    while threshold<100000u64 {
+        let ordinary=try {validate(schema,value,threshold)?;true} catch {ValidationError.Limit=>false,_=>?}
+        let reusable=try {validate_prepared(prepared,value,threshold)?;true} catch {ValidationError.Limit=>false,_=>?}
+        let staged=try {
+            let admitted=admit_instance(value.clone(),threshold)?
+            validate_admitted(schema,admitted)?
+            true
+        } catch {ValidationError.Limit=>false,_=>?}
+        let prepared_staged=try {
+            let admitted=admit_instance(value.clone(),threshold)?
+            validate_prepared_admitted(prepared,admitted)?
+            true
+        } catch {ValidationError.Limit=>false,_=>?}
+        assert ordinary==reusable && ordinary==staged && ordinary==prepared_staged
+        if ordinary {break}
+        threshold=threshold+1u64
+    }
+    assert threshold>cost && threshold<100000u64
+    validate_prepared(prepared,value,threshold)?
+    validate_prepared(prepared,value,threshold)?
+    assert prepared.admission_work()==cost
+}
+
+test "prepared diagnostics preserve paths and staged admission" {
+    let schema=Schema.parse(r#"{"properties":{"a/b":{"type":"number"},"y":{"$ref":"\u0023/properties/a~1b"}}}"#)?
+    let prepared=prepare_schema(schema,100000u64)?
+    let invalid=wood.json.parse(r#"{"y":false}"#)?
+    let mismatch=try {validate_prepared(prepared,invalid,100000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/y"&&schema_path=="/properties/a~1b/type"&&keyword=="type",_=>?,
+    }
+    assert mismatch
+    let admitted=admit_instance(move invalid,100000u64)?
+    let same=try {validate_prepared_admitted(prepared,admitted)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/y"&&schema_path=="/properties/a~1b/type"&&keyword=="type",_=>?,
+    }
+    assert same
+    let duplicate=std.json.Value.parse(r#"{"y":1,"y":2}"#)?
+    let malformed=try {validate_prepared(prepared,duplicate,100000u64)?;false} catch {
+        ValidationError.InvalidInstance{instance_path}=>instance_path=="/y",_=>?,
+    }
+    assert malformed
+    let capped=try {validate_prepared(prepared,duplicate,prepared.admission_work()-1u64)?;false} catch {
+        ValidationError.Limit=>true,_=>?,
+    }
+    assert capped
+    validate_prepared(prepared,wood.json.parse(r#"{"y":0}"#)?,100000u64)?
+}
+
+test "prepared receipt is consumed by editing and cannot skip preflight" {
+    let prepared=prepare_schema(Schema.any(),100000u64)?
+    let schema=PreparedSchema.into_schema(move prepared)
+    let schema=Schema.with_keyword(move schema,"pattern",.Str{value:"x"})?
+    let rejected=try {let _=prepare_schema(schema,100000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/pattern",_=>?,
+    }
+    assert rejected
+    let cycle=prepare_schema(Schema.parse(r#"{"not":{"$ref":"\u0023/not"}}"#)?,100000u64)?
+    let limited=try {validate_prepared(cycle,.Null,100000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limited
+    assert (try {
+        let _=prepare_schema(Schema.parse(r#"{"required":["a","a"]}"#)?,100000u64)?
+        false
+    } catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path=="/required/1",_=>?,
+    })
+}

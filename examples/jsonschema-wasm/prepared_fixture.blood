@@ -1,0 +1,19 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn prepared_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"properties":{"x":{"type":"number"},"y":{"$ref":"\u0023/properties/x"}}}"#)?
+    let prepared=wood.jsonschema.prepare_schema(move schema,100000u64)?
+    let cost=prepared.admission_work()
+    wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"{"y":0}"#)?,100000u64)?
+    let admitted=wood.jsonschema.admit_instance(std.json.Value.parse(r#"{"y":false}"#)?,100000u64)?
+    let denied=try {wood.jsonschema.validate_prepared_admitted(prepared,admitted)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/y"&&schema_path=="/properties/x/type"&&keyword=="type",_=>?,
+    }
+    let capped=try {wood.jsonschema.validate_prepared(prepared,.Null,cost)?;false} catch {
+        wood.jsonschema.ValidationError.Limit=>true,_=>?,
+    }
+    let schema=wood.jsonschema.PreparedSchema.into_schema(move prepared)
+    denied&&capped&&schema.encode()=="{\"properties\":{\"x\":{\"type\":\"number\"},\"y\":{\"$$ref\":\"#/properties/x\"}}}"
+}
+
+test "portable prepared schema preserves diagnostics and logical admission work" {assert prepared_fixture()?}

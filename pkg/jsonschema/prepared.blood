@@ -1,0 +1,53 @@
+namespace wood.jsonschema
+
+/// Privately owned, schema-only admitted document for repeated validation.
+/// Preparation neither evaluates instances nor compiles or indexes the
+/// document. A new schema must be prepared after any edit.
+///
+/// Every validation call conservatively charges the exact admission work
+/// measured during preparation, despite skipping the physical rescan. This
+/// preserves the ordinary validator's aggregate work limit and avoids
+/// making admission a mechanism for bypassing a caller's per-call budget.
+pub struct PreparedSchema {
+    priv schema: Schema
+    priv admission_work: u64
+}
+
+/// Prepare the whole schema against the supported bounded structural subset.
+/// No provider, authorization or execution policy is inferred.
+pub fn prepare_schema(move schema: Schema, work_limit: u64) -> PreparedSchema fails { ValidationError } {
+    let remaining=work_limit
+    admit_schema(schema,mut remaining)?
+    PreparedSchema{schema:move schema,admission_work:work_limit-remaining}
+}
+
+/// Logical admission work units, not time, allocations or byte size.
+pub fn PreparedSchema.admission_work(prepared: PreparedSchema) -> u64 {
+    prepared.admission_work
+}
+
+/// Consume the preparation receipt to regain the representation for editing.
+/// Edits require a new preparation; no stale admission can be reused.
+pub fn PreparedSchema.into_schema(move prepared: PreparedSchema) -> Schema {
+    let PreparedSchema{schema,..}=move prepared
+    move schema
+}
+
+/// Validate an instance using the same aggregate work limit as validate.
+/// The prepared schema can be borrowed repeatedly without resetting
+/// anything inside the instance evaluator or changing validation semantics.
+pub fn validate_prepared(prepared:PreparedSchema,instance:std.json.Value,work_limit:u64) fails {ValidationError} {
+    let budget=work_limit
+    spend(mut budget,prepared.admission_work)?
+    admit_dom(instance,"",false,0u64,mut budget)?
+    evaluate_instance(prepared.schema,instance,mut budget)?
+}
+
+/// Selectively combine with an already admitted instance. The original
+/// remaining work is charged exactly as validate_admitted would charge it;
+/// no second instance rescan or fresh independent budget is introduced.
+pub fn validate_prepared_admitted(prepared:PreparedSchema,instance:AdmittedInstance) fails {ValidationError} {
+    let budget=instance.remaining
+    spend(mut budget,prepared.admission_work)?
+    evaluate_instance(prepared.schema,instance.value,mut budget)?
+}

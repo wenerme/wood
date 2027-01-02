@@ -154,6 +154,7 @@ jsonschema-reference:
     python3 scripts/check-jsonschema-annotations.py
     python3 scripts/check-jsonschema-constraints.py
     python3 scripts/check-jsonschema-schema-admission.py
+    python3 scripts/check-jsonschema-prepared.py
     node scripts/check-jsonschema-regex-reference.mjs
 
 # Optional pinned Wode format/optimizer references. Pass the verified

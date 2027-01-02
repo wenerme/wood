@@ -498,6 +498,14 @@ pub fn check_schema(schema:Schema,work_limit:u64) fails {ValidationError} {
     admit_schema(schema,mut budget)?
 }
 
+// All instance evaluation paths share the same evaluator and mismatch
+// conversion. Admission remains explicit and outside this helper.
+priv fn evaluate_instance(schema:Schema,instance:std.json.Value,mut budget:u64) fails {ValidationError} {
+    if evaluate(schema.as_value(),instance,"","",mut budget)? is .Some(f) {
+        fail .Mismatch{instance_path:f.instance_path.clone(),schema_path:f.schema_path.clone(),keyword:f.keyword.clone()}
+    }
+}
+
 /// Validate against the explicitly supported structural subset. This is not a
 /// general dialect validator. Every schema branch is admitted first; even an
 /// unevaluated unsupported keyword causes an error. No defaults or effects.
@@ -506,9 +514,7 @@ pub fn validate(schema: Schema, instance: std.json.Value, work_limit: u64) fails
     let budget=work_limit
     admit_schema(schema,mut budget)?
     admit_dom(instance,"",false,0u64,mut budget)?
-    if evaluate(schema.as_value(),instance,"","",mut budget)? is .Some(f) {
-        fail .Mismatch{instance_path:f.instance_path.clone(),schema_path:f.schema_path.clone(),keyword:f.keyword.clone()}
-    }
+    evaluate_instance(schema,instance,mut budget)?
 }
 
 /// An immutable instance admitted against the supplied work budget. The
@@ -528,7 +534,5 @@ pub fn admit_instance(move value:std.json.Value,work_limit:u64)->AdmittedInstanc
 pub fn validate_admitted(schema:Schema,instance:AdmittedInstance) fails {ValidationError} {
     let budget=instance.remaining
     admit_schema(schema,mut budget)?
-    if evaluate(schema.as_value(),instance.value,"","",mut budget)? is .Some(f) {
-        fail .Mismatch{instance_path:f.instance_path.clone(),schema_path:f.schema_path.clone(),keyword:f.keyword.clone()}
-    }
+    evaluate_instance(schema,instance.value,mut budget)?
 }

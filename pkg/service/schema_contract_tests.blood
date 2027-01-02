@@ -138,3 +138,32 @@ test "schema-only admission checks typed discovery contracts without a sample or
     }
     assert missing
 }
+
+test "one prepared typed Service contract validates repeated independent inputs" {
+    let operation=page_operation()?
+    let prepared=wood.jsonschema.prepare_schema(operation.input_schema.clone(),100000u64)?
+    let admission_work=prepared.admission_work()
+    assert admission_work>0u64
+    for pair in [
+        (r#"{"selection":{"kind":"by_offset","offset":0}}"#,"absent"),
+        (r#"{"selection":{"kind":"by_name","name":"example"},"enabled":null}"#,"null"),
+        (r#"{"selection":{"kind":"by_name","name":"example"},"enabled":false}"#,"false"),
+    ] {
+        let (wire,expected)=pair
+        let input=std.json.Value.parse(wire)?
+        wood.jsonschema.validate_prepared(prepared,input,100000u64)?
+        let options=decode_input<PageOptions>(input)?
+        assert encode_input(options)?.encode()==wire
+        provide { PageSelector.Fixture, Runtime.SchemaContractFixture } {
+            let result=invoke_typed<PageOptions,PageReceipt>("fixture-page","select",options)?
+            assert result.state==expected
+        }
+    }
+    assert prepared.admission_work()==admission_work
+    // Schema admission does not grant dispatch or replace typed validation.
+    let wrong=std.json.Value.parse(r#"{"selection":{"kind":"future"}}"#)?
+    let denied=try {wood.jsonschema.validate_prepared(prepared,wrong,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{..}=>true,_=>?,
+    }
+    assert denied
+}
