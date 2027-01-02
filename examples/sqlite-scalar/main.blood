@@ -1,0 +1,17 @@
+namespace wood.examples.sqlite_scalar
+priv fn smoke()->bool fails {wood.lang.sqlite.lex.scalar.Error}{
+    let .Some(value)=wood.lang.sqlite.lex.scalar.parse("1_2.3E-4",true)? else{return false}
+    let .Number{token}=value.value else{return false}
+    if token.raw!="1_2.3E-4"||value.loc!=.Some(wood.lang.sqlite.lex.literal.Span{start:0u64,end:8u64}){return false}
+    let .Some(keyword)=wood.lang.sqlite.lex.scalar.parse("Current_Time",false)? else{return false}
+    let .Keyword{kind}=keyword.value else{return false}
+    if wood.lang.sqlite.lex.scalar.keyword_name(kind)!="CURRENT_TIME"{return false}
+    let .Some(null_value)=wood.lang.sqlite.lex.scalar.parse("nUlL",false)? else{return false}
+    if !(null_value.value is .Null){return false}
+    let invalid:Result<Option<wood.lang.sqlite.lex.scalar.Scalar>,wood.lang.sqlite.lex.scalar.Error> =try wood.lang.sqlite.lex.scalar.parse("0x123456789abcdef01!",false)
+    invalid is .Err(.InvalidLiteral)
+}
+@export("wood_sqlite_scalar_smoke")
+pub fn wood_sqlite_scalar_smoke()->u32{let result:Option<bool> =try smoke();if result==.Some(true){1u32}else{0u32}}
+pub fn main()->u8{let result:Option<bool> =try smoke();if result==.Some(true){0u8}else{1u8}}
+test "independent SQLite scalar subset consumer"{assert smoke()?}

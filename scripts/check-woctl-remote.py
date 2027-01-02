@@ -134,6 +134,9 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
         assert not requests
         assert json.loads(run('service','type','info','builtin.retry'))=={'id':'builtin.retry','description':'Retry policy'}
         run('service','type','info','builtin.retry','--schema',code=2)
+        run('service','type','validate-config','builtin.retry','--input','-',code=2,input_bytes=b'not JSON')
+        run('--context','invalid-http','service','type','validate-config','remote','--input','-',code=2,auth=False,input_bytes=b'not JSON')
+        assert not requests
         methods=json.loads(run('service','type','info','builtin.retry','--methods'))
         local=json.loads(run('service','describe','retry'))
         assert methods=={'id':'builtin.retry','operations':local['operations']}

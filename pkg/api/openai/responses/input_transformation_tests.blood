@@ -1,0 +1,58 @@
+namespace wood.api.openai.responses
+
+test "native reported input transformations retain five reason variants and ordered response metadata" {
+    let reasons:Vec<InputTransformationReason> = [.OrganizationMismatch,.EndUserMismatch,.ModelMismatch,.PrefixMismatch,.TurnBoundary]
+    let names:Vec<str> = ["organization_mismatch","end_user_mismatch","model_mismatch","prefix_mismatch","turn_boundary"]
+    for i in 0u64..reasons.len(){
+        let reason=reasons[i].clone()
+        let name=names[i].clone()
+        let item=ReasoningInputTransformation.new("fixture",.Removed,reason.clone())
+        let item_gold="{\"id\":\"fixture\",\"action\":\"removed\",\"reason\":\"${name}\",\"type\":\"reasoning\"}"
+        assert item.encode()?==item_gold
+        let response=Response.new("fixture",[])
+        let future=InputTransformation.decode(r#"{"type":"future","opaque":9007199254740993,"opaque":false}"#)?
+        response.input_transformations=.Set{value:[.Reasoning{value:item},future]}
+        let golden="{\"id\":\"fixture\",\"object\":\"response\",\"output\":[],\"input_transformations\":[${item_gold},{\"type\":\"future\",\"opaque\":9007199254740993,\"opaque\":false}]}"
+        assert response.encode()?==golden
+        let read=Response.decode(golden)?
+        let .Set{value:items}=read.input_transformations else{assert false;return}
+        let .Reasoning{value:observed}=items[0] else{assert false;return}
+        assert observed.id=="fixture"&&observed.action==.Removed&&observed.reason==reason
+        assert items[1] is .Opaque{..}&&read.encode()?==golden
+        let event=LifecycleEvent.new(.Completed,1,read)
+        let event_gold="{\"type\":\"response.completed\",\"sequence_number\":1,\"response\":${golden}}"
+        assert event.encode()?==event_gold
+        let .Set{value:nested}=LifecycleEvent.decode(event_gold)?.response.input_transformations else{assert false;return}
+        assert nested[0].encode()?==item_gold
+    }
+}
+test "native input transformation metadata preserves missing null empty and unfamiliar wire values" {
+    assert Response.new("fixture",[]).input_transformations is .Unchanged
+    let null_gold=r#"{"id":"fixture","object":"response","output":[],"input_transformations":null}"#
+    let nullable=Response.decode(null_gold)?
+    assert nullable.input_transformations is .Clear&&nullable.encode()?==null_gold
+    let empty_gold=r#"{"id":"fixture","object":"response","output":[],"input_transformations":[]}"#
+    let empty=Response.decode(empty_gold)?
+    let .Set{value:items}=empty.input_transformations else{assert false;return}
+    assert items.len()==0u64&&empty.encode()?==empty_gold
+    let raw=r#"{"id":"fixture","action":"future_action","reason":"future_reason","type":"reasoning","vendor":1.00e99,"vendor":null}"#
+    let future=ReasoningInputTransformation.decode(raw)?
+    let .Unknown{wire:action}=future.action else{assert false;return}
+    let .Unknown{wire:reason}=future.reason else{assert false;return}
+    assert action=="future_action"&&reason=="future_reason"&&future.encode()?==raw
+    future.reason=.TurnBoundary
+    assert future.encode()?==r#"{"id":"fixture","action":"future_action","reason":"turn_boundary","type":"reasoning","vendor":1.00e99,"vendor":null}"#
+}
+test "native input transformations reject malformed documented fields and typed shadowing" {
+    for raw in [
+        r#"{"type":"reasoning","action":"removed","reason":"turn_boundary"}"#,
+        r#"{"type":"reasoning","id":"fixture","reason":"turn_boundary"}"#,
+        r#"{"type":"reasoning","id":"fixture","action":"removed","reason":null}"#,
+        r#"{"type":"reasoning","id":"fixture","action":false,"reason":"turn_boundary"}"#,
+        r#"{"type":"reasoning","id":"fixture","action":"removed","reason":"turn_boundary","reason":"other"}"#,
+    ] {let invalid:Option<InputTransformation> = try InputTransformation.decode(raw);assert invalid.is_none()}
+    let wrong:Option<Response> = try Response.decode(r#"{"id":"fixture","object":"response","output":[],"input_transformations":{}}"#)
+    assert wrong.is_none()
+    let forged:InputTransformation=.Opaque{kind:"reasoning",extensions:wood.api.wire.Extensions.empty()}
+    assert (try forged.encode()).is_err()
+}

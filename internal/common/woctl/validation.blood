@@ -56,8 +56,12 @@ priv fn validate_operation_sample(operation:wood.service.Operation,part:Validati
             output.clone()
         },
     }
+    validate_selected_schema(selected,instance)
+}
+
+priv fn validate_selected_schema(schema:wood.jsonschema.Schema,instance:wood.jsonschema.AdmittedInstance)->RemoteOutput {
     try {
-        wood.jsonschema.validate_admitted(selected,instance)?
+        wood.jsonschema.validate_admitted(schema,instance)?
         RemoteOutput{code:0u8,stdout:"{\"valid\":true}\n",stderr:""}
     } catch {
         wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>validation_error(2u8,"schema_mismatch",.Some(instance_path.clone()),.Some(schema_path.clone()),.Some(keyword.clone())),
@@ -68,13 +72,22 @@ priv fn validate_operation_sample(operation:wood.service.Operation,part:Validati
     }
 }
 
+priv enum StaticSampleTarget {
+    Operation {operation:wood.service.Operation}
+    Configuration {schema:wood.jsonschema.Schema}
+}
+
 /// A caller-supplied static contract needs only STDIO to admit a JSON sample.
 /// No Runtime, transport, configuration mutation, or method invocation.
-priv fn validate_static_sample(operation:wood.service.Operation,part:ValidationPart,sample:str)->u8 needs {wood.cli.io.Stdio} fails {wood.cli.io.Error} {
+priv fn validate_static_sample(target:StaticSampleTarget,part:ValidationPart,sample:str)->u8 needs {wood.cli.io.Stdio} fails {wood.cli.io.Error} {
     try {
         let value=service_input(sample)?
         let admitted=wood.jsonschema.admit_instance(move value,SERVICE_VALIDATION_WORK)?
-        emit_description(validate_operation_sample(operation,part,admitted))?
+        let result=match target {
+            .Operation{operation}=>validate_operation_sample(operation,part,admitted),
+            .Configuration{schema}=>validate_selected_schema(schema,admitted),
+        }
+        emit_description(result)?
     } catch {
         std.json.Bad { .. } => usage_error(if part==.Output {"invalid JSON output sample"} else {"invalid JSON input"})?,
         wood.cli.io.Error.InputLimit { .. } => usage_error(if part==.Output {"service JSON output sample exceeds 1048576 bytes"} else {"service JSON input exceeds 1048576 bytes"})?,

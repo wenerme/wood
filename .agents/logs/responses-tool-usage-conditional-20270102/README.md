@@ -21,3 +21,12 @@ Base Usage remains independent. Existing raw compatibility wrapper unchanged.
 Conditional coverage covers explicitly tested 23 SDK sites (five canonical
 DTOs across six SDK declaration names and associated fields), 46 dimensions.
 No compiler yet.
+
+Verified exact main a658c185 (tree 0a8ca0d3), 5 frozen dependencies,
+scoped/full workspace check pass, lint zero, uncached native 196/196.
+Actual freestanding wasm32-unknown-unknown Wasmtime invoke returned 1,
+zero imports, 818067 bytes (gzip 237223), SHA256
+98584e73f88f671ee500b6cc2d6d52f54566976b257acdf8136bb01ef316cb42.
+Actual merged ledger passes 23 sites/46 prior-unassessed dimensions
+against 8695 canonical targets. No source corrections, source snapshot
+stable from native through WASM.

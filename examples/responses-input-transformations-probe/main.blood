@@ -1,0 +1,19 @@
+namespace wood.examples.responses_input_transformations_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let record=wood.api.openai.responses.ReasoningInputTransformation.new("fixture",.Removed,.TurnBoundary)
+    let response=wood.api.openai.responses.Response.new("fixture",[])
+    response.input_transformations=.Set{value:[.Reasoning{value:record}]}
+    let golden=r#"{"id":"fixture","object":"response","output":[],"input_transformations":[{"id":"fixture","action":"removed","reason":"turn_boundary","type":"reasoning"}]}"#
+    if response.encode()?!=golden{return false}
+    let read=wood.api.openai.responses.Response.decode(golden)?
+    let .Set{value:items}=read.input_transformations else{return false}
+    let .Reasoning{value:observed}=items[0] else{return false}
+    observed.id=="fixture"&&observed.action==.Removed&&observed.reason==.TurnBoundary&&read.encode()?==golden
+}
+@export("wood_responses_input_transformations_probe")
+pub fn wood_responses_input_transformations_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Responses input transformation metadata probe" {assert probe()?}

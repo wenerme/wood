@@ -1,0 +1,21 @@
+namespace wood.examples.google_interactions_stream_probe
+
+pub fn probe()->bool fails {wood.api.google.operations.InteractionStreamError,wood.sse.DecodeError,std.json.Bad,wood.api.wire.WireError}{
+    let head=wood.req.ResponseHead{status:200u16,headers:[wood.req.Field{name:"Content-Type",value:"text/event-stream"}]}
+    let reader=wood.api.google.operations.InteractionStreamReader.new(head,wood.api.google.operations.InteractionStreamLimits{
+        max_line_bytes:128,max_event_bytes:128,max_stream_bytes:256,max_frames:4
+    })?
+    let data=std.text.into_bytes("data: {\"event_type\":\"future\"}\n\ndata: [DONE]\n\n")
+    let first=reader.push_one(data.view_of())?
+    if !(first.frame is .Some(.Event{..})){return false}
+    let last=reader.push_one(data.view_of()[first.consumed..data.len()])?
+    if !(last.frame is .Some(.Done{..})){return false}
+    let summary=reader.finish()?
+    summary.events==1u64 && summary.frames==2u64
+}
+@export("wood_google_interactions_stream_probe")
+pub fn wood_google_interactions_stream_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external portable byte-only native stream reader" {assert probe()?}

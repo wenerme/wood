@@ -1,0 +1,51 @@
+namespace wood.lang.sqlite.lex.scalar
+
+priv fn matches_value(value:Value,expected:ExpectedKind,payload:Vec<u16>)->bool{
+    match value{
+        .Number{token}=>expected is .Number&&std.utf16.utf8_to_utf16(token.raw)==payload,
+        .Blob{hex}=>expected is .Blob&&std.utf16.utf8_to_utf16(hex)==payload,
+        .String{value}=>expected is .String&&value.utf16()==payload,
+        .Parameter{token}=>expected is .Parameter&&token.utf16()==payload,
+        .Null=>expected is .Null&&payload.is_empty(),
+        .Keyword{kind}=>expected is .Keyword&&std.utf16.utf8_to_utf16(keyword_name(kind))==payload,
+    }
+}
+priv fn assert_projection(result:Result<Option<Scalar>,Error>,expected:Expected,loc:Option<wood.lang.sqlite.lex.literal.Span>){
+    match expected{
+        .Mismatch=>assert result is .Ok(.None),
+        .InvalidLiteral=>assert result is .Err(.InvalidLiteral),
+        .Accepted{kind,payload}=>{
+            let .Ok(.Some(scalar))=result else{assert false;return}
+            assert scalar.loc==loc&&matches_value(scalar.value,kind,payload)
+        },
+    }
+}
+test "actual pinned Peggy reduced scalar subset and optional locations"{
+    let total=0u64;let accepted=0u64;let mismatch=0u64;let invalid=0u64
+    for group in 0u64..scalar_case_groups(){
+        for c in scalar_cases(group){
+            total=total+1u64
+            let a:Result<Option<Scalar>,Error> =try parse_units(c.input,false)
+            let b:Result<Option<Scalar>,Error> =try parse_units(c.input,true)
+            assert_projection(a,c.expected,.None)
+            assert_projection(b,c.expected,.Some(wood.lang.sqlite.lex.literal.Span{start:0u64,end:c.input.len()}))
+            match c.expected{.Accepted{..}=>accepted=accepted+1u64,.Mismatch=>mismatch=mismatch+1u64,.InvalidLiteral=>invalid=invalid+1u64}
+        }
+    }
+    assert total==892u64&&accepted==194u64&&mismatch==677u64&&invalid==21u64
+}
+test "scalar subset is not expression parser and failures remain explicit"{
+    assert parse("TRUE",false)?.is_none()
+    assert parse("-1",false)?.is_none()
+    assert parse("(1)",false)?.is_none()
+    assert parse("CURRENT_DATE()",false)?.is_none()
+    let invalid:Result<Option<Scalar>,Error> =try parse("0x123456789abcdef01!",false)
+    assert invalid is .Err(.InvalidLiteral)
+    let .Some(raw)=parse_units([39u16,55296u16,39u16],true)? else{assert false;return}
+    let .String{value}=raw.value else{assert false;return}
+    let strict:Result<str,std.Malformed> =try value.to_utf8()
+    assert strict.is_err()
+    let oversized=Vec.filled<u16>(1048577u64,32u16)
+    let r:Result<Option<Scalar>,Error> =try parse_units(oversized,false)
+    assert r is .Err(.InputLimit)
+}
