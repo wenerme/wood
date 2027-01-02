@@ -348,3 +348,9 @@ resolves explicit supplied UTF-16 module identities and ordered exports
 against used local/named/renamed/wildcard references with source spans.
 It never loads a module or executes imported parser code. Nested imports
 are explicitly refused and this is not executable module generation.
+
+The first SQLite lexical slice is [parameter tokens](../tools/peg-wode-sqlite-parameter/README.md).
+The exact action-free two-rule Wode closure generates a portable typed
+lexer facade, with 589 independent Peggy captures (272 accepted, 317
+rejected), raw UTF-16 preservation, and a Native/WASM importing smoke.
+This is a lexer component, not a complete SQLite parser.

@@ -1,0 +1,17 @@
+namespace wood.examples.sqlite_parameter
+
+priv fn smoke()->bool fails {wood.lang.sqlite.lex.ParameterError,std.Malformed}{
+    let .Some(numbered)=wood.lang.sqlite.lex.parse_parameter("?123")? else{return false}
+    if numbered.marker!=wood.lang.sqlite.lex.ParameterMarker.Question||numbered.to_utf8()? !="?123"{return false}
+    let .Some(named)=wood.lang.sqlite.lex.parse_parameter("$名::x(tag)")? else{return false}
+    if named.marker!=wood.lang.sqlite.lex.ParameterMarker.Dollar||named.to_utf8()? !="$名::x(tag)"{return false}
+    if wood.lang.sqlite.lex.parse_parameter("?x")?.is_some(){return false}
+    let .Some(raw)=wood.lang.sqlite.lex.parse_parameter_units([58u16,55296u16])? else{return false}
+    if raw.marker!=wood.lang.sqlite.lex.ParameterMarker.Colon||raw.utf16()!=[58u16,55296u16]{return false}
+    let strict:Result<str,std.Malformed> =try raw.to_utf8()
+    strict.is_err()
+}
+@export("wood_sqlite_parameter_smoke")
+pub fn wood_sqlite_parameter_smoke()->u32{let result:Option<bool> =try smoke();if result==.Some(true){1u32}else{0u32}}
+pub fn main()->u8{let result:Option<bool> =try smoke();if result==.Some(true){0u8}else{1u8}}
+test "independent Wode SQLite parameter lexical consumer"{assert smoke()?}
