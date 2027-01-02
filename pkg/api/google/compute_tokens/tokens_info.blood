@@ -1,0 +1,127 @@
+namespace wood.api.google.compute_tokens
+
+/// Protobuf JSON encodes int64 as decimal strings. Its parser also accepts
+/// numeric forms. Retain the original representation and exact lexeme, with
+/// a checked signed-64-bit projection. No floating-point conversion occurs.
+pub enum TokenId {
+    Decimal { text: str }
+    Number { value: std.json.Number }
+}
+
+pub fn TokenId.new(value: i64) -> TokenId { .Decimal{text: std.text.show(value)} }
+
+pub fn TokenId.integer(v: TokenId) -> i64 fails {wood.api.wire.WireError} {
+    let number = match v {
+        .Decimal{text} => std.json.Value.Number{value: std.json.Number{text: text.clone()}},
+        .Number{value} => std.json.Value.Number{value: value.clone()}
+    }
+    let .Some(n) = wood.json.exact_i64(number) else { fail .OutOfRange{field: "tokenIds"} }
+    n
+}
+
+pub fn TokenId.from_value(v: std.json.Value) -> TokenId fails {wood.api.wire.WireError} {
+    let id = match v {
+        .Str{value} => TokenId.Decimal{text: value.clone()},
+        .Number{value} => TokenId.Number{value: value.clone()},
+        _ => { fail .WrongType{field: "tokenIds", expected: "int64 string or number"} }
+    }
+    let _integer = id.integer()?
+    id
+}
+
+pub fn TokenId.to_value(v: TokenId) -> std.json.Value fails {wood.api.wire.WireError} {
+    let _integer = v.integer()?
+    match v {
+        .Decimal{text} => .Str{value: text.clone()},
+        .Number{value} => .Number{value: value.clone()}
+    }
+}
+
+/// Token bytes are native protobuf base64 wire strings; retain them without
+/// assuming each token is separately valid UTF-8. IDs and tokens are separate
+/// ordered lists, not inferred, paired, or truncated by the codec.
+pub struct TokensInfo {
+    pub tokens: std.FieldPatch<Vec<str>> = .Unchanged
+    pub token_ids: std.FieldPatch<Vec<TokenId>> = .Unchanged
+    pub role: std.FieldPatch<str> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+
+pub fn TokensInfo.new() -> TokensInfo { TokensInfo{} }
+
+priv fn info_fields() -> Vec<str> { ["tokens", "tokenIds", "role"] }
+
+priv fn read_tokens(v: std.json.Value) -> std.FieldPatch<Vec<str>> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v, "tokens")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set{value} => {
+            if !value.is_array() { fail .WrongType{field: "tokens", expected: "array"} }
+            let items = Vec.new<str>()
+            for i in 0u64..value.len() {
+                let .Some(entry) = value.at_view(i) else { fail .OutOfRange{field: "tokens"} }
+                let .Some(s) = entry.to_owned().as_str() else { fail .WrongType{field: "tokens", expected: "base64 string"} }
+                items.push(move s)
+            }
+            .Set{value: move items}
+        }
+    }
+}
+
+priv fn read_ids(v: std.json.Value) -> std.FieldPatch<Vec<TokenId>> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v, "tokenIds")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set{value} => {
+            if !value.is_array() { fail .WrongType{field: "tokenIds", expected: "array"} }
+            let items = Vec.new<TokenId>()
+            for i in 0u64..value.len() {
+                let .Some(entry) = value.at_view(i) else { fail .OutOfRange{field: "tokenIds"} }
+                items.push(TokenId.from_value(entry.to_owned())?)
+            }
+            .Set{value: move items}
+        }
+    }
+}
+
+pub fn TokensInfo.from_value(v: std.json.Value) -> TokensInfo fails {wood.api.wire.WireError} {
+    TokensInfo{
+        tokens: read_tokens(v)?,
+        token_ids: read_ids(v)?,
+        role: wood.api.wire.field_string(v, "role")?,
+        extensions: wood.api.wire.Extensions.from_object(v, info_fields())?
+    }
+}
+
+pub fn TokensInfo.to_value(v: TokensInfo) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    match v.tokens {
+        .Unchanged => {},
+        .Clear => { b.push("tokens", .Null) },
+        .Set{value} => {
+            let entries = std.buf.new<std.json.Value>()
+            for entry in value { entries.push(.Str{value: entry.clone()}) }
+            b.push("tokens", .List{items: move entries})
+        }
+    }
+    match v.token_ids {
+        .Unchanged => {},
+        .Clear => { b.push("tokenIds", .Null) },
+        .Set{value} => {
+            let entries = std.buf.new<std.json.Value>()
+            for entry in value { entries.push(entry.to_value()?) }
+            b.push("tokenIds", .List{items: move entries})
+        }
+    }
+    match v.role {
+        .Unchanged => {},
+        .Clear => { b.push("role", .Null) },
+        .Set{value} => { b.push("role", .Str{value: value.clone()}) }
+    }
+    v.extensions.merge(b.finish(), info_fields())?
+}
+
+pub fn TokensInfo.decode(text: str) -> TokensInfo fails {std.json.Bad, wood.api.wire.WireError} {
+    TokensInfo.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn TokensInfo.encode(v: TokensInfo) -> str fails {wood.api.wire.WireError} { v.to_value()?.encode() }

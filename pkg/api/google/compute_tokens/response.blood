@@ -1,0 +1,52 @@
+namespace wood.api.google.compute_tokens
+
+/// Native Vertex return groups, one per reported instance. No SDK-only
+/// response metadata or model-specific tokenization is introduced.
+pub struct Response {
+    pub tokens_info: std.FieldPatch<Vec<TokensInfo>> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+
+pub fn Response.new() -> Response { Response{} }
+
+pub fn Response.from_value(v: std.json.Value) -> Response fails {wood.api.wire.WireError} {
+    if wood.api.wire.wire_field(v, "error")? is .Set{..} {
+        fail .WrongProtocol{expected: "computeTokens response (not API error)"}
+    }
+    let info: std.FieldPatch<Vec<TokensInfo>> = match wood.api.wire.wire_field(v, "tokensInfo")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set{value} => {
+            if !value.is_array() { fail .WrongType{field: "tokensInfo", expected: "array"} }
+            let items = Vec.new<TokensInfo>()
+            for i in 0u64..value.len() {
+                let .Some(entry) = value.at_view(i) else { fail .OutOfRange{field: "tokensInfo"} }
+                items.push(TokensInfo.from_value(entry.to_owned())?)
+            }
+            .Set{value: move items}
+        }
+    }
+    Response{tokens_info: move info, extensions: wood.api.wire.Extensions.from_object(v, ["tokensInfo"])?}
+}
+
+pub fn Response.to_value(v: Response) -> std.json.Value fails {wood.api.wire.WireError} {
+    if wood.api.wire.wire_field(v.extensions.wire(), "error")? is .Set{..} {
+        fail .WrongProtocol{expected: "computeTokens response (not API error)"}
+    }
+    let b = std.json.object()
+    match v.tokens_info {
+        .Unchanged => {},
+        .Clear => { b.push("tokensInfo", .Null) },
+        .Set{value} => {
+            let entries = std.buf.new<std.json.Value>()
+            for entry in value { entries.push(entry.to_value()?) }
+            b.push("tokensInfo", .List{items: move entries})
+        }
+    }
+    v.extensions.merge(b.finish(), ["tokensInfo"])?
+}
+
+pub fn Response.decode(text: str) -> Response fails {std.json.Bad, wood.api.wire.WireError} {
+    Response.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn Response.encode(v: Response) -> str fails {wood.api.wire.WireError} { v.to_value()?.encode() }

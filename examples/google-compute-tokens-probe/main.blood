@@ -1,0 +1,28 @@
+namespace wood.examples.google_compute_tokens_probe
+
+pub fn probe() -> bool fails {std.json.Bad, wood.api.wire.WireError} {
+    let content = wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part.new_text("offline")])
+    let request = wood.api.google.compute_tokens.Request.for_contents([content])
+    if request.encode()? != r#"{"contents":[{"parts":[{"text":"offline"}]}]}"# { return false }
+    let typed = wood.api.google.compute_tokens.Response{tokens_info: .Set{value: [
+        wood.api.google.compute_tokens.TokensInfo{
+            tokens: .Set{value: ["/w=="]},
+            token_ids: .Set{value: [wood.api.google.compute_tokens.TokenId.new(9007199254740993i64)]},
+            role: .Set{value: "user"}
+        }
+    ]}}
+    let fixture = r#"{"tokensInfo":[{"tokens":["/w=="],"tokenIds":["9007199254740993"],"role":"user"}]}"#
+    if typed.encode()? != fixture { return false }
+    let response = wood.api.google.compute_tokens.Response.decode(fixture)?
+    let .Set{value: groups} = response.tokens_info else { return false }
+    let .Set{value: ids} = groups[0].token_ids else { return false }
+    ids[0].integer()? == 9007199254740993i64 && response.encode()? == fixture
+}
+
+@export("wood_google_compute_tokens_probe")
+pub fn wood_google_compute_tokens_probe() -> u32 {
+    let ok: Option<bool> = try probe()
+    if ok == .Some(true) { 1u32 } else { 0u32 }
+}
+
+test "external computeTokens DTO supports exact token IDs and typed contents" { assert probe()? }

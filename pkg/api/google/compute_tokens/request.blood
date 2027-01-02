@@ -1,0 +1,93 @@
+namespace wood.api.google.compute_tokens
+
+/// Native Vertex computeTokens request body. The endpoint is a route
+/// parameter, not a body member. Native REST optionally accepts an explicit
+/// publisher model and arbitrary model-specific instances.
+pub struct Request {
+    pub instances: std.FieldPatch<Vec<std.json.Value>> = .Unchanged
+    pub model: std.FieldPatch<str> = .Unchanged
+    pub contents: std.FieldPatch<Vec<wood.api.google.generate_content.Content>> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+
+pub fn Request.new() -> Request { Request{} }
+
+pub fn Request.for_contents(contents: Vec<wood.api.google.generate_content.Content>) -> Request {
+    Request{contents: .Set{value: contents.clone()}}
+}
+
+priv fn request_fields() -> Vec<str> { ["instances", "model", "contents"] }
+
+priv fn read_instances(v: std.json.Value) -> std.FieldPatch<Vec<std.json.Value>> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v, "instances")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set{value} => {
+            if !value.is_array() { fail .WrongType{field: "instances", expected: "array"} }
+            let items = Vec.new<std.json.Value>()
+            for i in 0u64..value.len() {
+                let .Some(entry) = value.at_view(i) else { fail .OutOfRange{field: "instances"} }
+                items.push(entry.to_owned())
+            }
+            .Set{value: move items}
+        }
+    }
+}
+
+priv fn read_contents(v: std.json.Value) -> std.FieldPatch<Vec<wood.api.google.generate_content.Content>> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v, "contents")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set{value} => {
+            if !value.is_array() { fail .WrongType{field: "contents", expected: "array"} }
+            let items = Vec.new<wood.api.google.generate_content.Content>()
+            for i in 0u64..value.len() {
+                let .Some(entry) = value.at_view(i) else { fail .OutOfRange{field: "contents"} }
+                items.push(wood.api.google.generate_content.Content.from_value(entry.to_owned())?)
+            }
+            .Set{value: move items}
+        }
+    }
+}
+
+pub fn Request.from_value(v: std.json.Value) -> Request fails {wood.api.wire.WireError} {
+    Request{
+        instances: read_instances(v)?,
+        model: wood.api.wire.field_string(v, "model")?,
+        contents: read_contents(v)?,
+        extensions: wood.api.wire.Extensions.from_object(v, request_fields())?
+    }
+}
+
+pub fn Request.to_value(v: Request) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    match v.instances {
+        .Unchanged => {},
+        .Clear => { b.push("instances", .Null) },
+        .Set{value} => {
+            let entries = std.buf.new<std.json.Value>()
+            for entry in value { entries.push(entry.clone()) }
+            b.push("instances", .List{items: move entries})
+        }
+    }
+    match v.model {
+        .Unchanged => {},
+        .Clear => { b.push("model", .Null) },
+        .Set{value} => { b.push("model", .Str{value: value.clone()}) }
+    }
+    match v.contents {
+        .Unchanged => {},
+        .Clear => { b.push("contents", .Null) },
+        .Set{value} => {
+            let entries = std.buf.new<std.json.Value>()
+            for entry in value { entries.push(entry.wire()?) }
+            b.push("contents", .List{items: move entries})
+        }
+    }
+    v.extensions.merge(b.finish(), request_fields())?
+}
+
+pub fn Request.decode(text: str) -> Request fails {std.json.Bad, wood.api.wire.WireError} {
+    Request.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn Request.encode(v: Request) -> str fails {wood.api.wire.WireError} { v.to_value()?.encode() }

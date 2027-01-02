@@ -1,0 +1,44 @@
+namespace wood.api.google.compute_tokens
+
+test "Vertex computeTokens body is independent of SDK convenience and preserves native instances" {
+    let content = wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part.new_text("fixture")])
+    assert Request.for_contents([content]).encode()? == r#"{"contents":[{"parts":[{"text":"fixture"}]}]}"#
+    let raw = r#"{"instances":[null,{"count":9007199254740993}],"model":"projects/p/locations/l/publishers/google/models/m","contents":[{"parts":[{"text":"fixture"}],"future":false}],"vendor":1.00e99}"#
+    let body = Request.decode(raw)?
+    assert body.encode()? == raw
+    assert Request.new().encode()? == "{}"
+    assert Request.decode(r#"{"instances":null,"model":null,"contents":[]}"#)?.encode()? == r#"{"instances":null,"model":null,"contents":[]}"#
+}
+
+test "computeTokens IDs preserve canonical strings and exact integral numeric alternatives" {
+    let raw = r#"{"tokensInfo":[{"tokens":["/w==","","4g=="],"tokenIds":["9223372036854775807","-9223372036854775808",9007199254740993,1.00e2],"role":"future","vendor":false,"vendor":1.0e9},{"tokens":null,"tokenIds":[],"role":null}],"future":false}"#
+    let response = Response.decode(raw)?
+    let .Set{value: groups} = response.tokens_info else { assert false; return }
+    let .Set{value: ids} = groups[0].token_ids else { assert false; return }
+    let .Set{value: tokens} = groups[0].tokens else { assert false; return }
+    assert ids[0].integer()? == std.i64.MAX
+    assert ids[1].integer()? == std.i64.MIN
+    assert ids[2].integer()? == 9007199254740993i64
+    assert ids[3].integer()? == 100i64
+    assert tokens[0] == "/w==" && tokens[1] == ""
+    assert groups[0].role == .Set{value: "future"}
+    assert response.encode()? == raw
+    let typed = Response{tokens_info: .Set{value: [TokensInfo{tokens: .Set{value: ["AA=="]}, token_ids: .Set{value: [TokenId.new(0)]}}]}}
+    assert typed.encode()? == r#"{"tokensInfo":[{"tokens":["AA=="],"tokenIds":["0"]}]}"#
+}
+
+test "computeTokens distinguishes omitted null empty and malformed fields" {
+    assert Response.new().encode()? == "{}"
+    assert Response.decode(r#"{"tokensInfo":null}"#)?.encode()? == r#"{"tokensInfo":null}"#
+    assert Response.decode(r#"{"tokensInfo":[]}"#)?.encode()? == r#"{"tokensInfo":[]}"#
+    for raw in [r#"{"tokensInfo":[false]}"#, r#"{"tokensInfo":[{"tokenIds":[null]}]}"#, r#"{"tokensInfo":[{"tokenIds":["9223372036854775808"]}]}"#, r#"{"tokensInfo":[{"tokenIds":[1.25]}]}"#, r#"{"tokensInfo":[{"tokens":[false]}]}"#, r#"{"tokensInfo":[{"tokenIds":[],"tokenIds":null}]}"#, r#"{"error":{"code":400}}"#] {
+        let invalid: Option<Response> = try Response.decode(raw)
+        assert invalid is .None
+    }
+    for raw in [r#"{"instances":false}"#, r#"{"model":1}"#, r#"{"contents":[false]}"#] {
+        let invalid: Option<Request> = try Request.decode(raw)
+        assert invalid is .None
+    }
+    let forged = TokenId.Decimal{text: "9223372036854775808"}
+    assert (try forged.to_value()).is_err()
+}
