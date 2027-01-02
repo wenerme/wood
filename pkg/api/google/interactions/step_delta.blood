@@ -1,0 +1,59 @@
+namespace wood.api.google.interactions
+
+/// Metadata carries a cumulative usage observation, not an incremental
+/// delta. Do not sum it with step_usage or terminal usage.
+pub struct StepDeltaMetadata {
+    pub total_usage:std.FieldPatch<Usage> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn StepDeltaMetadata.new()->StepDeltaMetadata{StepDeltaMetadata{}}
+priv fn read_named_usage(v:std.json.Value,key:str)->std.FieldPatch<Usage> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,key)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:Usage.from_value(value)?}
+    }
+}
+priv fn emit_named_usage(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<Usage>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{b.push(key,value.to_value()?)}
+    }
+}
+pub fn StepDeltaMetadata.from_value(v:std.json.Value)->StepDeltaMetadata fails {wood.api.wire.WireError}{
+    StepDeltaMetadata{total_usage:read_named_usage(v,"total_usage")?,extensions:wood.api.wire.Extensions.from_object(v,["total_usage"])?}
+}
+pub fn StepDeltaMetadata.to_value(v:StepDeltaMetadata)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_named_usage(mut b,"total_usage",v.total_usage)?
+    v.extensions.merge(b.finish(),["total_usage"])?
+}
+/// A fragment for one indexed step. No implicit accumulation or execution.
+pub struct StepDelta {
+    pub index:u64
+    pub delta:Delta
+    pub event_id:std.FieldPatch<str> = .Unchanged
+    pub metadata:std.FieldPatch<StepDeltaMetadata> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn StepDelta.new(index:u64,delta:Delta)->StepDelta{StepDelta{index:index,delta:delta.clone()}}
+priv fn delta_fields()->Vec<str>{["index","delta","event_id","event_type","metadata"]}
+priv fn read_step_delta(v:std.json.Value)->StepDelta fails {wood.api.wire.WireError}{
+    StepDelta{
+        index:wood.api.wire.required_u64(v,"index")?,
+        delta:Delta.from_value(wood.api.wire.required(v,"delta")?)?,
+        event_id:wood.api.wire.field_string(v,"event_id")?,
+        metadata:match wood.api.wire.wire_field(v,"metadata")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:StepDeltaMetadata.from_value(value)?}
+        },
+        extensions:wood.api.wire.Extensions.from_object(v,delta_fields())?
+    }
+}
+priv fn emit_step_delta(v:StepDelta)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("index",.Number{value:std.json.Number{text:std.text.show(v.index)}})
+    b.push("delta",v.delta.to_value()?)
+    emit_string(mut b,"event_id",v.event_id)
+    b.push("event_type",.Str{value:"step.delta"})
+    match v.metadata{
+        .Unchanged=>{},.Clear=>{b.push("metadata",.Null)},.Set{value}=>{b.push("metadata",value.to_value()?)}
+    }
+    v.extensions.merge(b.finish(),delta_fields())?
+}
