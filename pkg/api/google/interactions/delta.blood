@@ -1,0 +1,65 @@
+namespace wood.api.google.interactions
+
+/// Typed incremental text, function argument fragments, signature, and
+/// summary content. Argument fragments are strings, not independently valid
+/// JSON documents; signatures remain opaque provider-bound strings.
+pub enum Delta {
+    Text{text:str,extensions:wood.api.wire.Extensions}
+    Arguments{arguments:std.FieldPatch<str>,extensions:wood.api.wire.Extensions}
+    ThoughtSignature{signature:std.FieldPatch<str>,extensions:wood.api.wire.Extensions}
+    ThoughtSummary{content:std.FieldPatch<Content>,extensions:wood.api.wire.Extensions}
+    Opaque{wire:std.json.Value}
+}
+pub fn Delta.text(text:str)->Delta{.Text{text:text.clone(),extensions:wood.api.wire.Extensions.empty()}}
+pub fn Delta.arguments(fragment:str)->Delta{.Arguments{arguments:.Set{value:fragment.clone()},extensions:wood.api.wire.Extensions.empty()}}
+priv fn typed_delta(kind:str)->bool{
+    kind=="text" || kind=="arguments_delta" || kind=="thought_signature" || kind=="thought_summary"
+}
+pub fn Delta.from_value(v:std.json.Value)->Delta fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    match kind{
+        "text"=>.Text{text:wood.api.wire.required_string(v,"text")?,extensions:wood.api.wire.Extensions.from_object(v,["text","type"])?},
+        "arguments_delta"=>.Arguments{arguments:wood.api.wire.field_string(v,"arguments")?,extensions:wood.api.wire.Extensions.from_object(v,["arguments","type"])?},
+        "thought_signature"=>.ThoughtSignature{signature:wood.api.wire.field_string(v,"signature")?,extensions:wood.api.wire.Extensions.from_object(v,["signature","type"])?},
+        "thought_summary"=>.ThoughtSummary{
+            content:match wood.api.wire.wire_field(v,"content")?{
+                .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:Content.from_value(value)?}
+            },
+            extensions:wood.api.wire.Extensions.from_object(v,["content","type"])?
+        },
+        _=>.Opaque{wire:v.clone()}
+    }
+}
+pub fn Delta.to_value(v:Delta)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v{
+        .Text{text,extensions}=>{
+            b.push("text",.Str{value:text.clone()})
+            b.push("type",.Str{value:"text"})
+            extensions.merge(b.finish(),["text","type"])?
+        },
+        .Arguments{arguments,extensions}=>{
+            emit_string(mut b,"arguments",arguments)
+            b.push("type",.Str{value:"arguments_delta"})
+            extensions.merge(b.finish(),["arguments","type"])?
+        },
+        .ThoughtSignature{signature,extensions}=>{
+            emit_string(mut b,"signature",signature)
+            b.push("type",.Str{value:"thought_signature"})
+            extensions.merge(b.finish(),["signature","type"])?
+        },
+        .ThoughtSummary{content,extensions}=>{
+            match content{
+                .Unchanged=>{},.Clear=>{b.push("content",.Null)},.Set{value}=>{b.push("content",value.to_value()?)}
+            }
+            b.push("type",.Str{value:"thought_summary"})
+            extensions.merge(b.finish(),["content","type"])?
+        },
+        .Opaque{wire}=>{
+            if typed_delta(wood.api.wire.required_string(wire,"type")?){fail .WrongProtocol{expected:"unimplemented step delta type"}}
+            wire.clone()
+        }
+    }
+}
+pub fn Delta.decode(text:str)->Delta fails {std.json.Bad,wood.api.wire.WireError}{Delta.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Delta.encode(v:Delta)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

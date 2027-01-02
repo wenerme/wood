@@ -1,0 +1,27 @@
+namespace wood.api.google.interactions
+
+/// A started step at a required zero-based index.
+pub struct StepStart {
+    pub index:u64
+    pub step:Step
+    pub event_id:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn StepStart.new(index:u64,step:Step)->StepStart{StepStart{index:index,step:step.clone()}}
+priv fn start_fields()->Vec<str>{["index","step","event_id","event_type"]}
+priv fn read_step_start(v:std.json.Value)->StepStart fails {wood.api.wire.WireError}{
+    StepStart{
+        index:wood.api.wire.required_u64(v,"index")?,
+        step:Step.from_value(wood.api.wire.required(v,"step")?)?,
+        event_id:wood.api.wire.field_string(v,"event_id")?,
+        extensions:wood.api.wire.Extensions.from_object(v,start_fields())?
+    }
+}
+priv fn emit_step_start(v:StepStart)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("index",.Number{value:std.json.Number{text:std.text.show(v.index)}})
+    b.push("step",v.step.to_value()?)
+    emit_string(mut b,"event_id",v.event_id)
+    b.push("event_type",.Str{value:"step.start"})
+    v.extensions.merge(b.finish(),start_fields())?
+}

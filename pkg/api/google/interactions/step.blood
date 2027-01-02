@@ -1,0 +1,72 @@
+namespace wood.api.google.interactions
+
+/// User-supplied input and model output have distinct native contracts.
+/// The model output error carries the google.rpc.Status wire object, not
+/// an Interactions error; it remains opaque until independently typed.
+pub struct UserInput {
+    pub content:std.FieldPatch<Vec<Content>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn UserInput.new()->UserInput{UserInput{}}
+pub struct ModelOutput {
+    pub content:std.FieldPatch<Vec<Content>> = .Unchanged
+    pub error:std.FieldPatch<std.json.Value> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ModelOutput.new()->ModelOutput{ModelOutput{}}
+
+/// Two of the 23 pinned full step variants are typed. Others remain opaque
+/// because their tool/summary contracts are not equivalent to content steps.
+pub enum Step {
+    UserInput{value:UserInput}
+    ModelOutput{value:ModelOutput}
+    Opaque{wire:std.json.Value}
+}
+priv fn read_output_error(v:std.json.Value)->std.FieldPatch<std.json.Value> fails {wood.api.wire.WireError}{
+    wood.api.wire.optional_kind(v,"error",.Object)?
+    wood.api.wire.wire_field(v,"error")?
+}
+pub fn Step.from_value(v:std.json.Value)->Step fails {wood.api.wire.WireError}{
+    let kind=wood.api.wire.required_string(v,"type")?
+    match kind{
+        "user_input"=>.UserInput{value:UserInput{
+            content:read_content(v,"content")?,
+            extensions:wood.api.wire.Extensions.from_object(v,["content","type"])?
+        }},
+        "model_output"=>.ModelOutput{value:ModelOutput{
+            content:read_content(v,"content")?,
+            error:read_output_error(v)?,
+            extensions:wood.api.wire.Extensions.from_object(v,["content","error","type"])?
+        }},
+        _=>.Opaque{wire:v.clone()}
+    }
+}
+pub fn Step.to_value(v:Step)->std.json.Value fails {wood.api.wire.WireError}{
+    match v{
+        .UserInput{value}=>{
+            let b=std.json.object()
+            emit_content(mut b,"content",value.content)?
+            b.push("type",.Str{value:"user_input"})
+            value.extensions.merge(b.finish(),["content","type"])?
+        },
+        .ModelOutput{value}=>{
+            let b=std.json.object()
+            emit_content(mut b,"content",value.content)?
+            match value.error{
+                .Unchanged=>{},.Clear=>{b.push("error",.Null)},.Set{value:raw}=>{
+                    if !raw.is_object(){fail .WrongType{field:"error",expected:"object"}}
+                    b.push("error",raw.clone())
+                }
+            }
+            b.push("type",.Str{value:"model_output"})
+            value.extensions.merge(b.finish(),["content","error","type"])?
+        },
+        .Opaque{wire}=>{
+            let kind=wood.api.wire.required_string(wire,"type")?
+            if kind=="user_input" || kind=="model_output"{fail .WrongProtocol{expected:"unimplemented step type"}}
+            wire.clone()
+        }
+    }
+}
+pub fn Step.decode(text:str)->Step fails {std.json.Bad,wood.api.wire.WireError}{Step.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Step.encode(v:Step)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

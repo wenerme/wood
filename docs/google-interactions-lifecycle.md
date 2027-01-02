@@ -23,17 +23,17 @@ floating-point rounding. Integral alternate lexical forms are accepted and
 canonicalized for known counts; unknown fields retain original numeric
 lexemes. Missing/null/empty remain distinct.
 
-The `Event` union owns the event discriminator. Four of the seven pinned
-JSON SSE variants are typed: created, completed, status update, error.
+The `Event` union owns the event discriminator. All seven pinned JSON SSE event envelopes are typed: created, completed,
+status update, error, step.start, step.delta, step.stop.
 A completed event is not automatically a successful interaction; its
 status can require further action or continuation. JSON event_id and
 continuation_token are distinct opaque strings. No automatic continuation
 or resumption, inference, accounting, HTTP request, service, or network
-behavior is implemented. Unknown future events and presently untyped
-step.start/delta/stop remain explicitly opaque; partial snapshots retain
-step objects, validating their type discriminator only. This does not
-claim step variant coverage. The SSE done/[DONE] marker is framing, not a
+behavior is implemented. Unknown future events remain explicitly opaque. Partial snapshots now share
+the native Step union with step.start. Two of 23 step variants (user_input,
+model_output) and text content are typed; other step/content variants are
+explicitly opaque. See the step schema note for exact nested coverage. The SSE done/[DONE] marker is framing, not a
 JSON event. The pinned SSE union does not include websocket cancellation
-events; those remain outside this slice. Future milestones: native typed
+events; those remain outside this slice. Future milestones: remaining native typed
 step/delta contracts, actual SSE binding, full unary interaction/create DTOs,
 tool calling, and request/continuation operations.

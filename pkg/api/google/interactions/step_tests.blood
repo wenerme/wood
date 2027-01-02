@@ -1,0 +1,54 @@
+namespace wood.api.google.interactions
+
+test "native indexed step start and stop preserve separate usage snapshots" {
+    let step=Step.ModelOutput{value:ModelOutput{content:.Set{value:[Content.Text{value:TextContent.new("hello")}]}}}
+    let start=Event.StepStart{value:StepStart.new(0u64,step)}
+    assert start.encode()?==r#"{"index":0,"step":{"content":[{"text":"hello","type":"text"}],"type":"model_output"},"event_type":"step.start"}"#
+    let raw=r#"{"index":3,"event_id":"resume","event_type":"step.stop","step_usage":{"total_tokens":0},"usage":{"total_tokens":9007199254740993},"vendor":1.00e99}"#
+    let event=Event.decode(raw)?
+    let .StepStop{value:stop}=event else {assert false;return}
+    let .Set{value:step_usage}=stop.step_usage else {assert false;return}
+    let .Set{value:usage}=stop.usage else {assert false;return}
+    assert stop.index==3u64 && step_usage.total_tokens==.Set{value:0} && usage.total_tokens==.Set{value:9007199254740993u64}
+    assert event.encode()?==raw
+}
+test "native delta distinguishes text fragments thought signatures and cumulative metadata" {
+    let raw=r#"{"index":0,"delta":{"arguments":"{","type":"arguments_delta","future":false},"event_id":"","event_type":"step.delta","metadata":{"total_usage":{"total_tokens":5},"vendor":null}}"#
+    let event=Event.decode(raw)?
+    let .StepDelta{value:delta}=event else {assert false;return}
+    let .Arguments{arguments,..}=delta.delta else {assert false;return}
+    let .Set{value:meta}=delta.metadata else {assert false;return}
+    let .Set{value:total}=meta.total_usage else {assert false;return}
+    assert arguments==.Set{value:"{"} && total.total_tokens==.Set{value:5} && delta.event_id==.Set{value:""}
+    assert event.encode()?==raw
+    let sig=Delta.decode(r#"{"signature":"","type":"thought_signature"}"#)?
+    let .ThoughtSignature{signature,..}=sig else {assert false;return}
+    assert signature==.Set{value:""}
+    assert Delta.decode(r#"{"signature":null,"type":"thought_signature"}"#)?.encode()?==r#"{"signature":null,"type":"thought_signature"}"#
+    assert Delta.decode(r#"{"type":"arguments_delta"}"#)?.encode()?==r#"{"type":"arguments_delta"}"#
+    assert Delta.text("").encode()?==r#"{"text":"","type":"text"}"#
+    let summary=r#"{"content":{"text":"offline","type":"text","future":false},"type":"thought_summary"}"#
+    assert Delta.decode(summary)?.encode()?==summary
+}
+test "typed steps share content with lifecycle snapshot and retain unsupported native variants" {
+    let raw=r#"{"id":"fixture","status":"completed","steps":[{"content":[{"text":"x","annotations":[{"type":"future","value":0}],"type":"text","future":false},{"type":"audio","unknown":1.00e99}],"error":null,"type":"model_output","vendor":false},{"type":"function_call","arguments":{"t":1.00e99},"id":"call","name":"fixture"},{"content":null,"type":"user_input"}]}"#
+    let snapshot=Snapshot.decode(raw)?
+    let .Set{value:steps}=snapshot.steps else {assert false;return}
+    let .ModelOutput{value:output}=steps[0] else {assert false;return}
+    let .Set{value:parts}=output.content else {assert false;return}
+    let .Text{value:text}=parts[0] else {assert false;return}
+    assert text.text=="x" && parts[1] is .Opaque{..} && steps[1] is .Opaque{..}
+    assert snapshot.encode()?==raw
+    let opaque=r#"{"type":"future_delta","value":1.0e99,"value":false}"#
+    assert Delta.decode(opaque)?.encode()?==opaque
+}
+test "known step event malformed shapes and discriminator spoofing fail" {
+    for raw in [r#"{"index":-1,"step":{"type":"model_output"},"event_type":"step.start"}"#,r#"{"index":0,"event_type":"step.start"}"#,r#"{"index":0,"event_type":"step.delta","delta":{"type":"text","text":null}}"#,r#"{"index":0,"event_type":"step.delta","delta":{"type":"arguments_delta","arguments":{}}}"#,r#"{"index":0,"event_type":"step.delta","delta":{"type":"future"},"metadata":false}"#,r#"{"index":0,"event_type":"step.stop","usage":0}"#] {
+        let bad:Option<Event> = try Event.decode(raw)
+        assert bad is .None
+    }
+    let forged=Event.Opaque{wire:wood.api.wire.parse_object(r#"{"event_type":"step.stop"}"#)?}
+    assert (try forged.to_value()).is_err()
+    let fake=Delta.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"text"}"#)?}
+    assert (try fake.to_value()).is_err()
+}

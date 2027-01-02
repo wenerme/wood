@@ -32,14 +32,14 @@ test "created completed and status update payloads use distinct native shapes" {
     assert typed.status.wire() == "future_status" && typed.continuation_token is .Clear
     assert typed.event_id == .Set{value:""} && update.encode()? == raw_update
 }
-test "error and unsupported step events retain their exact native wire semantics" {
+test "error and unknown future events retain their exact native wire semantics" {
     let raw = r#"{"error":{"code":"urn:fixture","message":"offline","extra":false},"event_id":null,"event_type":"error","future":1e99}"#
     let event = Event.decode(raw)?
     let .Error{value: failure} = event else { assert false; return }
     let .Set{value: err} = failure.error else { assert false; return }
     assert err.code == .Set{value:"urn:fixture"} && err.message == .Set{value:"offline"}
     assert event.encode()? == raw
-    for opaque in [r#"{"event_type":"step.delta","index":2,"delta":{"type":"arguments","arguments_delta":"{"}}"#, r#"{"event_type":"future","value":false,"value":1.00e9}"#] {
+    for opaque in [r#"{"event_type":"future.step","index":2,"delta":{"type":"arguments","arguments_delta":"{"}}"#, r#"{"event_type":"future","value":false,"value":1.00e9}"#] {
         let retained = Event.decode(opaque)?
         assert retained is .Opaque{..} && retained.encode()? == opaque
     }

@@ -1,0 +1,31 @@
+namespace wood.api.google.interactions
+
+/// Native step completion carries separate optional per-step and total
+/// usage observations. Neither implies interaction completion.
+pub struct StepStop {
+    pub index:u64
+    pub event_id:std.FieldPatch<str> = .Unchanged
+    pub step_usage:std.FieldPatch<Usage> = .Unchanged
+    pub usage:std.FieldPatch<Usage> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn StepStop.new(index:u64)->StepStop{StepStop{index:index}}
+priv fn stop_fields()->Vec<str>{["index","event_id","event_type","step_usage","usage"]}
+priv fn read_step_stop(v:std.json.Value)->StepStop fails {wood.api.wire.WireError}{
+    StepStop{
+        index:wood.api.wire.required_u64(v,"index")?,
+        event_id:wood.api.wire.field_string(v,"event_id")?,
+        step_usage:read_named_usage(v,"step_usage")?,
+        usage:read_named_usage(v,"usage")?,
+        extensions:wood.api.wire.Extensions.from_object(v,stop_fields())?
+    }
+}
+priv fn emit_step_stop(v:StepStop)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("index",.Number{value:std.json.Number{text:std.text.show(v.index)}})
+    emit_string(mut b,"event_id",v.event_id)
+    b.push("event_type",.Str{value:"step.stop"})
+    emit_named_usage(mut b,"step_usage",v.step_usage)?
+    emit_named_usage(mut b,"usage",v.usage)?
+    v.extensions.merge(b.finish(),stop_fields())?
+}

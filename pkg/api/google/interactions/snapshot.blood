@@ -1,8 +1,8 @@
 namespace wood.api.google.interactions
 
 /// Partial interaction resource emitted on lifecycle events, not the full
-/// unary Interaction resource. Steps remain explicit opaque objects until
-/// their individual discriminator variants are implemented.
+/// unary Interaction resource. Steps use the same native Step union as step.start; unsupported
+/// variants remain explicitly opaque.
 pub struct Snapshot {
     pub id: str
     pub status: Status
@@ -12,7 +12,7 @@ pub struct Snapshot {
     pub model: std.FieldPatch<str> = .Unchanged
     pub object: std.FieldPatch<str> = .Unchanged
     pub service_tier: std.FieldPatch<str> = .Unchanged
-    pub steps: std.FieldPatch<Vec<std.json.Value>> = .Unchanged
+    pub steps: std.FieldPatch<Vec<Step>> = .Unchanged
     pub updated: std.FieldPatch<str> = .Unchanged
     pub usage: std.FieldPatch<Usage> = .Unchanged
     pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
@@ -37,35 +37,29 @@ priv fn emit_usage(mut b: std.json.ObjectBuilder, p: std.FieldPatch<Usage>) fail
         .Set{value} => { b.push("usage", value.to_value()?) }
     }
 }
-priv fn check_raw_step(v: std.json.Value) fails {wood.api.wire.WireError} {
-    let _kind = wood.api.wire.required_string(v, "type")?
-}
-priv fn read_steps(v: std.json.Value) -> std.FieldPatch<Vec<std.json.Value>> fails {wood.api.wire.WireError} {
+priv fn read_steps(v: std.json.Value) -> std.FieldPatch<Vec<Step>> fails {wood.api.wire.WireError} {
     match wood.api.wire.wire_field(v, "steps")? {
         .Unchanged => .Unchanged,
         .Clear => .Clear,
         .Set{value} => {
             if !value.is_array() { fail .WrongType{field: "steps", expected: "array"} }
-            let entries = Vec.new<std.json.Value>()
+            let entries = Vec.new<Step>()
             for i in 0u64..value.len() {
                 let .Some(entry) = value.at_view(i) else { fail .OutOfRange{field: "steps"} }
-                let raw = entry.to_owned()
-                check_raw_step(raw)?
-                entries.push(move raw)
+                entries.push(Step.from_value(entry.to_owned())?)
             }
             .Set{value: move entries}
         }
     }
 }
-priv fn emit_steps(mut b: std.json.ObjectBuilder, p: std.FieldPatch<Vec<std.json.Value>>) fails {wood.api.wire.WireError} {
+priv fn emit_steps(mut b: std.json.ObjectBuilder, p: std.FieldPatch<Vec<Step>>) fails {wood.api.wire.WireError} {
     match p {
         .Unchanged => {},
         .Clear => { b.push("steps", .Null) },
         .Set{value} => {
             let entries = std.buf.new<std.json.Value>()
             for entry in value {
-                check_raw_step(entry)?
-                entries.push(entry.clone())
+                entries.push(entry.to_value()?)
             }
             b.push("steps", .List{items: move entries})
         }

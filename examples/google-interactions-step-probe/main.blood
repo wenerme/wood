@@ -1,0 +1,21 @@
+namespace wood.examples.google_interactions_step_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let part=wood.api.google.interactions.Content.Text{value:wood.api.google.interactions.TextContent.new("offline")}
+    let step=wood.api.google.interactions.Step.ModelOutput{value:wood.api.google.interactions.ModelOutput{content:.Set{value:[part]}}}
+    let start=wood.api.google.interactions.Event.StepStart{value:wood.api.google.interactions.StepStart.new(1u64,step)}
+    if start.encode()? != r#"{"index":1,"step":{"content":[{"text":"offline","type":"text"}],"type":"model_output"},"event_type":"step.start"}"# {return false}
+    let event=wood.api.google.interactions.Event.StepDelta{value:wood.api.google.interactions.StepDelta.new(1u64,wood.api.google.interactions.Delta.arguments("{"))}
+    let expected=r#"{"index":1,"delta":{"arguments":"{","type":"arguments_delta"},"event_type":"step.delta"}"#
+    if event.encode()?!=expected{return false}
+    let decoded=wood.api.google.interactions.Event.decode(expected)?
+    let .StepDelta{value:delta}=decoded else {return false}
+    let .Arguments{arguments,..}=delta.delta else {return false}
+    delta.index==1u64 && arguments==.Set{value:"{"}
+}
+@export("wood_google_interactions_step_probe")
+pub fn wood_google_interactions_step_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native interactions indexed typed content and delta" {assert probe()?}
