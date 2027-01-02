@@ -17,6 +17,11 @@ pub struct ServiceType {
     pub public_config_schema: Option<wood.jsonschema.Schema>
     pub title: Option<str> = .None
     pub summary: Option<str> = .None
+    /// Provider-declared metadata only: not route aliases or authorization.
+    /// None and an explicitly empty list remain distinct.
+    pub aliases:Option<Vec<str>> = .None
+    pub capabilities:Option<Vec<str>> = .None
+    pub documentation_url:Option<str> = .None
     /// Optional static operation contracts, independent of configured
     /// instances. None is undeclared; Some(empty) explicitly declares none.
     pub declared_operations: Option<Vec<Operation>> = .None
@@ -57,7 +62,52 @@ pub fn ServiceType.to_value(registered:ServiceType)->std.json.Value {
     if registered.public_config_schema is .Some(schema) {info.push("publicConfigSchema",schema.as_value().clone())}
     if registered.title is .Some(title) {info.push("title",.Str{value:title.clone()})}
     if registered.summary is .Some(summary) {info.push("summary",.Str{value:summary.clone()})}
+    if registered.aliases is .Some(values) {info.push("aliases",type_metadata_strings(values))}
+    if registered.capabilities is .Some(values) {info.push("capabilities",type_metadata_strings(values))}
+    if registered.documentation_url is .Some(value) {info.push("documentationUrl",.Str{value:value.clone()})}
     info.finish()
+}
+
+priv fn type_metadata_strings(values:Vec<str>)->std.json.Value {
+    let items=std.buf.new<std.json.Value>()
+    for value in values {items.push(.Str{value:value.clone()})}
+    .List{items:move items}
+}
+
+priv fn type_metadata_list(document:std.json.Value,key:str)->Option<Vec<str>> fails {Error} {
+    let .Some(raw)=description_member(document,key) else {return .None}
+    let .List{items}=raw else {fail .InvalidDefinition}
+    let values=Vec.new<str>()
+    for i in 0u64..items.len() {
+        let .Some(value)=items.get(i).as_str() else {fail .InvalidDefinition}
+        values.push(value.clone())
+    }
+    .Some(move values)
+}
+
+/// Import the portable public registered-type metadata descriptor emitted by
+/// to_value. Static methods have their own explicit snapshot format, and
+/// configuration values, credentials and instance routes are never admitted.
+/// Provider aliases/capabilities/documentation are descriptive values only.
+pub fn ServiceType.from_value(document:std.json.Value)->ServiceType fails {Error} {
+    wood.json.validate_unique_dom(document) catch {_=>fail .InvalidDefinition}
+    description_keys(document,["id","description","publicConfigSchema","title","summary","aliases","capabilities","documentationUrl"])?
+    let .Some(id)=description_string(document,"id")? else {fail .InvalidDefinition}
+    if id.is_empty(){fail .InvalidDefinition}
+    let config:Option<wood.jsonschema.Schema>=match description_member(document,"publicConfigSchema") {
+        .Some(raw)=>.Some(wood.jsonschema.Schema.from_value(raw.clone()) catch {_=>fail .InvalidDefinition}),
+        .None=>.None,
+    }
+    ServiceType{
+        id:id.clone(),
+        description:description_string(document,"description")?,
+        public_config_schema:move config,
+        title:description_string(document,"title")?,
+        summary:description_string(document,"summary")?,
+        aliases:type_metadata_list(document,"aliases")?,
+        capabilities:type_metadata_list(document,"capabilities")?,
+        documentation_url:description_string(document,"documentationUrl")?,
+    }
 }
 
 /// Exact key lookup within the supplied catalog only; never reinterpret an

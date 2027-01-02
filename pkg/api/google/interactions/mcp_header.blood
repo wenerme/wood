@@ -1,0 +1,31 @@
+namespace wood.api.google.interactions
+
+/// Ordered wire string-map entry. May contain sensitive values. Never
+/// applied to a real HTTP request; no normalization, merging, or logging.
+pub struct McpHeader {
+    pub name:str
+    pub value:str
+}
+priv fn read_mcp_headers(v:std.json.Value)->std.FieldPatch<Vec<McpHeader>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"headers")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            let .Object{keys,values}=value else {fail .WrongType{field:"headers",expected:"object"}}
+            let entries=Vec.new<McpHeader>()
+            for i in 0u64..keys.len(){
+                let item=values.get(i)
+                let .Some(text)=item.as_str() else {fail .WrongType{field:"headers",expected:"string values"}}
+                entries.push(McpHeader{name:keys.get(i).clone(),value:move text})
+            }
+            .Set{value:move entries}
+        }
+    }
+}
+priv fn emit_mcp_headers(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<McpHeader>>){
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("headers",.Null)},.Set{value}=>{
+            let headers=std.json.object()
+            for entry in value{headers.push(entry.name,.Str{value:entry.value.clone()})}
+            b.push("headers",headers.finish())
+        }
+    }
+}

@@ -1,0 +1,56 @@
+namespace wood.api.google.interactions
+
+/// Native retrieval declaration metadata only; never invokes external providers.
+pub struct RetrievalDefinition {
+    pub exa_ai_search_config:std.FieldPatch<ExaSearchConfig> = .Unchanged
+    pub parallel_ai_search_config:std.FieldPatch<ParallelSearchConfig> = .Unchanged
+    pub rag_store_config:std.FieldPatch<RagStoreConfig> = .Unchanged
+    /// Open provider category list.
+    pub retrieval_types:std.FieldPatch<Vec<RetrievalType>> = .Unchanged
+    pub vertex_ai_search_config:std.FieldPatch<VertexSearchConfig> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn RetrievalDefinition.new()->RetrievalDefinition{RetrievalDefinition{}}
+priv fn retrieval_definition_fields()->Vec<str>{["exa_ai_search_config","parallel_ai_search_config","rag_store_config","retrieval_types","type","vertex_ai_search_config"]}
+pub fn RetrievalDefinition.from_value(v:std.json.Value)->RetrievalDefinition fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="retrieval"{fail .WrongProtocol{expected:"retrieval"}}
+    RetrievalDefinition{
+        exa_ai_search_config:match wood.api.wire.wire_field(v,"exa_ai_search_config")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ExaSearchConfig.from_value(value)?}},
+        parallel_ai_search_config:match wood.api.wire.wire_field(v,"parallel_ai_search_config")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ParallelSearchConfig.from_value(value)?}},
+        rag_store_config:match wood.api.wire.wire_field(v,"rag_store_config")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:RagStoreConfig.from_value(value)?}},
+        retrieval_types:read_retrieval_types(v)?,
+        vertex_ai_search_config:match wood.api.wire.wire_field(v,"vertex_ai_search_config")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:VertexSearchConfig.from_value(value)?}},
+        extensions:wood.api.wire.Extensions.from_object(v,retrieval_definition_fields())?
+    }
+}
+pub fn RetrievalDefinition.to_value(v:RetrievalDefinition)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.exa_ai_search_config{.Unchanged=>{},.Clear=>{b.push("exa_ai_search_config",.Null)},.Set{value}=>{b.push("exa_ai_search_config",value.to_value()?)}}
+    match v.parallel_ai_search_config{.Unchanged=>{},.Clear=>{b.push("parallel_ai_search_config",.Null)},.Set{value}=>{b.push("parallel_ai_search_config",value.to_value()?)}}
+    match v.rag_store_config{.Unchanged=>{},.Clear=>{b.push("rag_store_config",.Null)},.Set{value}=>{b.push("rag_store_config",value.to_value()?)}}
+    emit_retrieval_types(mut b,v.retrieval_types)
+    b.push("type",.Str{value:"retrieval"})
+    match v.vertex_ai_search_config{.Unchanged=>{},.Clear=>{b.push("vertex_ai_search_config",.Null)},.Set{value}=>{b.push("vertex_ai_search_config",value.to_value()?)}}
+    v.extensions.merge(b.finish(),retrieval_definition_fields())?
+}
+pub fn RetrievalDefinition.decode(text:str)->RetrievalDefinition fails {std.json.Bad,wood.api.wire.WireError}{RetrievalDefinition.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn RetrievalDefinition.encode(v:RetrievalDefinition)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+priv fn read_retrieval_types(v:std.json.Value)->std.FieldPatch<Vec<RetrievalType>> fails {wood.api.wire.WireError}{
+    match read_grounding_strings(v,"retrieval_types")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            let entries=Vec.new<RetrievalType>()
+            for entry in value{entries.push(RetrievalType.from_wire(entry))}
+            .Set{value:move entries}
+        }
+    }
+}
+priv fn emit_retrieval_types(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<RetrievalType>>){
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("retrieval_types",.Null)},.Set{value}=>{
+            let entries=std.buf.new<std.json.Value>()
+            for entry in value{entries.push(.Str{value:entry.wire()})}
+            b.push("retrieval_types",.List{items:move entries})
+        }
+    }
+}

@@ -1,0 +1,45 @@
+namespace wood.api.openai.responses
+
+/// Request replay item, distinct from the returned CompactionItem whose ID
+/// is required. Encrypted content remains uninterpreted opaque wire text.
+pub struct CompactionReplayItem {
+    pub encrypted_content:str
+    pub id:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CompactionReplayItem.new(encrypted_content:str)->CompactionReplayItem{
+    CompactionReplayItem{encrypted_content:encrypted_content.clone()}
+}
+priv fn compaction_replay_keys()->Vec<str>{["type","id","encrypted_content"]}
+pub fn CompactionReplayItem.from_value(v:std.json.Value)->CompactionReplayItem fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="compaction"{fail .WrongProtocol{expected:"compaction"}}
+    CompactionReplayItem{
+        encrypted_content:wood.api.wire.required_string(v,"encrypted_content")?,
+        id:wood.api.wire.field_string(v,"id")?,
+        extensions:wood.api.wire.Extensions.from_object(v,compaction_replay_keys())?,
+    }
+}
+pub fn CompactionReplayItem.to_value(v:CompactionReplayItem)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:"compaction"})
+    emit_str(mut b,"id",v.id)
+    b.push("encrypted_content",.Str{value:v.encrypted_content.clone()})
+    v.extensions.merge(b.finish(),compaction_replay_keys())?
+}
+pub fn CompactionReplayItem.decode(v:str)->CompactionReplayItem fails {std.json.Bad,wood.api.wire.WireError}{
+    CompactionReplayItem.from_value(wood.api.wire.parse_object(v)?)?
+}
+pub fn CompactionReplayItem.encode(v:CompactionReplayItem)->str fails {wood.api.wire.WireError}{
+    v.to_value()?.encode()
+}
+
+/// A deliberate same-protocol replay projection. Response-only created_by
+/// and unrelated unknown fields remain opaque extensions, rather than being
+/// discarded. No encryption/decryption, compaction execution or admission.
+pub fn CompactionItem.to_replay(v:CompactionItem)->CompactionReplayItem fails {wood.api.wire.WireError}{
+    CompactionReplayItem{
+        encrypted_content:v.encrypted_content.clone(),
+        id:.Set{value:v.id.clone()},
+        extensions:wood.api.wire.Extensions.from_object(v.wire()?,compaction_replay_keys())?,
+    }
+}

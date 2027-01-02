@@ -1,0 +1,66 @@
+namespace wood.api.openai.responses
+
+test "native compaction output generation item projects to typed input replay" {
+    let item=CompactionItem.new("cmp_fixture","opaque-token")
+    item.created_by=.Set{value:"fixture-actor"}
+    item.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"vendor":1.00e99,"vendor":false}"#)?,[])?
+    let golden=r#"{"type":"compaction","id":"cmp_fixture","encrypted_content":"opaque-token","created_by":"fixture-actor","vendor":1.00e99,"vendor":false}"#
+    assert item.encode()?==golden
+    let response=Response.new("fixture",[.Compaction{value:item.clone()}])
+    let response_golden="{\"id\":\"fixture\",\"object\":\"response\",\"output\":[${golden}]}"
+    assert response.encode()?==response_golden
+    let decoded=Response.decode(response_golden)?
+    let .Compaction{value:returned}=decoded.output[0] else {assert false;return}
+    assert returned.id=="cmp_fixture"&&returned.encrypted_content=="opaque-token"&&returned.created_by==.Set{value:"fixture-actor"}
+    let replay=returned.to_replay()?
+    assert replay.id==.Set{value:"cmp_fixture"}&&replay.encrypted_content=="opaque-token"&&replay.encode()?==golden
+    assert replay.extensions.wire().encode()==r#"{"created_by":"fixture-actor","vendor":1.00e99,"vendor":false}"#
+    let trigger=CompactionTrigger{id:.Set{value:"trigger_fixture"}}
+    let trigger_golden=r#"{"type":"compaction_trigger","id":"trigger_fixture"}"#
+    let input:Input=.Items{items:[.Compaction{value:replay.clone()},.CompactionTrigger{value:trigger}]}
+    input.validate_compaction_shape()?
+    let request=CreateRequest.new()
+    request.input=.Set{value:input.clone()}
+    let request_golden="{\"input\":[${golden},${trigger_golden}]}"
+    assert request.encode()?==request_golden
+    let read=CreateRequest.decode(request_golden)?
+    let .Set{value:.Items{items}}=read.input else{assert false;return}
+    let .Compaction{value:replayed}=items[0] else {assert false;return}
+    let .CompactionTrigger{value:observed}=items[1] else {assert false;return}
+    assert observed.id==.Set{value:"trigger_fixture"}&&observed.encode()?==trigger_golden&&replayed.encode()?==golden
+    let compact=CompactRequest.new(.None);compact.input=.Set{value:input}
+    assert compact.encode()?=="{\"model\":null,\"input\":[${golden},${trigger_golden}]}"
+    let event=OutputItemEvent.new(.Done,9007199254740993,0,.Compaction{value:item})
+    let event_golden="{\"type\":\"response.output_item.done\",\"sequence_number\":9007199254740993,\"output_index\":0,\"item\":${golden}}"
+    assert event.encode()?==event_golden
+    assert OutputItemEvent.decode(event_golden)?.item is .Compaction{..}
+    assert decoded.encode()?==response_golden
+}
+test "compaction replay and trigger preserve direction optionality and unknowns" {
+    let replay=CompactionReplayItem.new("opaque")
+    assert replay.encode()?==r#"{"type":"compaction","encrypted_content":"opaque"}"#
+    let missing=CompactionReplayItem.decode(r#"{"type":"compaction","encrypted_content":"opaque"}"#)?
+    assert missing.id is .Unchanged
+    let null_id=CompactionReplayItem.decode(r#"{"type":"compaction","id":null,"encrypted_content":"","future":false}"#)?
+    assert null_id.id is .Clear&&null_id.encrypted_content==""&&null_id.encode()?==r#"{"type":"compaction","id":null,"encrypted_content":"","future":false}"#
+    let trigger=CompactionTrigger.new()
+    assert trigger.encode()?==r#"{"type":"compaction_trigger"}"#
+    assert CompactionTrigger.decode(trigger.encode()?)?.id is .Unchanged
+    let nullable=CompactionTrigger.decode(r#"{"type":"compaction_trigger","id":null,"future":9007199254740993}"#)?
+    assert nullable.id is .Clear&&nullable.encode()?==r#"{"type":"compaction_trigger","id":null,"future":9007199254740993}"#
+    let bad_order:Input=.Items{items:[.CompactionTrigger{value:trigger},.Compaction{value:replay}]}
+    assert (try bad_order.validate_compaction_shape()).is_err()
+    let bad_wire=r#"[{"type":"compaction_trigger"},{"type":"compaction","encrypted_content":"opaque"}]"#
+    assert decode_input_value(std.json.Value.parse(bad_wire)?)?.wire()?.encode()==bad_wire
+    for raw in [
+        r#"{"type":"compaction","encrypted_content":false}"#,
+        r#"{"type":"compaction","id":0,"encrypted_content":"opaque"}"#,
+        r#"{"type":"compaction_trigger","id":false}"#,
+    ] {let failed:Option<InputItem> = try decode_input_item_value(wood.api.wire.parse_object(raw)?);assert failed.is_none()}
+    let output_missing:Option<CompactionItem> = try CompactionItem.decode(r#"{"type":"compaction","encrypted_content":"opaque"}"#)
+    assert output_missing.is_none()
+    let opaque:InputItem=.Opaque{value:wood.api.wire.parse_object(r#"{"type":"compaction_trigger"}"#)?}
+    assert (try opaque.wire()).is_err()
+    let output:OutputItem=.Opaque{value:wood.api.wire.parse_object(r#"{"type":"compaction_trigger","id":"fixture"}"#)?}
+    assert output.wire()?.encode()==r#"{"type":"compaction_trigger","id":"fixture"}"#
+}

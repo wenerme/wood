@@ -1,0 +1,56 @@
+namespace wood.api.google.interactions
+
+/// Inert native computer-use declaration, never applied to browser or desktop.
+pub struct ComputerUseDefinition {
+    /// Provider wire metadata; does not alter any local safety policy.
+    pub disabled_safety_policies:std.FieldPatch<Vec<ComputerPolicy>> = .Unchanged
+    /// Provider-reported declaration field only.
+    pub enable_prompt_injection_detection:std.FieldPatch<bool> = .Unchanged
+    /// Open environment identifier.
+    pub environment:std.FieldPatch<ComputerEnvironment> = .Unchanged
+    /// Literal names, no registration or local capability changes.
+    pub excluded_predefined_functions:std.FieldPatch<Vec<str>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ComputerUseDefinition.new()->ComputerUseDefinition{ComputerUseDefinition{}}
+priv fn computer_use_definition_fields()->Vec<str>{["disabled_safety_policies","enable_prompt_injection_detection","environment","excluded_predefined_functions","type"]}
+pub fn ComputerUseDefinition.from_value(v:std.json.Value)->ComputerUseDefinition fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="computer_use"{fail .WrongProtocol{expected:"computer_use"}}
+    ComputerUseDefinition{
+        disabled_safety_policies:read_computer_policies(v)?,
+        enable_prompt_injection_detection:wood.api.wire.field_bool(v,"enable_prompt_injection_detection")?,
+        environment:match wood.api.wire.field_string(v,"environment")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ComputerEnvironment.from_wire(value)}},
+        excluded_predefined_functions:read_grounding_strings(v,"excluded_predefined_functions")?,
+        extensions:wood.api.wire.Extensions.from_object(v,computer_use_definition_fields())?
+    }
+}
+pub fn ComputerUseDefinition.to_value(v:ComputerUseDefinition)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_computer_policies(mut b,v.disabled_safety_policies)
+    emit_function_bool(mut b,"enable_prompt_injection_detection",v.enable_prompt_injection_detection)
+    match v.environment{.Unchanged=>{},.Clear=>{b.push("environment",.Null)},.Set{value}=>{b.push("environment",.Str{value:value.wire()})}}
+    emit_grounding_strings(mut b,"excluded_predefined_functions",v.excluded_predefined_functions)
+    b.push("type",.Str{value:"computer_use"})
+    v.extensions.merge(b.finish(),computer_use_definition_fields())?
+}
+pub fn ComputerUseDefinition.decode(text:str)->ComputerUseDefinition fails {std.json.Bad,wood.api.wire.WireError}{ComputerUseDefinition.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ComputerUseDefinition.encode(v:ComputerUseDefinition)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+priv fn read_computer_policies(v:std.json.Value)->std.FieldPatch<Vec<ComputerPolicy>> fails {wood.api.wire.WireError}{
+    match read_grounding_strings(v,"disabled_safety_policies")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            let entries=Vec.new<ComputerPolicy>()
+            for entry in value{entries.push(ComputerPolicy.from_wire(entry))}
+            .Set{value:move entries}
+        }
+    }
+}
+priv fn emit_computer_policies(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<ComputerPolicy>>){
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("disabled_safety_policies",.Null)},.Set{value}=>{
+            let entries=std.buf.new<std.json.Value>()
+            for entry in value{entries.push(.Str{value:entry.wire()})}
+            b.push("disabled_safety_policies",.List{items:move entries})
+        }
+    }
+}

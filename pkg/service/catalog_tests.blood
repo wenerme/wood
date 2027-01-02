@@ -140,3 +140,50 @@ test "static contract importer rejects compact, ambiguous, malformed and instanc
         assert (try {let _=Operation.from_description_value(value)?;false} catch {Error.InvalidDefinition=>true,_=>?})
     }
 }
+
+test "portable public type metadata preserves explicit provider aliases capabilities and documentation without selecting routes" {
+    let wire=r#"{"id":"fixture","description":"","publicConfigSchema":{"type":"object","x-number":1.00e+2,"x-large":9007199254740993},"title":"Fixture","summary":"","aliases":["Alias","Alias"],"capabilities":["read","read","write"],"documentationUrl":"https://fixture.test/docs"}"#
+    let registered=ServiceType.from_value(std.json.Value.parse(wire)?)?
+    assert registered.to_value().encode()==wire
+    let .Some(aliases)=registered.aliases else {assert false;return}
+    let .Some(capabilities)=registered.capabilities else {assert false;return}
+    assert aliases.len()==2u64 && aliases[0]=="Alias" && aliases[1]=="Alias"
+    assert capabilities.len()==3u64 && capabilities[0]=="read" && capabilities[2]=="write"
+    assert registered.documentation_url==.Some("https://fixture.test/docs")
+    assert registered.declared_operations.is_none()
+    let catalog=Catalog{instances:[],types:[registered.clone()]}
+    assert catalog.find_type("fixture").is_some() && catalog.find_type("Alias").is_none()
+    assert catalog.find_type("read").is_none() && catalog.filter_type("Alias").types.is_empty()
+
+    let empty=ServiceType.from_value(std.json.Value.parse(r#"{"id":"empty","publicConfigSchema":false,"aliases":[],"capabilities":[],"documentationUrl":""}"#)?)?
+    assert empty.to_value().encode()==r#"{"id":"empty","publicConfigSchema":false,"aliases":[],"capabilities":[],"documentationUrl":""}"#
+    let .Some(empty_aliases)=empty.aliases else {assert false;return}
+    let .Some(empty_capabilities)=empty.capabilities else {assert false;return}
+    assert empty_aliases.is_empty() && empty_capabilities.is_empty()
+    let absent=ServiceType.from_value(std.json.Value.parse(r#"{"id":"absent"}"#)?)?
+    assert absent.aliases.is_none() && absent.capabilities.is_none() && absent.documentation_url.is_none()
+    assert absent.to_value().encode()==r#"{"id":"absent"}"#
+}
+
+test "registered type metadata importer rejects wrong or ambiguous envelope and schema but preserves opaque documentation value" {
+    for wire in [
+        r#"{"id":""}"#,
+        r#"{"name":"fixture"}"#,
+        r#"{"id":"fixture","id":"other"}"#,
+        r#"{"id":"fixture","aliases":null}"#,
+        r#"{"id":"fixture","aliases":[1]}"#,
+        r#"{"id":"fixture","capabilities":false}"#,
+        r#"{"id":"fixture","capabilities":[null]}"#,
+        r#"{"id":"fixture","documentationUrl":false}"#,
+        r#"{"id":"fixture","publicConfigSchema":null}"#,
+        r#"{"id":"fixture","publicConfigSchema":{"x":0,"x":1}}"#,
+        r#"{"id":"fixture","operations":[]}"#,
+        r#"{"id":"fixture","instance":"route"}"#,
+        r#"{"id":"fixture","configuration":{}}"#,
+    ] {
+        let raw=std.json.Value.parse(wire)?
+        assert (try {let _=ServiceType.from_value(raw)?;false} catch {Error.InvalidDefinition=>true,_=>?})
+    }
+    let registered=ServiceType.from_value(std.json.Value.parse(r#"{"id":"fixture","documentationUrl":"opaque documentation reference"}"#)?)?
+    assert registered.documentation_url==.Some("opaque documentation reference")
+}

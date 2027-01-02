@@ -1,0 +1,31 @@
+namespace wood.api.google.interactions
+
+/// Native RAG retrieval configuration, no inference or retrieval actions.
+pub struct RagRetrievalConfig {
+    pub filter:std.FieldPatch<RetrievalFilter> = .Unchanged
+    pub hybrid_search:std.FieldPatch<HybridSearch> = .Unchanged
+    pub ranking:std.FieldPatch<Ranking> = .Unchanged
+    pub top_k:std.FieldPatch<u64> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn RagRetrievalConfig.new()->RagRetrievalConfig{RagRetrievalConfig{}}
+priv fn rag_retrieval_config_fields()->Vec<str>{["filter","hybrid_search","ranking","top_k"]}
+pub fn RagRetrievalConfig.from_value(v:std.json.Value)->RagRetrievalConfig fails {wood.api.wire.WireError}{
+    RagRetrievalConfig{
+        filter:match wood.api.wire.wire_field(v,"filter")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:RetrievalFilter.from_value(value)?}},
+        hybrid_search:match wood.api.wire.wire_field(v,"hybrid_search")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:HybridSearch.from_value(value)?}},
+        ranking:match wood.api.wire.wire_field(v,"ranking")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:Ranking.from_value(value)?}},
+        top_k:wood.api.wire.field_u64(v,"top_k")?,
+        extensions:wood.api.wire.Extensions.from_object(v,rag_retrieval_config_fields())?
+    }
+}
+pub fn RagRetrievalConfig.to_value(v:RagRetrievalConfig)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.filter{.Unchanged=>{},.Clear=>{b.push("filter",.Null)},.Set{value}=>{b.push("filter",value.to_value()?)}}
+    match v.hybrid_search{.Unchanged=>{},.Clear=>{b.push("hybrid_search",.Null)},.Set{value}=>{b.push("hybrid_search",value.to_value()?)}}
+    match v.ranking{.Unchanged=>{},.Clear=>{b.push("ranking",.Null)},.Set{value}=>{b.push("ranking",value.to_value()?)}}
+    emit_count(mut b,"top_k",v.top_k)
+    v.extensions.merge(b.finish(),rag_retrieval_config_fields())?
+}
+pub fn RagRetrievalConfig.decode(text:str)->RagRetrievalConfig fails {std.json.Bad,wood.api.wire.WireError}{RagRetrievalConfig.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn RagRetrievalConfig.encode(v:RagRetrievalConfig)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
