@@ -679,3 +679,18 @@ commands retain their precise JSON diagnostic and exit code; stepped
 remote admission uses the existing unsupported-command ABI result with
 no request. The remaining admission work budget is consumed by the same
 schema preflight and evaluation, not reset nor rescanned.
+
+### Programmatic stepped response diagnostics
+
+The portable `wood.service.remote.Session.response_diagnostic()` reports
+a terminal response-admission failure independently of the established
+`Outcome` and fixed CLI error text. It distinguishes a description GET,
+a preflight GET for a call, and a call POST, with a reduced reason
+(`NoResponse`, `HttpStatus`, `InvalidUtf8`, `InvalidJson`).
+The pinned [Wode HTTP client](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/runtime/createHttpServiceRuntimeClient.ts)
+similarly distinguishes an HTTP status failure from invalid JSON without
+disclosing the response body. The diagnostic carries no response body,
+headers, route, request data, identities or credential details. It does
+not diagnose semantic schema errors or infer that an invocation executed.
+No retry, discovery, fallback, authentication or CLI behavior changes.
+Finishing or cancelling the session clears the diagnostic.

@@ -9,11 +9,14 @@ pub struct TextContent {
 }
 pub fn TextContent.new(text: str) -> TextContent { TextContent{text: text.clone()} }
 
-/// Text and image are structurally decoded in this slice. Other documented media
-/// and future types are retained, not interpreted as text.
+/// All five pinned common Content variants are typed. Unknown future variants
+/// remain explicit and retain their wire payload.
 pub enum Content {
     Text{value: TextContent}
     Image{value: ImageContent}
+    Audio{value: AudioContent}
+    Video{value: VideoContent}
+    Document{value: DocumentContent}
     Opaque{wire: std.json.Value}
 }
 priv fn opaque_object_list(v: std.json.Value, key: str) -> std.FieldPatch<Vec<std.json.Value>> fails {wood.api.wire.WireError} {
@@ -56,6 +59,9 @@ pub fn Content.from_value(v:std.json.Value)->Content fails {wood.api.wire.WireEr
         }}
     }
     if kind=="image"{return .Image{value:ImageContent.from_value(v)?}}
+    if kind=="audio"{return .Audio{value:AudioContent.from_value(v)?}}
+    if kind=="video"{return .Video{value:VideoContent.from_value(v)?}}
+    if kind=="document"{return .Document{value:DocumentContent.from_value(v)?}}
     .Opaque{wire:v.clone()}
 }
 pub fn Content.to_value(v:Content)->std.json.Value fails {wood.api.wire.WireError} {
@@ -68,9 +74,12 @@ pub fn Content.to_value(v:Content)->std.json.Value fails {wood.api.wire.WireErro
             value.extensions.merge(b.finish(),["text","annotations","type"])?
         },
         .Image{value}=>value.to_value()?,
+        .Audio{value}=>value.to_value()?,
+        .Video{value}=>value.to_value()?,
+        .Document{value}=>value.to_value()?,
         .Opaque{wire}=>{
             let kind=wood.api.wire.required_string(wire,"type")?
-            if kind=="text" || kind=="image" {fail .WrongProtocol{expected:"unimplemented content type"}}
+            if kind=="text" || kind=="image" || kind=="document" || kind=="video" || kind=="audio" {fail .WrongProtocol{expected:"unimplemented content type"}}
             wire.clone()
         }
     }

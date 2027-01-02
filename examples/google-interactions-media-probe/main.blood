@@ -1,0 +1,24 @@
+namespace wood.examples.google_interactions_media_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let audio=wood.api.google.interactions.Content.Audio{value:wood.api.google.interactions.AudioContent{
+        channels:.Set{value:1},
+        mime_type:.Set{value:.Wav},
+        sample_rate:.Set{value:16000},
+        processing:.Set{value:.Static{value:wood.api.google.interactions.AudioStatic{start_offset:.Set{value:"0s"}}}}
+    }}
+    if audio.encode()?!=r#"{"channels":1,"mime_type":"audio/wav","processing":{"start_offset":"0s","type":"static"},"sample_rate":16000,"type":"audio"}"#{return false}
+    let delta=wood.api.google.interactions.Delta.Video{value:wood.api.google.interactions.VideoDelta{mime_type:.Set{value:.Jpeg2000},resolution:.Set{value:.High}}}
+    let expected=r#"{"mime_type":"video/jpeg2000","resolution":"high","type":"video"}"#
+    if delta.encode()?!=expected{return false}
+    let parsed=wood.api.google.interactions.Delta.decode(expected)?
+    let .Video{value:fragment}=parsed else {return false}
+    let .Set{value:mime}=fragment.mime_type else {return false}
+    mime.wire()=="video/jpeg2000"
+}
+@export("wood_google_interactions_media_probe")
+pub fn wood_google_interactions_media_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external typed native audio selectors and streamed video metadata" {assert probe()?}

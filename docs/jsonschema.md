@@ -1077,3 +1077,39 @@ failed-branch discard, order reversal, oneOf exclusivity, nested
 conjunction/disjunction, and child-instance isolation. Native tests
 add exact diagnostic paths and fail-closed budget exhaustion in a
 disjunction branch that ordinary validation initially short-circuited.
+
+
+### Conditional coverage
+
+Adjacent `if`/`then`/`else` now contribute to the same bounded
+unevaluated coverage search. A successful predicate contributes its
+annotations and selects then; a failing predicate contributes no
+annotations and selects else. The selected branch, if present, has
+already passed ordinary sibling assertions. The unselected branch is
+never queried for annotations. A branchless if has no ordinary
+assertion effect but its successful annotations are available when an
+unevaluated coverage search needs them. Without adjacent if, then and
+else have no coverage effect.
+
+Conditional groups may be nested in successful allOf/anyOf/oneOf
+groups and vice versa, at the same instance location. Each needed
+predicate is rechecked against the whole instance with the existing
+depth limit and shared aggregate work budget; errors (including
+Limit) propagate instead of selecting else or fabricating nonmatches.
+This does not execute user code and exposes no general annotation
+graph. Same-instance references and dependentSchemas remain
+unsupported in the coverage graph. Preflight conservatively rejects
+those keywords in either potentially applicable conditional branch;
+inert standalone then/else are not coverage branches. Child-instance
+schemas still use ordinary assertion semantics. Pattern-based
+coverage and external resources are not supported.
+
+Independent jsonschema 4.26.0 comparison covers 30 modern raw pinned
+JSON Schema Test Suite 8f7e745 vectors (18 items, 12 properties)
+from the unevaluated suites above and 16 Wood controls. The controls
+exercise failed predicate discard, unselected branches, inert
+then/else, nested conditionals/disjunctions, child-instance and
+negation isolation. Legacy tuple syntax, patternProperties and
+adjacent reference cases are excluded from the supported subset.
+Native tests also cover refusal locations, canonical escaped paths
+and a branchless recursive predicate that exhausts the shared limit.

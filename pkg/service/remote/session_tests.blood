@@ -78,3 +78,64 @@ test "stepped remote preserves invalid result and invalid projected definition a
         assert generic.outcome() is .Some(.Failed{describe:true}) && generic.pending().is_none()
     }
 }
+
+test "stepped HTTP response diagnostics preserve phase and status without provider body" {
+    let config=Config.new("http://127.0.0.1:8000",.None)
+    // A rejected preflight does not send POST. Existing generic outcome stays
+    // stable; reduced diagnostic distinguishes it from a POST failure.
+    let gated=Session.new(config,session_goal())?
+    assert gated.response_diagnostic().is_none()
+    assert gated.issue(1u64)
+    assert gated.resume(1u64,.Some(session_response(403u16,"provider secret, not valid JSON")))
+    assert gated.outcome() is .Some(.Failed{describe:false}) && gated.pending().is_none()
+    let .Some(preflight)=gated.response_diagnostic() else {assert false;return}
+    assert preflight.phase==.Preflight && preflight.reason==.HttpStatus{status:403u16}
+    assert !gated.resume(1u64,.Some(session_response(200u16,session_schema())))
+    assert gated.response_diagnostic()==.Some(preflight)
+    assert gated.finish() && gated.response_diagnostic().is_none()
+
+    let body=wood.service.Call{service:"demo",operation:"echo",input:.Null}
+    let call=Session.new(config,.Call{body,context:Context.new()})?
+    assert call.issue(1u64)
+    assert call.resume(1u64,.Some(session_response(429u16,"private provider text")))
+    let .Some(post)=call.response_diagnostic() else {assert false;return}
+    assert post.phase==.Call && post.reason==.HttpStatus{status:429u16}
+    assert call.outcome() is .Some(.Failed{describe:false}) && call.pending().is_none()
+    assert call.cancel() && call.response_diagnostic().is_none()
+
+    let describe=Session.new(config,.Describe{name:"demo"})?
+    assert describe.issue(1u64)
+    assert describe.resume(1u64,.Some(session_response(302u16,"private redirect text")))
+    let .Some(get)=describe.response_diagnostic() else {assert false;return}
+    assert get.phase==.Describe && get.reason==.HttpStatus{status:302u16}
+    assert describe.outcome() is .Some(.Failed{describe:true}) && describe.pending().is_none()
+}
+
+test "stepped response diagnostics distinguish absent response malformed JSON and invalid UTF8" {
+    let config=Config.new("http://127.0.0.1:8000",.None)
+    let goal:Goal=.Describe{name:"demo"}
+    let missing=Session.new(config,goal)?
+    assert missing.issue(1u64) && missing.resume(1u64,.None)
+    let .Some(absent)=missing.response_diagnostic() else {assert false;return}
+    assert absent.phase==.Describe && absent.reason==.NoResponse
+
+    let syntax=Session.new(config,goal)?
+    assert syntax.issue(1u64) && syntax.resume(1u64,.Some(session_response(200u16,"{")))
+    let .Some(invalid)=syntax.response_diagnostic() else {assert false;return}
+    assert invalid.phase==.Describe && invalid.reason==.InvalidJson
+
+    let utf8=Session.new(config,goal)?
+    let response=wood.req.Response{status:200u16,headers:[],body:[255u8]}
+    assert utf8.issue(1u64) && utf8.resume(1u64,.Some(response))
+    let .Some(encoding)=utf8.response_diagnostic() else {assert false;return}
+    assert encoding.phase==.Describe && encoding.reason==.InvalidUtf8
+
+    // Valid JSON but bad discovery is a different layer; no invented status.
+    let malformed=Session.new(config,goal)?
+    assert malformed.issue(1u64) && malformed.resume(1u64,.Some(session_response(200u16,"{}")))
+    assert malformed.response_diagnostic().is_none() && malformed.outcome() is .Some(.Failed{describe:true})
+
+    let success=Session.new(config,goal)?
+    assert success.issue(1u64) && success.resume(1u64,.Some(session_response(200u16,session_schema())))
+    assert success.response_diagnostic().is_none() && success.outcome() is .Some(.Described{..})
+}

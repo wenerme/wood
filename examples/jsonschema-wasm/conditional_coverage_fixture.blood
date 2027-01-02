@@ -1,0 +1,16 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn conditional_coverage_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"if":{"properties":{"a":{"const":1}},"required":["a"]},"then":{"properties":{"b":true}},"else":{"properties":{"c":true}},"unevaluatedProperties":false}"#)?
+    let prepared=wood.jsonschema.prepare_schema(move schema,100000u64)?
+    wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"{"a":1,"b":2}"#)?,100000u64)?
+    wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"{"c":2}"#)?,100000u64)?
+    let invalid=try {wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"{"a":0,"c":2}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/a"&&schema_path=="/unevaluatedProperties"&&keyword=="false",_=>?,
+    }
+    let branchless=wood.jsonschema.Schema.parse(r#"{"if":{"prefixItems":[{"const":"a"}]},"unevaluatedItems":false}"#)?
+    wood.jsonschema.validate(branchless,std.json.Value.parse(r#"["a"]"#)?,100000u64)?
+    invalid
+}
+
+test "portable conditional coverage excludes failed predicate and unselected branch" {assert conditional_coverage_fixture()?}

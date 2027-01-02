@@ -1,0 +1,31 @@
+namespace wood.api.google.interactions
+
+/// Native document fragment; excludes processing and resolution.
+pub struct DocumentDelta {
+    pub data:std.FieldPatch<str> = .Unchanged
+    /// Open native MIME.
+    pub mime_type:std.FieldPatch<DocumentMime> = .Unchanged
+    pub uri:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn DocumentDelta.new()->DocumentDelta{DocumentDelta{}}
+priv fn document_delta_fields()->Vec<str>{["data","mime_type","type","uri"]}
+pub fn DocumentDelta.from_value(v:std.json.Value)->DocumentDelta fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="document"{fail .WrongProtocol{expected:"document"}}
+    DocumentDelta{
+        data:wood.api.wire.field_string(v,"data")?,
+        mime_type:read_document_mime(v)?,
+        uri:wood.api.wire.field_string(v,"uri")?,
+        extensions:wood.api.wire.Extensions.from_object(v,document_delta_fields())?
+    }
+}
+pub fn DocumentDelta.to_value(v:DocumentDelta)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_string(mut b,"data",v.data)
+    emit_document_mime(mut b,v.mime_type)
+    b.push("type",.Str{value:"document"})
+    emit_string(mut b,"uri",v.uri)
+    v.extensions.merge(b.finish(),document_delta_fields())?
+}
+pub fn DocumentDelta.decode(text:str)->DocumentDelta fails {std.json.Bad,wood.api.wire.WireError}{DocumentDelta.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn DocumentDelta.encode(v:DocumentDelta)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

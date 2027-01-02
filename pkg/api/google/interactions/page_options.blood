@@ -1,0 +1,31 @@
+namespace wood.api.google.interactions
+
+/// Portable page selector representation; no page extraction.
+pub struct PageOptions {
+    /// Open content-layer strings in caller order.
+    pub content_layers:std.FieldPatch<Vec<PageLayer>> = .Unchanged
+    /// Documented one-indexed end page.
+    pub end_page:std.FieldPatch<u64> = .Unchanged
+    /// Documented one-indexed start page.
+    pub start_page:std.FieldPatch<u64> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn PageOptions.new()->PageOptions{PageOptions{}}
+priv fn page_options_fields()->Vec<str>{["content_layers","end_page","start_page"]}
+pub fn PageOptions.from_value(v:std.json.Value)->PageOptions fails {wood.api.wire.WireError}{
+    PageOptions{
+        content_layers:read_page_layer_list(v)?,
+        end_page:wood.api.wire.field_u64(v,"end_page")?,
+        start_page:wood.api.wire.field_u64(v,"start_page")?,
+        extensions:wood.api.wire.Extensions.from_object(v,page_options_fields())?
+    }
+}
+pub fn PageOptions.to_value(v:PageOptions)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_page_layer_list(mut b,v.content_layers)
+    emit_count(mut b,"end_page",v.end_page)
+    emit_count(mut b,"start_page",v.start_page)
+    v.extensions.merge(b.finish(),page_options_fields())?
+}
+pub fn PageOptions.decode(text:str)->PageOptions fails {std.json.Bad,wood.api.wire.WireError}{PageOptions.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn PageOptions.encode(v:PageOptions)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

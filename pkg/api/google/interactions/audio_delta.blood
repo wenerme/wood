@@ -1,0 +1,41 @@
+namespace wood.api.google.interactions
+
+/// Native audio fragment; excludes content processing, retains deprecated rate independently.
+pub struct AudioDelta {
+    pub channels:std.FieldPatch<u64> = .Unchanged
+    pub data:std.FieldPatch<str> = .Unchanged
+    /// Open native MIME.
+    pub mime_type:std.FieldPatch<AudioMime> = .Unchanged
+    /// Deprecated wire value; not substituted into sample_rate.
+    pub rate:std.FieldPatch<u64> = .Unchanged
+    pub sample_rate:std.FieldPatch<u64> = .Unchanged
+    pub uri:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn AudioDelta.new()->AudioDelta{AudioDelta{}}
+priv fn audio_delta_fields()->Vec<str>{["channels","data","mime_type","rate","sample_rate","type","uri"]}
+pub fn AudioDelta.from_value(v:std.json.Value)->AudioDelta fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="audio"{fail .WrongProtocol{expected:"audio"}}
+    AudioDelta{
+        channels:wood.api.wire.field_u64(v,"channels")?,
+        data:wood.api.wire.field_string(v,"data")?,
+        mime_type:read_audio_mime(v)?,
+        rate:wood.api.wire.field_u64(v,"rate")?,
+        sample_rate:wood.api.wire.field_u64(v,"sample_rate")?,
+        uri:wood.api.wire.field_string(v,"uri")?,
+        extensions:wood.api.wire.Extensions.from_object(v,audio_delta_fields())?
+    }
+}
+pub fn AudioDelta.to_value(v:AudioDelta)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_count(mut b,"channels",v.channels)
+    emit_string(mut b,"data",v.data)
+    emit_audio_mime(mut b,v.mime_type)
+    emit_count(mut b,"rate",v.rate)
+    emit_count(mut b,"sample_rate",v.sample_rate)
+    b.push("type",.Str{value:"audio"})
+    emit_string(mut b,"uri",v.uri)
+    v.extensions.merge(b.finish(),audio_delta_fields())?
+}
+pub fn AudioDelta.decode(text:str)->AudioDelta fails {std.json.Bad,wood.api.wire.WireError}{AudioDelta.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn AudioDelta.encode(v:AudioDelta)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

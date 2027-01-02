@@ -19,12 +19,12 @@ matching [official wire examples](https://ai.google.dev/gemini-api/docs/streamin
   `userinputstep.py` blob `366df2c3f7289dac1c2544a06257d26de6a1ff25`.
   Model output error is an opaque google.rpc.Status object, not an
   Interactions lifecycle fault. Unimplemented step types preserve full wire.
-- Native Content text and image (two of five primary media variants):
+- Native Content text, image, audio, video and document (all five primary media variants):
   `textcontent.py` blob `9839cf79beaf2cb65b76b24aec6e8809635d4b99`.
   Native annotations remain opaque object arrays (not treated as text).
 - Delta union `stepdeltadata.py` blob `c8107155ffbed996466ce86eb53b09477e82ecc3`:
-  seven typed of 29 named variants: text, arguments_delta, thought_signature,
-  thought_summary, function_result, image, image_annotation_delta (see function and image/thought notes). The exact pinned wire key for arguments_delta's incremental
+  ten typed of 29 named variants: text, arguments_delta, thought_signature,
+  thought_summary, function_result, image, image_annotation_delta, audio, video, document (see function, image/thought and media notes). The exact pinned wire key for arguments_delta's incremental
   string is `arguments`, not `arguments_delta`; a partial JSON string is
   accepted without parsing. Text is required, signature/arguments/summary
   content optional. Opaque future/unimplemented delta payloads round-trip.

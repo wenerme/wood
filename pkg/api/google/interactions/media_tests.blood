@@ -1,0 +1,73 @@
+namespace wood.api.google.interactions
+
+test "audio content and fragment preserve distinct processing rate and MIME fields" {
+    let raw=r#"{"channels":0,"data":"","mime_type":"audio/future","processing":{"end_offset":"30s","start_offset":"10.50s","type":"static","extra":false},"sample_rate":null,"type":"audio","uri":"fixture:audio","vendor":1.00e99}"#
+    let content=Content.decode(raw)?
+    let .Audio{value:audio}=content else {assert false;return}
+    let .Set{value:processing}=audio.processing else {assert false;return}
+    let .Static{value:options}=processing else {assert false;return}
+    let .Set{value:mime}=audio.mime_type else {assert false;return}
+    assert options.start_offset==.Set{value:"10.50s"} && mime.wire()=="audio/future"
+    assert audio.channels==.Set{value:0} && audio.sample_rate is .Clear && content.encode()?==raw
+    let delta=r#"{"channels":2,"data":"AA==","mime_type":"audio/wav","rate":16000,"sample_rate":24000,"type":"audio","uri":null,"processing":"future"}"#
+    let event=Delta.decode(delta)?
+    let .Audio{value:fragment}=event else {assert false;return}
+    assert fragment.rate==.Set{value:16000} && fragment.sample_rate==.Set{value:24000}
+    assert event.encode()?==delta
+}
+test "video static processing preserves exact fps and open content layers" {
+    let raw=r#"{"data":null,"mime_type":"video/mp4","name":"clip","processing":{"content_layers":["frames","future_layer","audio"],"end_offset":"30s","fps":1.2500e0,"start_offset":"0s","type":"static"},"resolution":"ultra_high","type":"video","uri":"fixture:video"}"#
+    let content=Content.decode(raw)?
+    let .Video{value:video}=content else {assert false;return}
+    let .Set{value:proc}=video.processing else {assert false;return}
+    let .Static{value:options}=proc else {assert false;return}
+    let .Set{value:layers}=options.content_layers else {assert false;return}
+    let .Set{value:fps}=options.fps else {assert false;return}
+    assert layers[1].wire()=="future_layer" && fps.text=="1.2500e0" && content.encode()?==raw
+    let full=VideoContent.decode(r#"{"mime_type":"video/jpeg2000","type":"video"}"#)?
+    let .Set{value:full_mime}=full.mime_type else {assert false;return}
+    assert full_mime is .Unknown{..}
+    let fragment=VideoDelta.decode(r#"{"mime_type":"video/jpeg2000","type":"video","name":"not-a-delta-field"}"#)?
+    let .Set{value:delta_mime}=fragment.mime_type else {assert false;return}
+    assert delta_mime.wire()=="video/jpeg2000" && delta_mime is .Jpeg2000
+    assert fragment.encode()?==r#"{"mime_type":"video/jpeg2000","type":"video","name":"not-a-delta-field"}"#
+}
+test "document processing has independent page and spreadsheet selectors" {
+    let raw=r#"{"data":"","mime_type":"application/pdf","processing":{"page_options":{"content_layers":["page_text","future"],"end_page":4,"start_page":1,"extra":false},"spreadsheet_options":{"content_layers":[],"sheet_index":1,"visible_cells":"A1:D10"},"type":"static"},"resolution":null,"type":"document","uri":""}"#
+    let doc=DocumentContent.decode(raw)?
+    let .Set{value:proc}=doc.processing else {assert false;return}
+    let .Static{value:options}=proc else {assert false;return}
+    let .Set{value:pages}=options.page_options else {assert false;return}
+    let .Set{value:sheets}=options.spreadsheet_options else {assert false;return}
+    assert pages.start_page==.Set{value:1} && sheets.visible_cells==.Set{value:"A1:D10"}
+    assert doc.encode()?==raw
+    let delta=Delta.decode(r#"{"data":null,"mime_type":"text/csv","type":"document","uri":"","resolution":"high"}"#)?
+    assert delta is .Document{..} && delta.encode()?==r#"{"data":null,"mime_type":"text/csv","type":"document","uri":"","resolution":"high"}"#
+}
+test "processing mode alternatives and opaque provider extensions retain presence and kind" {
+    let raw=r#"{"processing":"agentic","type":"video"}"#
+    let video=VideoContent.decode(raw)?
+    let .Set{value:mode}=video.processing else {assert false;return}
+    assert mode is .Agentic && video.encode()?==raw
+    let raw_audio=r#"{"processing":"future","type":"audio"}"#
+    assert AudioContent.decode(raw_audio)?.encode()?==raw_audio
+    let raw_doc=r#"{"processing":{"type":"future","nested":1.00e99},"type":"document"}"#
+    assert DocumentContent.decode(raw_doc)?.encode()?==raw_doc
+    assert AudioDelta.new().encode()?==r#"{"type":"audio"}"#
+    assert VideoDelta.new().encode()?==r#"{"type":"video"}"#
+    assert DocumentDelta.new().encode()?==r#"{"type":"document"}"#
+}
+test "known media structure rejects malformed fields without imposing processing semantics" {
+    for raw in [r#"{"type":"audio","channels":-1}"#,r#"{"type":"audio","processing":{"type":"static","start_offset":5}}"#,r#"{"type":"video","processing":{"type":"static","fps":"1.5"}}"#,r#"{"type":"video","processing":{"type":"static","content_layers":[false]}}"#,r#"{"type":"document","processing":{"type":"static","page_options":{"start_page":false}}}"#,r#"{"type":"document","processing":false}"#]{
+        let bad:Option<Content> = try Content.decode(raw)
+        assert bad is .None
+    }
+    for raw in [r#"{"type":"audio","rate":1.5}"#,r#"{"type":"video","mime_type":null,"data":5}"#,r#"{"type":"document","uri":false}"#]{
+        let bad:Option<Delta> = try Delta.decode(raw)
+        assert bad is .None
+    }
+    let forged=Content.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"audio"}"#)?}
+    assert (try forged.to_value()).is_err()
+    let malformed=VideoProcessing.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"static"}"#)?}
+    assert (try malformed.to_value()).is_err()
+}

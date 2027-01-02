@@ -11,12 +11,15 @@ pub enum Delta {
     FunctionResult{value:FunctionResultDelta}
     Image{value:ImageDelta}
     ImageAnnotations{value:ImageAnnotationDelta}
+    Audio{value:AudioDelta}
+    Video{value:VideoDelta}
+    Document{value:DocumentDelta}
     Opaque{wire:std.json.Value}
 }
 pub fn Delta.text(text:str)->Delta{.Text{text:text.clone(),extensions:wood.api.wire.Extensions.empty()}}
 pub fn Delta.arguments(fragment:str)->Delta{.Arguments{arguments:.Set{value:fragment.clone()},extensions:wood.api.wire.Extensions.empty()}}
 priv fn typed_delta(kind:str)->bool{
-    kind=="text" || kind=="arguments_delta" || kind=="thought_signature" || kind=="thought_summary" || kind=="function_result" || kind=="image" || kind=="image_annotation_delta"
+    kind=="text" || kind=="arguments_delta" || kind=="thought_signature" || kind=="thought_summary" || kind=="function_result" || kind=="image" || kind=="image_annotation_delta" || kind=="document" || kind=="video" || kind=="audio"
 }
 pub fn Delta.from_value(v:std.json.Value)->Delta fails {wood.api.wire.WireError}{
     let kind=wood.api.wire.required_string(v,"type")?
@@ -33,6 +36,9 @@ pub fn Delta.from_value(v:std.json.Value)->Delta fails {wood.api.wire.WireError}
         "function_result"=>.FunctionResult{value:FunctionResultDelta.from_value(v)?},
         "image"=>.Image{value:ImageDelta.from_value(v)?},
         "image_annotation_delta"=>.ImageAnnotations{value:ImageAnnotationDelta.from_value(v)?},
+        "audio"=>.Audio{value:AudioDelta.from_value(v)?},
+        "video"=>.Video{value:VideoDelta.from_value(v)?},
+        "document"=>.Document{value:DocumentDelta.from_value(v)?},
         _=>.Opaque{wire:v.clone()}
     }
 }
@@ -64,6 +70,9 @@ pub fn Delta.to_value(v:Delta)->std.json.Value fails {wood.api.wire.WireError}{
         .FunctionResult{value}=>value.to_value()?,
         .Image{value}=>value.to_value()?,
         .ImageAnnotations{value}=>value.to_value()?,
+        .Audio{value}=>value.to_value()?,
+        .Video{value}=>value.to_value()?,
+        .Document{value}=>value.to_value()?,
         .Opaque{wire}=>{
             if typed_delta(wood.api.wire.required_string(wire,"type")?){fail .WrongProtocol{expected:"unimplemented step delta type"}}
             wire.clone()

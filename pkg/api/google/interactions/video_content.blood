@@ -1,0 +1,41 @@
+namespace wood.api.google.interactions
+
+/// Native video content; no file access or inference.
+pub struct VideoContent {
+    pub data:std.FieldPatch<str> = .Unchanged
+    /// Open native MIME.
+    pub mime_type:std.FieldPatch<VideoMime> = .Unchanged
+    pub name:std.FieldPatch<str> = .Unchanged
+    pub processing:std.FieldPatch<VideoProcessing> = .Unchanged
+    /// Open resolution.
+    pub resolution:std.FieldPatch<MediaResolution> = .Unchanged
+    pub uri:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn VideoContent.new()->VideoContent{VideoContent{}}
+priv fn video_content_fields()->Vec<str>{["data","mime_type","name","processing","resolution","type","uri"]}
+pub fn VideoContent.from_value(v:std.json.Value)->VideoContent fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="video"{fail .WrongProtocol{expected:"video"}}
+    VideoContent{
+        data:wood.api.wire.field_string(v,"data")?,
+        mime_type:read_video_mime(v)?,
+        name:wood.api.wire.field_string(v,"name")?,
+        processing:match wood.api.wire.wire_field(v,"processing")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:VideoProcessing.from_value(value)?}},
+        resolution:read_media_resolution(v)?,
+        uri:wood.api.wire.field_string(v,"uri")?,
+        extensions:wood.api.wire.Extensions.from_object(v,video_content_fields())?
+    }
+}
+pub fn VideoContent.to_value(v:VideoContent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_string(mut b,"data",v.data)
+    emit_video_mime(mut b,v.mime_type)
+    emit_string(mut b,"name",v.name)
+    match v.processing{.Unchanged=>{},.Clear=>{b.push("processing",.Null)},.Set{value}=>{b.push("processing",value.to_value()?)}}
+    emit_media_resolution(mut b,v.resolution)
+    b.push("type",.Str{value:"video"})
+    emit_string(mut b,"uri",v.uri)
+    v.extensions.merge(b.finish(),video_content_fields())?
+}
+pub fn VideoContent.decode(text:str)->VideoContent fails {std.json.Bad,wood.api.wire.WireError}{VideoContent.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn VideoContent.encode(v:VideoContent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

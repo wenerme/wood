@@ -1,0 +1,43 @@
+namespace wood.api.google.interactions
+
+/// Pinned native open string enum; unknown wire values remain literal.
+pub enum PageLayer {
+    Image, Text, Unknown{wire:str}
+}
+pub fn PageLayer.from_wire(s:str)->PageLayer{
+    match s{
+        "page_image"=>.Image,
+        "page_text"=>.Text,
+        _=>.Unknown{wire:s.clone()}
+    }
+}
+pub fn PageLayer.wire(v:PageLayer)->str{
+    match v{
+        .Image=>"page_image",
+        .Text=>"page_text",
+        .Unknown{wire}=>wire.clone()
+    }
+}
+priv fn read_page_layer_list(v:std.json.Value)->std.FieldPatch<Vec<PageLayer>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"content_layers")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:"content_layers",expected:"array"}}
+            let entries=Vec.new<PageLayer>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"content_layers"}}
+                let .Some(text)=entry.to_owned().as_str() else {fail .WrongType{field:"content_layers",expected:"string entries"}}
+                entries.push(PageLayer.from_wire(text))
+            }
+            .Set{value:move entries}
+        }
+    }
+}
+priv fn emit_page_layer_list(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<PageLayer>>){
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("content_layers",.Null)},.Set{value}=>{
+            let entries=std.buf.new<std.json.Value>()
+            for entry in value{entries.push(.Str{value:entry.wire()})}
+            b.push("content_layers",.List{items:move entries})
+        }
+    }
+}

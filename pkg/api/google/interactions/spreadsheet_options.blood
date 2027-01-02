@@ -1,0 +1,31 @@
+namespace wood.api.google.interactions
+
+/// Portable spreadsheet selectors; no spreadsheet execution.
+pub struct SpreadsheetOptions {
+    /// Open content-layer strings in caller order.
+    pub content_layers:std.FieldPatch<Vec<SheetLayer>> = .Unchanged
+    /// Documented one-indexed sheet index.
+    pub sheet_index:std.FieldPatch<u64> = .Unchanged
+    /// Caller-supplied A1 notation, not interpreted.
+    pub visible_cells:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn SpreadsheetOptions.new()->SpreadsheetOptions{SpreadsheetOptions{}}
+priv fn spreadsheet_options_fields()->Vec<str>{["content_layers","sheet_index","visible_cells"]}
+pub fn SpreadsheetOptions.from_value(v:std.json.Value)->SpreadsheetOptions fails {wood.api.wire.WireError}{
+    SpreadsheetOptions{
+        content_layers:read_sheet_layer_list(v)?,
+        sheet_index:wood.api.wire.field_u64(v,"sheet_index")?,
+        visible_cells:wood.api.wire.field_string(v,"visible_cells")?,
+        extensions:wood.api.wire.Extensions.from_object(v,spreadsheet_options_fields())?
+    }
+}
+pub fn SpreadsheetOptions.to_value(v:SpreadsheetOptions)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_sheet_layer_list(mut b,v.content_layers)
+    emit_count(mut b,"sheet_index",v.sheet_index)
+    emit_string(mut b,"visible_cells",v.visible_cells)
+    v.extensions.merge(b.finish(),spreadsheet_options_fields())?
+}
+pub fn SpreadsheetOptions.decode(text:str)->SpreadsheetOptions fails {std.json.Bad,wood.api.wire.WireError}{SpreadsheetOptions.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn SpreadsheetOptions.encode(v:SpreadsheetOptions)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

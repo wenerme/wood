@@ -8,6 +8,27 @@ pub enum Goal {
 pub enum SessionState { Ready, Awaiting, Terminal, Finished, Cancelled }
 @derive(Copy, std.Eq)
 priv enum Phase { Describe, Preflight, Call }
+/// The response phase is distinct from user-facing discovery vs invocation:
+/// a failed preflight for a call is not a failed POST.
+@derive(Copy,std.Eq)
+pub enum ResponsePhase { Describe, Preflight, Call }
+
+/// Reduced diagnostics for transport-supplied responses, matching the Wode
+/// HTTP client's status/JSON admission distinction. No response body, header,
+/// route, error message, identity or credential is retained here.
+@derive(Copy,std.Eq)
+pub enum ResponseFailure {
+    NoResponse
+    HttpStatus { status:u16 }
+    InvalidUtf8
+    InvalidJson
+}
+@derive(Copy,std.Eq)
+pub struct ResponseDiagnostic {
+    pub phase:ResponsePhase
+    pub reason:ResponseFailure
+}
+
 pub enum Outcome {
     Described { schema: wood.service.Schema }
     Called { value: std.json.Value }
@@ -24,6 +45,7 @@ pub struct Session {
     priv id: u64
     priv request: Option<wood.req.Request>
     priv result: Option<Outcome>
+    priv response_failure:Option<ResponseDiagnostic> = .None
 }
 priv fn session_new(c: Config, goal: Goal, phase: Phase, request: wood.req.Request) -> Session {
     Session {config:c.clone(),goal:goal.clone(),phase,state:.Ready,id:1u64,request:.Some(request.clone()),result:.None}
@@ -92,18 +114,42 @@ priv fn consume(mut s:Session,response:wood.req.Response) fails { Error,wood.req
         _ => { failed(mut s) },
     }
 }
+priv fn record_response_failure(mut s:Session,reason:ResponseFailure) {
+    let phase:ResponsePhase=match s.phase {
+        .Describe=>.Describe,
+        .Preflight=>.Preflight,
+        .Call=>.Call,
+    }
+    s.response_failure=.Some(ResponseDiagnostic{phase,reason})
+    failed(mut s)
+}
+
 pub fn Session.resume(mut s:Session,id:u64,response:Option<wood.req.Response>) -> bool {
     if s.state != .Awaiting || id != s.id { return false }
     if response is .Some(value) {
-        let consumed: Option<bool> = try { consume(mut s,value)?; true }
-        if consumed.is_none() { failed(mut s) }
-    } else { failed(mut s) }
+        try {
+            consume(mut s,value)?
+        } catch {
+            wood.req.ResponseError.HttpStatus{status}=>record_response_failure(mut s,.HttpStatus{status}),
+            wood.req.ResponseError.InvalidUtf8=>record_response_failure(mut s,.InvalidUtf8),
+            wood.req.ResponseError.InvalidJson=>record_response_failure(mut s,.InvalidJson),
+            _=>failed(mut s),
+        }
+    } else { record_response_failure(mut s,.NoResponse) }
     true
 }
 pub fn Session.outcome(s:Session) -> Option<Outcome> { if s.state == .Terminal { s.result.clone() } else { .None } }
+
+/// Optional diagnostic supplement to the existing Outcome. Only a terminal
+/// response/absence failure provides this detail. Do not infer a reason for
+/// the missing response or treat status as proof that a call executed.
+pub fn Session.response_diagnostic(s:Session)->Option<ResponseDiagnostic> {
+    if s.state==.Terminal {s.response_failure} else {.None}
+}
 pub fn Session.finish(mut s:Session) -> bool {
     if s.state != .Terminal { return false }
     s.result=.None
+    s.response_failure=.None
     s.state=.Finished
     true
 }
@@ -111,6 +157,7 @@ pub fn Session.cancel(mut s:Session) -> bool {
     if s.state == .Cancelled || s.state == .Finished { return false }
     s.request=.None
     s.result=.None
+    s.response_failure=.None
     s.state=.Cancelled
     true
 }
