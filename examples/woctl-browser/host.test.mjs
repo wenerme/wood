@@ -21,6 +21,11 @@ test('native and freestanding WebAssembly execute the same Blood command definit
     ['service','type','info','builtin.retry'],
     ['service','type','info','builtin.retry','--schema'],
     ['service','type','info','builtin.retry','--methods'],
+    ['service','type','validate','builtin.retry','delay','--input','{"attempt":3}'],
+    ['service','type','validate','builtin.retry','delay','--input','{"attempt":-1}'],
+    ['service','type','validate','builtin.retry','delay','--output','{"delay_ms":0}'],
+    ['service','type','validate','builtin.retry','delay','--input','{}','--output','{}'],
+    ['service','type','validate','builtin.retry','missing'],
     ['service','type','method','builtin.retry','delay'],
     ['service','type','method','builtin.retry','delay','--schema','input'],
     ['service','type','method','builtin.retry','delay','--schema','output'],
@@ -79,6 +84,14 @@ test('native and freestanding WebAssembly execute the same Blood command definit
     assert.equal(result.exitCode,0);assert.deepEqual(JSON.parse(text(result.stdout)),live.operations[0][field]);
     assert.equal(text(result.stderr),'');
   }
+  const staticSampleArgs=['service','type','validate','builtin.retry','delay','--output','-'];
+  const staticSample=Buffer.from('{"delay_ms":0}');
+  const staticChecked=cli.run(staticSampleArgs,{stdin:staticSample,env});
+  const staticNative=spawnSync(native,staticSampleArgs,{input:staticSample,env});
+  assert.equal(staticChecked.exitCode,0);assert.equal(staticNative.status,0);
+  assert.equal(text(staticChecked.stdout),'{"valid":true}\n');
+  assert.deepEqual(staticChecked.stdout,new Uint8Array(staticNative.stdout));
+  assert.deepEqual(staticChecked.stderr,new Uint8Array(staticNative.stderr));
   const absentConfig=cli.run(['service','type','info','builtin.retry','--schema'],{env});
   assert.equal(absentConfig.exitCode,2);assert.equal(text(absentConfig.stdout),'');
   assert.equal(text(absentConfig.stderr),'service type has no public configuration schema\n');
@@ -268,6 +281,9 @@ test('buffered catalog lists configured remote IDs without opening a remote requ
   const missingMethod=cli.run(['service','type','method','remote','anything'],{config:invalidInstance});
   assert.equal(missingMethod.exitCode,2);assert.equal(text(missingMethod.stdout),'');
   assert.equal(text(missingMethod.stderr),'service type has no declared method contracts\n');
+  const missingValidation=cli.run(['service','type','validate','remote','anything','--input','-'],{config:invalidInstance,stdin:new Uint8Array([255])});
+  assert.equal(missingValidation.exitCode,2);assert.equal(text(missingValidation.stdout),'');
+  assert.equal(text(missingValidation.stderr),'service type has no declared method contracts\n');
 });
 
 

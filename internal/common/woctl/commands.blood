@@ -51,6 +51,17 @@ priv enum ServiceTypeCommand {
         @cli.Command(help: "Emit explicitly declared static method contracts (never discover an instance)", default:"false")
         methods: bool
     }
+    @cli.Command(help: "Validate a sample against a registered method contract without discovery")
+    Validate {
+        @cli.Command(positional: true)
+        id: str
+        @cli.Command(positional: true)
+        method: str
+        @cli.Command(help: "JSON input sample (default {}, use - for stdin, max 1 MiB)")
+        input: Option<str>
+        @cli.Command(help: "JSON output sample (use - for stdin, max 1 MiB; exclusive with --input)")
+        output: Option<str>
+    }
     @cli.Command(help: "Inspect one explicitly declared static method contract")
     Method {
         @cli.Command(positional: true)
@@ -239,6 +250,12 @@ priv fn run_service(command: ServiceCommand, catalog: wood.service.Catalog, sele
                 if schema && methods{return usage_error("invalid service type selection")?}
                 let view:ServiceTypeView=if schema{.ConfigurationSchema}else if methods{.Methods}else{.Metadata}
                 show_service_type(catalog,selected,environment,backend,id,view)?
+            },
+            .Validate{id,method,input,output}=>{
+                if method.is_empty(){return usage_error("invalid service type method selection")?}
+                let .Some(selection)=validation_selection(input,output) else {return usage_error("invalid service validation selection")?}
+                let (part,sample)=selection
+                show_service_type(catalog,selected,environment,backend,id,.Validate{name:method.clone(),part,sample:sample.clone()})?
             },
             .Method{id,method,schema}=>{
                 let .Some(.Method{name,part})=description_view(.Some(method.clone()),schema) else {

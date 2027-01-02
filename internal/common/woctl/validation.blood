@@ -41,6 +41,12 @@ priv fn validation_error(code:u8,kind:str,instance_path:Option<str>,schema_path:
 /// interpret read-only/destructive hints. Sample values are never echoed.
 priv fn validate_discovered(schema:wood.service.Schema,name:str,part:ValidationPart,instance:wood.jsonschema.AdmittedInstance)->RemoteOutput {
     let .Some(operation)=schema.find(name) else {return validation_error(2u8,"unknown_operation",.None,.None,.None)}
+    validate_operation_sample(operation,part,instance)
+}
+
+/// Both discovered and registered static operations use the same structural
+/// admission/diagnostic semantics after explicit operation selection.
+priv fn validate_operation_sample(operation:wood.service.Operation,part:ValidationPart,instance:wood.jsonschema.AdmittedInstance)->RemoteOutput {
     let selected=match part {
         .Input=>operation.input_schema.clone(),
         .Output=>{
@@ -59,5 +65,24 @@ priv fn validate_discovered(schema:wood.service.Schema,name:str,part:ValidationP
         wood.jsonschema.ValidationError.InvalidSchema{schema_path}=>validation_error(1u8,"invalid_schema",.None,.Some(schema_path.clone()),.None),
         wood.jsonschema.ValidationError.Unsupported{schema_path}=>validation_error(1u8,"unsupported_schema",.None,.Some(schema_path.clone()),.None),
         wood.jsonschema.ValidationError.Limit=>validation_error(1u8,"validation_limit",.None,.None,.None),
+    }
+}
+
+/// A caller-supplied static contract needs only STDIO to admit a JSON sample.
+/// No Runtime, transport, configuration mutation, or method invocation.
+priv fn validate_static_sample(operation:wood.service.Operation,part:ValidationPart,sample:str)->u8 needs {wood.cli.io.Stdio} fails {wood.cli.io.Error} {
+    try {
+        let value=service_input(sample)?
+        let admitted=wood.jsonschema.admit_instance(move value,SERVICE_VALIDATION_WORK)?
+        emit_description(validate_operation_sample(operation,part,admitted))?
+    } catch {
+        std.json.Bad { .. } => usage_error(if part==.Output {"invalid JSON output sample"} else {"invalid JSON input"})?,
+        wood.cli.io.Error.InputLimit { .. } => usage_error(if part==.Output {"service JSON output sample exceeds 1048576 bytes"} else {"service JSON input exceeds 1048576 bytes"})?,
+        wood.jsonschema.ValidationError.InvalidInstance{instance_path}=>emit_description(validation_error(2u8,"invalid_instance",.Some(instance_path.clone()),.None,.None))?,
+        wood.jsonschema.ValidationError.Limit=>emit_description(validation_error(1u8,"validation_limit",.None,.None,.None))?,
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>emit_description(validation_error(2u8,"schema_mismatch",.Some(instance_path.clone()),.Some(schema_path.clone()),.Some(keyword.clone())))?,
+        wood.jsonschema.ValidationError.InvalidSchema{schema_path}=>emit_description(validation_error(1u8,"invalid_schema",.None,.Some(schema_path.clone()),.None))?,
+        wood.jsonschema.ValidationError.Unsupported{schema_path}=>emit_description(validation_error(1u8,"unsupported_schema",.None,.Some(schema_path.clone()),.None))?,
+        _ => ?,
     }
 }
