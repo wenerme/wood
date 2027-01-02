@@ -1,0 +1,79 @@
+namespace wood.api.openai.responses
+
+/// Inert native MCP notifications. Call and list-tools status are distinct
+/// from each other, from argument fragments, and from complete arguments.
+/// These data types do not initiate remote calls or grant permission.
+pub enum McpEventPayload {
+    CallInProgress
+    CallCompleted
+    CallFailed
+    ListToolsInProgress
+    ListToolsCompleted
+    ListToolsFailed
+    ArgumentsDelta{delta:str}
+    ArgumentsDone{arguments:str}
+}
+pub fn McpEventPayload.wire(v:McpEventPayload)->str{
+    match v{
+        .CallInProgress=>"response.mcp_call.in_progress",
+        .CallCompleted=>"response.mcp_call.completed",
+        .CallFailed=>"response.mcp_call.failed",
+        .ListToolsInProgress=>"response.mcp_list_tools.in_progress",
+        .ListToolsCompleted=>"response.mcp_list_tools.completed",
+        .ListToolsFailed=>"response.mcp_list_tools.failed",
+        .ArgumentsDelta{..}=>"response.mcp_call_arguments.delta",
+        .ArgumentsDone{..}=>"response.mcp_call_arguments.done",
+    }
+}
+pub struct McpEvent {
+    pub item_id:str
+    pub output_index:u64
+    pub sequence_number:u64
+    pub payload:McpEventPayload
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn McpEvent.new(item_id:str,output_index:u64,sequence_number:u64,payload:McpEventPayload)->McpEvent{
+    McpEvent{item_id:item_id.clone(),output_index,sequence_number,payload:payload.clone()}
+}
+priv fn mcp_event_fields(v:McpEventPayload)->Vec<str>{
+    match v{
+        .ArgumentsDelta{..}=>["type","item_id","output_index","sequence_number","delta"],
+        .ArgumentsDone{..}=>["type","item_id","output_index","sequence_number","arguments"],
+        _=>["type","item_id","output_index","sequence_number"],
+    }
+}
+pub fn McpEvent.from_value(v:std.json.Value)->McpEvent fails {wood.api.wire.WireError}{
+    let payload:McpEventPayload=match wood.api.wire.required_string(v,"type")?{
+        "response.mcp_call.in_progress"=>.CallInProgress,
+        "response.mcp_call.completed"=>.CallCompleted,
+        "response.mcp_call.failed"=>.CallFailed,
+        "response.mcp_list_tools.in_progress"=>.ListToolsInProgress,
+        "response.mcp_list_tools.completed"=>.ListToolsCompleted,
+        "response.mcp_list_tools.failed"=>.ListToolsFailed,
+        "response.mcp_call_arguments.delta"=>.ArgumentsDelta{delta:wood.api.wire.required_string(v,"delta")?},
+        "response.mcp_call_arguments.done"=>.ArgumentsDone{arguments:wood.api.wire.required_string(v,"arguments")?},
+        _=>fail .WrongProtocol{expected:"MCP event"},
+    }
+    let extensions=wood.api.wire.Extensions.from_object(v,mcp_event_fields(payload))?
+    McpEvent{
+        item_id:wood.api.wire.required_string(v,"item_id")?,
+        output_index:wood.api.wire.required_u64(v,"output_index")?,
+        sequence_number:wood.api.wire.required_u64(v,"sequence_number")?,
+        payload:move payload,extensions:move extensions,
+    }
+}
+pub fn McpEvent.to_value(v:McpEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:v.payload.wire()})
+    b.push("item_id",.Str{value:v.item_id.clone()})
+    b.push("output_index",count_json(v.output_index))
+    b.push("sequence_number",count_json(v.sequence_number))
+    match v.payload{
+        .ArgumentsDelta{delta}=>b.push("delta",.Str{value:delta.clone()}),
+        .ArgumentsDone{arguments}=>b.push("arguments",.Str{value:arguments.clone()}),
+        _=>{},
+    }
+    v.extensions.merge(b.finish(),mcp_event_fields(v.payload))?
+}
+pub fn McpEvent.decode(v:str)->McpEvent fails {std.json.Bad,wood.api.wire.WireError}{McpEvent.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn McpEvent.encode(v:McpEvent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

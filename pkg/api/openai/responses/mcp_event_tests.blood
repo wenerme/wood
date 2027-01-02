@@ -1,0 +1,79 @@
+namespace wood.api.openai.responses
+
+test "typed MCP call and listing status events cover each distinct notification" {
+    let a=McpEvent.new("fixture",9007199254740993,0,.CallInProgress)
+    let b=McpEvent.new("fixture",9007199254740993,0,.CallCompleted)
+    let c=McpEvent.new("fixture",9007199254740993,0,.CallFailed)
+    let d=McpEvent.new("fixture",9007199254740993,0,.ListToolsInProgress)
+    let e=McpEvent.new("fixture",9007199254740993,0,.ListToolsCompleted)
+    let f=McpEvent.new("fixture",9007199254740993,0,.ListToolsFailed)
+    let ra=r#"{"type":"response.mcp_call.in_progress","item_id":"fixture","output_index":9007199254740993,"sequence_number":0}"#
+    let rb=r#"{"type":"response.mcp_call.completed","item_id":"fixture","output_index":9007199254740993,"sequence_number":0}"#
+    let rc=r#"{"type":"response.mcp_call.failed","item_id":"fixture","output_index":9007199254740993,"sequence_number":0}"#
+    let rd=r#"{"type":"response.mcp_list_tools.in_progress","item_id":"fixture","output_index":9007199254740993,"sequence_number":0}"#
+    let re=r#"{"type":"response.mcp_list_tools.completed","item_id":"fixture","output_index":9007199254740993,"sequence_number":0}"#
+    let rf=r#"{"type":"response.mcp_list_tools.failed","item_id":"fixture","output_index":9007199254740993,"sequence_number":0}"#
+    let wa:ResponseStreamEvent=.Mcp{value:a}
+    let wb:ResponseStreamEvent=.Mcp{value:b}
+    let wc:ResponseStreamEvent=.Mcp{value:c}
+    let wd:ResponseStreamEvent=.Mcp{value:d}
+    let we:ResponseStreamEvent=.Mcp{value:e}
+    let wf:ResponseStreamEvent=.Mcp{value:f}
+    assert wa.encode()?==ra&&wb.encode()?==rb&&wc.encode()?==rc&&wd.encode()?==rd&&we.encode()?==re&&wf.encode()?==rf
+    assert McpEvent.decode(ra)?.payload is .CallInProgress
+    assert McpEvent.decode(rb)?.payload is .CallCompleted
+    assert McpEvent.decode(rc)?.payload is .CallFailed
+    assert McpEvent.decode(rd)?.payload is .ListToolsInProgress
+    assert McpEvent.decode(re)?.payload is .ListToolsCompleted
+    assert McpEvent.decode(rf)?.payload is .ListToolsFailed
+    for raw in [ra,rb,rc,rd,re,rf]{
+        let event=ResponseStreamEvent.decode(raw)?
+        let .Mcp{value:observed}=event else{assert false;return}
+        assert observed.item_id=="fixture"&&observed.output_index==9007199254740993u64&&observed.sequence_number==0u64
+        assert event.sequence()?==.Some(0u64)&&event.encode()?==raw
+        assert FunctionStreamEvent.decode(raw)? is .Opaque{..}
+    }
+}
+test "typed MCP arguments keep partial and complete strings separate" {
+    let a=McpEvent.new("fixture",0,9007199254740993,.ArgumentsDelta{delta:""})
+    let b=McpEvent.new("fixture",0,9007199254740993,.ArgumentsDone{arguments:"{}"})
+    let ra=r#"{"type":"response.mcp_call_arguments.delta","item_id":"fixture","output_index":0,"sequence_number":9007199254740993,"delta":""}"#
+    let rb=r#"{"type":"response.mcp_call_arguments.done","item_id":"fixture","output_index":0,"sequence_number":9007199254740993,"arguments":"{}"}"#
+    let wa:ResponseStreamEvent=.Mcp{value:a}
+    let wb:ResponseStreamEvent=.Mcp{value:b}
+    assert wa.encode()?==ra&&wb.encode()?==rb
+    let read_a=McpEvent.decode(ra)?
+    let read_b=McpEvent.decode(rb)?
+    let .ArgumentsDelta{delta}=read_a.payload else{assert false;return}
+    let .ArgumentsDone{arguments}=read_b.payload else{assert false;return}
+    assert delta==""&&arguments=="{}"
+    for raw in [ra,rb]{
+        let observed=ResponseStreamEvent.decode(raw)?
+        let .Mcp{value:event}=observed else{assert false;return}
+        assert event.item_id=="fixture"&&event.output_index==0u64&&event.sequence_number==9007199254740993u64
+        assert observed.sequence()?==.Some(9007199254740993u64)&&observed.encode()?==raw
+        assert FunctionStreamEvent.decode(raw)? is .Opaque{..}
+    }
+}
+test "MCP notifications preserve unmodeled metadata and reject malformed native direction" {
+    let a=r#"{"type":"response.mcp_call.failed","item_id":"fixture","output_index":0,"sequence_number":0,"error":null,"vendor":{"n":1.00e50,"n":0}}"#
+    let b=r#"{"type":"response.mcp_call_arguments.delta","item_id":"fixture","output_index":0,"sequence_number":1,"delta":"{","arguments":null}"#
+    let c=r#"{"type":"response.mcp_call_arguments.done","item_id":"fixture","output_index":0,"sequence_number":2,"arguments":"{}","delta":false}"#
+    for raw in [a,b,c]{assert McpEvent.decode(raw)?.encode()?==raw}
+    for raw in [
+        r#"{"type":"response.mcp_call_arguments.delta","item_id":"fixture","output_index":0,"sequence_number":0,"arguments":"{}"}"#,
+        r#"{"type":"response.mcp_call_arguments.done","item_id":"fixture","output_index":0,"sequence_number":0,"delta":""}"#,
+        r#"{"type":"response.mcp_call_arguments.done","item_id":"fixture","output_index":0,"sequence_number":0,"arguments":null}"#,
+        r#"{"type":"response.mcp_call_arguments.delta","item_id":"fixture","output_index":0,"sequence_number":0,"delta":0}"#,
+        r#"{"type":"response.mcp_list_tools.failed","item_id":null,"output_index":0,"sequence_number":0}"#,
+        r#"{"type":"response.mcp_call.completed","item_id":"fixture","output_index":-1,"sequence_number":0}"#,
+        r#"{"type":"response.mcp_list_tools.completed","item_id":"fixture","output_index":0,"sequence_number":0,"sequence_number":1}"#,
+    ]{
+        let rejected:Option<ResponseStreamEvent> = try ResponseStreamEvent.decode(raw)
+        assert rejected.is_none()
+    }
+    let forged:ResponseStreamEvent=.Opaque{value:wood.api.wire.parse_object(r#"{"type":"response.mcp_call.failed","sequence_number":0}"#)?}
+    assert (try forged.encode()).is_err()
+    let future=ResponseStreamEvent.decode(r#"{"type":"response.mcp_call.future","sequence_number":0,"vendor":null}"#)?
+    assert future is .Opaque{..}
+}

@@ -290,3 +290,10 @@ Both preserve exact item and output coordinates, sequence and extension fields.
 The aggregate dispatcher now routes 46 of 59 pinned tags; 13 stay opaque.
 Sixteen new reviewed SDK sites have independent typed codec witnesses. This
 does not execute tools, interpret their input, or extend the focused collector.
+
+Native MCP call and list lifecycle notifications (three states each) and
+arguments delta/done notifications now have independent typed codecs, with
+exact coordinates, sequence and unknown extensions. The native dispatcher
+routes 54 of 59 pinned tags and retains the remaining five as opaque. The
+58 additional reviewed SDK sites describe inert provider wire metadata;
+they do not execute MCP operations or establish a tool runtime.
