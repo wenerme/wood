@@ -1,0 +1,51 @@
+namespace wood.api.google.interactions
+
+test "native retrieval call and delta share required arguments and open retrieval category" {
+    let call=RetrievalCall.new(RetrievalArguments{queries:.Set{value:["fixture",""]}},"retrieval1")
+    call.retrieval_type=.Set{value:.RagStore}
+    call.signature=.Set{value:"opaque"}
+    let step=Step.RetrievalCall{value:call}
+    assert step.encode()?==r#"{"arguments":{"queries":["fixture",""]},"id":"retrieval1","retrieval_type":"rag_store","signature":"opaque","type":"retrieval_call"}"#
+    let raw=r#"{"arguments":{"queries":null,"future":1.00e99},"retrieval_type":"future_type","signature":"","type":"retrieval_call","id":"not-a-delta-field"}"#
+    let delta=Delta.decode(raw)?
+    let .RetrievalCall{value:fragment}=delta else {assert false;return}
+    let .Set{value:kind}=fragment.retrieval_type else {assert false;return}
+    assert kind.wire()=="future_type" && fragment.arguments.queries is .Clear && delta.encode()?==raw
+}
+test "native retrieval result and delta do not fabricate a documented result payload" {
+    let raw=r#"{"call_id":"retrieval1","is_error":false,"signature":null,"type":"retrieval_result","result":{"future":1.00e99}}"#
+    let step=Step.decode(raw)?
+    let .RetrievalResult{value:result}=step else {assert false;return}
+    assert result.call_id=="retrieval1" && result.is_error==.Set{value:false} && result.signature is .Clear
+    assert step.encode()?==raw
+    let typed=Delta.RetrievalResult{value:RetrievalResultDelta{is_error:.Set{value:true}}}
+    assert typed.encode()?==r#"{"is_error":true,"type":"retrieval_result"}"#
+    assert RetrievalResultDelta.new().encode()?==r#"{"type":"retrieval_result"}"#
+}
+test "media processing observations carry only declared linkage and signature" {
+    let started=Step.ProcessingCall{value:ProcessingCall.new("proc1")}
+    assert started.encode()?==r#"{"id":"proc1","type":"processing_call"}"#
+    let raw=r#"{"call_id":"proc1","signature":"opaque","type":"processing_result","result":{"extra":false}}"#
+    let step=Step.decode(raw)?
+    let .ProcessingResult{value:result}=step else {assert false;return}
+    assert result.call_id=="proc1" && result.signature==.Set{value:"opaque"} && step.encode()?==raw
+    let event=Event.decode(r#"{"index":3,"delta":{"signature":null,"type":"processing_call","future":false},"event_type":"step.delta"}"#)?
+    let .StepDelta{value:change}=event else {assert false;return}
+    let .ProcessingCall{value:fragment}=change.delta else {assert false;return}
+    assert fragment.signature is .Clear
+    assert ProcessingResultDelta.new().encode()?==r#"{"type":"processing_result"}"#
+}
+test "declared retrieval and processing metadata fields are checked without invoking behavior" {
+    for raw in [r#"{"type":"retrieval_call","id":"x"}"#,r#"{"type":"retrieval_call","id":"x","arguments":{"queries":[false]}}"#,r#"{"type":"retrieval_result","call_id":false}"#,r#"{"type":"processing_call","id":null}"#,r#"{"type":"processing_result","call_id":"x","signature":1}"#]{
+        let bad:Option<Step> = try Step.decode(raw)
+        assert bad is .None
+    }
+    for raw in [r#"{"type":"retrieval_call"}"#,r#"{"type":"retrieval_call","arguments":{},"retrieval_type":false}"#,r#"{"type":"retrieval_result","is_error":0}"#,r#"{"type":"processing_result","signature":[]}"#]{
+        let bad:Option<Delta> = try Delta.decode(raw)
+        assert bad is .None
+    }
+    let forged=Step.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"processing_call"}"#)?}
+    assert (try forged.to_value()).is_err()
+    let fake=Delta.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"retrieval_result"}"#)?}
+    assert (try fake.to_value()).is_err()
+}

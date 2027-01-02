@@ -737,3 +737,19 @@ Invalid HTTP status, UTF-8, JSON, native discovery schema and common result
 shape remain separate failures. No error body or response header is returned
 with an HTTP-status diagnostic, and no retry, discovery, invocation or
 permission inference is performed by either codec.
+
+### Portable success response declarations
+
+`wood.service.remote.CallResponse` preserves the success status and the
+difference between a JSON value (including explicit null) and HTTP 204
+without content. A host can construct `CallResponse.json(status, value)` or
+`CallResponse.no_content()`, and obtain a canonical response declaration
+with `to_response()`. Unlike the legacy invocation-value projection,
+`body()` retains the no-content distinction. `from_response()` admits the
+same response rules as the pinned Wode client: status failures precede JSON
+parsing and 204 maps to absent content; Wood also rejects ambiguous owned
+service result JSON. Publication keeps numeric lexemes and success status
+but does not forward host-specific headers or promise raw-byte equivalence.
+`decode_call_response()` still returns null for 204 (as before) and now
+uses the same admitted response representation. No HTTP publication,
+service invocation, retry, credentials or permission inference occurs.

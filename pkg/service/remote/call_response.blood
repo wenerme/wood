@@ -1,0 +1,68 @@
+namespace wood.service.remote
+
+/// Wode accepts an arbitrary JSON result for a successful HTTP response
+/// except 204, which it explicitly interprets as absent content. Keep that
+/// distinction for a host that forwards or publishes a response.
+pub enum CallResponseBody {
+    Json { value:std.json.Value }
+    NoContent
+}
+
+/// Admitted successful Wode invocation response. It retains the HTTP
+/// status and body semantics, not host headers or original bytes.
+/// Neither status nor admission proves the declared call executed.
+pub struct CallResponse {
+    priv status_code:u16
+    priv response_body:CallResponseBody
+}
+
+/// Construct a successful response with explicit JSON (including null).
+/// Status 204 uses no_content instead; refusing a JSON value avoids silently
+/// dropping it. The owned common result contract refuses ambiguous objects.
+pub fn CallResponse.json(status:u16,value:std.json.Value)->CallResponse fails {wood.req.ResponseError,wood.service.Error} {
+    if status<200u16 || status>299u16 {fail wood.req.ResponseError.HttpStatus{status}}
+    if status==204u16 {fail wood.service.Error.InvalidOutput}
+    wood.service.validate_result(value)?
+    CallResponse{status_code:status,response_body:.Json{value:value.clone()}}
+}
+
+pub fn CallResponse.no_content()->CallResponse {
+    CallResponse{status_code:204u16,response_body:.NoContent}
+}
+
+/// Admit a response supplied by a host. Status failures precede parsing,
+/// and even malformed bytes in a 204 response are ignored as Wode does.
+/// Other 2xx statuses require valid JSON and an unambiguous common result.
+pub fn CallResponse.from_response(response:wood.req.Response)->CallResponse fails {wood.req.ResponseError,wood.service.Error} {
+    let value=response_value(response)?
+    if response.status==204u16 {return CallResponse.no_content()}
+    // response_value already admitted the HTTP status.
+    wood.service.validate_result(value)?
+    CallResponse{status_code:response.status,response_body:.Json{value:move value}}
+}
+
+pub fn CallResponse.status(response:CallResponse)->u16 {response.status_code}
+pub fn CallResponse.body(response:CallResponse)->CallResponseBody {response.response_body.clone()}
+
+/// Historical Wode invocation-value projection: absent content becomes
+/// null. Use body() for hosts that need to preserve this distinction.
+pub fn CallResponse.value(response:CallResponse)->std.json.Value {
+    match response.response_body {
+        .Json{value}=>value.clone(),
+        .NoContent=>.Null,
+    }
+}
+
+/// Produce a canonical success response declaration only. Host-specific
+/// headers, transfer framing and original bytes are intentionally not
+/// reproduced. The caller remains responsible for HTTP publication.
+pub fn CallResponse.to_response(response:CallResponse)->wood.req.Response {
+    match response.response_body {
+        .Json{value}=>wood.req.Response{
+            status:response.status_code,
+            headers:[wood.req.Field{name:"content-type",value:"application/json"}],
+            body:std.bytes.of_str(value.encode()),
+        },
+        .NoContent=>wood.req.Response{status:204u16,headers:[],body:[]},
+    }
+}

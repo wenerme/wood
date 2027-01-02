@@ -204,3 +204,21 @@ pub fn supplied_response_fixture()->bool fails {wood.service.Error} {
 test "operation response codecs are independently usable without selecting transport or Runtime" {
     assert supplied_response_fixture()?
 }
+
+/// A portable typed result can be published as an explicit success response
+/// declaration, admitted by the same public response codec and decoded back
+/// into the typed output without selecting a Runtime or Transport.
+pub fn typed_response_fixture()->bool fails {wood.service.Error} {
+    let value=wood.service.encode_output(Output{start:2u64,end_exclusive:5u64,has_more:true})?
+    let declared=wood.service.remote.CallResponse.json(200u16,value) catch {_=>fail .InvalidOutput}
+    let wire=declared.to_response()
+    let admitted=wood.service.remote.CallResponse.from_response(wire) catch {_=>fail .InvalidOutput}
+    if admitted.status()!=200u16 || !(admitted.body() is .Json{..}){return false}
+    let typed=wood.service.decode_output<Output>(admitted.value())?
+    let empty=wood.service.remote.CallResponse.no_content()
+    empty.status()==204u16 && empty.body() is .NoContent && typed.start==2u64 && typed.end_exclusive==5u64 && typed.has_more
+}
+
+test "portable typed result publication and admission distinguish no-content from explicit JSON" {
+    assert typed_response_fixture()?
+}

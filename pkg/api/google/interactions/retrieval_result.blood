@@ -1,0 +1,31 @@
+namespace wood.api.google.interactions
+
+/// Native complete retrieval result metadata; no declared result payload.
+pub struct RetrievalResult {
+    pub call_id:str
+    /// Provider observation, not retry behavior.
+    pub is_error:std.FieldPatch<bool> = .Unchanged
+    pub signature:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn RetrievalResult.new(call_id:str)->RetrievalResult{RetrievalResult{call_id:call_id.clone()}}
+priv fn retrieval_result_fields()->Vec<str>{["call_id","is_error","signature","type"]}
+pub fn RetrievalResult.from_value(v:std.json.Value)->RetrievalResult fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="retrieval_result"{fail .WrongProtocol{expected:"retrieval_result"}}
+    RetrievalResult{
+        call_id:wood.api.wire.required_string(v,"call_id")?,
+        is_error:wood.api.wire.field_bool(v,"is_error")?,
+        signature:wood.api.wire.field_string(v,"signature")?,
+        extensions:wood.api.wire.Extensions.from_object(v,retrieval_result_fields())?
+    }
+}
+pub fn RetrievalResult.to_value(v:RetrievalResult)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("call_id",.Str{value:v.call_id.clone()})
+    emit_function_bool(mut b,"is_error",v.is_error)
+    emit_string(mut b,"signature",v.signature)
+    b.push("type",.Str{value:"retrieval_result"})
+    v.extensions.merge(b.finish(),retrieval_result_fields())?
+}
+pub fn RetrievalResult.decode(text:str)->RetrievalResult fails {std.json.Bad,wood.api.wire.WireError}{RetrievalResult.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn RetrievalResult.encode(v:RetrievalResult)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

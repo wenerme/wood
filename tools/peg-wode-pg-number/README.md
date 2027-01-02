@@ -28,13 +28,14 @@ Reproduce the independent expectations:
 
     node scripts/prepare-peg-wode-pg-number.mjs /path/to/wode /path/to/peggy --check
 
-The independently generated `standalone/expected.blood` uses numeric UTF-16
-code units so lone surrogate values need no invalid UTF-8 source strings.
-The standalone template is outside the workspace until a compiler-verified
-Blood generated parser exists. No Blood result is claimed by the reference
-receipt alone. Generate against the candidate Woody with explicit starts:
+The independently generated `examples/peg-wode-pg-number-generated/expected.blood`
+uses numeric UTF-16 code units so lone surrogate values need no invalid UTF-8
+source strings. The independently consumable parser package has no dependencies.
+Regenerate against Woody with explicit starts:
 
     woody peg generate --capture --namespace-name wood.examples.peg_wode_pg_number_generated --start-rule numeric_token --start-rule integer_token --start-rule dollar_tag tools/peg-wode-pg-number/capture.peggy
 
-Place the emitted source and three standalone files in an isolated package,
-then compile/test natively and build the exported smoke as freestanding WASM.
+Compare emitted source with `examples/peg-wode-pg-number-generated/generated.blood`.
+The package checks all 753 cases with native recognition and exact captures,
+explicit start names, default start and a low resource limit control. Build the
+exported smoke as freestanding WASM. See `receipts/verified.json`.

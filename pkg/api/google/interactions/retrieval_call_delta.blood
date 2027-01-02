@@ -1,0 +1,31 @@
+namespace wood.api.google.interactions
+
+/// Native retrieval call delta; index lives on enclosing step event.
+pub struct RetrievalCallDelta {
+    pub arguments:RetrievalArguments
+    /// Open provider retrieval category.
+    pub retrieval_type:std.FieldPatch<RetrievalType> = .Unchanged
+    pub signature:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn RetrievalCallDelta.new(arguments:RetrievalArguments)->RetrievalCallDelta{RetrievalCallDelta{arguments:arguments.clone()}}
+priv fn retrieval_call_delta_fields()->Vec<str>{["arguments","retrieval_type","signature","type"]}
+pub fn RetrievalCallDelta.from_value(v:std.json.Value)->RetrievalCallDelta fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="retrieval_call"{fail .WrongProtocol{expected:"retrieval_call"}}
+    RetrievalCallDelta{
+        arguments:RetrievalArguments.from_value(wood.api.wire.required(v,"arguments")?)?,
+        retrieval_type:match wood.api.wire.field_string(v,"retrieval_type")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:RetrievalType.from_wire(value)}},
+        signature:wood.api.wire.field_string(v,"signature")?,
+        extensions:wood.api.wire.Extensions.from_object(v,retrieval_call_delta_fields())?
+    }
+}
+pub fn RetrievalCallDelta.to_value(v:RetrievalCallDelta)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("arguments",v.arguments.to_value()?)
+    match v.retrieval_type{.Unchanged=>{},.Clear=>{b.push("retrieval_type",.Null)},.Set{value}=>{b.push("retrieval_type",.Str{value:value.wire()})}}
+    emit_string(mut b,"signature",v.signature)
+    b.push("type",.Str{value:"retrieval_call"})
+    v.extensions.merge(b.finish(),retrieval_call_delta_fields())?
+}
+pub fn RetrievalCallDelta.decode(text:str)->RetrievalCallDelta fails {std.json.Bad,wood.api.wire.WireError}{RetrievalCallDelta.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn RetrievalCallDelta.encode(v:RetrievalCallDelta)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

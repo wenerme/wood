@@ -32,5 +32,5 @@ The declared result list is specifically FunctionDefinition (not a
 generalized Tool union), so a wrong discriminator is rejected.
 
 Native known shapes strictly decoded, future extensions preserved.
-Coverage: 7/7 SSE envelopes, 17/23 Step variants, 22/29 Delta variants,
+Coverage: 7/7 SSE envelopes, 21/24 Step variants, 26/29 Delta variants,
 5/5 common Content variants, 6/6 function-result subcontents.
