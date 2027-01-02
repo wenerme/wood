@@ -239,3 +239,10 @@ peg-standalone-check scratch *args: build-woody
 # Independent official object-member JSON Schema goldens; optional dev JS.
 jsonschema-member-reference:
     node scripts/check-jsonschema-member-official.mjs
+
+# Actual bounded native HTTP streaming with literal-localhost fixture.
+http-stream-test:
+    ./scripts/wood http-stream-test
+
+sqlite-transaction-reference: build-woody
+    node tools/peg-wode-sqlite-transaction/oracle.mjs .wood/reference/wode node_modules/peggy --check

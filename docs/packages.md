@@ -13,12 +13,13 @@ Wood's extended standard-library and application infrastructure use a semantic `
 | wood.ai | pkg/ai | model/service metadata and typed GenerateText; schema |
 | wood.json | pkg/json | strict Unicode JSON, field presence/edits and exact integral views; none |
 | wood.req | pkg/req | portable request declarations, deterministic resolution and explicit replaceable transport/stream sink; json |
-| wood.req.http | pkg/req/http | optional host HTTP buffered adapter; req, official http |
+| wood.req.http | pkg/req/http | optional host HTTP buffered/incremental adapter; req, official http |
 | wood.jsonschema | pkg/jsonschema | schema representation/builders + std derivation bridge; json |
 | wood.api.wire | pkg/api/wire | protocol shape helpers and wire diagnostics; json |
 | wood.sse | pkg/sse | bounded incremental SSE framing; none |
 | wood.api.openai | pkg/api/openai | OpenAI metadata and native Chat/Responses/Embeddings; schema, wire, json; jsonschema (typed function parameters) |
 | wood.api.anthropic, wood.api.google | pkg/api/<family> | native Messages/GenerateContent views and metadata; schema, wire |
+| wood.api.google.operations | pkg/api/google/operations | declarative GenerateContent, Interactions and base Models List/Get; native Google, req |
 | wood.api.jina | pkg/api/jina | Rerank native views and metadata; schema, wire |
 | wood.api.openrouter | pkg/api/openrouter | provider bindings; schema |
 | wood.api.openai.client | pkg/api/openai/client | optional endpoint-bound auth/direct request; req, auth |
