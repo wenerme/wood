@@ -1,0 +1,25 @@
+namespace wood.api.google.interactions
+
+priv fn read_grounding_strings(v:std.json.Value,key:str)->std.FieldPatch<Vec<str>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,key)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:key.clone(),expected:"array"}}
+            let entries=Vec.new<str>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:key.clone()}}
+                let .Some(text)=entry.to_owned().as_str() else {fail .WrongType{field:key.clone(),expected:"string entries"}}
+                entries.push(move text)
+            }
+            .Set{value:move entries}
+        }
+    }
+}
+priv fn emit_grounding_strings(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<Vec<str>>){
+    match p{
+        .Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for entry in value{items.push(.Str{value:entry.clone()})}
+            b.push(key,.List{items:move items})
+        }
+    }
+}

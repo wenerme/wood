@@ -1,0 +1,59 @@
+namespace wood.api.google.interactions
+
+test "native Google Search call and call delta retain distinct fields and exact signature" {
+    let call=GoogleSearchCall.new(GoogleSearchArguments{queries:.Set{value:["fixture",""]}},"offline")
+    call.search_type=.Set{value:.ImageSearch}
+    call.signature=.Set{value:"opaque"}
+    let step=Step.GoogleSearchCall{value:call}
+    assert step.encode()?==r#"{"arguments":{"queries":["fixture",""]},"id":"offline","search_type":"image_search","signature":"opaque","type":"google_search_call"}"#
+    let raw=r#"{"arguments":{"queries":null,"future":1.00e99},"id":"offline","search_type":"future_search","signature":null,"type":"google_search_call","vendor":false}"#
+    let parsed=Step.decode(raw)?
+    let .GoogleSearchCall{value:typed}=parsed else {assert false;return}
+    let .Set{value:kind}=typed.search_type else {assert false;return}
+    assert kind.wire()=="future_search" && typed.arguments.queries is .Clear && parsed.encode()?==raw
+    let delta_raw=r#"{"arguments":{"queries":[]},"signature":"","type":"google_search_call","search_type":"not-in-delta"}"#
+    let decoded=Delta.decode(delta_raw)?
+    let .GoogleSearchCall{value:fragment}=decoded else {assert false;return}
+    let .Set{value:queries}=fragment.arguments.queries else {assert false;return}
+    assert queries.len()==0u64 && fragment.signature==.Set{value:""} && decoded.encode()?==delta_raw
+}
+test "native Google Search result keeps snippet opaque and separate indexed delta" {
+    let raw=r#"{"call_id":"offline","is_error":false,"result":[{"search_suggestions":"<fixture>","vendor":1.00e99},{"search_suggestions":null}],"signature":"opaque","type":"google_search_result"}"#
+    let step=Step.decode(raw)?
+    let .GoogleSearchResult{value:result}=step else {assert false;return}
+    assert result.result[0].search_suggestions==.Set{value:"<fixture>"} && result.result[1].search_suggestions is .Clear
+    assert step.encode()?==raw
+    let event=Event.StepDelta{value:StepDelta.new(2u64,.GoogleSearchResult{value:GoogleSearchResultDelta.new([])})}
+    assert event.encode()?==r#"{"index":2,"delta":{"result":[],"type":"google_search_result"},"event_type":"step.delta"}"#
+}
+test "native URL context call and result preserve literal URLs and open status" {
+    let call=Step.UrlContextCall{value:UrlContextCall.new(UrlContextArguments{urls:.Set{value:["fixture:url"]}},"call1")}
+    assert call.encode()?==r#"{"arguments":{"urls":["fixture:url"]},"id":"call1","type":"url_context_call"}"#
+    let raw=r#"{"call_id":"call1","is_error":null,"result":[{"status":"paywall","url":"fixture:url","future":false},{"status":"future_status","url":null}],"signature":"opaque","type":"url_context_result","vendor":1.00e99}"#
+    let step=Step.decode(raw)?
+    let .UrlContextResult{value:typed}=step else {assert false;return}
+    let .Set{value:status}=typed.result[0].status else {assert false;return}
+    let .Set{value:future}=typed.result[1].status else {assert false;return}
+    assert status.wire()=="paywall" && future.wire()=="future_status" && typed.result[1].url is .Clear
+    assert step.encode()?==raw
+    let event=Event.decode(r#"{"index":1,"delta":{"arguments":{"urls":[]},"type":"url_context_call"},"event_type":"step.delta"}"#)?
+    let .StepDelta{value:change}=event else {assert false;return}
+    assert change.delta is .UrlContextCall{..}
+    let delta=Delta.decode(r#"{"is_error":false,"result":[{"status":"unsafe","url":""}],"type":"url_context_result"}"#)?
+    let .UrlContextResult{value:fragment}=delta else {assert false;return}
+    assert fragment.result[0].url==.Set{value:""} && fragment.is_error==.Set{value:false}
+}
+test "known grounding variants reject malformed fields and opaque impersonation" {
+    for raw in [r#"{"type":"google_search_call","id":"x"}"#,r#"{"type":"google_search_call","id":"x","arguments":{"queries":[false]}}"#,r#"{"type":"google_search_result","call_id":"x","result":null}"#,r#"{"type":"google_search_result","call_id":"x","result":[false]}"#,r#"{"type":"url_context_call","id":0,"arguments":{}}"#,r#"{"type":"url_context_result","call_id":"x","result":[{"status":true}]}"#]{
+        let bad:Option<Step> = try Step.decode(raw)
+        assert bad is .None
+    }
+    for raw in [r#"{"type":"google_search_call"}"#,r#"{"type":"google_search_result","result":{}}"#,r#"{"type":"url_context_call","arguments":[]}"#,r#"{"type":"url_context_result","is_error":0,"result":[]}"#]{
+        let bad:Option<Delta> = try Delta.decode(raw)
+        assert bad is .None
+    }
+    let opaque=Step.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"google_search_call"}"#)?}
+    assert (try opaque.to_value()).is_err()
+    let fake=Delta.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"url_context_result"}"#)?}
+    assert (try fake.to_value()).is_err()
+}

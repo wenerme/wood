@@ -1,0 +1,34 @@
+namespace wood.api.google.interactions
+
+/// Native complete server tool result step linked by call_id.
+pub struct UrlContextResultStep {
+    pub call_id:str
+    /// Ordered provider observations; required, empty allowed.
+    pub result:Vec<UrlContextResult>
+    pub is_error:std.FieldPatch<bool> = .Unchanged
+    pub signature:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn UrlContextResultStep.new(call_id:str,result:Vec<UrlContextResult>)->UrlContextResultStep{UrlContextResultStep{call_id:call_id.clone(),result:result.clone()}}
+priv fn url_context_result_step_fields()->Vec<str>{["call_id","is_error","result","signature","type"]}
+pub fn UrlContextResultStep.from_value(v:std.json.Value)->UrlContextResultStep fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="url_context_result"{fail .WrongProtocol{expected:"url_context_result"}}
+    UrlContextResultStep{
+        call_id:wood.api.wire.required_string(v,"call_id")?,
+        result:read_url_context_results(v)?,
+        is_error:wood.api.wire.field_bool(v,"is_error")?,
+        signature:wood.api.wire.field_string(v,"signature")?,
+        extensions:wood.api.wire.Extensions.from_object(v,url_context_result_step_fields())?
+    }
+}
+pub fn UrlContextResultStep.to_value(v:UrlContextResultStep)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("call_id",.Str{value:v.call_id.clone()})
+    emit_function_bool(mut b,"is_error",v.is_error)
+    emit_url_context_results(mut b,v.result)?
+    emit_string(mut b,"signature",v.signature)
+    b.push("type",.Str{value:"url_context_result"})
+    v.extensions.merge(b.finish(),url_context_result_step_fields())?
+}
+pub fn UrlContextResultStep.decode(text:str)->UrlContextResultStep fails {std.json.Bad,wood.api.wire.WireError}{UrlContextResultStep.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn UrlContextResultStep.encode(v:UrlContextResultStep)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

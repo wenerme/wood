@@ -1,0 +1,32 @@
+namespace wood.api.google.interactions
+
+/// Native full server tool call step.
+pub struct UrlContextCall {
+    pub arguments:UrlContextArguments
+    /// Provider-issued call ID.
+    pub id:str
+    /// Opaque provider signature; not verified or reused automatically.
+    pub signature:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn UrlContextCall.new(arguments:UrlContextArguments,id:str)->UrlContextCall{UrlContextCall{arguments:arguments.clone(),id:id.clone()}}
+priv fn url_context_call_fields()->Vec<str>{["arguments","id","signature","type"]}
+pub fn UrlContextCall.from_value(v:std.json.Value)->UrlContextCall fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="url_context_call"{fail .WrongProtocol{expected:"url_context_call"}}
+    UrlContextCall{
+        arguments:UrlContextArguments.from_value(wood.api.wire.required(v,"arguments")?)?,
+        id:wood.api.wire.required_string(v,"id")?,
+        signature:wood.api.wire.field_string(v,"signature")?,
+        extensions:wood.api.wire.Extensions.from_object(v,url_context_call_fields())?
+    }
+}
+pub fn UrlContextCall.to_value(v:UrlContextCall)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("arguments",v.arguments.to_value()?)
+    b.push("id",.Str{value:v.id.clone()})
+    emit_string(mut b,"signature",v.signature)
+    b.push("type",.Str{value:"url_context_call"})
+    v.extensions.merge(b.finish(),url_context_call_fields())?
+}
+pub fn UrlContextCall.decode(text:str)->UrlContextCall fails {std.json.Bad,wood.api.wire.WireError}{UrlContextCall.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn UrlContextCall.encode(v:UrlContextCall)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

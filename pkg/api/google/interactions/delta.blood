@@ -14,12 +14,16 @@ pub enum Delta {
     Audio{value:AudioDelta}
     Video{value:VideoDelta}
     Document{value:DocumentDelta}
+    GoogleSearchCall{value:GoogleSearchCallDelta}
+    GoogleSearchResult{value:GoogleSearchResultDelta}
+    UrlContextCall{value:UrlContextCallDelta}
+    UrlContextResult{value:UrlContextResultDelta}
     Opaque{wire:std.json.Value}
 }
 pub fn Delta.text(text:str)->Delta{.Text{text:text.clone(),extensions:wood.api.wire.Extensions.empty()}}
 pub fn Delta.arguments(fragment:str)->Delta{.Arguments{arguments:.Set{value:fragment.clone()},extensions:wood.api.wire.Extensions.empty()}}
 priv fn typed_delta(kind:str)->bool{
-    kind=="text" || kind=="arguments_delta" || kind=="thought_signature" || kind=="thought_summary" || kind=="function_result" || kind=="image" || kind=="image_annotation_delta" || kind=="document" || kind=="video" || kind=="audio"
+    kind=="text" || kind=="arguments_delta" || kind=="thought_signature" || kind=="thought_summary" || kind=="function_result" || kind=="image" || kind=="image_annotation_delta" || kind=="document" || kind=="video" || kind=="audio" || kind=="url_context_result" || kind=="url_context_call" || kind=="google_search_result" || kind=="google_search_call"
 }
 pub fn Delta.from_value(v:std.json.Value)->Delta fails {wood.api.wire.WireError}{
     let kind=wood.api.wire.required_string(v,"type")?
@@ -39,6 +43,10 @@ pub fn Delta.from_value(v:std.json.Value)->Delta fails {wood.api.wire.WireError}
         "audio"=>.Audio{value:AudioDelta.from_value(v)?},
         "video"=>.Video{value:VideoDelta.from_value(v)?},
         "document"=>.Document{value:DocumentDelta.from_value(v)?},
+        "google_search_call"=>.GoogleSearchCall{value:GoogleSearchCallDelta.from_value(v)?},
+        "google_search_result"=>.GoogleSearchResult{value:GoogleSearchResultDelta.from_value(v)?},
+        "url_context_call"=>.UrlContextCall{value:UrlContextCallDelta.from_value(v)?},
+        "url_context_result"=>.UrlContextResult{value:UrlContextResultDelta.from_value(v)?},
         _=>.Opaque{wire:v.clone()}
     }
 }
@@ -73,6 +81,10 @@ pub fn Delta.to_value(v:Delta)->std.json.Value fails {wood.api.wire.WireError}{
         .Audio{value}=>value.to_value()?,
         .Video{value}=>value.to_value()?,
         .Document{value}=>value.to_value()?,
+        .GoogleSearchCall{value}=>value.to_value()?,
+        .GoogleSearchResult{value}=>value.to_value()?,
+        .UrlContextCall{value}=>value.to_value()?,
+        .UrlContextResult{value}=>value.to_value()?,
         .Opaque{wire}=>{
             if typed_delta(wood.api.wire.required_string(wire,"type")?){fail .WrongProtocol{expected:"unimplemented step delta type"}}
             wire.clone()

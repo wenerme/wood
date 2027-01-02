@@ -1,0 +1,42 @@
+namespace wood.api.google.interactions
+
+/// Native URL context result observation.
+pub struct UrlContextResult {
+    /// Provider-reported retrieval status.
+    pub status:std.FieldPatch<UrlContextStatus> = .Unchanged
+    /// Literal provider URL string.
+    pub url:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn UrlContextResult.new()->UrlContextResult{UrlContextResult{}}
+priv fn url_context_result_fields()->Vec<str>{["status","url"]}
+pub fn UrlContextResult.from_value(v:std.json.Value)->UrlContextResult fails {wood.api.wire.WireError}{
+    UrlContextResult{
+        status:match wood.api.wire.field_string(v,"status")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:UrlContextStatus.from_wire(value)}},
+        url:wood.api.wire.field_string(v,"url")?,
+        extensions:wood.api.wire.Extensions.from_object(v,url_context_result_fields())?
+    }
+}
+pub fn UrlContextResult.to_value(v:UrlContextResult)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.status{.Unchanged=>{},.Clear=>{b.push("status",.Null)},.Set{value}=>{b.push("status",.Str{value:value.wire()})}}
+    emit_string(mut b,"url",v.url)
+    v.extensions.merge(b.finish(),url_context_result_fields())?
+}
+pub fn UrlContextResult.decode(text:str)->UrlContextResult fails {std.json.Bad,wood.api.wire.WireError}{UrlContextResult.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn UrlContextResult.encode(v:UrlContextResult)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+priv fn read_url_context_results(v:std.json.Value)->Vec<UrlContextResult> fails {wood.api.wire.WireError}{
+    let value=wood.api.wire.required_kind(v,"result",.Array)?
+    let entries=Vec.new<UrlContextResult>()
+    for i in 0u64..value.len(){
+        let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"result"}}
+        entries.push(UrlContextResult.from_value(entry.to_owned())?)
+    }
+    move entries
+}
+priv fn emit_url_context_results(mut b:std.json.ObjectBuilder,entries:Vec<UrlContextResult>) fails {wood.api.wire.WireError}{
+    let items=std.buf.new<std.json.Value>()
+    for entry in entries{items.push(entry.to_value()?)}
+    b.push("result",.List{items:move items})
+}

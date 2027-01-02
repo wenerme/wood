@@ -1,0 +1,38 @@
+namespace wood.api.google.interactions
+
+/// Native Google Search result observation.
+pub struct GoogleSearchResult {
+    /// Opaque provider-supplied web snippet; never rendered or executed.
+    pub search_suggestions:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn GoogleSearchResult.new()->GoogleSearchResult{GoogleSearchResult{}}
+priv fn google_search_result_fields()->Vec<str>{["search_suggestions"]}
+pub fn GoogleSearchResult.from_value(v:std.json.Value)->GoogleSearchResult fails {wood.api.wire.WireError}{
+    GoogleSearchResult{
+        search_suggestions:wood.api.wire.field_string(v,"search_suggestions")?,
+        extensions:wood.api.wire.Extensions.from_object(v,google_search_result_fields())?
+    }
+}
+pub fn GoogleSearchResult.to_value(v:GoogleSearchResult)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_string(mut b,"search_suggestions",v.search_suggestions)
+    v.extensions.merge(b.finish(),google_search_result_fields())?
+}
+pub fn GoogleSearchResult.decode(text:str)->GoogleSearchResult fails {std.json.Bad,wood.api.wire.WireError}{GoogleSearchResult.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn GoogleSearchResult.encode(v:GoogleSearchResult)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+priv fn read_google_search_results(v:std.json.Value)->Vec<GoogleSearchResult> fails {wood.api.wire.WireError}{
+    let value=wood.api.wire.required_kind(v,"result",.Array)?
+    let entries=Vec.new<GoogleSearchResult>()
+    for i in 0u64..value.len(){
+        let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"result"}}
+        entries.push(GoogleSearchResult.from_value(entry.to_owned())?)
+    }
+    move entries
+}
+priv fn emit_google_search_results(mut b:std.json.ObjectBuilder,entries:Vec<GoogleSearchResult>) fails {wood.api.wire.WireError}{
+    let items=std.buf.new<std.json.Value>()
+    for entry in entries{items.push(entry.to_value()?)}
+    b.push("result",.List{items:move items})
+}
