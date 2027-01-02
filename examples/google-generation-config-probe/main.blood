@@ -23,5 +23,18 @@ pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError} {
     cfg.max_output_tokens==.Set{value:9007199254740993}&&temperature.text=="0.1250"&&top_k.text=="3.5"&&cfg.response_logprobs==.Set{value:false}&&cfg.thinking_config is .Clear&&cfg.image_config is .Unchanged&&schema.encode()=="{\"type\":\"object\",\"future\":1.00e99}"
 }
 @export("wood_google_generation_config_probe")
-pub fn wood_google_generation_config_probe()->u32 {let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+pub fn wood_google_generation_config_probe()->u32 {let ok:Option<bool> = try all_probes();if ok==.Some(true){1u32}else{0u32}}
 test "external typed generationConfig authored native and decoded" {assert probe()?}
+
+priv fn all_probes()->bool fails {std.json.Bad,wood.api.wire.WireError}{probe()? && thinking_probe()?}
+priv fn thinking_probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let thinking=wood.api.google.generate_content.ThinkingConfig{include_thoughts:.Set{value:false},thinking_budget:.Set{value:-1},thinking_level:.Set{value:.XHigh}}
+    let config=wood.api.google.generate_content.GenerationConfig.new()
+    config.thinking_config=.Set{value:move thinking}
+    config.validate_mode(.Mldev)?;config.validate_mode(.Vertex)?
+    let expected=r#"{"thinkingConfig":{"includeThoughts":false,"thinkingBudget":-1,"thinkingLevel":"XHIGH"}}"#
+    let round=wood.api.google.generate_content.GenerationConfig.decode(expected)?
+    let .Set{value:t}=round.thinking_config else {return false}
+    config.encode()?==expected && round.encode()?==expected && t.thinking_level is .Set{value:.XHigh}
+}
+test "external typed generationConfig thinking controls declaration only" {assert thinking_probe()?}

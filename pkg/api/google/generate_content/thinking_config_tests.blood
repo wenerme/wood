@@ -1,0 +1,55 @@
+namespace wood.api.google.generate_content
+
+test "typed thinking settings construct a native request without inferring model admission" {
+    let reasoning=ThinkingConfig{include_thoughts:.Set{value:false},thinking_budget:.Set{value:-1},thinking_level:.Set{value:.XHigh}}
+    let config=GenerationConfig.new()
+    config.thinking_config=.Set{value:move reasoning}
+    let request=Request{contents:[Content.new([Part.new_text("fixture")])],generation_config:.Set{value:move config},extensions:wood.api.wire.Extensions.empty()}
+    request.validate_mode(.Mldev)?;request.validate_mode(.Vertex)?
+    let expected=r#"{"contents":[{"parts":[{"text":"fixture"}]}],"generationConfig":{"thinkingConfig":{"includeThoughts":false,"thinkingBudget":-1,"thinkingLevel":"XHIGH"}}}"#
+    assert request.encode()?==expected
+    let parsed=Request.decode(expected)?
+    let .Set{value:cfg}=parsed.generation_config else {assert false;return}
+    let .Set{value:thinking}=cfg.thinking_config else {assert false;return}
+    assert thinking.include_thoughts==.Set{value:false}
+    assert thinking.thinking_budget==.Set{value:-1}
+    assert thinking.thinking_level is .Set{value:.XHigh}
+    assert parsed.to_wire_request()?.encode()==expected
+}
+test "thinking settings preserve unknown values, presence and modified known fields" {
+    let raw=r#"{"includeThoughts":null,"thinkingBudget":0,"thinkingLevel":"future_level","vendor":1.00e99,"vendor":false}"#
+    let cfg=ThinkingConfig.decode(raw)?
+    assert cfg.encode()?==raw
+    assert cfg.include_thoughts is .Clear && cfg.thinking_budget==.Set{value:0}
+    let .Set{value:.Unknown{wire}}=cfg.thinking_level else {assert false;return}
+    assert wire=="future_level"
+    cfg.include_thoughts=.Set{value:true}
+    cfg.thinking_budget=.Unchanged
+    assert cfg.encode()?==r#"{"includeThoughts":true,"thinkingLevel":"future_level","vendor":1.00e99,"vendor":false}"#
+    assert ThinkingConfig.new().encode()?=="{}"
+    assert ThinkingConfig.decode(r#"{"thinkingBudget":null,"thinkingLevel":null}"#)?.encode()?==r#"{"thinkingBudget":null,"thinkingLevel":null}"#
+    assert GenerationConfig.decode(r#"{"thinkingConfig":null}"#)?.thinking_config is .Clear
+    assert GenerationConfig.decode("{}")?.thinking_config is .Unchanged
+    let known:Vec<ThinkingLevel>=[.Unspecified,.Minimal,.Low,.Medium,.High,.XHigh]
+    let names=["THINKING_LEVEL_UNSPECIFIED","MINIMAL","LOW","MEDIUM","HIGH","XHIGH"]
+    for i in 0u64..known.len(){
+        let level=ThinkingLevel.from_wire(names[i])
+        assert level.wire()==known[i].wire() && level.wire()==names[i]
+        let decoded=ThinkingConfig.decode(ThinkingConfig{thinking_level:.Set{value:known[i].clone()}}.encode()?)?
+        let .Set{value:decoded_level}=decoded.thinking_level else {assert false;return}
+        assert decoded_level.wire()==names[i]
+    }
+}
+test "thinking controls reject malformed known fields and signed int32 overflow" {
+    for raw in [r#"{"includeThoughts":0}"#,r#"{"thinkingBudget":1.5}"#,r#"{"thinkingBudget":2147483648}"#,r#"{"thinkingBudget":-2147483649}"#,r#"{"thinkingLevel":false}"#,r#"{"thinkingLevel":null,"thinkingLevel":"LOW"}"#]{
+        let bad:Option<ThinkingConfig> = try ThinkingConfig.decode(raw);assert bad is .None
+    }
+    let invalid:Option<GenerationConfig> = try GenerationConfig.decode(r#"{"thinkingConfig":[]}"#)
+    assert invalid is .None
+    assert ThinkingConfig.decode(r#"{"thinkingBudget":-2147483648}"#)?.thinking_budget==.Set{value:-2147483648i64}
+    let forged=ThinkingConfig{thinking_budget:.Set{value:2147483648i64}}
+    let bad:Option<str> = try forged.encode();assert bad is .None
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"thinkingBudget":0}"#)?,[])?
+    let shadow=ThinkingConfig{extensions:move ext}
+    let collision:Option<str> = try shadow.encode();assert collision is .None
+}

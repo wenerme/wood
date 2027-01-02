@@ -1,0 +1,74 @@
+namespace wood.api.google.generate_content
+
+/// Pinned SDK and native REST spellings; future wire values survive exactly.
+/// This intentionally does not reproduce the SDK's case-insensitive coercion.
+pub enum ThinkingLevel {
+    Unspecified,Minimal,Low,Medium,High,XHigh,Unknown{wire:str}
+}
+pub fn ThinkingLevel.from_wire(s:str)->ThinkingLevel{
+    match s{
+        "THINKING_LEVEL_UNSPECIFIED"=>.Unspecified,
+        "MINIMAL"=>.Minimal,
+        "LOW"=>.Low,
+        "MEDIUM"=>.Medium,
+        "HIGH"=>.High,
+        "XHIGH"=>.XHigh,
+        _=>.Unknown{wire:s.clone()}
+    }
+}
+pub fn ThinkingLevel.wire(v:ThinkingLevel)->str{
+    match v{
+        .Unspecified=>"THINKING_LEVEL_UNSPECIFIED",
+        .Minimal=>"MINIMAL",
+        .Low=>"LOW",
+        .Medium=>"MEDIUM",
+        .High=>"HIGH",
+        .XHigh=>"XHIGH",
+        .Unknown{wire}=>wire.clone()
+    }
+}
+
+/// Native generationConfig.thinkingConfig declaration. Omission never
+/// selects a local default or implies a model's support for these controls.
+pub struct ThinkingConfig {
+    /// Requests thought content when available; not a guarantee it is returned.
+    pub include_thoughts:std.FieldPatch<bool> = .Unchanged
+    /// Signed native int32. SDK documents 0 and -1 as special controls.
+    pub thinking_budget:std.FieldPatch<i64> = .Unchanged
+    pub thinking_level:std.FieldPatch<ThinkingLevel> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ThinkingConfig.new()->ThinkingConfig{ThinkingConfig{}}
+priv fn validate_thinking_budget(p:std.FieldPatch<i64>) fails {wood.api.wire.WireError}{
+    if p is .Set{value}{
+        if value < -2147483648i64 || value > 2147483647i64 {
+            fail .OutOfRange{field:"thinkingBudget"}
+        }
+    }
+}
+pub fn ThinkingConfig.from_value(v:std.json.Value)->ThinkingConfig fails {wood.api.wire.WireError}{
+    let budget=wood.api.wire.field_i64(v,"thinkingBudget")?
+    validate_thinking_budget(budget)?
+    ThinkingConfig{
+        include_thoughts:wood.api.wire.field_bool(v,"includeThoughts")?,
+        thinking_budget:budget,
+        thinking_level:match wood.api.wire.field_string(v,"thinkingLevel")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,
+            .Set{value}=>.Set{value:ThinkingLevel.from_wire(value)}
+        },
+        extensions:wood.api.wire.Extensions.from_object(v,["includeThoughts","thinkingBudget","thinkingLevel"])?
+    }
+}
+pub fn ThinkingConfig.to_value(v:ThinkingConfig)->std.json.Value fails {wood.api.wire.WireError}{
+    validate_thinking_budget(v.thinking_budget)?
+    let b=std.json.object()
+    emit_bool(mut b,"includeThoughts",v.include_thoughts)
+    emit_generation_i64(mut b,"thinkingBudget",v.thinking_budget)
+    match v.thinking_level{
+        .Unchanged=>{},.Clear=>{b.push("thinkingLevel",.Null)},
+        .Set{value}=>{b.push("thinkingLevel",.Str{value:value.wire()})}
+    }
+    v.extensions.merge(b.finish(),["includeThoughts","thinkingBudget","thinkingLevel"])?
+}
+pub fn ThinkingConfig.decode(text:str)->ThinkingConfig fails {std.json.Bad,wood.api.wire.WireError}{ThinkingConfig.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ThinkingConfig.encode(v:ThinkingConfig)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

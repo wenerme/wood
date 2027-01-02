@@ -288,3 +288,14 @@ separate VertexAISearchDataStoreSpec and VertexAISearch files, but the
 freestanding exporting build rejected the nested type as an unbound name.
 Co-locating the two closely related public DTOs in vertex_ai_search.blood
 resolved that observed loader failure without changing namespace or API.
+
+GenerationConfig now has a native ThinkingConfig DTO (includeThoughts,
+thinkingBudget, thinkingLevel), open to future enum spellings. SDK pin
+bbd1aae3 types.py::ThinkingConfig/ThinkingLevel and both GenerateContentConfig
+converters (1399,1615) establish the shared mapping. The earlier Mldev
+generative_service.proto blob 6c3ff50b92d32f5c3d3eeef73a736761d5fa1990
+declares signed int32 thinkingBudget; the [Gemini REST reference](https://aistudio.google.com/api-reference/generate-content)
+also lists all six SDK enum values including XHIGH. The structural codec
+preserves null/absent, false, explicit 0 and SDK-documented -1, without
+SDK case coercion, inferring a default, attempting reasoning, or claiming
+a model accepts a particular combination of controls.
