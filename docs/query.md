@@ -69,11 +69,18 @@ No submitted grammar code, arbitrary callback, or text query is executed.
   UTF-16 lexical order. The public expression path uses explicit segments.
 - Implicit scalar equality, implicit scalar array membership; `$eq`,
   `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$like`, `$nlike`,
-  `$exists`, `$and`, `$or`, `$nor`, `$not` (including named groups
+  `$exists`, `$size`, `$all`, `$and`, `$or`, `$nor`, `$not` (including named groups
   and field-relative operators). `$comment` and `$$` metadata ignored;
   `$$disable:true` skips its entire object. An active empty OR branch
   matches all rows; an active empty NOR branch matches none. Disabled
   branches are distinct from active empty conditions.
+- `$size` lowers directly to `LENGTH(field) = n` with a non-negative finite
+  integer literal, matching Wode's binary64 integer contract. Arrays count
+  elements; strings count Unicode code points; missing/NULL propagate and
+  reached invalid operand types fail. `$all` lowers to shared set containment
+  with a literal collection, including NULL members, duplicate-insensitive
+  matching and strict scalar types. Nested non-scalar members fail even when
+  the required list is empty or another member is absent.
 - Missing and explicit null are separately observable via
   `wood.query.eval.Presence`; the comparison policy folds both to SQL
   null. AND/OR/NOT preserve unknown and short-circuit. A filter accepts
@@ -120,9 +127,10 @@ can also be used independently of predicate compilation.
 
 ## Deliberate gaps
 
-Regex/options, `$size`, `$all`, `$text`,
-arithmetic, CASE, host functions, date/bigint/undefined and custom
-object/callback semantics are not yet implemented. The Wode-only JS types
+Regex/options, `$text`, date/bigint/undefined and custom
+object/callback semantics are not yet implemented in Document Query. It does
+not add arithmetic or CASE as document operators; those belong to the shared
+value expression model and native MiniQuery frontend. The Wode-only JS types
 and object features have no direct portable JSON representation. This
 slice only validates and evaluates the implemented document/AST subset.
 No claims are made about SQL dialect behavior, MiniQuery parser/formatter
@@ -160,5 +168,26 @@ Computed membership/bounds share the same scalar evaluator: `DynamicIn`
 checks members lazily in order, `Between` evaluates a single subject and
 lower-first bounds, and computed LIKE uses the existing prepared pattern and
 strict typed input. Existing static membership and legacy predicate forms
-remain supported. See the independent 104-case Wode value fixture for
+remain supported. The shared value layer also has typed LENGTH, collection
+subexpressions and containment; final array/object results remain outside the
+scalar result contract. See the independent 180-case Wode value fixture for
 reference results and explicit limitations.
+
+
+## Direct Document Query collection reference (source candidate)
+
+`tools/query-compat/document-collections.mjs` executes the pinned Wode direct
+lowering, expression and predicate implementations with verified runtime source
+blob identities. It generates 31 queries × 35 JSON records × two independently
+observed results (truth and matches), plus 21 invalid-query rejections. It
+covers `$size`/`$all`, NULL, nested/dotted paths, named/relative groups, metadata,
+short-circuit, literal validation, index threshold and exact error domains.
+
+```sh
+node tools/query-compat/document-collections.mjs /path/to/wode --check
+```
+
+The original 47×26 fixture is unchanged. No parser/runtime callbacks or new
+package dependencies are introduced. The legacy canonical MiniQuery formatter
+is intentionally not extended to the new computed operands. Source and pinned
+reference verification only for this extension; Native/WASM once compiled.

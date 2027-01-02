@@ -16,8 +16,22 @@ pub fn sample_matches() -> bool fails { std.json.Bad, wood.query.doc.Error, wood
     accept1 && accept2 && reject1 && reject2 && accept_unicode && reject_negated && missing_unknown
 }
 
+/// Direct document collection operators reuse the shared value/containment
+/// engine. This consumer has no parser or grammar dependency.
+pub fn collection_matches()->bool fails {std.json.Bad,wood.query.doc.Error,wood.query.eval.Error}{
+    let query=wood.json.parse(r#"{"tags":{"$all":["a",null],"$size":2}}"#)?
+    let program=wood.query.doc.compile(query)?
+    let accepted=program.matches(wood.json.parse(r#"{"tags":[null,"a"]}"#)?)?
+    let rejected=!program.matches(wood.json.parse(r#"{"tags":["a",null,1]}"#)?)?
+    let missing=program.evaluate(wood.json.parse("{}")?)?==wood.query.expr.Truth.Unknown
+    let unicode=wood.query.doc.compile(wood.json.parse(r#"{"title":{"$size":2}}"#)?)?
+    let text=unicode.matches(wood.json.parse(r#"{"title":"a😀"}"#)?)?
+    accepted&&rejected&&missing&&text
+}
+test "document collections without parser"{assert collection_matches()?}
+
 @export("wood_query_doc_smoke")
 pub fn wood_query_doc_smoke() -> u32 {
-    let value:Option<bool>=try sample_matches()
+    let value:Option<bool>=try {sample_matches()?&&collection_matches()?}
     if value==.Some(true){1u32}else{0u32}
 }
