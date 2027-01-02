@@ -12,3 +12,38 @@ pub fn MessageParam.to_value(v:MessageParam)->std.json.Value fails {wood.api.wir
     let b=std.json.object();b.push("role",.Str{value:v.role.wire()});b.push("content",v.content.to_value()?)
     v.extensions.merge(b.finish(),["role","content"])?
 }
+
+/// Role-specific constructors share the native content model. System
+/// messages accept only typed text blocks through their dedicated helpers.
+pub fn MessageParam.user(content:InputContent)->MessageParam{
+    MessageParam.new(.User,content)
+}
+pub fn MessageParam.assistant(content:InputContent)->MessageParam{
+    MessageParam.new(.Assistant,content)
+}
+pub fn MessageParam.system_text(text:str)->MessageParam{
+    MessageParam.new(.System,.Text{value:text.clone()})
+}
+pub fn MessageParam.system_blocks(blocks:Vec<TextBlock>)->MessageParam{
+    let items=Vec.new<InputBlock>()
+    for block in blocks{items.push(.Text{value:block.clone()})}
+    MessageParam.new(.System,.Blocks{items:move items})
+}
+pub fn MessageParam.decode(text:str)->MessageParam fails {std.json.Bad,wood.api.wire.WireError}{
+    MessageParam.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn MessageParam.encode(v:MessageParam)->str fails {wood.api.wire.WireError}{
+    v.to_value()?.encode()
+}
+/// Strict system-role shape only; future roles are preserved and not
+/// interpreted. No model-specific validation or access policy.
+pub fn MessageParam.validate_system_shape(v:MessageParam) fails {wood.api.wire.WireError}{
+    if v.role is .System{
+        if v.content is .Blocks{items}{
+            for item in items{
+                let .Text{value}=item else {fail .WrongProtocol{expected:"system message text block"}}
+                value.validate_param_shape()?
+            }
+        }
+    }
+}

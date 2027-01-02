@@ -1,0 +1,32 @@
+namespace wood.lang.sqlite.lex.identifier
+
+test "actual Wode Identifier Peggy decoded name and quote"{
+    let total=0u64
+    let accepted=0u64
+    for group in 0u64..identifier_case_groups(){
+        for c in identifier_cases(group){
+            let result=parse_units(c.input)?
+            total=total+1u64
+            match c.quote{
+                .None=>assert result.is_none(),
+                .Some(quote)=>{
+                    let .Some(value)=result else{assert false;return}
+                    assert value.quote==quote&&value.utf16()==c.name
+                    accepted=accepted+1u64
+                },
+            }
+        }
+    }
+    assert total==1272u64&&accepted==822u64
+}
+test "Identifier raw UTF16 and resource refusal"{
+    let .Some(token)=parse_units([34u16,55296u16,34u16])? else{assert false;return}
+    assert token.quote==.Double&&token.utf16()==[55296u16]
+    let strict:Result<str,std.Malformed> =try token.to_utf8()
+    assert strict.is_err()
+    assert parse("SELECT")?.is_none()
+    assert parse("\"SELECT\"")?.is_some()
+    let oversized=Vec.filled<u16>(1048577u64,97u16)
+    let result:Result<Option<Token>,Error> =try parse_units(oversized)
+    assert result is .Err(.InputLimit)
+}

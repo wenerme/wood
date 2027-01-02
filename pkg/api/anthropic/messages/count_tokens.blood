@@ -1,7 +1,7 @@
 namespace wood.api.anthropic.messages
 
 /// Stable count-tokens body, intentionally independent of generation controls.
-/// system retains the legacy Content compatibility projection.
+/// System has typed text blocks and explicit legacy forwarding.
 pub struct CountTokensRequest {
     pub model:str
     pub messages:Vec<MessageParam>
@@ -68,3 +68,11 @@ pub fn CountTokensResponse.to_value(v:CountTokensResponse)->std.json.Value fails
 }
 pub fn CountTokensResponse.decode(text:str)->CountTokensResponse fails {std.json.Bad,wood.api.wire.WireError} {CountTokensResponse.from_value(wood.api.wire.parse_object(text)?)?}
 pub fn CountTokensResponse.encode(v:CountTokensResponse)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}
+
+/// Strict system instruction shape for top-level and role-specific input.
+/// Tolerant wire round trips remain independent of this check.
+pub fn CountTokensRequest.validate_system_shape(v:CountTokensRequest) fails {wood.api.wire.WireError}{
+    if v.system is .Clear{fail .WrongType{field:"system",expected:"string or text blocks or omitted"}}
+    if v.system is .Set{value}{value.validate_param_shape()?}
+    for message in v.messages{message.validate_system_shape()?}
+}
