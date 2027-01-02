@@ -1,0 +1,77 @@
+namespace wood.api.openai.responses
+
+test "typed audio and transcript event variants have distinct delta and done contracts" {
+    let a=AudioEvent.new(9007199254740993,.AudioDelta{delta:"opaque fixture"})
+    let b=AudioEvent.new(0,.AudioDone)
+    let c=AudioEvent.new(1,.TranscriptDelta{delta:"synthetic transcript"})
+    let d=AudioEvent.new(2,.TranscriptDone)
+    let raw_a=r#"{"type":"response.audio.delta","sequence_number":9007199254740993,"delta":"opaque fixture"}"#
+    let raw_b=r#"{"type":"response.audio.done","sequence_number":0}"#
+    let raw_c=r#"{"type":"response.audio.transcript.delta","sequence_number":1,"delta":"synthetic transcript"}"#
+    let raw_d=r#"{"type":"response.audio.transcript.done","sequence_number":2}"#
+    assert a.encode()?==raw_a&&b.encode()?==raw_b&&c.encode()?==raw_c&&d.encode()?==raw_d
+    let read_a=AudioEvent.decode(raw_a)?
+    let read_b=AudioEvent.decode(raw_b)?
+    let read_c=AudioEvent.decode(raw_c)?
+    let read_d=AudioEvent.decode(raw_d)?
+    let .AudioDelta{delta:audio}=read_a.payload else{assert false;return}
+    assert audio=="opaque fixture"&&read_a.sequence_number==9007199254740993u64
+    assert read_b.payload is .AudioDone&&read_b.sequence_number==0u64
+    let .TranscriptDelta{delta:transcript}=read_c.payload else{assert false;return}
+    assert transcript=="synthetic transcript"&&read_c.sequence_number==1u64
+    assert read_d.payload is .TranscriptDone&&read_d.sequence_number==2u64
+    for raw in [raw_a.clone(),raw_b.clone(),raw_c.clone(),raw_d.clone()]{
+        let event=ResponseStreamEvent.decode(raw)?
+        assert event is .Audio{..}&&event.encode()?==raw
+    }
+    let wa:ResponseStreamEvent=.Audio{value:a}
+    let wb:ResponseStreamEvent=.Audio{value:b}
+    let wc:ResponseStreamEvent=.Audio{value:c}
+    let wd:ResponseStreamEvent=.Audio{value:d}
+    assert wa.encode()?==raw_a&&wb.encode()?==raw_b&&wc.encode()?==raw_c&&wd.encode()?==raw_d
+}
+test "audio event unknowns retain exact wire fields and malformed documented fields fail" {
+    let raw=r#"{"type":"response.audio.done","sequence_number":0,"delta":null,"item_id":0,"future":{"n":1.00e50,"n":0}}"#
+    let done=AudioEvent.decode(raw)?
+    assert done.payload is .AudioDone&&done.encode()?==raw
+    let empty=AudioEvent.decode(r#"{"type":"response.audio.transcript.delta","sequence_number":0,"delta":""}"#)?
+    let .TranscriptDelta{delta:blank}=empty.payload else{assert false;return}
+    assert blank==""
+    for invalid in [
+        r#"{"type":"response.audio.delta","sequence_number":0}"#,
+        r#"{"type":"response.audio.transcript.delta","sequence_number":0,"delta":null}"#,
+        r#"{"type":"response.audio.delta","sequence_number":0,"delta":0}"#,
+        r#"{"type":"response.audio.done","sequence_number":-1}"#,
+        r#"{"type":"response.audio.transcript.done","sequence_number":null}"#,
+        r#"{"type":"response.audio.done","sequence_number":0,"sequence_number":1}"#,
+        r#"{"type":"response.audio.future","sequence_number":0}"#,
+    ]{
+        let rejected:Option<AudioEvent> = try AudioEvent.decode(invalid)
+        assert rejected.is_none()
+    }
+    let forged:ResponseStreamEvent=.Opaque{value:wood.api.wire.parse_object(r#"{"type":"response.audio.delta","sequence_number":0}"#)?}
+    assert (try forged.encode()).is_err()
+}
+test "typed compaction notification only owns item and sequence coordinates" {
+    let raw=r#"{"type":"response.compaction.compacting","item_id":"item","output_index":9007199254740993,"sequence_number":0}"#
+    let event=CompactionCompactingEvent.new("item",9007199254740993,0)
+    assert event.encode()?==raw
+    let decoded=CompactionCompactingEvent.decode(raw)?
+    assert decoded.item_id=="item"&&decoded.output_index==9007199254740993u64&&decoded.sequence_number==0u64
+    let wrapped:ResponseStreamEvent=.Compaction{value:event}
+    let observed=ResponseStreamEvent.decode(raw)?
+    assert wrapped.encode()?==raw&&observed is .Compaction{..}&&observed.sequence()?==.Some(0u64)&&observed.encode()?==raw
+    let future=r#"{"type":"response.compaction.compacting","item_id":"item","output_index":0,"sequence_number":0,"future":null}"#
+    assert CompactionCompactingEvent.decode(future)?.encode()?==future
+    for invalid in [
+        r#"{"type":"response.compaction.compacting","item_id":"item","sequence_number":0}"#,
+        r#"{"type":"response.compaction.compacting","item_id":null,"output_index":0,"sequence_number":0}"#,
+        r#"{"type":"response.compaction.compacting","item_id":"item","output_index":-1,"sequence_number":0}"#,
+        r#"{"type":"response.compaction.compacting","item_id":"item","output_index":0,"sequence_number":1.5}"#,
+    ]{
+        let rejected:Option<ResponseStreamEvent> = try ResponseStreamEvent.decode(invalid)
+        assert rejected.is_none()
+    }
+    let narrow=FunctionStreamEvent.decode(raw)?
+    assert narrow is .Opaque{..}
+}

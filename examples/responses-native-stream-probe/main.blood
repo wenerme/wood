@@ -14,6 +14,17 @@ pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
     if !(text=="synthetic summary"&&status is .Set{value:.Incomplete}){return false}
     let typed=wood.api.openai.responses.ResponseStreamEvent.decode(r#"{"type":"response.output_text.done","item_id":"fixture","output_index":0,"content_index":0,"sequence_number":9007199254740994,"text":"fixture","logprobs":[]}"#)?
     let unknown=wood.api.openai.responses.ResponseStreamEvent.decode(r#"{"type":"response.future","vendor":false}"#)?
+    let audio:wood.api.openai.responses.ResponseStreamEvent=.Audio{value:wood.api.openai.responses.AudioEvent.new(0,.AudioDone)}
+    let audio_raw=r#"{"type":"response.audio.done","sequence_number":0}"#
+    if audio.encode()?!=audio_raw{return false}
+    let audio_read=wood.api.openai.responses.ResponseStreamEvent.decode(audio_raw)?
+    let .Audio{value:audio_observed}=audio_read else{return false}
+    if !(audio_observed.payload is .AudioDone){return false}
+    let compaction:wood.api.openai.responses.ResponseStreamEvent=.Compaction{value:wood.api.openai.responses.CompactionCompactingEvent.new("fixture",0,1)}
+    let compaction_raw=r#"{"type":"response.compaction.compacting","item_id":"fixture","output_index":0,"sequence_number":1}"#
+    if compaction.encode()?!=compaction_raw{return false}
+    let compact_read=wood.api.openai.responses.ResponseStreamEvent.decode(compaction_raw)?
+    if !(compact_read is .Compaction{..}){return false}
     typed is .OutputText{..}&&unknown is .Opaque{..}&&decoded.sequence()?==.Some(9007199254740993u64)&&typed.sequence()?==.Some(9007199254740994u64)&&unknown.sequence()?.is_none()
 }
 @export("wood_responses_native_stream_probe")

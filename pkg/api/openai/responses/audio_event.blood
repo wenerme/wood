@@ -1,0 +1,57 @@
+namespace wood.api.openai.responses
+
+/// Audio and transcript fragments have distinct wire meanings. Audio is
+/// represented only by its provider-supplied opaque string; no codec or
+/// playback is involved. Done notifications have no documented payload.
+pub enum AudioEventPayload {
+    AudioDelta{delta:str}
+    AudioDone
+    TranscriptDelta{delta:str}
+    TranscriptDone
+}
+pub fn AudioEventPayload.wire(v:AudioEventPayload)->str{
+    match v{
+        .AudioDelta{..}=>"response.audio.delta",
+        .AudioDone=>"response.audio.done",
+        .TranscriptDelta{..}=>"response.audio.transcript.delta",
+        .TranscriptDone=>"response.audio.transcript.done",
+    }
+}
+pub struct AudioEvent {
+    pub sequence_number:u64
+    pub payload:AudioEventPayload
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn AudioEvent.new(sequence_number:u64,payload:AudioEventPayload)->AudioEvent{
+    AudioEvent{sequence_number,payload:payload.clone()}
+}
+priv fn audio_event_fields(v:AudioEventPayload)->Vec<str>{
+    match v{
+        .AudioDelta{..}|.TranscriptDelta{..}=>["type","sequence_number","delta"],
+        .AudioDone|.TranscriptDone=>["type","sequence_number"],
+    }
+}
+pub fn AudioEvent.from_value(v:std.json.Value)->AudioEvent fails {wood.api.wire.WireError}{
+    let payload:AudioEventPayload=match wood.api.wire.required_string(v,"type")?{
+        "response.audio.delta"=>.AudioDelta{delta:wood.api.wire.required_string(v,"delta")?},
+        "response.audio.done"=>.AudioDone,
+        "response.audio.transcript.delta"=>.TranscriptDelta{delta:wood.api.wire.required_string(v,"delta")?},
+        "response.audio.transcript.done"=>.TranscriptDone,
+        _=>fail .WrongProtocol{expected:"response audio event"},
+    }
+    let extensions=wood.api.wire.Extensions.from_object(v,audio_event_fields(payload))?
+    AudioEvent{sequence_number:wood.api.wire.required_u64(v,"sequence_number")?,payload:move payload,extensions:move extensions}
+}
+pub fn AudioEvent.to_value(v:AudioEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:v.payload.wire()})
+    b.push("sequence_number",count_json(v.sequence_number))
+    match v.payload{
+        .AudioDelta{delta}=>b.push("delta",.Str{value:delta.clone()}),
+        .TranscriptDelta{delta}=>b.push("delta",.Str{value:delta.clone()}),
+        _=>{},
+    }
+    v.extensions.merge(b.finish(),audio_event_fields(v.payload))?
+}
+pub fn AudioEvent.decode(v:str)->AudioEvent fails {std.json.Bad,wood.api.wire.WireError}{AudioEvent.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn AudioEvent.encode(v:AudioEvent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

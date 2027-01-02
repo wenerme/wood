@@ -4,6 +4,8 @@ namespace wood.api.openai.responses
 /// typed; unimplemented provider tags and future events remain opaque.
 /// This dispatch performs no transport, collection, tool invocation, or interpretation.
 pub enum ResponseStreamEvent {
+    Audio{value:AudioEvent}
+    Compaction{value:CompactionCompactingEvent}
     Lifecycle{value:LifecycleEvent}
     OutputItem{value:OutputItemEvent}
     ContentPart{value:ContentPartEvent}
@@ -22,13 +24,15 @@ pub enum ResponseStreamEvent {
 }
 @derive(Copy)
 priv enum ResponseStreamFamily {
-    Lifecycle, OutputItem, ContentPart, OutputText, Refusal,
+    Audio, Compaction, Lifecycle, OutputItem, ContentPart, OutputText, Refusal,
     ReasoningSummaryPart, ReasoningSummaryText, ReasoningText, FunctionArguments,
     FileSearch, WebSearch, CodeInterpreter, ImageGeneration, Error
 }
 /// Single dispatch inventory, also used to disallow known-tag opaque construction.
 priv fn response_stream_family(tag:str)->Option<ResponseStreamFamily>{
     match tag{
+        "response.audio.delta"|"response.audio.done"|"response.audio.transcript.delta"|"response.audio.transcript.done"=>.Some(.Audio),
+        "response.compaction.compacting"=>.Some(.Compaction),
         "response.created"|"response.queued"|"response.in_progress"|"response.completed"|"response.failed"|"response.incomplete"=>.Some(.Lifecycle),
         "response.output_item.added"|"response.output_item.done"=>.Some(.OutputItem),
         "response.content_part.added"|"response.content_part.done"=>.Some(.ContentPart),
@@ -49,6 +53,8 @@ priv fn response_stream_family(tag:str)->Option<ResponseStreamFamily>{
 pub fn ResponseStreamEvent.from_value(v:std.json.Value)->ResponseStreamEvent fails {wood.api.wire.WireError}{
     let tag=wood.api.wire.required_string(v,"type")?
     match response_stream_family(tag){
+        .Some(.Audio)=>.Audio{value:AudioEvent.from_value(v)?},
+        .Some(.Compaction)=>.Compaction{value:CompactionCompactingEvent.from_value(v)?},
         .Some(.Lifecycle)=>.Lifecycle{value:LifecycleEvent.from_value(v)?},
         .Some(.OutputItem)=>.OutputItem{value:OutputItemEvent.from_value(v)?},
         .Some(.ContentPart)=>.ContentPart{value:ContentPartEvent.from_value(v)?},
@@ -68,6 +74,8 @@ pub fn ResponseStreamEvent.from_value(v:std.json.Value)->ResponseStreamEvent fai
 }
 pub fn ResponseStreamEvent.to_value(v:ResponseStreamEvent)->std.json.Value fails {wood.api.wire.WireError}{
     match v{
+        .Audio{value}=>value.to_value()?,
+        .Compaction{value}=>value.to_value()?,
         .Lifecycle{value}=>value.to_value()?,
         .OutputItem{value}=>value.to_value()?,
         .ContentPart{value}=>value.to_value()?,
@@ -94,6 +102,8 @@ pub fn ResponseStreamEvent.encode(v:ResponseStreamEvent)->str fails {wood.api.wi
 /// Exact sequence number; unknown tags may omit it.
 pub fn ResponseStreamEvent.sequence(v:ResponseStreamEvent)->Option<u64> fails {wood.api.wire.WireError}{
     match v{
+        .Audio{value}=>.Some(value.sequence_number),
+        .Compaction{value}=>.Some(value.sequence_number),
         .Lifecycle{value}=>.Some(value.sequence_number),
         .OutputItem{value}=>.Some(value.sequence_number),
         .ContentPart{value}=>.Some(value.sequence_number),

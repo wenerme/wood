@@ -1,0 +1,33 @@
+namespace wood.api.openai.responses
+
+/// Progress notification for a compaction output item. The pinned provider
+/// contract does not include any summary content in this event.
+pub struct CompactionCompactingEvent {
+    pub item_id:str
+    pub output_index:u64
+    pub sequence_number:u64
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CompactionCompactingEvent.new(item_id:str,output_index:u64,sequence_number:u64)->CompactionCompactingEvent{
+    CompactionCompactingEvent{item_id:item_id.clone(),output_index,sequence_number}
+}
+priv fn compaction_event_fields()->Vec<str>{["type","item_id","output_index","sequence_number"]}
+pub fn CompactionCompactingEvent.from_value(v:std.json.Value)->CompactionCompactingEvent fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="response.compaction.compacting"{fail .WrongProtocol{expected:"response compaction event"}}
+    CompactionCompactingEvent{
+        item_id:wood.api.wire.required_string(v,"item_id")?,
+        output_index:wood.api.wire.required_u64(v,"output_index")?,
+        sequence_number:wood.api.wire.required_u64(v,"sequence_number")?,
+        extensions:wood.api.wire.Extensions.from_object(v,compaction_event_fields())?,
+    }
+}
+pub fn CompactionCompactingEvent.to_value(v:CompactionCompactingEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:"response.compaction.compacting"})
+    b.push("item_id",.Str{value:v.item_id.clone()})
+    b.push("output_index",count_json(v.output_index))
+    b.push("sequence_number",count_json(v.sequence_number))
+    v.extensions.merge(b.finish(),compaction_event_fields())?
+}
+pub fn CompactionCompactingEvent.decode(v:str)->CompactionCompactingEvent fails {std.json.Bad,wood.api.wire.WireError}{CompactionCompactingEvent.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn CompactionCompactingEvent.encode(v:CompactionCompactingEvent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

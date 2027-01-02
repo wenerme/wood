@@ -275,3 +275,11 @@ rather than summary indexes. The 82 reviewed SDK site updates include a
 partial aggregate declaration, not complete typed construction of every
 aggregate variant. This dispatcher consumes already-framed events and does
 not implement transport, collection or tool execution.
+
+Responses now models four audio/transcript delta and done notifications and
+the separate compaction-progress notification. Delta payloads remain native
+wire strings, done events have no documented payload, and compaction progress
+does not fabricate summary content. The native dispatcher now routes 44 of
+59 pinned tags; the remaining 15 stay opaque. Twenty-nine independently
+tested SDK sites were added, without implying audio decoding, provider
+execution or aggregate collector support.
