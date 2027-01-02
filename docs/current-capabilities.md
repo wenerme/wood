@@ -1,0 +1,88 @@
+# Current capabilities and limits
+
+This is a usage-oriented guide, not a history of implementation milestones.
+Feature-specific matrices and exact upstream/benchmark receipts remain in
+the linked guides. A capability is considered complete only for its stated
+scope; raw passthrough, an isolated smoke probe or an endpoint declaration
+does not establish application-level completeness.
+
+## Woody and public query libraries
+
+- `woody peg ast/check/fmt/generate`: bounded grammar inspection, a typed
+  arena AST, semantic checking/formatting and standalone Blood generation.
+  Versioned bindings admit explicitly reviewed, bounded semantic subsets,
+  including opt-in static start specialization and checked dynamic counts/
+  predicates. Opaque code is not executed during grammar inspection. Full
+  Peggy JavaScript semantics, broad optimization and self-hosting remain work.
+- `wood.lang.miniquery` contains the generated typed syntax AST and
+  format/lowering/evaluation components. Woody currently defaults to the
+  handwritten subset; generated CLI selection and a migration matrix are C1.
+- `wood.lang.search` has independent comparison normalization and an opt-in
+  bounded AST optimizer. `wood.query.doc` lowers structured query data
+  directly to `wood.query.expr`; `wood.query.eval` compiles reusable
+  predicates and value programs. Woody's single-record query adapter exists;
+  streaming multi-record JSONL is next.
+- Public SQL lexical packages expose verified SQLite and PostgreSQL
+  components (names, numbers, strings, paths, operator/type/scalar subsets).
+  These do not constitute full SQL statement parsers or execution.
+- `woody run` currently stages explicitly listed pure-library dependencies
+  into a temporary offline workspace for trusted development scripts.
+  Generalized package discovery is C1, not an OS sandbox.
+
+See [Woody](woody.md), [MiniQuery](miniquery.md), and [Grammar First](grammar-first.md).
+
+## API schemas and operations
+
+Native OpenAI Chat and Responses, Anthropic Messages and Google native
+protocols include typed DTOs, presence-aware fields, unknown extension
+preservation, independently tested wire semantics and separate declarative
+operation bindings. Google Interactions has typed model/agent/resource
+contracts, GenerationConfig and native response-format unions, plus pure
+operation bindings and bounded incremental SSE framing. Embedding, rerank
+and further API families are progressively covered. Provider-native DTOs,
+optional clients and normalized GenMsg are distinct contracts.
+
+No generic coverage percentage is implied; see the current
+[protocol matrix](protocols.md), [coverage](coverage/README.md),
+[DTO conventions](dto-conventions.md) and [GenMsg](genmsg.md). Some
+documented nested fields remain opaque and streaming/tool-assembly
+workflows are not universally complete.
+
+## JSON and JSON Schema
+
+Strict JSON preserves lexical numeric/presence distinctions, rejects
+ambiguous contract fields where required, and supports extension retention.
+JSON Schema provides typed authoring, bounded validation and local resource
+identifiers/references, including path-local dynamic evaluation. Pattern
+matching has an explicitly bounded ECMAScript subset and pinned Unicode
+Letter/Decimal_Number data; unsupported regex syntax is rejected. No
+external schema retrieval, general regex engine or full meta-schema
+validation is implied. See [JSON Schema](jsonschema.md) for exact supported
+keywords, official coverage and known reference differences.
+
+## woctl, services and hosts
+
+`wood.service` offers typed local services, public schema metadata, explicit
+dynamic calls, catalog snapshots, configured instance/type inspection,
+caller-supplied sample validation, and replaceable transport. The product CLI
+keeps a separate command tree from Woody. Native loopback and actual
+freestanding browser integration demonstrate explicit host-provided effects,
+bounded binary/pre-EOF I/O, metadata-only configuration and remote mock
+service calls. TLS fixture evidence is not a universal production trust
+policy. The standard retry service has a public configuration contract;
+typed cross-field invariants and structural validation are distinct.
+
+See [woctl](woctl.md), [config](config.md), and [development](development.md).
+Useful nontrivial typed Search/service and document-filter workflows are
+currently under completion; no default paid provider is installed.
+
+## Verification
+
+The pinned Blood compiler and native workspace manifests remain the
+authority. Use `just check`, `just lint`, `just test`, `just ci`,
+`just contracts` and the applicable fixture/build/host recipes. Development
+reference tests may use pinned Node, Bun, pnpm, Vitest, Python and Playwright;
+normal native library consumers and generated parser runtime do not require
+them. Hosted Linux/macOS results and platform-specific skipped steps are
+tracked separately; [Actions](https://github.com/wenerme/wood/actions)
+is the live status source.

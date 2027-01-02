@@ -2,6 +2,8 @@
 
 **Schema First** is a repository-wide principle. [Architecture and phased coverage plan](schema-first.md) distinguishes general infrastructure, provider-native DTOs, declarative operations, optional clients, services/normalized contracts and applications. Public schemas stay portable and independently usable. Native views remain compatibility tools, not full public typed coverage.
 
+**Capability Completion** turns independently useful libraries into discoverable, callable, composable, verifiable and maintainable workflows. Select relevant checks at the real consumer boundary, preserve explicit capability/transport distinctions, and prove equivalent coverage before consolidating verification. See [ADR 0015](../.agents/adr/0015-capability-completion.md).
+
 **Reference-driven Development**, **Dogfooding**, and **minimal runtime dependencies** guide verification and developer productivity; dev-only Bun/pnpm/Vitest/Playwright are permitted with pinned versions. See [reference principles](reference-driven.md).
 
 **Grammar First** invests in independent PEG, dialect and query libraries, guided by the pinned Peggy grammar and Wode behavior. **Library First**, **Service First** and **Blood First** establish reusable contracts, typed effects, and portable implementation. Woody (developer toolchain) complements the official blood compiler; woctl stays a separate user-facing app. See [Woody roadmap](woody.md).

@@ -1,25 +1,50 @@
-# Implementation roadmap
+# Development roadmap
 
-## High-priority parallel tracks
+Wood's long-term goals remain Schema First, Grammar First, Service First,
+Library First, Blood-native, Reference-driven Development, Portable by
+Design, Dogfooding, Minimal Runtime Dependencies, Developer Productivity
+and Capability Completion.
 
-- **Schema First (S0–S4)**: pinned upstream inventory, typed DTO/extension codec architecture proven in Chat, Responses and Messages, comprehensive P0 fields/variants/events, broad P1/P2 providers, reproducible development-time maintenance and measured compilation/size. [Detailed milestones and coverage](schema-first.md). This is a distinct deliverable, not gated by client requests.
-- **woctl/Service/WASM**: keep existing verified native/browser/loopback/TLS fixture work; progress actual production-oriented transport policies, useful commands and service contracts and incremental host effects without fabricating generic streaming support.
+See the [current capability guide](current-capabilities.md) for what can be
+used today, and [architecture](architecture.md) for stable boundaries.
+The [historical phase baseline](../.agents/logs/capability-completion-20270102/README.md)
+records the initial audit and measured CI evidence; it is not a continuously
+updated status dashboard.
 
-## Potential directions
+## Current engineering phase: integration and completion
 
-These are areas to explore, not promised features or placeholder packages.
+| Track | Priority | Deliverable |
+|---|---|---|
+| C0 Audit | P0 | Identify obsolete guidance, regressions and missing application integrations, then implement. |
+| C1 Woody/workspace | P0 | Generated MiniQuery AST/format/evaluation through Woody with explicit legacy migration; workspace-aware script dependencies, native metadata and useful inspection. |
+| C2 Verification | P0 | Inventory and consolidate repetitive build/invocation declarations; prove exact selections, coverage, failures and reproducibility before removing duplication. |
+| C3 References | P1 | Executable pinned provider SDK/mock transport, Vercel AI SDK and focused property/differential coverage; distinguish native and normalized semantics. |
+| C4 Complete workflows | P1 | Generated MiniQuery; compile-once streaming Document Query; deterministic offline AI tool continuation; useful typed Service/local/remote/mock/CLI integration; standalone parser generation and consumption. |
+| C5 Maintainability | P1 | Current-state guides, readable active handwritten source, architecture review, cache/CI sustainability, comparable performance evidence. |
 
-- Native desktop applications, Blood UI
-- WebAssembly libraries and plugins
-- Go and Bun interoperability, explicit FFI boundaries
-- PostgreSQL and SQLite adapters
-- AI SDK and model providers
-- Agent runtime, sessions, MCP and ACP
-- Durable workers and Chord integration
-- NATS, RPC and event-driven infrastructure
+These are coordinated tracks, not prerequisites that block one another.
+Milestone acceptance is a verified usable workflow, not the number of types,
+files or commits. Record unresolved limits before migrating defaults.
 
-Native OpenAI Chat/Responses, Anthropic Messages and Gemini GenerateContent foundations are implemented; Embeddings/Rerank also have representative native wire schemas. Prioritize broader fixture coverage, additional normalized emission (Gemini, tools and reasoning where semantics permit), native HTTP and asynchronous streaming transports, and routing. Dedicated provider wrappers are optional and require demonstrated value. See [protocols](protocols.md). Introduce a package once an established contract or concrete use case, dependency boundary and testable API exist. Maintain native and portable separation. Prioritize a working developer loop before framework development.
+## Continue independent foundations
 
-[woctl portable CLI and Service milestones](woctl.md) now have actual shared native/browser typed commands, pre-EOF binary streaming, context storage, configured service catalog and dynamic same-origin/loopback discovery and invocation.
+- [Schema First (S0–S4)](schema-first.md) and [coverage](coverage/README.md):
+  native OpenAI, Anthropic and Google contracts; comprehensive typed nested
+  fields, unions, serialization, streaming and offline continuation with
+  independent oracle evidence. Raw passthrough is not typed coverage.
+- [Grammar First](grammar-first.md), [MiniQuery](miniquery.md) and
+  [Woody](woody.md): progress PEG semantics and language-level usable
+  parsers, query evaluation, SQL dialects and measured compatibility.
+  Lexical components and scoped generator support do not mean a full SQL parser.
+- [woctl/Service/WASM](woctl.md): useful stable service contracts and typed
+  operations, explicit local and remote invocation, narrow host capabilities,
+  native and browser parity, and bounded stream effects. Do not infer
+  unrestricted external transport or generalized async support from fixtures.
+- [Development and reference-driven workflows](reference-driven.md):
+  pin the actual compiler and reference implementations, improve developer
+  feedback and reproducible performance verification.
 
-Current woctl vertical slices: explicit native loopback HTTP profile and compile-once dynamic discovery/call fixture, browser metadata-only profile persistence and bounded guest-owned binary cat stream. Official AWS-LC TLS fixture now validates real service composition but is not production TLS admission. Next explicit production trust policy, meaningful CLI commands and concrete richer stream protocols.
+Avoid initiating unrelated platforms while completing these workflows.
+Potential future work remains native desktop/UI, portable plugins, database
+drivers, Go/Bun interop, agent infrastructure, MCP/ACP, Chord, NATS/RPC and
+event delivery, when concrete application requirements justify the boundary.

@@ -12,3 +12,5 @@ description: Develop and verify the Wood Blood workspace, packages, tests, nativ
 5. Document actual commands, results and unverified targets; record important decisions as ADRs and measured results in .agents/logs. Do not claim a build or hosted CI run that was not observed.
 
 For externally specified protocols, follow [schema-first development](../schema-first/SKILL.md) and build comprehensive reusable native DTO libraries independently of client demand. Read docs/protocols.md and docs/genmsg.md, preserve native wire semantics, add synthetic fixtures and explicit compatibility decisions, run just contracts, and verify WASI. Keep wire schemas independent of clients and routing.
+
+For a substantial capability, use the [Capability Completion checklist](../../../.agents/adr/0015-capability-completion.md): exercise the independent consumer and actual developer/product entry point, compare reference behavior, test errors and limits, measure comparable performance where relevant, and update current usage docs. Migrate duplicate implementations only after parity and preserve existing verification targets when changing tooling.
