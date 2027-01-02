@@ -325,3 +325,12 @@ separate generated example: 14 rules, 11 trusted bindings, 481 independent
 Peggy cases. It does not rewrite full expression dependencies or execute
 JavaScript. Named-pluck and nested inherited action support are further
 milestones for the original QueryExpr/Expr closure.
+
+The [ordered multi-source bundle](../tools/peg-bundle/README.md) independently
+parses each named source, links the ordered rule graph, and maps diagnostics
+back to original source coordinates. Four actual Wode PostgreSQL/SQLite
+profiles have exact structural counts against Peggy; this does not claim
+SQL parser code generation. A separate action-free three-source fixture
+generates standalone Native/WASM code and passes 29 independent matching
+cases. Bundle imports and executable host semantics are explicitly refused
+for generation.
