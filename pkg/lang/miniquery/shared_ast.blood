@@ -1,0 +1,167 @@
+namespace wood.lang.miniquery
+
+/// Refuse shared expression shapes that the pinned MiniQuery grammar cannot
+/// express without changing their typed meaning. This is not a SQL formatter.
+@derive(Show)
+pub enum SharedAstError {
+    InvalidPath
+    InvalidName { name:str }
+    NonFiniteNumber
+    UnsupportedShape { feature:str }
+    Limit
+}
+@derive(Show)
+pub enum ExpressionFormatError{
+    Projection{error:SharedAstError}
+    Native{error:AstFormatError}
+}
+priv fn shared_ast_charge(depth:u64,mut budget:u64) fails {SharedAstError}{
+    if depth>64u64||budget==0u64{fail .Limit}
+    budget=budget-1u64
+}
+priv fn shared_ast_name(name:str)->wood.lang.miniquery.ast.Name fails {SharedAstError}{
+    wood.lang.miniquery.ast.Name.new(name) catch {_=>fail .InvalidName{name:name.clone()}}
+}
+priv fn shared_ast_literal(value:wood.query.expr.Scalar)->wood.lang.miniquery.ast.Literal fails {SharedAstError}{
+    match value{
+        .Null=>.Null,
+        .Bool{value:flag}=>.Bool{value:flag},
+        .Number{value:number}=>{
+            if !number.is_finite(){fail .NonFiniteNumber}
+            .Number{value:wood.lang.miniquery.ast.Number.new(number)}
+        },
+        .Text{value:text}=>.Text{value:wood.lang.miniquery.ast.Text.from_utf8(text)},
+    }
+}
+// Only literal and reference grammar nodes are valid as Value: list items,
+// FunctionCall arguments and BETWEEN bounds. Do not render arbitrary shared
+// computed operands into a syntax position that cannot represent them.
+priv fn shared_ast_value(operand:wood.query.expr.Operand,depth:u64,mut budget:u64)->wood.lang.miniquery.ast.Value fails {SharedAstError}{
+    shared_ast_charge(depth,mut budget)?
+    match operand{
+        .Literal{value}=>.Literal{value:shared_ast_literal(value)?},
+        .Field{path}=>{
+            if path.segments.is_empty()||path.segments.len()>64u64{fail .InvalidPath}
+            let segments=Vec.new<wood.lang.miniquery.ast.Name>()
+            for name in path.segments{segments.push(shared_ast_name(name)?)}
+            .Ref{segments:move segments}
+        },
+        _=>fail .UnsupportedShape{feature:"grammar value requires literal or field"},
+    }
+}
+priv fn shared_ast_values(items:Vec<wood.query.expr.Operand>,depth:u64,mut budget:u64)->Vec<wood.lang.miniquery.ast.Value> fails {SharedAstError}{
+    if items.len()>4096u64{fail .Limit}
+    let values=Vec.new<wood.lang.miniquery.ast.Value>()
+    for item in items{values.push(shared_ast_value(item,depth,mut budget)?)}
+    move values
+}
+priv fn shared_ast_literals(items:Vec<wood.query.expr.Scalar>,depth:u64,mut budget:u64)->Vec<wood.lang.miniquery.ast.Value> fails {SharedAstError}{
+    if items.len()>4096u64{fail .Limit}
+    let values=Vec.new<wood.lang.miniquery.ast.Value>()
+    for item in items{
+        shared_ast_charge(depth,mut budget)?
+        values.push(.Literal{value:shared_ast_literal(item)?})
+    }
+    move values
+}
+priv fn shared_ast_binary(op:wood.query.expr.ArithmeticOp)->wood.lang.miniquery.ast.BinaryOp{
+    match op{.Add=>.Add,.Subtract=>.Subtract,.Multiply=>.Multiply,.Divide=>.Divide,.Remainder=>.Remainder}
+}
+priv fn shared_ast_compare(op:wood.query.expr.CompareOp)->wood.lang.miniquery.ast.CompareOp{
+    match op{.Eq=>.Eq,.Ne=>.Ne,.Lt=>.Lt,.Le=>.Le,.Gt=>.Gt,.Ge=>.Ge}
+}
+priv fn shared_ast_fallback(fallback:Option<Box<wood.query.expr.Operand>>,depth:u64,mut budget:u64)->Option<Box<wood.lang.miniquery.ast.Expr>> fails {SharedAstError}{
+    if fallback is .Some(value){.Some(Box.new(shared_ast_operand(value.view(),depth,mut budget)?))}else{.None}
+}
+priv fn shared_ast_operand(operand:wood.query.expr.Operand,depth:u64,mut budget:u64)->wood.lang.miniquery.ast.Expr fails {SharedAstError}{
+    shared_ast_charge(depth,mut budget)?
+    match operand{
+        .Literal{..}|.Field{..}=>.Value{value:shared_ast_value(operand,depth,mut budget)?},
+        .Arithmetic{op,left,right}=>.Binary{operator:shared_ast_binary(op),left:Box.new(shared_ast_operand(left.view(),depth+1u64,mut budget)?),right:Box.new(shared_ast_operand(right.view(),depth+1u64,mut budget)?)},
+        .Length{operand:value}=>.Function{name:shared_ast_name("LENGTH")?,args:[shared_ast_value(value.view(),depth+1u64,mut budget)?]},
+        .Collection{items}=>.List{items:shared_ast_values(items,depth+1u64,mut budget)?},
+        .Predicate{expression}=>shared_ast_predicate(expression.view(),depth+1u64,mut budget,true)?,
+        .SearchedCase{branches,otherwise}=>{
+            if branches.is_empty(){fail .UnsupportedShape{feature:"empty CASE"}}
+            let clauses=Vec.new<wood.lang.miniquery.ast.CaseClause>()
+            for branch in branches{
+                clauses.push(wood.lang.miniquery.ast.CaseClause{
+                    when_expr:Box.new(shared_ast_predicate(branch.condition.view(),depth+1u64,mut budget,false)?),
+                    then_expr:Box.new(shared_ast_operand(branch.result.view(),depth+1u64,mut budget)?),
+                })
+            }
+            .Case{condition:.None,clauses:move clauses,otherwise:shared_ast_fallback(otherwise,depth+1u64,mut budget)?}
+        },
+        .SimpleCase{subject,branches,otherwise}=>{
+            if branches.is_empty(){fail .UnsupportedShape{feature:"empty CASE"}}
+            let condition=shared_ast_operand(subject.view(),depth+1u64,mut budget)?
+            let clauses=Vec.new<wood.lang.miniquery.ast.CaseClause>()
+            for branch in branches{
+                clauses.push(wood.lang.miniquery.ast.CaseClause{
+                    when_expr:Box.new(shared_ast_operand(branch.condition.view(),depth+1u64,mut budget)?),
+                    then_expr:Box.new(shared_ast_operand(branch.result.view(),depth+1u64,mut budget)?),
+                })
+            }
+            .Case{condition:.Some(Box.new(move condition)),clauses:move clauses,otherwise:shared_ast_fallback(otherwise,depth+1u64,mut budget)?}
+        },
+    }
+}
+priv fn shared_ast_logic(items:Vec<wood.query.expr.Expr>,operator:wood.lang.miniquery.ast.LogicOp,depth:u64,mut budget:u64)->wood.lang.miniquery.ast.Expr fails {SharedAstError}{
+    // The legacy formatter normalizes empty or singleton logic. This API
+    // does not silently rewrite a malformed/degenerate shared value shape.
+    if items.len()<2u64{fail .UnsupportedShape{feature:"degenerate logic group"}}
+    let children=Vec.new<wood.lang.miniquery.ast.Expr>()
+    for item in items{children.push(shared_ast_predicate(item,depth,mut budget,false)?)}
+    .Logic{operator,items:move children}
+}
+priv fn shared_ast_predicate(expr:wood.query.expr.Expr,depth:u64,mut budget:u64,value_context:bool)->wood.lang.miniquery.ast.Expr fails {SharedAstError}{
+    shared_ast_charge(depth,mut budget)?
+    match expr{
+        .Constant{value}=>.Value{value:.Literal{value:.Bool{value}}},
+        .TruthValue{operand}=>{
+            // In a boolean consumer (NOT/AND/OR/WHEN or compilePredicate),
+            // the raw value is checked as bool/null by that consumer. In a
+            // value position, removing the wrapper could turn a type error
+            // into a number/text. Refuse unless bool/null is guaranteed.
+            if value_context&&!(operand is .Literal{value:.Bool{..}}||operand is .Literal{value:.Null}||operand is .Predicate{..}){
+                fail .UnsupportedShape{feature:"predicate-valued truth coercion"}
+            }
+            shared_ast_operand(operand,depth+1u64,mut budget)?
+        },
+        .Compare{op,left,right}=>.Compare{operator:shared_ast_compare(op),left:Box.new(shared_ast_operand(left,depth+1u64,mut budget)?),right:Box.new(shared_ast_operand(right,depth+1u64,mut budget)?)},
+        .IsNull{operand,negate}=>.Compare{operator:if negate{.IsNot}else{.Is},left:Box.new(shared_ast_operand(operand,depth+1u64,mut budget)?),right:Box.new(.Value{value:.Literal{value:.Null}})},
+        .IsBoolean{operand,value,negate}=>.Compare{operator:if negate{.IsNot}else{.Is},left:Box.new(shared_ast_operand(operand,depth+1u64,mut budget)?),right:Box.new(.Value{value:.Literal{value:.Bool{value}}})},
+        .In{operand,values,negate}=>.Compare{operator:if negate{.NotIn}else{.In},left:Box.new(shared_ast_operand(operand,depth+1u64,mut budget)?),right:Box.new(.List{items:shared_ast_literals(values,depth+1u64,mut budget)?})},
+        .DynamicIn{operand,values,negate}=>.Compare{operator:if negate{.NotIn}else{.In},left:Box.new(shared_ast_operand(operand,depth+1u64,mut budget)?),right:Box.new(.List{items:shared_ast_values(values,depth+1u64,mut budget)?})},
+        .Between{operand,low,high,negate}=>.Compare{operator:if negate{.NotBetween}else{.Between},left:Box.new(shared_ast_operand(operand,depth+1u64,mut budget)?),right:Box.new(.List{items:[shared_ast_value(low,depth+1u64,mut budget)?,shared_ast_value(high,depth+1u64,mut budget)?]})},
+        .Containment{op,left,right}=>.Compare{operator:if op==.Contains{.Contains}else{.ContainedBy},left:Box.new(shared_ast_operand(left,depth+1u64,mut budget)?),right:Box.new(shared_ast_operand(right,depth+1u64,mut budget)?)},
+        .Like{operand,pattern,negate}=>.Compare{operator:if negate{.NotLike}else{.Like},left:Box.new(shared_ast_operand(operand,depth+1u64,mut budget)?),right:Box.new(.Value{value:.Literal{value:.Text{value:wood.lang.miniquery.ast.Text.from_utf8(pattern)}}})},
+        .All{items}=>shared_ast_logic(items,.And,depth+1u64,mut budget)?,
+        .Any{items}=>shared_ast_logic(items,.Or,depth+1u64,mut budget)?,
+        .Not{operand}=>.Unary{operator:.Not,operand:Box.new(shared_ast_predicate(operand.view(),depth+1u64,mut budget,false)?)},
+    }
+}
+/// Project a representable shared value expression into native typed syntax.
+/// Normalize shared comparison identity (Ne becomes !=) and LENGTH spelling.
+/// Do not claim raw source or exact shared tree identity on roundtrip.
+pub fn expression_ast(operand:wood.query.expr.Operand)->wood.lang.miniquery.ast.Expr fails {SharedAstError}{
+    let budget=65536u64
+    shared_ast_operand(operand,0u64,mut budget)?
+}
+/// Project a representable shared predicate; its outer consumer must retain
+/// predicate semantics, never treat a raw truth operand as a scalar result.
+pub fn predicate_ast(expr:wood.query.expr.Expr)->wood.lang.miniquery.ast.Expr fails {SharedAstError}{
+    let budget=65536u64
+    shared_ast_predicate(expr,0u64,mut budget,false)?
+}
+/// Use the existing native formatter and strict typed parser readback.
+pub fn format_expression(operand:wood.query.expr.Operand)->str fails {ExpressionFormatError}{
+    let projected=expression_ast(operand) catch {error=>fail .Projection{error}}
+    format_ast(projected) catch {error=>fail .Native{error}}
+}
+/// The returned syntax is to be consumed as a predicate. Legacy format()
+/// remains unchanged and retains its existing degenerate-group behavior.
+pub fn format_predicate_expression(expr:wood.query.expr.Expr)->str fails {ExpressionFormatError}{
+    let projected=predicate_ast(expr) catch {error=>fail .Projection{error}}
+    format_ast(projected) catch {error=>fail .Native{error}}
+}

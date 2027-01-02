@@ -28,7 +28,12 @@ test "custom tool declarations and native call replay support inert typed roundt
     result.caller=prior.caller.clone()
     let req=CreateRequest.new()
     req.input=.Set{value:.Items{items:[.CustomToolCall{value:prior.clone()},.CustomToolCallOutput{value:result}]}}
-    req.tools=.Set{value:[.Custom{value:tool}]}
+    req.tools=.Set{value:[.Custom{value:tool.clone()}]}
+    let with_tool=Response.new("resp",[])
+    with_tool.tools=.Set{value:[.Custom{value:tool}]}
+    let seen=Response.decode(with_tool.encode()?)?
+    let .Set{value:returned_tools}=seen.tools else{assert false;return}
+    assert returned_tools[0] is .Custom{..}
     let raw_req=r#"{"input":[{"type":"custom_tool_call","call_id":"call","name":"fixture","input":"opaque fixture","id":"item","async":false,"caller":{"type":"direct"},"namespace":"fixture"},{"type":"custom_tool_call_output","call_id":"call","output":"synthetic result","caller":{"type":"direct"}}],"tools":[{"type":"custom","name":"fixture","allowed_callers":["direct","programmatic"],"async":false,"defer_loading":false,"description":"","format":{"type":"grammar","definition":"fixture","syntax":"regex"}}]}"#
     assert req.encode()?==raw_req
     let replay=CreateRequest.decode(raw_req)?

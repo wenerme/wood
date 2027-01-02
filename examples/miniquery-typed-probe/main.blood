@@ -1,5 +1,23 @@
 namespace wood.examples.miniquery_typed_probe
 
+priv fn shared_format_smoke()->bool{
+    let field:wood.query.expr.Operand=.Field{path:wood.query.expr.Path.new(["title"])}
+    let operand:wood.query.expr.Operand=.Arithmetic{op:.Add,left:Box.new(.Length{operand:Box.new(field)}),right:Box.new(.Literal{value:.Number{value:1.0}})}
+    let text:Option<str> =try wood.lang.miniquery.format_expression(operand)
+    let .Some(source)=text else{return false}
+    if source!="(LENGTH(title) + 1)"{return false}
+    let native:Option<wood.lang.miniquery.ast.Expr> =try wood.lang.miniquery.parse_ast(source)
+    let .Some(expression)=native else{return false}
+    let lower:Option<wood.query.expr.Operand> =try wood.lang.miniquery.lower_expression(expression)
+    let .Some(roundtrip)=lower else{return false}
+    let program:Option<wood.query.eval.ValueProgram> =try wood.query.eval.compile_value(roundtrip)
+    let .Some(run)=program else{return false}
+    let input:Option<std.json.Value> =try std.json.Value.parse(r#"{"title":"a😀"}"#)
+    let .Some(row)=input else{return false}
+    let result:Option<wood.query.expr.Scalar> =try run.evaluate(row)
+    let .Some(.Number{value})=result else{return false}
+    value==3.0
+}
 priv fn smoke()->bool{
     let parsed:Option<wood.lang.miniquery.ast.Expr> =try wood.lang.miniquery.parse_ast("profile.age BETWEEN 18 AND 64 AND title IS NOT FALSE")
     let .Some(ast)=parsed else{return false}
@@ -21,7 +39,7 @@ priv fn smoke()->bool{
     let .Binary{operator:.Add,right:multiply,..}=arithmetic else{return false}
     if !(multiply.view() is .Binary{operator:.Multiply,..}){return false}
     let unsupported:Result<wood.query.expr.Expr,wood.lang.miniquery.LowerError> =try wood.lang.miniquery.lower_predicate(arithmetic)
-    unsupported.is_err()
+    unsupported.is_err()&&shared_format_smoke()
 }
 @export("wood_miniquery_typed_smoke")
 pub fn wood_miniquery_typed_smoke()->u32{if smoke(){1u32}else{0u32}}
