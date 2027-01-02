@@ -1,0 +1,66 @@
+namespace wood.api.anthropic
+
+test "typed native Anthropic error objects cover every pinned discriminator" {
+    let kinds:Vec<ApiErrorKind>=[.InvalidRequest,.Authentication,.Billing,.Permission,.NotFound,.RateLimit,.Timeout,.Api,.Overloaded]
+    let raw:Vec<str>=[
+        r#"{"type":"invalid_request_error","message":"fixture"}"#,
+        r#"{"type":"authentication_error","message":"fixture"}"#,
+        r#"{"type":"billing_error","message":"fixture"}"#,
+        r#"{"type":"permission_error","message":"fixture"}"#,
+        r#"{"type":"not_found_error","message":"fixture"}"#,
+        r#"{"type":"rate_limit_error","message":"fixture"}"#,
+        r#"{"type":"timeout_error","message":"fixture"}"#,
+        r#"{"type":"api_error","message":"fixture"}"#,
+        r#"{"type":"overloaded_error","message":"fixture"}"#,
+    ]
+    for i in 0u64..kinds.len(){
+        let event=ApiError.new(kinds[i],"fixture")
+        assert event.encode()?==raw[i]
+        let read=ApiError.decode(raw[i])?
+        assert read.kind==kinds[i]&&read.message=="fixture"&&read.encode()?==raw[i]
+    }
+    let nested=ApiError.new(.Overloaded,"")
+    let response=ErrorResponse.new(nested)
+    response.request_id=.Set{value:""}
+    let expected=r#"{"type":"error","error":{"type":"overloaded_error","message":""},"request_id":""}"#
+    assert response.encode()?==expected
+    let observed=ErrorResponse.decode(expected)?
+    assert observed.error.kind==.Overloaded&&observed.error.message==""&&observed.request_id==.Set{value:""}
+}
+test "typed error envelope is shared across legacy wire and native stream error" {
+    let raw=r#"{"type":"error","error":{"type":"rate_limit_error","message":"fixture","vendor":{"n":1.00e50,"n":0}},"request_id":null,"vendor":false}"#
+    let typed=ErrorResponse.decode(raw)?
+    assert typed.error.kind==.RateLimit&&typed.request_id is .Clear&&typed.encode()?==raw
+    let legacy=decode_messages_error(raw)?
+    assert legacy.typed()?.encode()?==raw&&MessagesError.from_typed(typed)?.encode()==raw
+    let stream=wood.api.anthropic.messages.MessageStreamEvent.decode(raw)?
+    let .Error{value:observed}=stream else{assert false;return}
+    assert observed.kind=="rate_limit_error"&&observed.typed().error.kind==.RateLimit&&observed.typed().encode()?==raw
+    let rebuilt:wood.api.anthropic.messages.MessageStreamEvent=.Error{value:wood.api.anthropic.messages.MessageStreamError.from_typed(typed)}
+    assert rebuilt.encode()?==raw
+    let future=r#"{"type":"error","error":{"type":"future_error","message":"fixture","n":9007199254740993}}"#
+    let f=ErrorResponse.decode(future)?
+    let .Unknown{wire}=f.error.kind else{assert false;return}
+    assert wire=="future_error"&&f.request_id is .Unchanged&&f.encode()?==future
+    let collector=wood.api.anthropic.messages.MessageCollector.new(wood.api.anthropic.messages.MessageCollectorLimits{})
+    collector.push_json(future)?
+    let result=collector.finish()?
+    let .Fault{value:error}=result.outcome else{assert false;return}
+    assert error.typed().encode()?==future&&error.typed().error.kind is .Unknown{..}
+}
+test "native Anthropic error codec rejects malformed known fields and collision" {
+    for raw in [
+        r#"{"type":"error","error":{"type":"api_error"}}"#,
+        r#"{"type":"error","error":{"type":"api_error","message":null}}"#,
+        r#"{"type":"error","error":{"type":null,"message":"fixture"}}"#,
+        r#"{"type":"error","error":{"type":"api_error","message":"fixture"},"request_id":false}"#,
+        r#"{"type":"other","error":{"type":"api_error","message":"fixture"}}"#,
+        r#"{"type":"error","error":{"type":"api_error","type":"rate_limit_error","message":"fixture"}}"#,
+        r#"{"type":"error","error":{"type":"api_error","message":"fixture"},"request_id":null,"request_id":""}"#,
+    ]{
+        let bad:Option<ErrorResponse> = try ErrorResponse.decode(raw);assert bad.is_none()
+    }
+    let e=ApiError.new(.Api,"fixture")
+    e.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"type":"rate_limit_error"}"#)?,[])?
+    assert (try e.encode()).is_err()
+}

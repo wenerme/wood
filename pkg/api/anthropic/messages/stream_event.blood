@@ -50,15 +50,27 @@ pub struct MessageStreamError {
     pub error_extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
     pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
 }
+/// Typed category/envelope projections preserve existing string-kind consumers.
+pub fn MessageStreamError.typed(v:MessageStreamError)->wood.api.anthropic.ErrorResponse{
+    wood.api.anthropic.ErrorResponse{
+        error:wood.api.anthropic.ApiError{
+            kind:wood.api.anthropic.ApiErrorKind.from_wire(v.kind),
+            message:v.message.clone(),extensions:v.error_extensions.clone(),
+        },
+        request_id:v.request_id.clone(),extensions:v.extensions.clone(),
+    }
+}
+pub fn MessageStreamError.from_typed(v:wood.api.anthropic.ErrorResponse)->MessageStreamError{
+    MessageStreamError{
+        kind:v.error.kind.wire(),message:v.error.message.clone(),
+        request_id:v.request_id.clone(),error_extensions:v.error.extensions.clone(),extensions:v.extensions.clone(),
+    }
+}
 pub fn MessageStreamError.from_value(v:std.json.Value)->MessageStreamError fails {wood.api.wire.WireError}{
-    if wood.api.wire.required_string(v,"type")?!="error"{fail .WrongProtocol{expected:"error"}}
-    let error=wood.api.wire.required_kind(v,"error",.Object)?
-    MessageStreamError{kind:wood.api.wire.required_string(error,"type")?,message:wood.api.wire.required_string(error,"message")?,request_id:wood.api.wire.field_string(v,"request_id")?,error_extensions:wood.api.wire.Extensions.from_object(error,["type","message"])?,extensions:wood.api.wire.Extensions.from_object(v,["type","error","request_id"])?}
+    MessageStreamError.from_typed(wood.api.anthropic.ErrorResponse.from_value(v)?)
 }
 pub fn MessageStreamError.to_value(v:MessageStreamError)->std.json.Value fails {wood.api.wire.WireError}{
-    let e=std.json.object();e.push("type",.Str{value:v.kind.clone()});e.push("message",.Str{value:v.message.clone()})
-    let b=std.json.object();b.push("type",.Str{value:"error"});b.push("error",v.error_extensions.merge(e.finish(),["type","message"])?);put_string(mut b,"request_id",v.request_id)
-    v.extensions.merge(b.finish(),["type","error","request_id"])?
+    v.typed().to_value()?
 }
 /// One already-framed native event. No SSE parser, transport or tool executor.
 pub enum MessageStreamEvent {

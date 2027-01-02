@@ -1,0 +1,62 @@
+namespace wood.api.anthropic
+
+/// Stable provider error classification. Unknown future categories are retained.
+/// This classification neither chooses retries nor implies transport status.
+@derive(std.Eq)
+pub enum ApiErrorKind {
+    InvalidRequest, Authentication, Billing, Permission, NotFound,
+    RateLimit, Timeout, Api, Overloaded, Unknown{wire:str}
+}
+pub fn ApiErrorKind.from_wire(v:str)->ApiErrorKind{
+    match v{
+        "invalid_request_error"=>.InvalidRequest,"authentication_error"=>.Authentication,
+        "billing_error"=>.Billing,"permission_error"=>.Permission,"not_found_error"=>.NotFound,
+        "rate_limit_error"=>.RateLimit,"timeout_error"=>.Timeout,"api_error"=>.Api,
+        "overloaded_error"=>.Overloaded,_=>.Unknown{wire:v.clone()},
+    }
+}
+pub fn ApiErrorKind.wire(v:ApiErrorKind)->str{
+    match v{
+        .InvalidRequest=>"invalid_request_error",.Authentication=>"authentication_error",
+        .Billing=>"billing_error",.Permission=>"permission_error",.NotFound=>"not_found_error",
+        .RateLimit=>"rate_limit_error",.Timeout=>"timeout_error",.Api=>"api_error",
+        .Overloaded=>"overloaded_error",.Unknown{wire}=>wire.clone(),
+    }
+}
+/// All nine pinned native error objects have the same required message and
+/// distinct discriminator. A single typed shape avoids duplicate classes.
+pub struct ApiError {
+    pub kind:ApiErrorKind
+    pub message:str
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ApiError.new(kind:ApiErrorKind,message:str)->ApiError{ApiError{kind:kind.clone(),message:message.clone()}}
+pub fn ApiError.from_value(v:std.json.Value)->ApiError fails {wood.api.wire.WireError}{
+    ApiError{kind:ApiErrorKind.from_wire(wood.api.wire.required_string(v,"type")?),message:wood.api.wire.required_string(v,"message")?,extensions:wood.api.wire.Extensions.from_object(v,["type","message"])?}
+}
+pub fn ApiError.to_value(v:ApiError)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:v.kind.wire()});b.push("message",.Str{value:v.message.clone()})
+    v.extensions.merge(b.finish(),["type","message"])?
+}
+pub fn ApiError.decode(v:str)->ApiError fails {std.json.Bad,wood.api.wire.WireError}{ApiError.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn ApiError.encode(v:ApiError)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Transport-independent provider error envelope, also used by native stream
+/// errors. A missing request ID is distinct from null and an empty string.
+pub struct ErrorResponse {
+    pub error:ApiError
+    pub request_id:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ErrorResponse.new(error:ApiError)->ErrorResponse{ErrorResponse{error:error.clone()}}
+pub fn ErrorResponse.from_value(v:std.json.Value)->ErrorResponse fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="error"{fail .WrongProtocol{expected:"error"}}
+    ErrorResponse{error:ApiError.from_value(wood.api.wire.required_kind(v,"error",.Object)?)?,request_id:wood.api.wire.field_string(v,"request_id")?,extensions:wood.api.wire.Extensions.from_object(v,["type","error","request_id"])?}
+}
+pub fn ErrorResponse.to_value(v:ErrorResponse)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();b.push("type",.Str{value:"error"});b.push("error",v.error.to_value()?)
+    match v.request_id{.Unchanged=>{},.Clear=>b.push("request_id",.Null),.Set{value}=>b.push("request_id",.Str{value:value.clone()})}
+    v.extensions.merge(b.finish(),["type","error","request_id"])?
+}
+pub fn ErrorResponse.decode(v:str)->ErrorResponse fails {std.json.Bad,wood.api.wire.WireError}{ErrorResponse.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn ErrorResponse.encode(v:ErrorResponse)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

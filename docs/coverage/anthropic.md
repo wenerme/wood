@@ -255,3 +255,10 @@ The pinned SDK's user_profile_id and workspace_id are HTTP headers, not JSON
 body fields; no body coverage or credential handling is claimed. Thirteen
 reviewed canonical SDK sites were added or upgraded with native and portable
 fixture evidence.
+
+The nine pinned shared API error categories now use native open error DTOs
+and an envelope preserving future categories and extensions. Legacy raw
+and stream error representations reuse canonical validation through typed
+adapters, while collector faults preserve their existing wire behavior.
+Forty-six new SDK sites and two previous partial sites are independently
+verified; this does not implement retry decisions or provider requests.
