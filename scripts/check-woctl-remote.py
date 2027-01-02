@@ -129,6 +129,12 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
         run(*method_args,'--schema','unknown',code=2)
         run('service','type','method','builtin.retry','missing',code=2)
         run('--context','invalid-http','service','type','method','remote','anything',code=2,auth=False)
+        validate_args=('service','type','validate','builtin.retry','delay')
+        assert json.loads(run(*validate_args,'--input','{"attempt":3}'))=={'valid':True}
+        assert json.loads(run(*validate_args,'--output','-',input_bytes=b'{"delay_ms":0}'))=={'valid':True}
+        run(*validate_args,'--input','{"attempt":-1}',code=2,expected_error={'code':'schema_mismatch','instancePath':'/attempt','schemaPath':'/properties/attempt/minimum','keyword':'minimum'})
+        run(*validate_args,'--input','{}','--output','-',code=2)
+        run('--context','invalid-http','service','type','validate','remote','anything','--input','-',code=2,auth=False)
         assert not requests
         run('service','type','info','builtin.retry','--schema','--methods',code=2)
         assert json.loads(run('--context','loopback','service','type','info','remote'))=={'id':'remote'}

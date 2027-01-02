@@ -28,6 +28,8 @@ test "typed shell command notifications preserve distinct direction and indexes"
     }
     let omitted=r#"{"type":"response.shell_call_command.delta","command_index":0,"output_index":0,"sequence_number":0,"delta":""}"#
     let empty=r#"{"type":"response.shell_call_command.delta","command_index":0,"output_index":0,"sequence_number":0,"delta":"","obfuscation":""}"#
+    let explicit=ShellCommandEvent.new(0,0,0,.Delta{delta:"",obfuscation:.Set{value:""}})
+    assert explicit.encode()?==empty
     let read_omitted=ShellCommandEvent.decode(omitted)?
     let read_empty=ShellCommandEvent.decode(empty)?
     let .Delta{obfuscation:missing,..}=read_omitted.payload else{assert false;return}
@@ -65,6 +67,8 @@ test "typed shell output notifications preserve channel patch and full observed 
         assert event.sequence()?==.Some(observed.sequence_number)&&event.encode()?==raw
         assert FunctionStreamEvent.decode(raw)? is .Opaque{..}
     }
+    let opposite=ShellOutputEvent.new(0,"fixture",0,0,.Delta{delta:ShellOutputDelta{stderr:.Set{value:"fixture"},stdout:.Clear}})
+    assert opposite.encode()?==r#"{"type":"response.shell_call_output_content.delta","command_index":0,"item_id":"fixture","output_index":0,"sequence_number":0,"delta":{"stderr":"fixture","stdout":null}}"#
     let sparse=r#"{"type":"response.shell_call_output_content.delta","command_index":0,"item_id":"fixture","output_index":0,"sequence_number":0,"delta":{}}"#
     let ds=ShellOutputEvent.decode(sparse)?
     let .Delta{delta:empty}=ds.payload else{assert false;return}

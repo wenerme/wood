@@ -85,6 +85,17 @@ inspection. No discover/call request, generated input example or
 authorization inference occurs. Use `service describe NAME --method METHOD`
 when actual instance discovery is needed instead.
 
+Validate a sample using only the declared static method contract:
+`service type validate builtin.retry delay --input '{"attempt":3}'` or
+`service type validate builtin.retry delay --output '{"delay_ms":0}'`.
+As with instance validation, the default input is `{}`, output selection is
+exclusive with input, and `-` reads one bounded JSON sample from stdin.
+The selected type must declare the method; invalid declarations fail
+before stdin is read. This is structural validation under the supported
+JSON Schema subset, not a guarantee of typed decoding, invocation, access,
+or agreement with a live instance. No service route or request is created.
+
+
 The local source is `local-catalog`; a selected remote context is
 `remote-config`. Its list describes only explicitly configured
 `remote_service` metadata, not a discovered remote global inventory.

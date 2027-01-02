@@ -80,6 +80,7 @@ priv enum ServiceTypeView {
     ConfigurationSchema
     Methods
     Method { name:str,part:DescriptionPart }
+    Validate {name:str,part:ValidationPart,sample:str}
 }
 
 priv fn show_service_type(catalog:wood.service.Catalog,selected:wood.config.SelectedContext,environment:std.sys.EnvMap,
@@ -105,6 +106,13 @@ priv fn show_service_type(catalog:wood.service.Catalog,selected:wood.config.Sele
             let .Some(result)=exported else {return service_failure(true,"failed: invalid definition",1u8)?}
             let .Some(document)=result else {return usage_error("service type has no declared method contracts")?}
             line(document.encode())?
+        },
+        .Validate{name,part,sample}=>{
+            if registered.declared_operations.is_none(){return usage_error("service type has no declared method contracts")?}
+            let found:Option<Option<wood.service.Operation>>=try registered.find_declared_operation(name)
+            let .Some(result)=found else {return service_failure(true,"failed: invalid definition",1u8)?}
+            let .Some(operation)=result else {return usage_error("unknown service type method")?}
+            return validate_static_sample(operation,part,sample)?
         },
         .Method{name,part}=>{
             if registered.declared_operations.is_none(){return usage_error("service type has no declared method contracts")?}
