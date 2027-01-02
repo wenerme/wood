@@ -1,0 +1,129 @@
+namespace wood.jsonschema
+
+priv fn property_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+test "pinned official local unevaluatedProperties vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/unevaluatedProperties.json,
+    // 37 modern raw vectors with local coverage, separate schema-object
+    // locations/finite recursive references and non-object input, no
+    // cross-applicator annotation propagation or patternProperties.
+    // MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE.
+    property_case(r#"{"type":"object","unevaluatedProperties":true}"#,r#"{}"#,true)?
+    property_case(r#"{"type":"object","unevaluatedProperties":true}"#,r#"{"foo":"foo"}"#,true)?
+    property_case(r#"{"type":"object","unevaluatedProperties":{"type":"string","minLength":3}}"#,r#"{}"#,true)?
+    property_case(r#"{"type":"object","unevaluatedProperties":{"type":"string","minLength":3}}"#,r#"{"foo":"foo"}"#,true)?
+    property_case(r#"{"type":"object","unevaluatedProperties":{"type":"string","minLength":3}}"#,r#"{"foo":"fo"}"#,false)?
+    property_case(r#"{"type":"object","unevaluatedProperties":false}"#,r#"{}"#,true)?
+    property_case(r#"{"type":"object","unevaluatedProperties":false}"#,r#"{"foo":"foo"}"#,false)?
+    property_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"unevaluatedProperties":false}"#,r#"{"foo":"foo"}"#,true)?
+    property_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"unevaluatedProperties":false}"#,r#"{"foo":"foo","bar":"bar"}"#,false)?
+    property_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"additionalProperties":true,"unevaluatedProperties":false}"#,r#"{"foo":"foo"}"#,true)?
+    property_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"additionalProperties":true,"unevaluatedProperties":false}"#,r#"{"foo":"foo","bar":"bar"}"#,true)?
+    property_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"additionalProperties":{"type":"string"},"unevaluatedProperties":false}"#,r#"{"foo":"foo"}"#,true)?
+    property_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"additionalProperties":{"type":"string"},"unevaluatedProperties":false}"#,r#"{"foo":"foo","bar":"bar"}"#,true)?
+    property_case(r#"{"type":"object","properties":{"foo":{"type":"string"}},"not":{"not":{"properties":{"bar":{"const":"bar"}},"required":["bar"]}},"unevaluatedProperties":false}"#,r#"{"foo":"foo","bar":"bar"}"#,false)?
+    property_case(r#"{"allOf":[{"properties":{"foo":true}},{"unevaluatedProperties":false}]}"#,r#"{"foo":1}"#,false)?
+    property_case(r#"{"allOf":[{"unevaluatedProperties":false},{"properties":{"foo":true}}]}"#,r#"{"foo":1}"#,false)?
+    property_case(r#"{"type":"object","properties":{"foo":{"type":"object","properties":{"bar":{"type":"string"}},"unevaluatedProperties":false}},"anyOf":[{"properties":{"foo":{"properties":{"faz":{"type":"string"}}}}}]}"#,r#"{"foo":{"bar":"test"}}"#,true)?
+    property_case(r#"{"type":"object","properties":{"foo":{"type":"object","properties":{"bar":{"type":"string"}},"unevaluatedProperties":false}},"anyOf":[{"properties":{"foo":{"properties":{"faz":{"type":"string"}}}}}]}"#,r#"{"foo":{"bar":"test","faz":"test"}}"#,false)?
+    property_case(r#"{"type":"object","allOf":[{"properties":{"foo":true},"unevaluatedProperties":false}],"anyOf":[{"properties":{"bar":true}}]}"#,r#"{"foo":1,"bar":1}"#,false)?
+    property_case(r#"{"type":"object","allOf":[{"properties":{"foo":true},"unevaluatedProperties":false}],"anyOf":[{"properties":{"bar":true}}]}"#,r#"{"foo":1}"#,true)?
+    property_case(r#"{"type":"object","allOf":[{"properties":{"foo":true},"unevaluatedProperties":false}],"anyOf":[{"properties":{"bar":true}}]}"#,r#"{"bar":1}"#,false)?
+    property_case(r#"{"type":"object","allOf":[{"properties":{"foo":true}}],"anyOf":[{"properties":{"bar":true},"unevaluatedProperties":false}]}"#,r#"{"foo":1,"bar":1}"#,false)?
+    property_case(r#"{"type":"object","allOf":[{"properties":{"foo":true}}],"anyOf":[{"properties":{"bar":true},"unevaluatedProperties":false}]}"#,r#"{"foo":1}"#,false)?
+    property_case(r#"{"type":"object","allOf":[{"properties":{"foo":true}}],"anyOf":[{"properties":{"bar":true},"unevaluatedProperties":false}]}"#,r#"{"bar":1}"#,true)?
+    property_case(r#"{"type":"object","properties":{"x":{"$ref":"\u0023"}},"unevaluatedProperties":false}"#,r#"{}"#,true)?
+    property_case(r#"{"type":"object","properties":{"x":{"$ref":"\u0023"}},"unevaluatedProperties":false}"#,r#"{"x":{}}"#,true)?
+    property_case(r#"{"type":"object","properties":{"x":{"$ref":"\u0023"}},"unevaluatedProperties":false}"#,r#"{"x":{},"y":{}}"#,false)?
+    property_case(r#"{"type":"object","properties":{"x":{"$ref":"\u0023"}},"unevaluatedProperties":false}"#,r#"{"x":{"x":{}}}"#,true)?
+    property_case(r#"{"type":"object","properties":{"x":{"$ref":"\u0023"}},"unevaluatedProperties":false}"#,r#"{"x":{"x":{},"y":{}}}"#,false)?
+    property_case(r#"{"type":"object","properties":{"x":{"$ref":"\u0023"}},"unevaluatedProperties":false}"#,r#"{"x":{"x":{"x":{}}}}"#,true)?
+    property_case(r#"{"type":"object","properties":{"x":{"$ref":"\u0023"}},"unevaluatedProperties":false}"#,r#"{"x":{"x":{"x":{},"y":{}}}}"#,false)?
+    property_case(r#"{"unevaluatedProperties":false}"#,r#"true"#,true)?
+    property_case(r#"{"unevaluatedProperties":false}"#,r#"123"#,true)?
+    property_case(r#"{"unevaluatedProperties":false}"#,r#"1"#,true)?
+    property_case(r#"{"unevaluatedProperties":false}"#,r#"[]"#,true)?
+    property_case(r#"{"unevaluatedProperties":false}"#,r#""foo""#,true)?
+    property_case(r#"{"unevaluatedProperties":false}"#,r#"null"#,true)?
+}
+
+test "local property coverage is independent of name assertions and keyword order" {
+    property_case(r#"{"unevaluatedProperties":false,"properties":{"id":{"type":"integer"}}}"#,r#"{"id":0}"#,true)?
+    property_case(r#"{"unevaluatedProperties":false,"properties":{"id":{"type":"integer"}}}"#,r#"{"id":0,"x":null}"#,false)?
+    property_case(r#"{"required":["id"],"unevaluatedProperties":false}"#,r#"{"id":0}"#,false)?
+    property_case(r#"{"propertyNames":{"type":"string"},"unevaluatedProperties":false}"#,r#"{"id":0}"#,false)?
+    property_case(r#"{"dependentRequired":{"id":["token"]},"properties":{"id":true},"unevaluatedProperties":false}"#,r#"{"id":null,"token":false}"#,false)?
+    property_case(r#"{"dependentRequired":{"id":["token"]},"properties":{"id":true,"token":true},"unevaluatedProperties":false}"#,r#"{"id":null,"token":false}"#,true)?
+    property_case(r#"{"unevaluatedProperties":{"type":"integer"},"properties":{"a":{"type":"string"}}}"#,r#"{"a":"x","b":1}"#,true)?
+    property_case(r#"{"unevaluatedProperties":{"type":"integer"},"properties":{"a":{"type":"string"}}}"#,r#"{"a":"x","b":false}"#,false)?
+    property_case(r#"{"properties":{"a":true},"additionalProperties":false,"unevaluatedProperties":true}"#,r#"{"a":0,"b":1}"#,false)?
+    property_case(r#"{"properties":{"a":true},"additionalProperties":{"type":"integer"},"unevaluatedProperties":false}"#,r#"{"a":"x","b":1}"#,true)?
+    property_case(r#"{"properties":{"a":true},"additionalProperties":{"type":"integer"},"unevaluatedProperties":false}"#,r#"{"a":"x","b":false}"#,false)?
+    property_case(r#"{"unevaluatedItems":false,"unevaluatedProperties":false,"properties":{"a":true},"prefixItems":[true]}"#,r#"{"a":0}"#,true)?
+    property_case(r#"{"unevaluatedItems":false,"unevaluatedProperties":false,"properties":{"a":true},"prefixItems":[true]}"#,r#"[0]"#,true)?
+    property_case(r#"{"unevaluatedItems":false,"unevaluatedProperties":false,"properties":{"a":true},"prefixItems":[true]}"#,r#"[0,1]"#,false)?
+    property_case(r#"{"unevaluatedItems":false,"unevaluatedProperties":false,"properties":{"a":true},"prefixItems":[true]}"#,r#"{"b":0}"#,false)?
+}
+
+test "local unevaluatedProperties is a recognized pointer and anchor location" {
+    property_case(r#"{"$defs":{"holder":{"unevaluatedProperties":{"type":"integer"}}},"$ref":"\u0023/$defs/holder/unevaluatedProperties"}"#,r#"1"#,true)?
+    property_case(r#"{"$defs":{"holder":{"unevaluatedProperties":{"type":"integer"}}},"$ref":"\u0023/$defs/holder/unevaluatedProperties"}"#,r#"false"#,false)?
+    property_case(r#"{"$defs":{"holder":{"unevaluatedProperties":{"$anchor":"remaining","const":9}}},"$ref":"\u0023remaining"}"#,r#"9"#,true)?
+    property_case(r#"{"$defs":{"holder":{"unevaluatedProperties":{"$anchor":"remaining","const":9}}},"$ref":"\u0023remaining"}"#,r#"0"#,false)?
+}
+
+test "local property subset rejects adjacent cross-schema annotation-producing keywords" {
+    for source in [
+        r#"{"allOf":[true],"unevaluatedProperties":false}"#,
+        r#"{"unevaluatedProperties":false,"anyOf":[true]}"#,
+        r#"{"oneOf":[true],"unevaluatedProperties":false}"#,
+        r#"{"if":true,"then":true,"unevaluatedProperties":false}"#,
+        r#"{"then":true,"unevaluatedProperties":false}"#,
+        r#"{"else":true,"unevaluatedProperties":false}"#,
+        r#"{"$ref":"\u0023","unevaluatedProperties":false}"#,
+        r#"{"dependentSchemas":{"x":true},"unevaluatedProperties":false}"#,
+    ] {
+        let schema=Schema.parse(source)?
+        let unsupported=try {check_schema(schema,100000u64)?;false} catch {
+            ValidationError.Unsupported{schema_path}=>schema_path=="/unevaluatedProperties",_=>?,
+        }
+        assert unsupported
+    }
+    let malformed=Schema.parse(r#"{"unevaluatedProperties":null}"#)?
+    let invalid=try {check_schema(malformed,100000u64)?;false} catch {ValidationError.InvalidSchema{schema_path}=>schema_path=="/unevaluatedProperties",_=>?}
+    assert invalid
+    let hidden=Schema.parse(r#"{"anyOf":[true,{"allOf":[true],"unevaluatedProperties":false}]}"#)?
+    let denied=try {check_schema(hidden,100000u64)?;false} catch {ValidationError.Unsupported{schema_path}=>schema_path=="/anyOf/1/unevaluatedProperties",_=>?}
+    assert denied
+    let patterns=Schema.parse(r#"{"unevaluatedProperties":false,"patternProperties":{"^x":true}}"#)?
+    let unavailable=try {check_schema(patterns,100000u64)?;false} catch {ValidationError.Unsupported{schema_path}=>schema_path=="/patternProperties",_=>?}
+    assert unavailable
+}
+
+test "local property authoring retains escaped target diagnostics and fail-closed work" {
+    let schema=Schema.with_property(Schema.typed(.Object),"known",Schema.boolean(true))?
+    let schema=Schema.with_unevaluated_properties(move schema,Schema.typed(.String))?
+    validate(schema,wood.json.parse(r#"{"known":0,"~/雪":"x"}"#)?,100000u64)?
+    let invalid=try {validate(schema,wood.json.parse(r#"{"known":0,"~/雪":false}"#)?,100000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/~0~1雪"&&schema_path=="/unevaluatedProperties/type"&&keyword=="type",_=>?,
+    }
+    assert invalid
+    let cycle=Schema.parse(r#"{"unevaluatedProperties":{"$ref":"\u0023/$defs/loop"},"$defs":{"loop":{"$ref":"\u0023/$defs/loop"}}}"#)?
+    let exhausted=try {validate(cycle,wood.json.parse(r#"{"x":1}"#)?,1000000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert exhausted
+    let prepared=prepare_schema(cycle,100000u64)?
+    let exhausted=try {validate_prepared(prepared,wood.json.parse(r#"{"x":1}"#)?,1000000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert exhausted
+    let finite=Schema.parse(r#"{"properties":{"known":true},"unevaluatedProperties":true}"#)?
+    let prepared=prepare_schema(finite,100000u64)?
+    let value=wood.json.parse(r#"{"known":1,"other":2}"#)?
+    validate_prepared(prepared,value,100000u64)?
+    assert (try {validate_prepared(prepared,value,prepared.admission_work()+1u64)?;false} catch {ValidationError.Limit=>true,_=>?})
+}

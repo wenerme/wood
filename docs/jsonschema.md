@@ -143,7 +143,8 @@ match or a structured `ValidationError`. The supported constraints are:
 - `minItems`/`maxItems`, `minProperties`/`maxProperties`,
   `minLength`/`maxLength`, and exact `uniqueItems`.
 - Match-count applicator `contains`, with `minContains` and `maxContains`,
-  plus local `unevaluatedItems` coverage (restricted combinations below).
+  plus local `unevaluatedItems` and `unevaluatedProperties` coverage
+  (restricted combinations below).
 - Logical applicators `allOf`, `anyOf`, `oneOf`, `not` and conditional
   `if`, `then`, `else`.
 - Bounded local `$ref` via root (`#`), recognized schema-location JSON Pointers
@@ -158,8 +159,8 @@ unsupported keyword inside an absent property fails with `Unsupported`. This
 is deliberately stricter than a general dialect implementation that can treat
 unknown vocabulary as annotations. External and non-schema-location references,
 resource IDs, dynamic anchors/references, legacy dependencies, format assertions,
-regex/patterns, legacy array-form items, additionalItems, unevaluatedProperties,
-cross-applicator unevaluatedItems and any other keyword are currently
+regex/patterns, legacy array-form items, additionalItems,
+cross-applicator unevaluatedItems/unevaluatedProperties and any other keyword are currently
 unsupported. Representation remains able to carry these keywords. Invalid
 keyword shapes return `InvalidSchema`. An invalid or duplicate member in
 a `type` array or `required` now points to its exact index (not the whole
@@ -188,7 +189,7 @@ budget. Unsupported, invalid-schema and limit errors are not negated or
 treated as a non-match. Keywords in different branches do not merge property
 sets: additionalProperties uses only its own schema object's properties.
 No cross-applicator unevaluatedProperties/unevaluatedItems annotation
-collection is provided; only the local array coverage subset below is supported.
+collection is provided; only the local array/object coverage subsets below are supported.
 
 ### Local references (bounded, self-contained)
 
@@ -204,7 +205,8 @@ names retain their identity. At each step from a schema object:
 - `allOf`, `anyOf`, `oneOf` and `prefixItems` consume a canonical
   zero-based array index. Empty, hyphen, leading-zero, overflowing and
   out-of-bounds index tokens are invalid.
-- `items`, `contains`, `unevaluatedItems`, `additionalProperties`, `propertyNames`, `not`,
+- `items`, `contains`, `unevaluatedItems`, `additionalProperties`,
+  `unevaluatedProperties`, `propertyNames`, `not`,
   `if`, `then`, `else` and `contentSchema` select a schema directly.
 
 The target must be a schema, not a map/array of schemas or arbitrary
@@ -389,7 +391,7 @@ Missing-dependent diagnostics identify the would-be member instance path
 and the trigger/list index in the schema; dependent subschemas report
 their actual recursive mismatch. Empty names, Unicode and JSON Pointer
 escaping retain exact semantics. Legacy `dependencies` and
-unevaluatedProperties remain unsupported. These keywords can be authored
+cross-applicator unevaluatedProperties remain unsupported. These keywords can be authored
 with the existing `Schema.with_keyword` representation API.
 
 52 selected modern official raw vectors from pinned
@@ -907,7 +909,7 @@ The bounded validator **rejects** `unevaluatedItems` when adjacent to
 `dependentSchemas`. Those same-instance cross-schema combinations need
 annotation collection that Wood does not implement. This conservative
 restriction applies even when a particular combination would be harmless.
-`unevaluatedProperties` remains unsupported. This is not general annotation
+Local `unevaluatedProperties` is covered separately below. This is not general annotation
 processing and does not expose evaluated-index output. Schema-location
 pointers and static anchor search can identify a supported
 `unevaluatedItems` subschema using the existing root-only resource model.
@@ -927,3 +929,57 @@ instance locations and pointer/anchor targets. Cross-applicator refusal,
 malformed/unvisited subschemas, canonical diagnostics and Limit under
 recursive contains are separate Wood tests. No external resource retrieval
 or generic annotation engine is introduced.
+
+
+### Local unevaluated object properties (explicit subset)
+
+Draft 2020-12 [Core §11.3](https://json-schema.org/draft/2020-12/json-schema-core#section-11.3)
+defines `unevaluatedProperties` as applying a schema to object member
+values not covered by other successful applicators. Wood supports the
+local same-schema case: adjacent `properties` covers each existing
+member whose decoded name appears in that map, and explicit
+`additionalProperties` covers all otherwise unhandled local members.
+The remaining members are checked against the `unevaluatedProperties`
+subschema after all ordinary sibling assertions succeed, independent of
+keyword order. Non-object instances are unaffected. `required`,
+`dependentRequired`, `propertyNames` and successful negation do not
+contribute evaluated-member coverage.
+
+For example, the following allows a known `id` and requires string
+values for additional members:
+
+```json
+{
+  "properties": {"id": {"type": "integer"}},
+  "unevaluatedProperties": {"type": "string"}
+}
+```
+
+Use `Schema.with_unevaluated_properties(move schema, nested)` for
+typed authoring. Instance and schema diagnostic paths continue to identify
+the actual remaining member and its subschema. Local pointer resolution
+and static anchor search recognize the keyword's subschema.
+The implementation uses the shared schema budget and recursion depth,
+charges name lookups and escaped-path construction, and allocates no
+global evaluated-member set.
+
+The same conservative local restriction as unevaluatedItems applies:
+adjacent `allOf`, `anyOf`, `oneOf`, `if`, `then`, `else`,
+`$ref` or `dependentSchemas` combined with
+`unevaluatedProperties` fails preflight as Unsupported. Pattern-based
+coverage remains unsupported because `patternProperties` is not admitted.
+These restrictions apply even when specific combinations would be harmless.
+Separate nested local schemas may still use their own supported coverage;
+they do not see annotations from siblings, cousin schemas, outer schema
+objects, or evaluations at other instance locations. This is not general
+annotation collection, and it never loads external resources.
+
+Independent jsonschema 4.26.0 comparison covers 37 pinned raw vectors from
+[unevaluatedProperties.json at 8f7e745](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/unevaluatedProperties.json)
+and 19 Wood controls, including adjacency, cousin/uncle isolation,
+finite recursive refs, member-name assertions, escaped diagnostic paths,
+pointer/anchor targets and non-object instances, with zero external
+retrieval. Cross-applicator refusal, malformed subschema, unsupported
+patternProperties, work exhaustion and prepared-schema reuse are tested
+separately. No unsupported combination is silently accepted as if these
+were complete Draft 2020-12 annotation semantics.
