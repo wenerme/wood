@@ -268,3 +268,11 @@ and configuration fields using the existing cache, caller and examples
 codecs. Inert history fixtures exercise running and completed tool results
 without executing storage, scheduling or waiting. Twenty-three new reviewed
 SDK sites have independent typed and portable codec evidence.
+
+Four documented versioned client-tool declarations (one shell declaration
+and three text-editor versions) now have native typed configuration and
+exact version/name semantics. Earlier variants retain opaque extensions,
+latest editor supports its documented nullable character limit, and future
+tags stay open. These are inert protocol declarations, not command or file
+execution. Sixty-one additional SDK sites have independently verified
+Native and WASM evidence.

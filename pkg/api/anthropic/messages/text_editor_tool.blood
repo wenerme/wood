@@ -1,0 +1,43 @@
+namespace wood.api.anthropic.messages
+
+/// Version identifiers determine the native literal name and field shape.
+@derive(Copy,std.Eq)
+pub enum TextEditorToolVersion { V20250124,V20250429,V20250728 }
+priv fn text_editor_version(v:str)->Option<TextEditorToolVersion>{
+    match v{"text_editor_20250124"=>.Some(.V20250124),"text_editor_20250429"=>.Some(.V20250429),"text_editor_20250728"=>.Some(.V20250728),_=>.None}
+}
+pub fn TextEditorToolVersion.wire(v:TextEditorToolVersion)->str{
+    match v{.V20250124=>"text_editor_20250124",.V20250429=>"text_editor_20250429",.V20250728=>"text_editor_20250728"}
+}
+pub fn TextEditorToolVersion.name(v:TextEditorToolVersion)->str{
+    match v{.V20250124=>"str_replace_editor",_=>"str_replace_based_edit_tool"}
+}
+/// Provider tool declaration only, not editing or file access. The latest
+/// pinned version owns max_characters; an older version may retain that key
+/// as an unknown extension but must not encode it as a typed field.
+pub struct TextEditorTool {
+    pub version:TextEditorToolVersion
+    pub options:ClientToolOptions = ClientToolOptions{}
+    pub max_characters:std.FieldPatch<u64> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn TextEditorTool.new(version:TextEditorToolVersion)->TextEditorTool{TextEditorTool{version}}
+priv fn text_editor_tool_keys(v:TextEditorToolVersion)->Vec<str>{
+    if v==.V20250728{["type","name","allowed_callers","cache_control","defer_loading","input_examples","strict","max_characters"]}
+    else{["type","name","allowed_callers","cache_control","defer_loading","input_examples","strict"]}
+}
+pub fn TextEditorTool.from_value(v:std.json.Value)->TextEditorTool fails {wood.api.wire.WireError}{
+    let .Some(version)=text_editor_version(wood.api.wire.required_string(v,"type")?) else{fail .WrongProtocol{expected:"known text editor declaration"}}
+    if wood.api.wire.required_string(v,"name")?!=version.name(){fail .WrongProtocol{expected:version.name()}}
+    let max_characters:std.FieldPatch<u64> = if version==.V20250728{wood.api.wire.field_u64(v,"max_characters")?}else{.Unchanged}
+    TextEditorTool{version,options:read_client_tool_options(v)?,max_characters,extensions:wood.api.wire.Extensions.from_object(v,text_editor_tool_keys(version))?}
+}
+pub fn TextEditorTool.to_value(v:TextEditorTool)->std.json.Value fails {wood.api.wire.WireError}{
+    if v.version!=.V20250728&& !(v.max_characters is .Unchanged){fail .WrongType{field:"max_characters",expected:"text_editor_20250728 only"}}
+    let b=std.json.object();b.push("type",.Str{value:v.version.wire()});b.push("name",.Str{value:v.version.name()})
+    put_client_tool_options(mut b,v.options)?
+    put_count(mut b,"max_characters",v.max_characters)
+    v.extensions.merge(b.finish(),text_editor_tool_keys(v.version))?
+}
+pub fn TextEditorTool.decode(v:str)->TextEditorTool fails {std.json.Bad,wood.api.wire.WireError}{TextEditorTool.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn TextEditorTool.encode(v:TextEditorTool)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
