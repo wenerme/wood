@@ -311,3 +311,23 @@ members as a oneof; tolerant decoding retains both, and the explicit
 validate_choice checks at most one known concrete mode without changing
 existing mode validation. No model lookup, route selection, execution,
 default preference or provider model admission is inferred.
+
+Structured output authoring reuses wood.jsonschema.Schema without introducing
+a second representation of the JSON Schema dialect. SDK bbd1aae3
+GenerateContentConfig.response_json_schema is Any; both converters
+(lines 1314,1534) delegate to t_json_schema, an identity function in
+_transformers.py line 1460. Native Vertex v1 content.proto blob
+8896ce3e1fad4e0599f05ba5e7db1403dc8f1406 declares protobuf Value and separates
+responseSchema (Google OpenAPI subset). Therefore the native wire Value
+remains authoritative. with_response_json_schema moves a Wood-authored
+schema DOM directly into that field; typed_response_json_schema explicitly
+projects the object/boolean representation or reports its structural error.
+Unknown keywords, provider propertyOrdering and exact numeric lexemes survive.
+Non-schema values or duplicate nested keys that the strict representation
+cannot admit still pass through the tolerant native codec rather than being
+rewritten. validate_output_schema_choice optionally checks the documented
+schema alternatives and application/json MIME pairing; it does not change
+or infer settings, validate provider-specific keyword support, or execute a
+request. The independent consumer requires only capability-free Wood
+packages. This is reusable JSON Schema authoring/projection, not a claim of
+complete typed coverage of the distinct native OpenAPI Schema dialect.

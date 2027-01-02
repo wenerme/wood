@@ -1,0 +1,66 @@
+namespace wood.api.google.generate_content
+
+test "structured output authors an independent JSON Schema and uses its actual native wire member" {
+    let base=wood.jsonschema.Schema.typed(.Object).with_property("result",wood.jsonschema.Schema.typed(.String))?
+    let score=wood.jsonschema.Schema.typed(.Number).with_minimum(std.json.Number{text:"1.00e-4"})?
+    let fields=base.with_property("score",move score)?
+    let required=fields.with_required(["result"])?
+    let schema=required.with_additional_properties(wood.jsonschema.Schema.boolean(false))?
+    let cfg=GenerationConfig.new()
+    cfg.response_mime_type=.Set{value:"application/json"}
+    let authored=cfg.with_response_json_schema(move schema)
+    authored.validate_output_schema_choice()?
+    authored.validate_mode(.Mldev)?;authored.validate_mode(.Vertex)?
+    let request=Request{contents:[Content.new([Part.new_text("fixture")])],generation_config:.Set{value:move authored},extensions:wood.api.wire.Extensions.empty()}
+    let expected=r#"{"contents":[{"parts":[{"text":"fixture"}]}],"generationConfig":{"responseMimeType":"application/json","responseJsonSchema":{"type":"object","properties":{"result":{"type":"string"},"score":{"type":"number","minimum":1.00e-4}},"required":["result"],"additionalProperties":false}}}"#
+    assert request.encode()?==expected
+    let round=Request.decode(expected)?
+    let .Set{value:config}=round.generation_config else {assert false;return}
+    let .Set{value:typed}=config.typed_response_json_schema()? else {assert false;return}
+    let schema_expected=r#"{"type":"object","properties":{"result":{"type":"string"},"score":{"type":"number","minimum":1.00e-4}},"required":["result"],"additionalProperties":false}"#
+    assert typed.encode()==schema_expected && config.response_schema is .Unchanged
+    assert round.encode()?==expected && round.to_wire_request()?.encode()==expected
+}
+test "typed structured projection preserves absence null boolean and exact provider extension data" {
+    let missing=GenerationConfig.new()
+    assert missing.typed_response_json_schema()? is .Unchanged
+    let cleared=GenerationConfig.decode(r#"{"responseJsonSchema":null}"#)?
+    assert cleared.typed_response_json_schema()? is .Clear
+    let empty=GenerationConfig.new().with_response_json_schema(wood.jsonschema.Schema.boolean(false))
+    assert empty.encode()?==r#"{"responseJsonSchema":false}"#
+    let round=GenerationConfig.decode(empty.encode()?)?
+    let .Set{value:schema}=round.typed_response_json_schema()? else {assert false;return}
+    assert schema.encode()=="false"
+    let raw=r#"{"responseMimeType":"application/json","responseJsonSchema":{"type":"object","propertyOrdering":["雪"],"properties":{"雪":{"type":"number","vendor":1.00e100}},"custom":false},"future":1.00e99}"#
+    let cfg=GenerationConfig.decode(raw)?
+    let .Set{value:typed}=cfg.typed_response_json_schema()? else {assert false;return}
+    assert typed.encode()==r#"{"type":"object","propertyOrdering":["雪"],"properties":{"雪":{"type":"number","vendor":1.00e100}},"custom":false}"#
+    let edited=typed.with_title("fixture")?
+    let next=cfg.with_response_json_schema(move edited)
+    assert next.encode()?==r#"{"responseMimeType":"application/json","responseJsonSchema":{"type":"object","propertyOrdering":["雪"],"properties":{"雪":{"type":"number","vendor":1.00e100}},"custom":false,"title":"fixture"},"future":1.00e99}"#
+}
+test "structured projection errors and explicit choice checks never narrow tolerant native decoding" {
+    for raw in [r#"{"responseJsonSchema":[1]}"#,r#"{"responseJsonSchema":"future"}"#,r#"{"responseJsonSchema":{"vendor":{"dup":0,"dup":false}}}"#]{
+        let cfg=GenerationConfig.decode(raw)?
+        assert cfg.encode()?==raw
+        let schema:Option<std.FieldPatch<wood.jsonschema.Schema>> = try cfg.typed_response_json_schema()
+        assert schema is .None
+    }
+    for raw in [
+        r#"{"responseSchema":{},"responseJsonSchema":false,"responseMimeType":"application/json"}"#,
+        r#"{"responseJsonSchema":{}}"#,
+        r#"{"responseSchema":{},"responseMimeType":null}"#,
+        r#"{"responseJsonSchema":{},"responseMimeType":"text/plain"}"#
+    ]{
+        let cfg=GenerationConfig.decode(raw)?
+        assert (try cfg.validate_output_schema_choice()).is_err()
+    }
+    let legacy=GenerationConfig.decode(r#"{"responseMimeType":"application/json","responseSchema":{"type":"OBJECT"},"responseJsonSchema":null}"#)?
+    legacy.validate_output_schema_choice()?
+    let nulls=GenerationConfig.decode(r#"{"responseSchema":null,"responseJsonSchema":null}"#)?
+    nulls.validate_output_schema_choice()?
+    let original=GenerationConfig.decode(r#"{"responseSchema":{"type":"OBJECT"}}"#)?
+    let next=original.with_response_json_schema(wood.jsonschema.Schema.typed(.Object))
+    assert next.response_schema is .Set{..}
+    assert (try next.validate_output_schema_choice()).is_err()
+}

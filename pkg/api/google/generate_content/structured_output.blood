@@ -1,0 +1,38 @@
+namespace wood.api.google.generate_content
+
+/// Author standard JSON Schema with the existing Wood representation, then
+/// move its authoritative DOM directly to the native protobuf Value field.
+/// Do not rewrite Google's distinct OpenAPI responseSchema, MIME setting,
+/// provider extension keywords or existing generation configuration.
+pub fn GenerationConfig.with_response_json_schema(move cfg:GenerationConfig,move schema:wood.jsonschema.Schema)->GenerationConfig{
+    cfg.response_json_schema=.Set{value:wood.jsonschema.Schema.into_value(move schema)}
+    cfg
+}
+
+/// Explicit JSON Schema representation projection. The general native wire
+/// Value remains authoritative, preserving even documents not admitted by
+/// wood.jsonschema (non-schema scalars or duplicate nested object keys).
+/// Asking for a typed schema reports its structural error instead of
+/// silently dropping or rewriting wire content; presence is unchanged.
+pub fn GenerationConfig.typed_response_json_schema(v:GenerationConfig)->std.FieldPatch<wood.jsonschema.Schema> fails {wood.jsonschema.Error}{
+    match v.response_json_schema{
+        .Unchanged=>.Unchanged,
+        .Clear=>.Clear,
+        .Set{value}=>.Set{value:wood.jsonschema.Schema.from_value(value.clone())?}
+    }
+}
+
+/// Opt-in documented pairing and media type check. The two native schema
+/// dialects are alternatives, and schema output requires application/json.
+/// No schema-subset validation, keyword rewriting, model eligibility or
+/// provider execution is implied. Tolerant codecs remain independent.
+pub fn GenerationConfig.validate_output_schema_choice(v:GenerationConfig) fails {wood.api.wire.WireError}{
+    if v.response_schema is .Set{..} && v.response_json_schema is .Set{..}{
+        fail .WrongProtocol{expected:"responseSchema or responseJsonSchema, not both"}
+    }
+    if v.response_schema is .Set{..} || v.response_json_schema is .Set{..}{
+        if v.response_mime_type!=(.Set{value:"application/json"}){
+            fail .WrongProtocol{expected:"application/json responseMimeType with output schema"}
+        }
+    }
+}

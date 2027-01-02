@@ -26,7 +26,7 @@ pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError} {
 pub fn wood_google_generation_config_probe()->u32 {let ok:Option<bool> = try all_probes();if ok==.Some(true){1u32}else{0u32}}
 test "external typed generationConfig authored native and decoded" {assert probe()?}
 
-priv fn all_probes()->bool fails {std.json.Bad,wood.api.wire.WireError}{probe()? && thinking_probe()? && routing_probe()?}
+priv fn all_probes()->bool fails {std.json.Bad,wood.api.wire.WireError,wood.jsonschema.Error}{probe()? && thinking_probe()? && routing_probe()? && structured_probe()?}
 priv fn thinking_probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
     let thinking=wood.api.google.generate_content.ThinkingConfig{include_thoughts:.Set{value:false},thinking_budget:.Set{value:-1},thinking_level:.Set{value:.XHigh}}
     let config=wood.api.google.generate_content.GenerationConfig.new()
@@ -53,3 +53,16 @@ priv fn routing_probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
     config.encode()?==expected && round.encode()?==expected && m.model_name==.Set{value:"fixture-model"}
 }
 test "external typed Vertex generationConfig routing declaration" {assert routing_probe()?}
+
+priv fn structured_probe()->bool fails {std.json.Bad,wood.api.wire.WireError,wood.jsonschema.Error}{
+    let schema=wood.jsonschema.Schema.typed(.Object).with_property("answer",wood.jsonschema.Schema.typed(.String))?.with_required(["answer"])?
+    let config=wood.api.google.generate_content.GenerationConfig.new()
+    config.response_mime_type=.Set{value:"application/json"}
+    let authored=config.with_response_json_schema(move schema)
+    authored.validate_output_schema_choice()?
+    let expected=r#"{"responseMimeType":"application/json","responseJsonSchema":{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}}"#
+    let round=wood.api.google.generate_content.GenerationConfig.decode(expected)?
+    let .Set{value:typed}=round.typed_response_json_schema()? else {return false}
+    authored.encode()?==expected && round.encode()?==expected && typed.encode()==r#"{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}"#
+}
+test "external typed structured output authoring and projection" {assert structured_probe()?}
