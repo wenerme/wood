@@ -128,3 +128,21 @@ pub fn incoming_call_fixture()->bool fails {std.json.Bad,wood.service.Error} {
         result.encode()==r#"{"start":18446744073709551613,"end_exclusive":18446744073709551615,"has_more":false}"#
     }
 }
+
+/// Portable host receives an ordinary synthetic response and can inspect a
+/// reduced status without consuming or exposing its private body.
+pub fn response_diagnostic_fixture()->bool fails {wood.service.Error} {
+    let config=wood.service.remote.Config.new("https://fixture.test/api",.None)
+    let goal:wood.service.remote.Goal=.Describe{name:"page"}
+    let session=wood.service.remote.Session.new(config,goal)?
+    if !session.issue(1u64){return false}
+    let response=wood.req.Response{status:503u16,headers:[],body:std.bytes.of_str("private synthetic failure")}
+    if !session.resume(1u64,.Some(response)){return false}
+    let .Some(diagnostic)=session.response_diagnostic() else {return false}
+    diagnostic.phase==.Describe && diagnostic.reason==.HttpStatus{status:503u16} &&
+        session.outcome() is .Some(.Failed{describe:true}) && session.pending().is_none()
+}
+
+test "external host can inspect reduced typed response diagnostics in portable code" {
+    assert response_diagnostic_fixture()?
+}
