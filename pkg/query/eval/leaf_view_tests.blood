@@ -1,0 +1,41 @@
+namespace wood.query.eval
+
+priv fn leaf()->wood.query.expr.Operand {
+    .Field{path:wood.query.expr.Path.new(["outer","leaf"])}
+}
+
+test "borrowed leaf checks preserve null boolean and non-scalar behavior" {
+    let is_nil=compile(.IsNull{operand:leaf(),negate:false})?
+    let is_true=compile(.IsBoolean{operand:leaf(),value:true,negate:false})?
+    let equals=compile(.Compare{op:.Eq,left:leaf(),right:.Literal{value:.Bool{value:true}}})?
+    for pair in [
+        (r#"{}"#,true,false),
+        (r#"{"outer":null}"#,true,false),
+        (r#"{"outer":[]}"#,true,false),
+        (r#"{"outer":{"leaf":null}}"#,true,false),
+        (r#"{"outer":{"leaf":true}}"#,false,true),
+        (r#"{"outer":{"leaf":false}}"#,false,false),
+        (r#"{"outer":{"leaf":{"opaque":[1,2,3,4,5],"n":184467440737095516160.00}}}"#,false,false),
+    ] {
+        let (raw,nil,truth)=pair
+        let row=wood.json.parse(raw)?
+        assert is_nil.matches(row)?==nil
+        assert is_true.matches(row)?==truth
+        assert row.encode()==raw
+    }
+    let object=wood.json.parse(r#"{"outer":{"leaf":{"opaque":[1,2,3,4,5]}}}"#)?
+    assert (try {let _=equals.matches(object)?;false} catch {Error.NonScalar=>true,_=>?})
+    let duplicate=wood.json.parse(r#"{"outer":{"leaf":null,"leaf":true}}"#)?
+    assert (try {let _=is_nil.matches(duplicate)?;false} catch {Error.DuplicateField{name}=>name=="leaf",_=>?})
+    assert (try {let _=is_true.matches(duplicate)?;false} catch {Error.DuplicateField{name}=>name=="leaf",_=>?})
+}
+
+test "raw final leaf remains owned for collection evaluation and public resolve" {
+    let source=wood.json.parse(r#"{"outer":{"leaf":[1,"雪",null,1.00e+2]}}"#)?
+    let length=compile(.Compare{op:.Eq,left:.Length{operand:Box.new(leaf())},right:.Literal{value:.Number{value:4.0}}})?
+    assert length.matches(source)?
+    let resolved=resolve(source,wood.query.expr.Path.new(["outer","leaf"]))?
+    let .Value{value}=resolved else {assert false;return}
+    assert value.encode()==r#"[1,"雪",null,1.00e+2]"#
+    assert source.encode()==r#"{"outer":{"leaf":[1,"雪",null,1.00e+2]}}"#
+}

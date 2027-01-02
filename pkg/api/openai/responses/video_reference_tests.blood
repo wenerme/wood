@@ -1,0 +1,68 @@
+namespace wood.api.openai.responses
+
+test "typed native client and hosted video identifiers construct a user request" {
+    let marker = PromptCacheBreakpoint.new()
+    marker.ttl = .Set {value: .ThirtyMinutes}
+    let client = VideoReference.Client {video_id: "fixture_video", prompt_cache_breakpoint: .Set {value: marker}}
+    let hosted = VideoReference.Hosted {file_id: "fixture_file", prompt_cache_breakpoint: .Clear}
+    client.validate_param_shape()?
+    hosted.validate_param_shape()?
+    let request = CreateRequest.new()
+    request.model = .Set {value: "fixture"}
+    request.input = .Set {value: .Items {items: [.Message {value: InputMessage.new("user", .Parts {parts: [.VideoReference {value: client}, .VideoReference {value: hosted}]})}]}}
+    let golden = r#"{"input":[{"role":"user","content":[{"type":"input_video_reference","execution":"client","video_id":"fixture_video","prompt_cache_breakpoint":{"mode":"explicit","ttl":"30m"}},{"type":"input_video_reference","execution":"server","file_id":"fixture_file","prompt_cache_breakpoint":null}]}],"model":"fixture"}"#
+    assert request.encode()? == golden
+    let decoded = CreateRequest.decode(golden)?
+    let .Set {value: .Items {items}} = decoded.input else { assert false; return }
+    let .Message {value: message} = items[0] else { assert false; return }
+    let .Parts {parts} = message.content else { assert false; return }
+    let .VideoReference {value: .Client {video_id, prompt_cache_breakpoint: .Set {value: cache}, ..}} = parts[0] else { assert false; return }
+    assert video_id == "fixture_video" && cache.mode is .Explicit && cache.ttl is .Set {value: .ThirtyMinutes}
+    let .VideoReference {value: .Hosted {file_id, prompt_cache_breakpoint, ..}} = parts[1] else { assert false; return }
+    assert file_id == "fixture_file" && prompt_cache_breakpoint is .Clear
+    assert decoded.encode()? == golden
+    let context: Option<ContextInput> = try ContextInput.from_value(wood.api.wire.required(wood.api.wire.parse_object(golden)?, "input")?)
+    assert context.is_none()
+}
+
+test "video identifiers preserve future execution and nested extensions without lookup" {
+    let raw = r#"{"type":"input_video_reference","execution":"client","video_id":"fixture","prompt_cache_breakpoint":{"mode":"future","ttl":null,"vendor":1.00e50,"vendor":false},"opaque":9007199254740993}"#
+    let parsed = VideoReference.decode(raw)?
+    assert parsed.encode()? == raw
+    let .Client {prompt_cache_breakpoint: .Set {value: marker}, ..} = parsed else { assert false; return }
+    assert marker.mode is .Unknown {wire: "future"} && marker.ttl is .Clear
+    assert (try parsed.validate_param_shape()).is_err()
+    let future = r#"{"type":"input_video_reference","execution":"future_execution","file_id":false,"vendor":null}"#
+    let unknown = VideoReference.decode(future)?
+    assert unknown is .Unknown {execution: "future_execution", ..}
+    assert unknown.encode()? == future
+    let cache = PromptCacheBreakpoint.new()
+    cache.ttl = .Set {value: .TwelveHours}
+    assert cache.encode()? == r#"{"mode":"explicit","ttl":"12h"}"#
+    let explicit = PromptCacheBreakpoint.decode(cache.encode()?)?
+    assert explicit.mode is .Explicit && explicit.ttl is .Set {value: .TwelveHours}
+    let absent = VideoReference.decode(r#"{"type":"input_video_reference","execution":"server","file_id":"fixture"}"#)?
+    assert absent is .Hosted {prompt_cache_breakpoint: .Unchanged, ..}
+}
+
+test "video reference required discriminator and known shape validation" {
+    for raw in [
+        r#"{"type":"input_video_reference"}"#,
+        r#"{"type":"input_video_reference","execution":null}"#,
+        r#"{"type":"input_video_reference","execution":"client","file_id":"fixture"}"#,
+        r#"{"type":"input_video_reference","execution":"server","file_id":false}"#,
+        r#"{"type":"input_video_reference","execution":"client","video_id":"fixture","prompt_cache_breakpoint":{}}"#,
+        r#"{"type":"input_video_reference","execution":"client","video_id":"a","video_id":"b"}"#,
+    ] {
+        let bad: Option<VideoReference> = try VideoReference.decode(raw)
+        assert bad.is_none()
+    }
+    let empty = VideoReference.Client {video_id:""}
+    assert (try empty.validate_param_shape()).is_err()
+    let too_long = VideoReference.Hosted {file_id:"0123456789012345678901234567890123456789012345678901234567890123456"}
+    assert (try too_long.validate_param_shape()).is_err()
+    let forged = VideoReference.Unknown {execution:"server",extensions:wood.api.wire.Extensions.empty()}
+    assert (try forged.encode()).is_err()
+    let opaque = InputPart.Opaque {value: wood.api.wire.parse_object(r#"{"type":"input_video_reference","execution":"server","file_id":"fixture"}"#)?}
+    assert (try opaque.wire()).is_err()
+}

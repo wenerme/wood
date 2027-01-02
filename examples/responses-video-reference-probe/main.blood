@@ -1,0 +1,30 @@
+namespace wood.examples.responses_video_reference_probe
+
+/// Static supplied IDs only, no media access or transport execution.
+pub fn probe() -> bool fails {std.json.Bad, wood.api.wire.WireError, wood.req.RequestError} {
+    let marker = wood.api.openai.responses.PromptCacheBreakpoint.new()
+    let video = wood.api.openai.responses.VideoReference.Client {video_id: "fixture_video", prompt_cache_breakpoint: .Set {value: marker}}
+    video.validate_param_shape()?
+    let request = wood.api.openai.responses.CreateRequest.new()
+    request.input = .Set {value: .Items {items: [.Message {value: wood.api.openai.responses.InputMessage.new("user", .Parts {parts: [.VideoReference {value: video}, .VideoReference {value: .Hosted {file_id: "fixture_file"}}]})}]}}
+    request.model = .Set {value: "fixture"}
+    let declared = wood.api.openai.operations.prepare_typed_responses(wood.req.Client.new("https://fixture.invalid/v1"), wood.req.Options.new(), request)?
+    let .Some(body) = declared.body else { return false }
+    let golden = r#"{"input":[{"role":"user","content":[{"type":"input_video_reference","execution":"client","video_id":"fixture_video","prompt_cache_breakpoint":{"mode":"explicit"}},{"type":"input_video_reference","execution":"server","file_id":"fixture_file"}]}],"model":"fixture"}"#
+    let text: Option<str> = try body.clone().into_str()
+    if text != .Some(golden.clone()) { return false }
+    let read = wood.api.openai.responses.CreateRequest.decode(golden)?
+    let .Set {value: .Items {items}} = read.input else { return false }
+    let .Message {value: message} = items[0] else { return false }
+    let .Parts {parts} = message.content else { return false }
+    let .VideoReference {value: .Client {video_id, ..}} = parts[0] else { return false }
+    let .VideoReference {value: .Hosted {file_id,..}} = parts[1] else { return false }
+    video_id == "fixture_video" && file_id == "fixture_file" && read.encode()? == golden
+}
+
+@export("wood_responses_video_reference_probe")
+pub fn wood_responses_video_reference_probe() -> u32 {
+    let ok: Option<bool> = try probe()
+    if ok == .Some(true) { 1u32 } else { 0u32 }
+}
+test "external native supplied video references bind direct typed request offline" { assert probe()? }

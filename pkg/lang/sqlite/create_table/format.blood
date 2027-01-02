@@ -1,0 +1,108 @@
+namespace wood.lang.sqlite.create_table
+
+priv fn append_units(mut output:Vec<u16>,units:Vec<u16>){for unit in units{output.push(unit)}}
+priv fn append_text(mut output:Vec<u16>,text:str){append_units(mut output,std.utf16.utf8_to_utf16(text))}
+priv fn append_name(mut output:Vec<u16>,token:wood.lang.sqlite.lex.identifier.Token) fails {Error}{
+    let units=wood.lang.sqlite.lex.identifier.format_units(token) catch{_=>fail .InvalidIdentifier}
+    append_units(mut output,units)
+}
+priv fn append_path(mut output:Vec<u16>,path:wood.lang.sqlite.lex.identifier.NamePath) fails {Error}{
+    if path.parts.is_empty()||path.parts.len()>2u64{fail .InvalidIdentifier}
+    for i in 0u64..path.parts.len(){if i>0u64{output.push(46u16)};append_name(mut output,path.parts[i])?}
+}
+priv fn append_conflict(mut output:Vec<u16>,conflict:Option<wood.lang.sqlite.ddl.Conflict>){
+    if conflict is .Some(value){
+        append_text(mut output," ON CONFLICT ")
+        append_text(mut output,match value{.Rollback=>"ROLLBACK",.Abort=>"ABORT",.Fail=>"FAIL",.Ignore=>"IGNORE",.Replace=>"REPLACE"})
+    }
+}
+priv fn append_key(mut output:Vec<u16>,key:KeyColumn) fails {Error}{
+    if key.name.quote==.Bare{
+        let units=key.name.utf16()
+        let ascii=true
+        for unit in units{if unit>127u16{ascii=false}}
+        if ascii{
+            let word=upper_units(units)?
+            if word=="CURRENT_DATE"||word=="CURRENT_TIME"||word=="CURRENT_TIMESTAMP"{fail .InvalidIdentifier}
+        }
+    }
+    append_name(mut output,key.name)?
+    if key.collation is .Some(collation){append_text(mut output," COLLATE ");append_name(mut output,collation)?}
+    match key.direction{.None=>{},.Some(.Asc)=>append_text(mut output," ASC"),.Some(.Desc)=>append_text(mut output," DESC")}
+}
+priv fn append_keys(mut output:Vec<u16>,keys:Vec<KeyColumn>) fails {Error}{
+    if keys.is_empty(){fail .InvalidIdentifier}
+    for i in 0u64..keys.len(){if i>0u64{append_text(mut output,", ")};append_key(mut output,keys[i])?}
+}
+priv fn append_names(mut output:Vec<u16>,columns:Vec<wood.lang.sqlite.lex.identifier.Token>) fails {Error}{
+    if columns.is_empty(){fail .InvalidIdentifier}
+    for i in 0u64..columns.len(){if i>0u64{append_text(mut output,", ")};append_name(mut output,columns[i])?}
+}
+priv fn append_constraint(mut output:Vec<u16>,constraint:TableConstraint) fails {Error}{
+    if constraint.name is .Some(name){append_text(mut output,"CONSTRAINT ");append_name(mut output,name)?;output.push(32u16)}
+    match constraint.kind{
+        .PrimaryKey{columns,conflict,auto_increment}=>{
+            append_text(mut output,"PRIMARY KEY (")
+            append_keys(mut output,columns)?
+            if auto_increment{append_text(mut output," AUTOINCREMENT")}
+            output.push(41u16)
+            append_conflict(mut output,conflict)
+        },
+        .Unique{columns,conflict}=>{
+            append_text(mut output,"UNIQUE (")
+            append_keys(mut output,columns)?
+            output.push(41u16)
+            append_conflict(mut output,conflict)
+        },
+        .ForeignKey{columns,references}=>{
+            append_text(mut output,"FOREIGN KEY (")
+            append_names(mut output,columns)?
+            append_text(mut output,") ")
+            let units=wood.lang.sqlite.references.format_units(references) catch{
+                wood.lang.sqlite.references.Error.InvalidIdentifier=>fail .InvalidIdentifier,
+                wood.lang.sqlite.references.Error.StepLimit=>fail .StepLimit,
+                wood.lang.sqlite.references.Error.DepthLimit=>fail .DepthLimit,
+                wood.lang.sqlite.references.Error.InputLimit=>fail .InputLimit,
+                _=>fail .Invariant,
+            }
+            append_units(mut output,units)
+        },
+    }
+}
+pub fn format_units(statement:Statement)->Vec<u16> fails {Error}{
+    let output=Vec.new<u16>()
+    append_text(mut output,if statement.temporary{"CREATE TEMP TABLE "}else{"CREATE TABLE "})
+    if statement.if_not_exists{append_text(mut output,"IF NOT EXISTS ")}
+    append_path(mut output,statement.name)?
+    if statement.columns.is_empty(){fail .InvalidIdentifier}
+    append_text(mut output," (")
+    for i in 0u64..statement.columns.len(){
+        if i>0u64{append_text(mut output,", ")}
+        let units=wood.lang.sqlite.column.format_units(statement.columns[i]) catch{
+            wood.lang.sqlite.column.Error.InvalidLiteral=>fail .SemanticViolation,
+            wood.lang.sqlite.column.Error.InvalidIdentifier=>fail .InvalidIdentifier,
+            wood.lang.sqlite.column.Error.StepLimit=>fail .StepLimit,
+            wood.lang.sqlite.column.Error.DepthLimit=>fail .DepthLimit,
+            wood.lang.sqlite.column.Error.InputLimit=>fail .InputLimit,
+            _=>fail .Invariant,
+        }
+        append_units(mut output,units)
+    }
+    for constraint in statement.constraints{
+        append_text(mut output,", ")
+        append_constraint(mut output,constraint)?
+    }
+    output.push(41u16)
+    if statement.options is .Some(options){
+        if options.is_empty(){fail .Invariant}
+        output.push(32u16)
+        for i in 0u64..options.len(){
+            if i>0u64{append_text(mut output,", ")}
+            append_text(mut output,match options[i]{.WithoutRowid=>"WITHOUT ROWID",.Strict=>"STRICT"})
+        }
+    }
+    output
+}
+pub fn format_utf8(statement:Statement)->str fails {Error,std.Malformed}{
+    std.utf16.utf16_to_utf8_strict(format_units(statement)?)?
+}

@@ -32,26 +32,27 @@ priv fn check_path(path: wood.query.expr.Path) fails { Error } {
     for segment in path.segments { if segment.is_empty() { fail .InvalidPath } }
 }
 
-priv fn resolve_at(row: std.json.Value, path: wood.query.expr.Path, level: u64) -> Presence fails { Error } {
-    if !row.is_object() { return .Missing }
-    let key = path.segments[level]
-    match wood.json.field_view(row,key) catch {
-        wood.json.FieldError.Duplicate {field} => fail .DuplicateField {name: field.clone()},
-        _ => fail .MalformedObject,
-    } {
-        .None => .Missing,
-        .Some(value) => {
-            let last=level+1u64==path.segments.len()
-            if value.is_null(){if last{.Null}else{.Missing}}
-            else if last{.Value{value:value.to_owned()}}
-            else{resolve_at(value,path,level+1u64)?}
-        },
+// Borrow all path components, including the final one. None is missing;
+// Some(Null) is only an explicitly null leaf. A null/non-object
+// intermediate component cannot contribute a member.
+priv fn resolve_at_view(row:std.json.Value,path:wood.query.expr.Path,level:u64)->Option<view std.json.Value> fails {Error} {
+    if !row.is_object(){return .None}
+    let key=path.segments[level]
+    let selected=wood.json.field_view(row,key) catch {
+        wood.json.FieldError.Duplicate{field}=>fail .DuplicateField{name:field.clone()},
+        _=>fail .MalformedObject,
     }
+    let .Some(value)=selected else {return .None}
+    if level+1u64==path.segments.len(){return .Some(value)}
+    resolve_at_view(value,path,level+1u64)?
 }
 
-pub fn resolve(row: std.json.Value, path: wood.query.expr.Path) -> Presence fails { Error } {
+pub fn resolve(row:std.json.Value,path:wood.query.expr.Path)->Presence fails {Error} {
     check_path(path)?
-    resolve_at(row,path,0u64)?
+    match resolve_at_view(row,path,0u64)? {
+        .None=>.Missing,
+        .Some(value)=>if value.is_null(){.Null}else{.Value{value:value.to_owned()}},
+    }
 }
 
 pub fn scalar_from_value(v: std.json.Value) -> wood.query.expr.Scalar fails { Error } {
@@ -141,9 +142,9 @@ pub fn compile(expr: wood.query.expr.Expr) -> Predicate fails { Error } {
 priv fn read_operand(v: wood.query.expr.Operand, row: std.json.Value,patterns:Map<str,LikePattern>) -> wood.query.expr.Scalar fails { Error } {
     match v {
         .Literal {value} => value.clone(),
-        .Field {path} => match resolve_at(row,path,0u64)? {
-            .Missing | .Null => .Null,
-            .Value {value} => scalar_from_value(value)?,
+        .Field {path} => match resolve_at_view(row,path,0u64)? {
+            .None => .Null,
+            .Some(value) => scalar_from_value(value)?,
         },
         _=>read_scalar(read_value(v,row,patterns)?)?,
     }
@@ -151,9 +152,9 @@ priv fn read_operand(v: wood.query.expr.Operand, row: std.json.Value,patterns:Ma
 priv fn is_null(v: wood.query.expr.Operand, row: std.json.Value,patterns:Map<str,LikePattern>) -> bool fails { Error } {
     match v {
         .Literal {value} => value is .Null,
-        .Field {path} => match resolve_at(row,path,0u64)? {
-            .Missing | .Null => true,
-            .Value {..} => false,
+        .Field {path} => match resolve_at_view(row,path,0u64)? {
+            .None => true,
+            .Some(value) => value.is_null(),
         },
         _=>read_is_null(read_value(v,row,patterns)?),
     }
@@ -163,8 +164,8 @@ priv fn is_boolean(v: wood.query.expr.Operand, row: std.json.Value, expected: bo
     match v {
         .Literal {value:.Bool{value}} => value==expected,
         .Literal {..} => false,
-        .Field {path} => match resolve_at(row,path,0u64)? {
-            .Value {value:.Bool{value}} => value==expected,
+        .Field {path} => match resolve_at_view(row,path,0u64)? {
+            .Some(.Bool{value}) => value==expected,
             _ => false,
         },
         _=>read_is_boolean(read_value(v,row,patterns)?,expected),

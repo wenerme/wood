@@ -1,0 +1,14 @@
+namespace wood.examples.sqlite_create_table
+priv fn smoke()->bool fails {wood.lang.sqlite.create_table.Error,std.Malformed}{
+    let .Some(statement)=wood.lang.sqlite.create_table.parse("create temp table if not exists main.t(a INT, b TEXT NOT NULL, primary key(a desc), foreign key(a) references p(id)) strict",true)? else{return false}
+    if !statement.temporary||!statement.if_not_exists||statement.columns.len()!=2u64||statement.constraints.len()!=2u64{return false}
+    let .PrimaryKey{columns,..}=statement.constraints[0].kind else{return false}
+    if columns.len()!=1u64||columns[0].name.to_utf8()? !="a"{return false}
+    let .ForeignKey{references,..}=statement.constraints[1].kind else{return false}
+    if references.table.to_utf8()? !="p"{return false}
+    wood.lang.sqlite.create_table.format_utf8(statement)? =="CREATE TEMP TABLE IF NOT EXISTS main.t (a INT, b TEXT NOT NULL, PRIMARY KEY (a DESC), FOREIGN KEY (a) REFERENCES p (id)) STRICT"
+}
+@export("wood_sqlite_create_table_smoke")
+pub fn wood_sqlite_create_table_smoke()->u32{let result:Option<bool> =try smoke();if result==.Some(true){1u32}else{0u32}}
+pub fn main()->u8{let result:Option<bool> =try smoke();if result==.Some(true){0u8}else{1u8}}
+test "independent SQLite CREATE TABLE consumer"{assert smoke()?}

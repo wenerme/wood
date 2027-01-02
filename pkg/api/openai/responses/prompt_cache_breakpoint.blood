@@ -1,0 +1,75 @@
+namespace wood.api.openai.responses
+
+pub enum BreakpointMode {
+    Explicit
+    Unknown {wire: str}
+}
+
+pub fn BreakpointMode.from_wire(value: str) -> BreakpointMode {
+    if value == "explicit" { return .Explicit }
+    .Unknown {wire: value.clone()}
+}
+
+pub fn BreakpointMode.wire(value: BreakpointMode) -> str {
+    match value { .Explicit => "explicit", .Unknown {wire} => wire.clone() }
+}
+
+/// A native prefix marker, not an implementation of a cache or a lookup.
+pub struct PromptCacheBreakpoint {
+    pub mode: BreakpointMode = .Explicit
+    pub ttl: std.FieldPatch<PromptCacheTtl> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+
+pub fn PromptCacheBreakpoint.new() -> PromptCacheBreakpoint { PromptCacheBreakpoint {} }
+
+pub fn PromptCacheBreakpoint.from_value(v: std.json.Value) -> PromptCacheBreakpoint fails {wood.api.wire.WireError} {
+    PromptCacheBreakpoint {
+        mode: BreakpointMode.from_wire(wood.api.wire.required_string(v, "mode")?),
+        ttl: match wood.api.wire.field_string(v, "ttl")? {
+            .Unchanged => .Unchanged,
+            .Clear => .Clear,
+            .Set {value} => .Set {value: PromptCacheTtl.from_wire(value)},
+        },
+        extensions: wood.api.wire.Extensions.from_object(v, ["mode", "ttl"])?,
+    }
+}
+
+pub fn PromptCacheBreakpoint.to_value(v: PromptCacheBreakpoint) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("mode", .Str {value: v.mode.wire()})
+    match v.ttl {
+        .Unchanged => {},
+        .Clear => { b.push("ttl", .Null) },
+        .Set {value} => { b.push("ttl", .Str {value: value.wire()}) },
+    }
+    v.extensions.merge(b.finish(), ["mode", "ttl"])?
+}
+
+pub fn PromptCacheBreakpoint.decode(text: str) -> PromptCacheBreakpoint fails {std.json.Bad, wood.api.wire.WireError} {
+    PromptCacheBreakpoint.from_value(wood.api.wire.parse_object(text)?)?
+}
+
+pub fn PromptCacheBreakpoint.encode(v: PromptCacheBreakpoint) -> str fails {wood.api.wire.WireError} {
+    v.to_value()?.encode()
+}
+
+pub fn PromptCacheBreakpoint.validate_param_shape(v: PromptCacheBreakpoint) fails {wood.api.wire.WireError} {
+    if v.ttl is .Clear { fail .WrongType {field: "ttl", expected: "string"} }
+}
+
+priv fn read_media_breakpoint(v: std.json.Value) -> std.FieldPatch<PromptCacheBreakpoint> fails {wood.api.wire.WireError} {
+    match read_shape(v, "prompt_cache_breakpoint", .Object)? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set {value} => .Set {value: PromptCacheBreakpoint.from_value(value)?},
+    }
+}
+
+priv fn emit_media_breakpoint(mut b: std.json.ObjectBuilder, p: std.FieldPatch<PromptCacheBreakpoint>) fails {wood.api.wire.WireError} {
+    match p {
+        .Unchanged => {},
+        .Clear => { b.push("prompt_cache_breakpoint", .Null) },
+        .Set {value} => { b.push("prompt_cache_breakpoint", value.to_value()?) },
+    }
+}

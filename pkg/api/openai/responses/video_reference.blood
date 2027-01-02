@@ -1,0 +1,87 @@
+namespace wood.api.openai.responses
+
+/// Inert supplied identifiers for native user input. No media or file access,
+/// execution, resolution, upload, retrieval, or validation of file contents.
+pub enum VideoReference {
+    Client {
+        video_id: str,
+        prompt_cache_breakpoint: std.FieldPatch<PromptCacheBreakpoint> = .Unchanged,
+        extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty(),
+    }
+    Hosted {
+        file_id: str,
+        prompt_cache_breakpoint: std.FieldPatch<PromptCacheBreakpoint> = .Unchanged,
+        extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty(),
+    }
+    Unknown {execution: str, extensions: wood.api.wire.Extensions}
+}
+
+pub fn VideoReference.from_value(v: std.json.Value) -> VideoReference fails {wood.api.wire.WireError} {
+    if wood.api.wire.required_string(v, "type")? != "input_video_reference" {
+        fail .WrongProtocol {expected: "input_video_reference"}
+    }
+    let execution = wood.api.wire.required_string(v, "execution")?
+    match execution {
+        "client" => .Client {
+            video_id: wood.api.wire.required_string(v, "video_id")?,
+            prompt_cache_breakpoint: read_media_breakpoint(v)?,
+            extensions: wood.api.wire.Extensions.from_object(v, ["type", "execution", "video_id", "prompt_cache_breakpoint"])?,
+        },
+        "server" => .Hosted {
+            file_id: wood.api.wire.required_string(v, "file_id")?,
+            prompt_cache_breakpoint: read_media_breakpoint(v)?,
+            extensions: wood.api.wire.Extensions.from_object(v, ["type", "execution", "file_id", "prompt_cache_breakpoint"])?,
+        },
+        _ => .Unknown {execution: move execution, extensions: wood.api.wire.Extensions.from_object(v, ["type", "execution"])?},
+    }
+}
+
+pub fn VideoReference.to_value(v: VideoReference) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("type", .Str {value: "input_video_reference"})
+    match v {
+        .Client {video_id, prompt_cache_breakpoint, extensions} => {
+            b.push("execution", .Str {value: "client"})
+            b.push("video_id", .Str {value: video_id.clone()})
+            emit_media_breakpoint(mut b, prompt_cache_breakpoint)?
+            extensions.merge(b.finish(), ["type", "execution", "video_id", "prompt_cache_breakpoint"])?
+        },
+        .Hosted {file_id, prompt_cache_breakpoint, extensions} => {
+            b.push("execution", .Str {value: "server"})
+            b.push("file_id", .Str {value: file_id.clone()})
+            emit_media_breakpoint(mut b, prompt_cache_breakpoint)?
+            extensions.merge(b.finish(), ["type", "execution", "file_id", "prompt_cache_breakpoint"])?
+        },
+        .Unknown {execution, extensions} => {
+            if execution == "client" || execution == "server" {
+                fail .WrongProtocol {expected: "typed video reference execution"}
+            }
+            b.push("execution", .Str {value: execution.clone()})
+            extensions.merge(b.finish(), ["type", "execution"])?
+        },
+    }
+}
+
+pub fn VideoReference.decode(text: str) -> VideoReference fails {std.json.Bad, wood.api.wire.WireError} {
+    VideoReference.from_value(wood.api.wire.parse_object(text)?)?
+}
+
+pub fn VideoReference.encode(v: VideoReference) -> str fails {wood.api.wire.WireError} {
+    v.to_value()?.encode()
+}
+
+/// Strict known shape checks only; preserves unknown future execution values.
+/// Identifier sizes are UTF-8 bytes. No identifier is looked up or resolved.
+pub fn VideoReference.validate_param_shape(v: VideoReference) fails {wood.api.wire.WireError} {
+    match v {
+        .Client {video_id, prompt_cache_breakpoint, ..} => {
+            if video_id.len() == 0u64 || video_id.len() > 64u64 { fail .OutOfRange {field: "video_id"} }
+            if prompt_cache_breakpoint is .Set {value} { value.validate_param_shape()? }
+        },
+        .Hosted {file_id, prompt_cache_breakpoint, ..} => {
+            if file_id.len() == 0u64 || file_id.len() > 64u64 { fail .OutOfRange {field: "file_id"} }
+            if prompt_cache_breakpoint is .Set {value} { value.validate_param_shape()? }
+        },
+        .Unknown {..} => {},
+    }
+}
