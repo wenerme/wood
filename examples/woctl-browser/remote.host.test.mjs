@@ -346,3 +346,34 @@ test('declared metadata is explicit, reduced and never substitutes configured ro
   assert.deepEqual(JSON.parse(success(await remote.run(args,{config:config()}))),{configuredId:'fixture'});
   assert.deepEqual(methods,Array(5).fill('GET'));
 });
+
+test('output sample validation selects only the discovered output contract; no sample reaches transport',async()=>{
+  let outputSchema='{"type":"integer","maximum":9007199254740993}';const methods=[];
+  const remote=await loadWoodCliRemote(module,{endpoint,fetchImpl:async(url,options)=>{
+    methods.push(options.method);assert.equal(options.method,'GET');assert.equal(url,endpoint+'/service/fixture/schema');assert.equal(options.body,undefined);
+    assert.equal(options.headers.get('authorization'),null);
+    return response('{"tools":{'+JSON.stringify(tool)+':{"inputSchema":{"type":"string"},"outputSchema":'+outputSchema+'},"legacy":{"inputSchema":{}}}}');
+  }});
+  const validate=(sample,method=tool)=>['service','validate','fixture',method,'--output',sample];
+  assert.equal(success(await remote.run(validate('9007199254740993'),{config:config()})),'{"valid":true}\n');
+  const sample=Buffer.from('9007199254740993');
+  const pending=remote.run(validate('-'),{config:config(),stdin:sample});sample.fill(0);
+  assert.equal(success(await pending),'{"valid":true}\n');
+  const diag=async(args,code,expected)=>{
+    const result=await remote.run(args,{config:config()});
+    assert.equal(result.exitCode,code);assert.equal(text(result.stdout),'');
+    assert.deepEqual(JSON.parse(text(result.stderr)),expected);
+    assert.ok(!text(result.stderr).includes('private-output-value'));
+  };
+  await diag(validate('9007199254740994'),2,{code:'schema_mismatch',instancePath:'',schemaPath:'/maximum',keyword:'maximum'});
+  await diag(validate('"private-output-value"'),2,{code:'schema_mismatch',instancePath:'',schemaPath:'/type',keyword:'type'});
+  await diag(validate('null','legacy'),2,{code:'missing_output_schema'});
+  await diag(validate('null','missing'),2,{code:'unknown_operation'});
+  outputSchema='{"pattern":"a"}';
+  await diag(validate('null'),1,{code:'unsupported_schema',schemaPath:'/pattern'});
+  assert.deepEqual(methods,Array(7).fill('GET'));
+  for(const [args,stdin] of [[validate('{'),undefined],[validate('-'),Buffer.from('{} {}')],[validate('1e1000001'),undefined],[validate('{"a":1,"a":2}'),undefined],[[...validate('-'),'--input','-'],Buffer.from('null')]]){
+    assert.equal((await remote.run(args,{config:config(),stdin})).abiError,'unsupported-command');
+  }
+  assert.deepEqual(methods,Array(7).fill('GET'));
+});

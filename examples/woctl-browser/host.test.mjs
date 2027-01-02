@@ -25,6 +25,10 @@ test('native and freestanding WebAssembly execute the same Blood command definit
     ['service','describe','retry','--method','delay','--schema','input'], ['service','describe','retry','--method','delay','--schema','output'],
     ['service','describe','retry','--method','missing'], ['service','describe','retry','--schema','input'], ['service','call','retry','delay','--input','{"attempt":3}'],
     ['service','validate','retry','delay','--input','{"attempt":3}'],
+    ['service','validate','retry','delay','--output','{"delay_ms":0}'],
+    ['service','validate','retry','delay','--output','{"attempt":3}'],
+    ['service','validate','retry','delay','--input','{}','--output','{}'],
+    ['service','validate','retry','delay','--output','{'],
     ['service','validate','retry','delay','--input','{"attempt":-1}'],
     ['service','validate','retry','delay'], ['service','validate','retry','missing'],
     ['service','validate','retry','delay','--input','{'],
@@ -42,6 +46,14 @@ test('native and freestanding WebAssembly execute the same Blood command definit
     assert.deepEqual(guest.stdout, new Uint8Array(process.stdout),args.join(' '));
     assert.deepEqual(guest.stderr, new Uint8Array(process.stderr),args.join(' '));
   }
+  const outputArgs=['service','validate','retry','delay','--output','-'];
+  const outputSample=Buffer.from('{"delay_ms":9007199254740993}');
+  const checked=cli.run(outputArgs,{stdin:outputSample,env});
+  const nativeChecked=spawnSync(native,outputArgs,{input:outputSample,env});
+  assert.equal(checked.exitCode,0);assert.equal(nativeChecked.status,0);
+  assert.deepEqual(checked.stdout,new Uint8Array(nativeChecked.stdout));
+  assert.equal(text(checked.stdout),'{"valid":true}\n');
+  assert.equal(text(checked.stderr),'');
   const metadata=cli.run(['service','describe','retry','--metadata'],{env});
   assert.equal(metadata.exitCode,0);assert.equal(text(metadata.stderr),'');
   assert.equal(text(metadata.stdout),'{"configuredId":"retry"}\n');

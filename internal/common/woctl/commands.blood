@@ -60,14 +60,16 @@ priv enum ServiceCommand {
         @cli.Command(help: "Show declared service metadata without identity selectors", default: "false")
         metadata: bool
     }
-    @cli.Command(help: "Validate input against a discovered schema (never invoke the operation)")
+    @cli.Command(help: "Validate an input or output sample against a discovered schema (never invoke the operation)")
     Validate {
         @cli.Command(positional: true)
         name: str
         @cli.Command(positional: true)
         method: str
-        @cli.Command(help: "JSON input (use - for one stdin document, max 1 MiB)", default: "{}")
-        input: str
+        @cli.Command(help: "JSON input sample (default {}, use - for stdin, max 1 MiB)")
+        input: Option<str>
+        @cli.Command(help: "JSON output sample (use - for stdin, max 1 MiB; exclusive with --input)")
+        output: Option<str>
     }
     @cli.Command(help: "Invoke a service operation with JSON input")
     Call {
@@ -240,19 +242,21 @@ priv fn run_service(command: ServiceCommand, catalog: wood.service.Catalog, sele
             }
             discover_for_view(name,presentation)?
         },
-        .Validate { name, method, input } => {
+        .Validate { name, method, input, output } => {
             if method.is_empty(){return usage_error("invalid service validation method")?}
+            let .Some(selection)=validation_selection(input,output) else {return usage_error("invalid service validation selection")?}
+            let (part,sample)=selection
             if !backend_matches(selected,environment,backend)? {
                 return usage_error("selected service backend is not available in this host")?
             }
             // Parse once before discovery, so invalid input has no transport effect.
             try {
-                let value=service_input(input)?
+                let value=service_input(sample)?
                 let admitted=wood.jsonschema.admit_instance(move value,SERVICE_VALIDATION_WORK)?
-                discover_for_view(name,.ValidateInput{name:method.clone(),input:move admitted})?
+                discover_for_view(name,.Validate{name:method.clone(),part,instance:move admitted})?
             } catch {
-                std.json.Bad { .. } => usage_error("invalid JSON input")?,
-                wood.cli.io.Error.InputLimit { .. } => usage_error("service JSON input exceeds 1048576 bytes")?,
+                std.json.Bad { .. } => usage_error(if part==.Output {"invalid JSON output sample"} else {"invalid JSON input"})?,
+                wood.cli.io.Error.InputLimit { .. } => usage_error(if part==.Output {"service JSON output sample exceeds 1048576 bytes"} else {"service JSON input exceeds 1048576 bytes"})?,
                 wood.jsonschema.ValidationError.InvalidInstance{instance_path}=>emit_description(validation_error(2u8,"invalid_instance",.Some(instance_path.clone()),.None,.None))?,
                 wood.jsonschema.ValidationError.Limit=>emit_description(validation_error(1u8,"validation_limit",.None,.None,.None))?,
                 wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>emit_description(validation_error(2u8,"schema_mismatch",.Some(instance_path.clone()),.Some(schema_path.clone()),.Some(keyword.clone())))?,
@@ -433,13 +437,16 @@ pub fn start_remote_with_stdin(args:Vec<str>,environment:std.sys.EnvMap,document
                 presentation=move view
                 .Describe{name:name.clone()}
             },
-            .Validate { name,method,input } => {
-                if name!=service.value || method.is_empty() || input.len()>SERVICE_INPUT_MAX_BYTES {return .None}
-                let parsed_input:Option<std.json.Value> = if input=="-" {try wood.json.parse_bytes(stdin)}else{try wood.json.parse(input)}
+            .Validate { name,method,input,output } => {
+                if name!=service.value || method.is_empty() {return .None}
+                let .Some(selection)=validation_selection(input,output) else {return .None}
+                let (part,sample)=selection
+                if sample.len()>SERVICE_INPUT_MAX_BYTES {return .None}
+                let parsed_input:Option<std.json.Value> = if sample=="-" {try wood.json.parse_bytes(stdin)}else{try wood.json.parse(sample)}
                 let .Some(value)=parsed_input else {return .None}
                 let checked:Option<wood.jsonschema.AdmittedInstance>=try wood.jsonschema.admit_instance(move value,SERVICE_VALIDATION_WORK)
                 let .Some(admitted)=checked else {return .None}
-                presentation=.ValidateInput{name:method.clone(),input:move admitted}
+                presentation=.Validate{name:method.clone(),part,instance:move admitted}
                 .Describe{name:name.clone()}
             },
             .Call { name,method,input } => {

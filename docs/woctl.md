@@ -234,19 +234,25 @@ For explicit input-instance checking (separate from invoking a service):
 woctl service validate retry delay --input '{"attempt":3}'
 printf '{"attempt":3}' | woctl service validate retry delay --input -
 woctl --context loopback service validate demo METHOD --input '{}'
+woctl service validate retry delay --output '{"delay_ms":0}'
+printf '{"delay_ms":0}' | woctl service validate retry delay --output -
 ```
 
-`validate` parses one bounded JSON input, discovers the named service exactly
-once and checks the selected operation's input schema using the strict
+`validate` parses one bounded JSON sample, discovers the named service exactly
+once and checks the selected operation's input schema (default sample `{}`)
+or, explicitly with `--output`, its declared output schema using the strict
 [structural validation subset](jsonschema.md). There is no call, dry-run,
 implicit authorization or POST: remote mode sends only its existing schema
-GET, without the input body. It does not assert that later invocation will
-succeed or that the server-side operation is safe. A successful validation
+GET, without the sample body. `--input` and `--output` are mutually
+exclusive. Output validation does not invoke the operation or invent a value
+for a missing output schema; it checks only the sample supplied by the caller.
+It does not assert that later invocation will succeed or that the server-side
+operation is safe. A successful validation
 prints exactly `{"valid":true}` on stdout (exit 0). Diagnostics after discovery
 are JSON on stderr, with no stdout:
 
 - Exit 2: `schema_mismatch` (`instancePath`, `schemaPath`, `keyword`),
-  `invalid_instance`, or `unknown_operation`.
+  `invalid_instance`, `unknown_operation`, or `missing_output_schema`.
 - Exit 1: `unsupported_schema` or `invalid_schema` (`schemaPath`),
   or `validation_limit`.
 
@@ -255,7 +261,7 @@ bytes is omitted with `pathTruncated:true` to bound diagnostic output. Values
 are never echoed; member names may appear in pointers. Validation uses fixed
 one-million work units and the validator's depth/numeric bounds, in addition
 to the 1 MiB input admission limit. Unsupported keywords in any branch fail
-closed. Invalid JSON and empty method names are usage failures before discovery;
+closed. Invalid JSON, empty method names and conflicting input/output selectors are usage failures before discovery;
 the stepped browser API returns its established `unsupported-command` admission
 error for these. Discovery/host failures retain existing fixed diagnostics.
 

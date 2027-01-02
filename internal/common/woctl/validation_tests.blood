@@ -1,7 +1,7 @@
 namespace common.woctl
 
 priv fn validation_fixture()->wood.service.Schema fails {std.json.Bad,wood.service.Error} {
-    let raw=std.json.Value.parse(r#"{"tools":{"serverOnly":{"inputSchema":{"type":"object","properties":{"n":{"type":"integer","minimum":0,"maximum":9007199254740993},"query":{"type":"string"},"id":{"type":"integer"}},"required":["n"],"additionalProperties":false,"oneOf":[{"required":["query"]},{"required":["id"]}]},"annotations":{"readOnlyHint":false,"destructiveHint":true,"supportsDryRun":false}},"unsupported":{"inputSchema":{"anyOf":[true,{"pattern":"x"}]}},"invalid":{"inputSchema":{"not":null}}}}"#)?
+    let raw=std.json.Value.parse(r#"{"tools":{"serverOnly":{"inputSchema":{"type":"object","properties":{"n":{"type":"integer","minimum":0,"maximum":9007199254740993},"query":{"type":"string"},"id":{"type":"integer"}},"required":["n"],"additionalProperties":false,"oneOf":[{"required":["query"]},{"required":["id"]}]},"outputSchema":{"type":"integer","maximum":9007199254740993},"annotations":{"readOnlyHint":false,"destructiveHint":true,"supportsDryRun":false}},"unsupported":{"inputSchema":{"anyOf":[true,{"pattern":"x"}]}},"invalid":{"inputSchema":{"not":null}}}}"#)?
     let discovery=wood.service.remote.Discovery.from_value(raw) catch {_=>fail .InvalidDefinition}
     discovery.to_service_schema("demo") catch {_=>fail .InvalidDefinition}
 }
@@ -87,5 +87,41 @@ test "ambiguous nested instance and instance budget failure never discover" {
         assert run(["service","validate","demo","serverOnly","--input","-"],environment,local_catalog(),"local")?==2u8
         let captured=wood.cli.io.Capture.snapshot()
         assert captured.stdin_remaining==0u64 && captured.stdout.is_empty() && std.bytes.to_str(captured.stderr.view_of())?==expected
+    }
+}
+
+test "output sample validates only declared output schema and never invokes the operation" {
+    let environment=std.sys.EnvMap.empty_in(.Exact)
+    provide {wood.cli.io.Stdio.Buffered(description_buffer()),wood.config.Store.ValidationFixture,wood.service.Runtime.ValidationFixture} {
+        assert run(["service","validate","demo","serverOnly","--output","9007199254740993"],environment,local_catalog(),"local")?==0u8
+        assert run(["service","validate","demo","serverOnly","--output","9007199254740994"],environment,local_catalog(),"local")?==2u8
+        assert run(["service","validate","demo","unsupported","--output","null"],environment,local_catalog(),"local")?==2u8
+        assert run(["service","validate","demo","missing","--output","null"],environment,local_catalog(),"local")?==2u8
+        let snapshot=wood.cli.io.Capture.snapshot()
+        assert std.bytes.to_str(snapshot.stdout.view_of())?=="{\"valid\":true}\n"
+        let expected="{\"code\":\"schema_mismatch\",\"instancePath\":\"\",\"schemaPath\":\"/maximum\",\"keyword\":\"maximum\"}\n"
+        expected.push("{\"code\":\"missing_output_schema\"}\n")
+        expected.push("{\"code\":\"unknown_operation\"}\n")
+        assert std.bytes.to_str(snapshot.stderr.view_of())?==expected
+    }
+    let buffer=wood.cli.io.BufferConfig{input:std.bytes.of_str("9007199254740993"),read_chunk_bytes:1u64,stdout_limit:8192u64,stderr_limit:8192u64}
+    provide {wood.cli.io.Stdio.Buffered(buffer),wood.config.Store.ValidationFixture,wood.service.Runtime.ValidationFixture} {
+        assert run(["service","validate","demo","serverOnly","--output","-"],environment,local_catalog(),"local")?==0u8
+        let snapshot=wood.cli.io.Capture.snapshot()
+        assert snapshot.stdin_remaining==0u64 && snapshot.stderr.is_empty()
+        assert std.bytes.to_str(snapshot.stdout.view_of())?=="{\"valid\":true}\n"
+    }
+}
+test "invalid output sample and conflicting selection reject before discovery or stdin" {
+    let environment=std.sys.EnvMap.empty_in(.Exact)
+    let buffer=wood.cli.io.BufferConfig{input:std.bytes.of_str("null"),read_chunk_bytes:1u64,stdout_limit:8192u64,stderr_limit:8192u64}
+    provide {wood.cli.io.Stdio.Buffered(buffer),wood.config.Store.ValidationFixture,wood.service.Runtime.ValidateNeverDiscover} {
+        assert run(["service","validate","demo","serverOnly","--input","-","--output","-"],environment,local_catalog(),"local")?==2u8
+        assert run(["service","validate","demo","serverOnly","--output","{"],environment,local_catalog(),"local")?==2u8
+        assert run(["service","validate","demo","serverOnly","--output","1e1000001"],environment,local_catalog(),"local")?==1u8
+        assert run(["service","validate","demo","serverOnly","--output",r#"{"a":0,"a":1}"#],environment,local_catalog(),"local")?==2u8
+        let snapshot=wood.cli.io.Capture.snapshot()
+        assert snapshot.stdin_remaining==4u64 && snapshot.stdout.is_empty()
+        assert std.bytes.to_str(snapshot.stderr.view_of())?=="invalid service validation selection\ninvalid JSON output sample\n{\"code\":\"validation_limit\"}\n{\"code\":\"invalid_instance\",\"instancePath\":\"/a\"}\n"
     }
 }

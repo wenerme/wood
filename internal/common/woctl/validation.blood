@@ -5,6 +5,20 @@ namespace common.woctl
 priv const SERVICE_VALIDATION_WORK: u64 = 1000000u64
 priv const DIAGNOSTIC_PATH_MAX_BYTES: u64 = 4096u64
 
+@derive(Copy,std.Eq)
+pub enum ValidationPart { Input, Output }
+
+/// The historical default is an input sample of {}. An explicit output
+/// sample selects the output schema without any operation invocation.
+priv fn validation_selection(input:Option<str>,output:Option<str>)->Option<(ValidationPart,str)> {
+    if output is .Some(sample) {
+        if input.is_some(){return .None}
+        return .Some((.Output,sample.clone()))
+    }
+    if input is .Some(sample){return .Some((.Input,sample.clone()))}
+    .Some((.Input,"{}"))
+}
+
 priv fn validation_error(code:u8,kind:str,instance_path:Option<str>,schema_path:Option<str>,keyword:Option<str>)->RemoteOutput {
     let object=std.json.object()
     object.push("code",.Str{value:kind.clone()})
@@ -24,11 +38,20 @@ priv fn validation_error(code:u8,kind:str,instance_path:Option<str>,schema_path:
 }
 
 /// Structural checking only. Never invoke Runtime.call, infer permissions or
-/// interpret read-only/destructive hints. Input values are never echoed.
-priv fn validate_discovered_input(schema:wood.service.Schema,name:str,input:wood.jsonschema.AdmittedInstance)->RemoteOutput {
+/// interpret read-only/destructive hints. Sample values are never echoed.
+priv fn validate_discovered(schema:wood.service.Schema,name:str,part:ValidationPart,instance:wood.jsonschema.AdmittedInstance)->RemoteOutput {
     let .Some(operation)=schema.find(name) else {return validation_error(2u8,"unknown_operation",.None,.None,.None)}
+    let selected=match part {
+        .Input=>operation.input_schema.clone(),
+        .Output=>{
+            let .Some(output)=operation.output_schema else {
+                return validation_error(2u8,"missing_output_schema",.None,.None,.None)
+            }
+            output.clone()
+        },
+    }
     try {
-        wood.jsonschema.validate_admitted(operation.input_schema,input)?
+        wood.jsonschema.validate_admitted(selected,instance)?
         RemoteOutput{code:0u8,stdout:"{\"valid\":true}\n",stderr:""}
     } catch {
         wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>validation_error(2u8,"schema_mismatch",.Some(instance_path.clone()),.Some(schema_path.clone()),.Some(keyword.clone())),

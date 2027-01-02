@@ -184,6 +184,24 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
         for invalid in [b'',b'\xff',b'{} {}',b'{"nested":{"a":1,"a":2}}',b'{"a":"\\uD800"}']:
             run('--context','loopback','service','call','demo',method,'--input','-',code=2,input_bytes=invalid)
             assert len(requests)==before
+        # Validate saved output against the server's declared output schema,
+        # not its input contract. An output sample never crosses the transport.
+        validate_output=('--context','loopback','service','validate','demo')
+        begin=len(requests)
+        assert run(*validate_output,method,'--output','9007199254740993')==b'{"valid":true}\n'
+        assert run(*validate_output,method,'--output','-',input_bytes=b'9007199254740993')==b'{"valid":true}\n'
+        run(*validate_output,method,'--output','"private-output-value"',code=2,
+          expected_error={'code':'schema_mismatch','instancePath':'','schemaPath':'/type','keyword':'type'})
+        run(*validate_output,'legacy','--output','null',code=2,expected_error={'code':'missing_output_schema'})
+        run(*validate_output,'missing','--output','null',code=2,expected_error={'code':'unknown_operation'})
+        assert requests[begin:]==[('GET','/service/demo/schema',secret)]*5
+        begin=len(requests)
+        run(*validate_output,method,'--input','-','--output','-',input_bytes=b'null',code=2)
+        run(*validate_output,method,'--output','{',code=2)
+        run(*validate_output,method,'--output','1e1000001',code=1,expected_error={'code':'validation_limit'})
+        run(*validate_output,method,'--output','{"a":0,"a":1}',code=2,
+          expected_error={'code':'invalid_instance','instancePath':'/a'})
+        assert len(requests)==begin
         # Explicit discovery-only validation: the server-only method's schema
         # changes after the binary exists; exactly one GET for each admitted input.
         prefix=('--context','loopback','service','validate','demo')
