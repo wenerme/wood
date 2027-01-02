@@ -1,0 +1,48 @@
+namespace wood.api.google.generate_content
+
+test "typed caller-supplied retrieval config preserves exact coordinate numbers in both modes" {
+    let point=LatLng{latitude:.Set{value:std.json.Number{text:"-0.00e0"}},longitude:.Set{value:std.json.Number{text:"1.2500e0"}}}
+    let retrieval=RetrievalConfig{lat_lng:.Set{value:move point},language_code:.Set{value:"en-US"}}
+    let config=ToolConfig{retrieval_config:.Set{value:move retrieval},include_server_side_tool_invocations:.Set{value:false}}
+    let user=Content.new([Part.new_text("fixture")]);user.role=.Set{value:.User}
+    let request=Request{contents:[move user],tool_config:.Set{value:move config},extensions:wood.api.wire.Extensions.empty()}
+    request.validate_mode(.Mldev)?;request.validate_mode(.Vertex)?
+    let golden=r#"{"contents":[{"role":"user","parts":[{"text":"fixture"}]}],"toolConfig":{"retrievalConfig":{"latLng":{"latitude":-0.00e0,"longitude":1.2500e0},"languageCode":"en-US"},"includeServerSideToolInvocations":false}}"#
+    assert request.encode()?==golden
+    let parsed=Request.decode(golden)?
+    let .Set{value:tc}=parsed.tool_config else {assert false;return}
+    let .Set{value:rc}=tc.retrieval_config else {assert false;return}
+    let .Set{value:ll}=rc.lat_lng else {assert false;return}
+    let .Set{value:lat}=ll.latitude else {assert false;return}
+    let .Set{value:lon}=ll.longitude else {assert false;return}
+    assert lat.text=="-0.00e0" && lon.text=="1.2500e0" && rc.language_code==.Set{value:"en-US"}
+    assert parsed.to_wire_request()?.encode()==golden
+}
+
+test "retrieval config preserves partial and future fields without inferred location defaults" {
+    let raw=r#"{"retrievalConfig":{"latLng":{"latitude":0,"longitude":null,"future":1.00e50,"future":false},"languageCode":"","vendor":null},"futureToolConfig":0}"#
+    let dto=ToolConfig.decode(raw)?
+    assert dto.encode()?==raw
+    let .Set{value:rc}=dto.retrieval_config else {assert false;return}
+    let .Set{value:point}=rc.lat_lng else {assert false;return}
+    let .Set{value:latitude}=point.latitude else {assert false;return}
+    assert latitude.text=="0" && point.longitude is .Clear && rc.language_code==.Set{value:""}
+    assert point.extensions.wire().encode()==r#"{"future":1.00e50,"future":false}"#
+    assert rc.extensions.wire().encode()==r#"{"vendor":null}"#
+    assert LatLng.new().encode()?=="{}" && RetrievalConfig.new().encode()?=="{}"
+    assert RetrievalConfig.decode(r#"{"latLng":null,"languageCode":null}"#)?.encode()?==r#"{"latLng":null,"languageCode":null}"#
+    assert ToolConfig.decode(r#"{"retrievalConfig":null}"#)?.retrieval_config is .Clear
+    let missing=LatLng.decode("{}")?
+    assert missing.latitude is .Unchanged && missing.longitude is .Unchanged
+}
+
+test "malformed known location or language shapes fail, not evaluated as defaults" {
+    for raw in [r#"{"latLng":[]}"#,r#"{"latLng":{"latitude":"0"}}"#,r#"{"latLng":{"longitude":false}}"#,r#"{"latLng":{"latitude":null,"latitude":0}}"#,r#"{"languageCode":0}"#]{
+        let invalid:Option<RetrievalConfig> = try RetrievalConfig.decode(raw);assert invalid is .None
+    }
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"longitude":0}"#)?,[])?
+    let shadow=LatLng{extensions:move ext}
+    let collision:Option<str> = try shadow.encode();assert collision is .None
+    let bad=LatLng{latitude:.Set{value:std.json.Number{text:"NaN"}}}
+    let invalid:Option<str> = try bad.encode();assert invalid is .None
+}

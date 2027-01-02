@@ -260,3 +260,13 @@ threshold numbers. Pinned SDK bbd1aae3 maps it through both tool converters;
 REST and content.proto blob 1e37f868c5b66594ec120f46409cb843b8cbf616 list
 the nested mode and threshold. No local default threshold, tool invocation
 or model availability is inferred.
+
+ToolConfig now types RetrievalConfig (latLng, languageCode) and LatLng
+(latitude, longitude), four nested wire fields from the pinned SDK
+bbd1aae3 types.py and native Mldev content.proto blob
+1e37f868c5b66594ec120f46409cb843b8cbf616. Both pinned SDK ToolConfig
+converters pass through the object. Coordinates use exact JSON number
+lexemes, with nullable/missing distinctions and unknown extensions;
+languageCode is an opaque caller-supplied BCP-47 string. Location
+acquisition, normalization, geospatial range validation, retrieval,
+and provider eligibility are outside this declaration-only contract.

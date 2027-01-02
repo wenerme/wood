@@ -198,7 +198,23 @@ pub fn Discovery.to_service_schema(d: Discovery, name: str) -> wood.service.Sche
             title: optional_string(v,"title")?, annotations: move annotations,
         })
     }
-    wood.service.Schema.new(name,move operations)?
+    let schema = wood.service.Schema.new(name,move operations)?
+    if d.metadata is .Some(m) {
+        let declaration: Option<wood.service.ServiceDeclaration> = match m.service {
+            .Some(s) => .Some(wood.service.ServiceDeclaration {
+                id: s.id.clone(), name: s.name.clone(), provider: s.provider.clone(), read_only: s.read_only,
+            }),
+            .None => .None,
+        }
+        let identity_count: Option<u64> = match m.identities {
+            .Some(selectors) => .Some(selectors.len()),
+            .None => .None,
+        }
+        schema.metadata = .Some(wood.service.SchemaMetadata {
+            declared_service: move declaration, identity_count, principal_binding: m.principal_binding,
+        })
+    }
+    schema
 }
 
 // Selected host layer owns endpoint/credential configuration.

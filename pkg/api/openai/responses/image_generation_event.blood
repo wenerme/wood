@@ -1,0 +1,88 @@
+namespace wood.api.openai.responses
+
+/// Partial-image notifications carry inert text; no base64 decoding,
+/// image reconstruction, execution or rendering occurs in this schema.
+pub struct ImageGenerationPartial {
+    pub partial_image_b64:str
+    pub partial_image_index:u64
+    pub background:std.FieldPatch<str> = .Unchanged
+    pub output_format:std.FieldPatch<str> = .Unchanged
+    pub quality:std.FieldPatch<str> = .Unchanged
+    pub size:std.FieldPatch<str> = .Unchanged
+}
+
+pub enum ImageGenerationEventKind {
+    InProgress
+    Generating
+    Completed
+    PartialImage{value:ImageGenerationPartial}
+}
+pub fn ImageGenerationEventKind.wire(v:ImageGenerationEventKind)->str {
+    match v{
+        .InProgress=>"response.image_generation_call.in_progress",
+        .Generating=>"response.image_generation_call.generating",
+        .Completed=>"response.image_generation_call.completed",
+        .PartialImage{..}=>"response.image_generation_call.partial_image",
+    }
+}
+priv fn image_generation_event_kind(v:std.json.Value)->ImageGenerationEventKind fails {wood.api.wire.WireError}{
+    match wood.api.wire.required_string(v,"type")?{
+        "response.image_generation_call.in_progress"=>.InProgress,
+        "response.image_generation_call.generating"=>.Generating,
+        "response.image_generation_call.completed"=>.Completed,
+        "response.image_generation_call.partial_image"=>.PartialImage{value:ImageGenerationPartial{
+            partial_image_b64:wood.api.wire.required_string(v,"partial_image_b64")?,
+            partial_image_index:wood.api.wire.required_u64(v,"partial_image_index")?,
+            background:wood.api.wire.field_string(v,"background")?,
+            output_format:wood.api.wire.field_string(v,"output_format")?,
+            quality:wood.api.wire.field_string(v,"quality")?,
+            size:wood.api.wire.field_string(v,"size")?,
+        }},
+        _=>fail .WrongProtocol{expected:"image generation lifecycle or partial image event"},
+    }
+}
+priv fn image_generation_event_keys(k:ImageGenerationEventKind)->Vec<str>{
+    match k{
+        .PartialImage{..}=>["type","item_id","output_index","sequence_number","partial_image_b64","partial_image_index","background","output_format","quality","size"],
+        _=>["type","item_id","output_index","sequence_number"],
+    }
+}
+pub struct ImageGenerationEvent {
+    pub kind:ImageGenerationEventKind
+    pub item_id:str
+    pub output_index:u64
+    pub sequence_number:u64
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ImageGenerationEvent.from_value(v:std.json.Value)->ImageGenerationEvent fails {wood.api.wire.WireError}{
+    let kind=image_generation_event_kind(v)?
+    let keys=image_generation_event_keys(kind)
+    ImageGenerationEvent{
+        kind:move kind,
+        item_id:wood.api.wire.required_string(v,"item_id")?,
+        output_index:wood.api.wire.required_u64(v,"output_index")?,
+        sequence_number:wood.api.wire.required_u64(v,"sequence_number")?,
+        extensions:wood.api.wire.Extensions.from_object(v,keys)?,
+    }
+}
+pub fn ImageGenerationEvent.to_value(v:ImageGenerationEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:v.kind.wire()})
+    b.push("item_id",.Str{value:v.item_id.clone()})
+    b.push("output_index",count_json(v.output_index))
+    b.push("sequence_number",count_json(v.sequence_number))
+    if v.kind is .PartialImage{value}{
+        b.push("partial_image_b64",.Str{value:value.partial_image_b64.clone()})
+        b.push("partial_image_index",count_json(value.partial_image_index))
+        emit_str(mut b,"background",value.background)
+        emit_str(mut b,"output_format",value.output_format)
+        emit_str(mut b,"quality",value.quality)
+        emit_str(mut b,"size",value.size)
+    }
+    let keys=image_generation_event_keys(v.kind)
+    v.extensions.merge(b.finish(),keys)?
+}
+pub fn ImageGenerationEvent.decode(text:str)->ImageGenerationEvent fails {std.json.Bad,wood.api.wire.WireError}{
+    ImageGenerationEvent.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn ImageGenerationEvent.encode(v:ImageGenerationEvent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

@@ -1,0 +1,96 @@
+namespace wood.api.openai.responses
+
+priv fn required_image_categories(v:std.json.Value)->Vec<str> fails {wood.api.wire.WireError}{
+    match read_strings(v,"categories")?{
+        .Set{value}=>move value,
+        .Unchanged=>fail .Missing{field:"categories"},
+        .Clear=>fail .WrongType{field:"categories",expected:"string array"},
+    }
+}
+pub struct ImageGenerationModerationDetails {
+    pub categories:Vec<str>
+    pub moderation_stage:ImageGenerationModerationStage
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ImageGenerationModerationDetails.from_value(v:std.json.Value)->ImageGenerationModerationDetails fails {wood.api.wire.WireError}{
+    ImageGenerationModerationDetails{
+        categories:required_image_categories(v)?,
+        moderation_stage:ImageGenerationModerationStage.from_wire(wood.api.wire.required_string(v,"moderation_stage")?),
+        extensions:wood.api.wire.Extensions.from_object(v,["categories","moderation_stage"])?,
+    }
+}
+pub fn ImageGenerationModerationDetails.to_value(v:ImageGenerationModerationDetails)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_strings(mut b,"categories",.Set{value:v.categories.clone()})
+    b.push("moderation_stage",.Str{value:v.moderation_stage.wire()})
+    v.extensions.merge(b.finish(),["categories","moderation_stage"])?
+}
+pub fn ImageGenerationModerationDetails.decode(text:str)->ImageGenerationModerationDetails fails {std.json.Bad,wood.api.wire.WireError}{ImageGenerationModerationDetails.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ImageGenerationModerationDetails.encode(v:ImageGenerationModerationDetails)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+pub struct ImageGenerationError {
+    pub code:std.FieldPatch<str> = .Unchanged
+    pub message:str
+    pub param:std.FieldPatch<str> = .Unchanged
+    pub kind:str
+    pub moderation_details:std.FieldPatch<ImageGenerationModerationDetails> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ImageGenerationError.from_value(v:std.json.Value)->ImageGenerationError fails {wood.api.wire.WireError}{
+    ImageGenerationError{
+        code:wood.api.wire.field_string(v,"code")?,
+        message:wood.api.wire.required_string(v,"message")?,
+        param:wood.api.wire.field_string(v,"param")?,
+        kind:wood.api.wire.required_string(v,"type")?,
+        moderation_details:match read_shape(v,"moderation_details",.Object)?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ImageGenerationModerationDetails.from_value(value)?}},
+        extensions:wood.api.wire.Extensions.from_object(v,["code","message","param","type","moderation_details"])?,
+    }
+}
+pub fn ImageGenerationError.to_value(v:ImageGenerationError)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_str(mut b,"code",v.code)
+    b.push("message",.Str{value:v.message.clone()})
+    emit_str(mut b,"param",v.param)
+    b.push("type",.Str{value:v.kind.clone()})
+    match v.moderation_details{.Unchanged=>{},.Clear=>{b.push("moderation_details",.Null)},.Set{value}=>{b.push("moderation_details",value.to_value()?)}}
+    v.extensions.merge(b.finish(),["code","message","param","type","moderation_details"])?
+}
+pub fn ImageGenerationError.decode(text:str)->ImageGenerationError fails {std.json.Bad,wood.api.wire.WireError}{ImageGenerationError.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ImageGenerationError.encode(v:ImageGenerationError)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+
+/// Replay requires both nullable keys; moderation_details may be omitted but not null.
+pub fn ImageGenerationError.validate_param_shape(v:ImageGenerationError) fails {wood.api.wire.WireError}{
+    if v.code is .Unchanged{fail .Missing{field:"code"}}
+    if v.param is .Unchanged{fail .Missing{field:"param"}}
+    if v.moderation_details is .Clear{fail .WrongType{field:"moderation_details",expected:"object"}}
+}
+pub struct ImageGenerationSvgUsage {
+    pub input_tokens:u64
+    pub model:str
+    pub output_tokens:u64
+    pub reasoning_tokens:u64
+    pub total_tokens:u64
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ImageGenerationSvgUsage.from_value(v:std.json.Value)->ImageGenerationSvgUsage fails {wood.api.wire.WireError}{
+    ImageGenerationSvgUsage{
+        input_tokens:wood.api.wire.required_u64(v,"input_tokens")?,
+        model:wood.api.wire.required_string(v,"model")?,
+        output_tokens:wood.api.wire.required_u64(v,"output_tokens")?,
+        reasoning_tokens:wood.api.wire.required_u64(v,"reasoning_tokens")?,
+        total_tokens:wood.api.wire.required_u64(v,"total_tokens")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["input_tokens","model","output_tokens","reasoning_tokens","total_tokens"])?,
+    }
+}
+pub fn ImageGenerationSvgUsage.to_value(v:ImageGenerationSvgUsage)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("input_tokens",count_json(v.input_tokens))
+    b.push("model",.Str{value:v.model.clone()})
+    b.push("output_tokens",count_json(v.output_tokens))
+    b.push("reasoning_tokens",count_json(v.reasoning_tokens))
+    b.push("total_tokens",count_json(v.total_tokens))
+    v.extensions.merge(b.finish(),["input_tokens","model","output_tokens","reasoning_tokens","total_tokens"])?
+}
+pub fn ImageGenerationSvgUsage.decode(text:str)->ImageGenerationSvgUsage fails {std.json.Bad,wood.api.wire.WireError}{ImageGenerationSvgUsage.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ImageGenerationSvgUsage.encode(v:ImageGenerationSvgUsage)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

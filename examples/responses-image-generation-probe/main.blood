@@ -1,0 +1,30 @@
+namespace wood.examples.responses_image_generation_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let call=wood.api.openai.responses.ImageGenerationCall.new("fixture",.Completed)
+    call.result=.Clear
+    call.output_format=.Set{value:.Svg}
+    call.svg_usage=.Set{value:wood.api.openai.responses.ImageGenerationSvgUsage{input_tokens:9007199254740993,model:"fixture",output_tokens:0,reasoning_tokens:1,total_tokens:9007199254740994}}
+    call.validate_param_shape()?
+    let golden="{\"type\":\"image_generation_call\",\"id\":\"fixture\",\"result\":null,\"status\":\"completed\",\"output_format\":\"svg\",\"svg_usage\":{\"input_tokens\":9007199254740993,\"model\":\"fixture\",\"output_tokens\":0,\"reasoning_tokens\":1,\"total_tokens\":9007199254740994}}"
+    if call.encode()?!=golden{return false}
+    let req=wood.api.openai.responses.CreateRequest.new()
+    req.input=.Set{value:.Items{items:[.ImageGenerationCall{value:call}]}}
+    let replay=wood.api.openai.responses.CreateRequest.decode(req.encode()?)?
+    let .Set{value:.Items{items}}=replay.input else{return false}
+    let .ImageGenerationCall{value:returned}=items[0] else{return false}
+    let ev=wood.api.openai.responses.ImageGenerationEvent{
+        kind:.PartialImage{value:wood.api.openai.responses.ImageGenerationPartial{partial_image_b64:"fixture",partial_image_index:0}},
+        item_id:"fixture",
+        output_index:0,
+        sequence_number:9007199254740993,
+    }
+    let expected="{\"type\":\"response.image_generation_call.partial_image\",\"item_id\":\"fixture\",\"output_index\":0,\"sequence_number\":9007199254740993,\"partial_image_b64\":\"fixture\",\"partial_image_index\":0}"
+    returned.encode()?==golden&&ev.encode()?==expected&&wood.api.openai.responses.ImageGenerationEvent.decode(expected)?.sequence_number==9007199254740993
+}
+@export("wood_responses_image_generation_probe")
+pub fn wood_responses_image_generation_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Responses image generation metadata probe" {assert probe()?}
