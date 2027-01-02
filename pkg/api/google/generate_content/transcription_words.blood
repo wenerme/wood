@@ -1,0 +1,24 @@
+namespace wood.api.google.generate_content
+
+priv fn read_transcription_words(v:std.json.Value)->std.FieldPatch<Vec<WordInfo>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"words")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:"words",expected:"array"}}
+            let words=Vec.new<WordInfo>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"words"}}
+                words.push(WordInfo.from_value(entry.to_owned())?)
+            }
+            .Set{value:move words}
+        }
+    }
+}
+priv fn emit_transcription_words(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Vec<WordInfo>>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("words",.Null)},.Set{value}=>{
+            let words=std.buf.new<std.json.Value>()
+            for word in value{words.push(word.to_value()?)}
+            b.push("words",.List{items:move words})
+        }
+    }
+}

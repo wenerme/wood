@@ -1,0 +1,113 @@
+namespace wood.service.search
+
+/// Initial typed Wode search capability subset: the CLI always explicitly
+/// sends query, limit and offset. Other documented request fields are not
+/// yet represented. There is no provider or transport dependency.
+@derive(std.Json,std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct Request {
+    pub query:str
+    pub limit:u64
+    pub offset:u64
+}
+
+/// Initial typed construction/reading projection for result items.
+/// The actual native result may have additional documented or supplier
+/// fields. Keep the original value when forwarding or displaying it.
+@derive(std.Json,std.JsonSchema)
+pub struct Item {
+    pub url:str
+    @std.Json(omit_empty:true)
+    pub title:std.FieldPatch<str> = .Unchanged
+    @std.Json(omit_empty:true)
+    pub summary:std.FieldPatch<str> = .Unchanged
+}
+@derive(std.Json,std.JsonSchema)
+pub struct Response {pub items:Vec<Item>}
+
+priv const MAX_SAFE_INTEGER:u64=9007199254740991u64
+pub fn Request.validate(request:Request) fails {wood.service.Error} {
+    if request.query.trim().is_empty() || request.limit==0u64 ||
+        request.limit>MAX_SAFE_INTEGER || request.offset>MAX_SAFE_INTEGER {fail .InvalidInput}
+}
+
+/// Independent typed call declaration. The caller supplies the exact
+/// instance ID; nothing here chooses providers or executes a service.
+pub fn Request.call(request:Request,service_id:str)->wood.service.Call fails {wood.service.Error} {
+    request.validate()?
+    let body=wood.service.Call{service:service_id.clone(),operation:"search",input:wood.service.encode_input(request)?}
+    wood.service.validate_call(body)?
+    body
+}
+
+priv fn optional_kind(value:std.json.Value,name:str,kind:std.json.Kind)->Option<std.json.Value> fails {wood.service.Error} {
+    let field=wood.json.field(value,name) catch {_=>fail .InvalidOutput}
+    match field {
+        .Unchanged=>.None,
+        .Clear=>fail .InvalidOutput,
+        .Set{value}=>{
+            if value.kind()!=kind {fail .InvalidOutput}
+            .Some(value.clone())
+        },
+    }
+}
+
+/// Admit known Wode normalized response fields without discarding the
+/// original JSON or open extensions. The score's original number token
+/// remains intact; this is structural JSON validation, not JS conversion.
+pub fn validate_response(value:std.json.Value) fails {wood.service.Error} {
+    wood.service.validate_result(value)?
+    let .Some(raw_items)=optional_kind(value,"items",.Array)? else {fail .InvalidOutput}
+    let .List{items}=raw_items else {fail .InvalidOutput}
+    let _=optional_kind(value,"nextCursor",.Str)?
+    let _=optional_kind(value,"metadata",.Object)?
+    for i in 0u64..items.len() {
+        let item=items.get(i)
+        let .Some(_url)=optional_kind(item,"url",.Str)? else {fail .InvalidOutput}
+        for field in ["title","text","summary","publishedAt"] {let _=optional_kind(item,field,.Str)?}
+        let _=optional_kind(item,"score",.Number)?
+        let _=optional_kind(item,"metadata",.Object)?
+        if optional_kind(item,"highlights",.Array)? is .Some(highlights) {
+            let .List{items:parts}=highlights else {fail .InvalidOutput}
+            for j in 0u64..parts.len() {if parts.get(j).kind()!=.Str {fail .InvalidOutput}}
+        }
+    }
+}
+
+/// Typed view of the initial subset. Retain the caller-owned raw value to
+/// preserve supplier extensions and other native result fields.
+pub fn decode_response(value:std.json.Value)->Response fails {wood.service.Error} {
+    validate_response(value)?
+    wood.service.decode_output<Response>(value)?
+}
+
+/// A typed local implementation can be provided by a host, with no default
+/// provider, registry, credentials, remote requests or automatic fetching.
+pub service Engine {
+    fn search(request:Request)->Response fails {wood.service.Error};
+}
+
+pub fn operation()->wood.service.Operation fails {wood.service.Error} {
+    let result=wood.service.Operation.typed<Request,Response>("search",.Some("Search through a selected service"),true)?
+    result.annotations=.Some(wood.service.OperationAnnotations{read_only_hint:.Some(true),destructive_hint:.Some(false)})
+    move result
+}
+
+/// Adapter for an explicitly supplied typed local service and instance ID.
+/// The CLI itself does not install a default search provider.
+pub layer wood.service.Runtime.Search(service_id:str):wood.service.Runtime needs {Engine} {
+    fn describe(name:str)->wood.service.Schema fails {wood.service.Error} {
+        if name!=service_id{fail .UnknownService}
+        wood.service.Schema.new(name,[operation()?])?
+    }
+    fn call(body:wood.service.Call)->std.json.Value fails {wood.service.Error} {
+        if body.service!=service_id{fail .UnknownService}
+        if body.operation!="search"{fail .UnknownOperation}
+        let request=wood.service.decode_input<Request>(body.input)?
+        request.validate()?
+        let result=Engine.search(request)?
+        let raw=wood.service.encode_output(result)?
+        validate_response(raw)?
+        raw
+    }
+}

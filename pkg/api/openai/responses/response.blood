@@ -9,7 +9,7 @@ pub struct Response{
     pub usage:std.FieldPatch<Usage> = .Unchanged
     pub access_programs:std.FieldPatch<std.json.Value> = .Unchanged
     pub created_at:std.FieldPatch<std.json.Number> = .Unchanged
-    pub error:std.FieldPatch<std.json.Value> = .Unchanged
+    pub error:std.FieldPatch<ResponseError> = .Unchanged
     pub incomplete_details:std.FieldPatch<IncompleteDetails> = .Unchanged
     pub instructions:std.FieldPatch<std.json.Value> = .Unchanged
     pub metadata:std.FieldPatch<wood.api.openai.Metadata> = .Unchanged
@@ -62,7 +62,7 @@ pub fn Response.from_value(v:std.json.Value)->Response fails {wood.api.wire.Wire
     Response{id:wood.api.wire.required_string(v,"id")?,output:move output,usage,
         access_programs:read_shape(v,"access_programs",.Object)?,
         created_at:read_number(v,"created_at")?,
-        error:read_shape(v,"error",.Object)?,
+        error:match read_shape(v,"error",.Object)?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ResponseError.from_value(value)?}},
         incomplete_details:match read_shape(v,"incomplete_details",.Object)?{
             .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:IncompleteDetails.from_value(value)?},
         },
@@ -113,7 +113,7 @@ pub fn Response.to_value(x:Response)->std.json.Value fails {wood.api.wire.WireEr
     match x.usage{.Unchanged=>{},.Clear=>{b.push("usage",.Null)},.Set{value}=>{b.push("usage",value.wire()?)}}
     emit_shape(mut b,"access_programs",x.access_programs,.Object)?
     emit_number(mut b,"created_at",x.created_at)
-    emit_shape(mut b,"error",x.error,.Object)?
+    match x.error{.Unchanged=>{},.Clear=>{b.push("error",.Null)},.Set{value}=>{b.push("error",value.to_value()?)}}
     match x.incomplete_details{
         .Unchanged=>{},.Clear=>{b.push("incomplete_details",.Null)},.Set{value}=>{b.push("incomplete_details",value.to_value()?)},
     }

@@ -1,0 +1,41 @@
+namespace wood.api.google.generate_content
+
+test "GenerateContent native transcription config preserves all nine fields including deprecated forms" {
+    let raw=r#"{"languageCodes":["zh","en"],"languageAuto":{"future":1.00e99},"languageHints":{"languageCodes":[]},"customVocabulary":["fixture"],"adaptationPhrases":[],"wordTimestamp":false,"diarization":null,"mode":"SMART","sourceText":"","future":1.00e99}"#
+    let cfg=AudioTranscriptionConfig.decode(raw)?
+    let .Set{value:mode}=cfg.mode else {assert false;return}
+    assert mode is .Smart && cfg.word_timestamp==.Set{value:false} && cfg.encode()?==raw
+    let gen=GenerationConfig.new()
+    gen.audio_transcription_config=.Set{value:cfg}
+    let golden=r#"{"audioTranscriptionConfig":{"languageCodes":["zh","en"],"languageAuto":{"future":1.00e99},"languageHints":{"languageCodes":[]},"customVocabulary":["fixture"],"adaptationPhrases":[],"wordTimestamp":false,"diarization":null,"mode":"SMART","sourceText":"","future":1.00e99}}"#
+    assert gen.to_value()?.encode()==golden
+}
+test "native Part output transcription and word timing preserve independent offsets and unknowns" {
+    let raw=r#"{"text":"fixture","audioTranscription":{"text":"雪","finished":false,"languageCode":"zh","speakerLabel":"","words":[{"word":"雪","startOffset":"0.00s","endOffset":null,"vendor":1.00e99}],"startOffset":"0s","endOffset":"1s","future":1.00e99},"speechMetadata":{"speaker":"","style":null},"audioMetadata":{"startOffset":"0s","endOffset":null}}"#
+    let p=Part.from_value(wood.api.wire.parse_object(raw)?)?
+    let .Set{value:transcription}=p.audio_transcription else {assert false;return}
+    let .Set{value:words}=transcription.words else {assert false;return}
+    assert words[0].word==.Set{value:"雪"} && words[0].start_offset==.Set{value:"0.00s"}
+    assert transcription.finished==.Set{value:false} && p.wire()?.encode()==raw
+}
+test "native audio metadata typed construction does not activate media or text editing" {
+    let cfg=AudioTranscriptionConfig{mode:.Set{value:.Verbatim},word_timestamp:.Set{value:false},language_codes:.Set{value:[]}}
+    assert cfg.encode()?==r#"{"languageCodes":[],"wordTimestamp":false,"mode":"VERBATIM"}"#
+    let p=Part.new_text("fixture")
+    p.speech_metadata=.Set{value:SpeechMetadata{speaker:.Set{value:"fixture"}}}
+    assert p.wire()?.encode()==r#"{"text":"fixture","speechMetadata":{"speaker":"fixture"}}"#
+    let future=AudioTranscriptionConfig.decode(r#"{"mode":"future"}"#)?
+    let .Set{value:mode}=future.mode else {assert false;return}
+    assert mode is .Unknown{..} && future.encode()?==r#"{"mode":"future"}"#
+}
+test "malformed native transcription shapes rejected, null/empty preserved" {
+    for raw in [r#"{"languageCodes":[false]}"#,r#"{"languageAuto":false}"#,r#"{"languageHints":{"languageCodes":[1]}}"#,r#"{"wordTimestamp":"false"}"#]{
+        let bad:Option<AudioTranscriptionConfig> = try AudioTranscriptionConfig.decode(raw)
+        assert bad is .None
+    }
+    for raw in [r#"{"audioTranscription":{"words":[false]}}"#,r#"{"speechMetadata":{"speaker":false}}"#,r#"{"audioMetadata":{"startOffset":0}}"#]{
+        let bad:Option<Part> = try Part.from_value(wood.api.wire.parse_object(raw)?)
+        assert bad is .None
+    }
+    assert Transcription.decode(r#"{"words":[],"endOffset":null}"#)?.encode()?==r#"{"words":[],"endOffset":null}"#
+}

@@ -143,17 +143,15 @@ priv fn optimize_list(items:Vec<Expr>,depth:u64,mut budget:NormalizeBudget,mut p
     }
     move out
 }
-priv fn optimize_logical(operator:LogicalOp,move items:Vec<Expr>)->Vec<Expr>{
+priv fn optimize_logical(operator:LogicalOp,move items:Vec<Expr>)->Vec<Expr> fails {OptimizeError}{
     let out=Vec.new<Expr>()
     for item in move items{
-        match item{
-            .Comment{..}=>{},
-            .Logical{operator:op,items:children}=>{
-                if op==operator{append_optimized(mut out,move children)}
-                else{out.push(.Logical{operator:op,items:move children})}
-            },
-            _=>out.push(move item),
-        }
+        if item is .Comment{..}{continue}
+        let flatten=if item is .Logical{operator:op,..}{op==operator}else{false}
+        if flatten{
+            let .Logical{items:children,..}=move item else{fail .Invariant}
+            append_optimized(mut out,move children)
+        }else{out.push(move item)}
     }
     if out.len()<2u64{move out}else{[.Logical{operator,items:move out}]}
 }
@@ -162,22 +160,21 @@ priv fn optimize_negation(operand:Expr,depth:u64,mut budget:NormalizeBudget,mut 
     let values=Vec.new<Expr>()
     for item in move inner{if !(item is .Comment{..}){values.push(move item)}}
     if values.is_empty(){return []}
-    let value=if values.len()==1u64{
+    let value:Expr=if values.len()==1u64{
         let result:Option<Expr> =try values.pop()
         let .Some(item)=result else{fail .Invariant}
         move item
     }else{.Group{items:move values}}
-    match value{
-        .Not{operand:again}=>[preserve_optimize(again.view(),depth+1u64,mut budget)?],
-        .Compare{value:comparison}=>[.Compare{value:optimize_compare(comparison,true,mut budget)?}],
-        .Keyword{value:text,negative,exact}=>{
-            if !operator_word(text)&&(exact||toggled_keyword(text,!negative,mut probe)?){
-                return [.Keyword{value:move text,negative:!negative,exact}]
-            }
-            [.Not{operand:Box.new(.Keyword{value:move text,negative,exact})}]
-        },
-        _=>[.Not{operand:Box.new(move value)}],
+    if value is .Not{operand:again}{return [preserve_optimize(again.view(),depth+1u64,mut budget)?]}
+    if value is .Compare{value:comparison}{return [.Compare{value:optimize_compare(comparison,true,mut budget)?}]}
+    if value is .Keyword{..}{
+        let .Keyword{value:text,negative,exact}=move value else{fail .Invariant}
+        if !operator_word(text)&&(exact||toggled_keyword(text,!negative,mut probe)?){
+            return [.Keyword{value:move text,negative:!negative,exact}]
+        }
+        return [.Not{operand:Box.new(.Keyword{value:move text,negative,exact})}]
     }
+    [.Not{operand:Box.new(move value)}]
 }
 priv fn optimize_expr(e:Expr,depth:u64,mut budget:NormalizeBudget,mut probe:FormatBudget)->Vec<Expr> fails {OptimizeError}{
     visit_optimize(mut budget,depth)?
@@ -197,7 +194,7 @@ priv fn optimize_expr(e:Expr,depth:u64,mut budget:NormalizeBudget,mut probe:Form
             if result.len()==1u64&&keyword_operator(result[0]){return [.Group{items:move result}]}
             if result.len()<2u64{move result}else{[.Group{items:move result}]}
         },
-        .Logical{operator,items}=>optimize_logical(operator,optimize_list(items,depth+1u64,mut budget,mut probe)?),
+        .Logical{operator,items}=>optimize_logical(operator,optimize_list(items,depth+1u64,mut budget,mut probe)?)?,
         .Not{operand}=>optimize_negation(operand.view(),depth,mut budget,mut probe)?,
     }
 }

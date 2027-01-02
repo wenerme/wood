@@ -1,0 +1,44 @@
+namespace wood.lang.sqlite.lex.operator
+
+priv fn assert_operator(spelling:Option<str>,precedence:Option<u64>,expected:Option<OperatorExpected>){
+    match expected{
+        .None=>assert spelling.is_none(),
+        .Some(e)=>assert spelling==.Some(e.spelling)&&precedence==e.precedence,
+    }
+}
+test "actual pinned Peggy SQLite operator starts and precedence metadata"{
+    let total=0u64;let binaries=0u64;let nulls=0u64;let patterns=0u64;let prefixes=0u64;let logicals=0u64
+    for group in 0u64..operator_case_groups(){
+        for c in operator_cases(group){
+            total=total+1u64
+            let binary=parse_binary_units(c.input)?
+            if binary is .Some(op){binaries=binaries+1u64;assert_operator(.Some(op.spelling()),.Some(op.precedence()),c.expected[0])}else{assert_operator(.None,.None,c.expected[0])}
+            let nullop=parse_null_units(c.input)?
+            if nullop is .Some(op){nulls=nulls+1u64;assert_operator(.Some(op.spelling()),.None,c.expected[1])}else{assert_operator(.None,.None,c.expected[1])}
+            let pattern=parse_pattern_units(c.input)?
+            if pattern is .Some(op){patterns=patterns+1u64;assert_operator(.Some(op.spelling()),.None,c.expected[2])}else{assert_operator(.None,.None,c.expected[2])}
+            let prefix=parse_prefix_units(c.input)?
+            if prefix is .Some(op){prefixes=prefixes+1u64;assert_operator(.Some(op.spelling()),.Some(op.precedence()),c.expected[3])}else{assert_operator(.None,.None,c.expected[3])}
+            let and_raw=peg_parse_entry_4(c.input,peg_limits_defaults())?
+            if and_raw is .Some(capture){let text=spelling_from_capture(capture.clone())?;let .Some(op)=read_binary(text) else{assert false;return};assert_operator(.Some(op.spelling()),.Some(op.precedence()),c.expected[4])}else{assert_operator(.None,.None,c.expected[4])}
+            let or_raw=peg_parse_entry_5(c.input,peg_limits_defaults())?
+            if or_raw is .Some(capture){let text=spelling_from_capture(capture.clone())?;let .Some(op)=read_binary(text) else{assert false;return};assert_operator(.Some(op.spelling()),.Some(op.precedence()),c.expected[5])}else{assert_operator(.None,.None,c.expected[5])}
+            // Exact individual logical reference alternatives are disjoint.
+            let logical=parse_logical_units(c.input)?
+            let expected=if c.expected[4].is_some(){c.expected[4]}else{c.expected[5]}
+            if logical is .Some(op){logicals=logicals+1u64;assert_operator(.Some(op.spelling()),.Some(op.precedence()),expected)}else{assert_operator(.None,.None,expected)}
+        }
+    }
+    assert total==1266u64&&binaries==173u64&&nulls==13u64&&patterns==12u64&&prefixes==6u64&&logicals==6u64
+}
+test "SQLite operator exact identities, metadata and resource boundary"{
+    assert parse_binary("IS/*x*/NOT DISTINCT --y\nFROM")? ==.Some(.IsNotDistinctFrom)
+    assert parse_binary("ISNOT")?.is_none()
+    assert parse_binary("AND")?.is_none()
+    assert parse_logical("And")? ==.Some(.And)
+    assert Binary.JsonText.precedence()==9u64&&Binary.Multiply.precedence()==8u64
+    assert Prefix.Not.precedence()==3u64&&Prefix.BitNot.precedence()==11u64
+    let oversized=Vec.filled<u16>(1048577u64,32u16)
+    let result:Result<Option<Binary>,Error> =try parse_logical_units(oversized)
+    assert result is .Err(.InputLimit)
+}

@@ -1,0 +1,20 @@
+namespace wood.examples.responses_native_error_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let error=wood.api.openai.responses.ResponseError.new(.ServerError,"fixture")
+    error.param=.Clear
+    let response=wood.api.openai.responses.Response.new("fixture",[])
+    response.error=.Set{value:error}
+    response.status=.Set{value:.Failed}
+    let golden=r#"{"id":"fixture","object":"response","output":[],"error":{"code":"server_error","message":"fixture","param":null},"status":"failed"}"#
+    if response.encode()?!=golden{return false}
+    let observed=wood.api.openai.responses.Response.decode(golden)?
+    let .Set{value:e}=observed.error else{return false}
+    e.code==.ServerError&&e.message=="fixture"&&e.param is .Clear&&observed.encode()?==golden
+}
+@export("wood_responses_native_error_probe")
+pub fn wood_responses_native_error_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Responses error metadata probe" {assert probe()?}

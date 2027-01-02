@@ -1,0 +1,247 @@
+namespace wood.examples.responses_function_workflow
+
+/// Two fixed offline turns. No registration, shell, network, automatic
+/// continuation, or invocation of externally supplied tools.
+priv fn first_body(stream:bool)->str {
+    if stream {
+        r#"{"input":"What is the fixture color?","model":"fixture","store":true,"tools":[{"type":"function","name":"fixture_color","parameters":null,"strict":null}],"stream":true}"#
+    } else {
+        r#"{"input":"What is the fixture color?","model":"fixture","store":true,"tools":[{"type":"function","name":"fixture_color","parameters":null,"strict":null}],"stream":false}"#
+    }
+}
+priv fn first_request(stream:bool)->wood.api.openai.responses.CreateRequest {
+    let request=wood.api.openai.responses.CreateRequest.new()
+    request.model=.Set{value:"fixture"}
+    request.input=.Set{value:.Text{text:"What is the fixture color?"}}
+    request.store=.Set{value:true}
+    request.tools=.Set{value:[.Function{value:wood.api.openai.responses.FunctionTool.new("fixture_color")}]}
+    request.stream=.Set{value:stream}
+    request
+}
+priv fn first_reply()->str {
+    r#"{"id":"resp_1","object":"response","output":[{"type":"function_call","call_id":"call_color","name":"fixture_color","arguments":"{}","id":"fc_1","status":"completed"}],"status":"completed","usage":{"input_tokens":10,"output_tokens":3,"total_tokens":13}}"#
+}
+priv fn second_body()->str {
+    r#"{"input":[{"type":"function_call_output","call_id":"call_color","output":"blue"}],"model":"fixture","previous_response_id":"resp_1","stream":false}"#
+}
+priv fn second_reply()->str {
+    r#"{"id":"resp_2","object":"response","output":[{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Blue.","annotations":[]}]}],"status":"completed","usage":{"input_tokens":15,"output_tokens":2,"total_tokens":17}}"#
+}
+priv fn expected_request(request:wood.req.Request,body:str,stream:bool)->bool {
+    if request.method!="POST" || request.url!="https://fixture.invalid/v1/responses" || request.replay!=.NonIdempotent {return false}
+    if request.response_format!=(if stream {.Stream} else {.Json}) {return false}
+    let .Some(payload)=request.body else {return false}
+    let text:Option<str> = try payload.clone().into_str()
+    text==.Some(body)
+}
+priv fn first_is_expected(response:wood.api.openai.responses.Response)->bool {
+    if response.id!="resp_1" || response.status!=.Set{value:.Completed} || response.output.len()!=1u64 {return false}
+    let .FunctionCall{value:call}=response.output[0] else {return false}
+    let .Set{value:usage}=response.usage else {return false}
+    call.call_id=="call_color" && call.name=="fixture_color" && call.arguments=="{}" && usage.input_tokens==10u64 && usage.output_tokens==3u64 && usage.total_tokens==13u64
+}
+/// A caller explicitly supplies this fixed, deterministic result for the
+/// one known fixture call. Unknown names/arguments are not dispatched.
+priv fn second_request(response:wood.api.openai.responses.Response)->Option<wood.api.openai.responses.CreateRequest> {
+    if !first_is_expected(response) {return .None}
+    let .FunctionCall{value:call}=response.output[0] else {return .None}
+    let req=wood.api.openai.responses.CreateRequest.new()
+    req.model=.Set{value:"fixture"}
+    req.previous_response_id=.Set{value:response.id.clone()}
+    req.input=.Set{value:.Items{items:[.FunctionCallOutput{value:wood.api.openai.responses.FunctionCallOutput.new(call.call_id,.Text{text:"blue"})}]}}
+    req.stream=.Set{value:false}
+    .Some(move req)
+}
+priv fn final_is_expected(response:wood.api.openai.responses.Response)->bool {
+    if response.id!="resp_2" || response.status!=.Set{value:.Completed} || response.output.len()!=1u64 {return false}
+    let .Message{value:message}=response.output[0] else {return false}
+    if message.content.len()!=1u64 {return false}
+    let .Text{value:text}=message.content[0] else {return false}
+    let .Set{value:usage}=response.usage else {return false}
+    text.text=="Blue." && usage.input_tokens==15u64 && usage.output_tokens==2u64 && usage.total_tokens==17u64
+}
+priv fn frame_lines()->Vec<str> {
+    [
+        r#"{"type":"response.created","sequence_number":0,"response":{"id":"resp_1","object":"response","output":[],"status":"in_progress"}}"#,
+        r#"{"type":"response.output_item.added","sequence_number":1,"output_index":0,"item":{"type":"function_call","call_id":"call_color","name":"fixture_color","arguments":"","id":"fc_1","status":"in_progress"}}"#,
+        r#"{"type":"response.function_call_arguments.delta","sequence_number":2,"item_id":"fc_1","output_index":0,"delta":"{"}"#,
+        r#"{"type":"response.function_call_arguments.delta","sequence_number":3,"item_id":"fc_1","output_index":0,"delta":"}"}"#,
+        r#"{"type":"response.function_call_arguments.done","sequence_number":4,"item_id":"fc_1","output_index":0,"arguments":"{}"}"#,
+        r#"{"type":"response.output_item.done","sequence_number":5,"output_index":0,"item":{"type":"function_call","call_id":"call_color","name":"fixture_color","arguments":"{}","id":"fc_1","status":"completed"}}"#,
+        r#"{"type":"response.completed","sequence_number":6,"response":{"id":"resp_1","object":"response","output":[{"type":"function_call","call_id":"call_color","name":"fixture_color","arguments":"{}","id":"fc_1","status":"completed"}],"status":"completed","usage":{"input_tokens":10,"output_tokens":3,"total_tokens":13}}}"#,
+    ]
+}
+priv fn fixture_sse()->str {
+    let wire=""
+    for line in frame_lines() {
+        wire.push("data: ")
+        wire.push(line)
+        wire.push("\r\n\r\n")
+    }
+    wire
+}
+priv fn collect_sse(raw:str)->wood.api.openai.responses.FunctionCollection fails {wood.sse.DecodeError,wood.api.openai.responses.FunctionCollectError} {
+    let decoder=wood.sse.Decoder.new(4096,4096)
+    let collector=wood.api.openai.responses.FunctionCollector.new(wood.api.openai.responses.FunctionCollectorLimits{max_events:8,max_bytes:8192,max_items:2,max_argument_bytes:64})
+    let bytes=std.text.into_bytes(raw)
+    for byte in bytes.view_of() {
+        let step=decoder.push_one([byte])?
+        if step.frame is .Some(frame) {collector.push_json(frame.data)?}
+    }
+    if decoder.has_pending_input() {fail wood.api.openai.responses.FunctionCollectError.MissingTerminal}
+    decoder.finish()
+    collector.finish()?
+}
+priv fn streamed_first(collection:wood.api.openai.responses.FunctionCollection)->Option<wood.api.openai.responses.Response> {
+    let .Response{kind,response}=collection.terminal else {return .None}
+    if !(kind is .Completed) || collection.calls.len()!=1u64 || collection.events.len()!=7u64 {return .None}
+    let call=collection.calls[0]
+    if !call.saw_delta || !call.arguments_done || !call.item_done || !call.final_reconciled || call.arguments!="{}" {return .None}
+    if !first_is_expected(response) {return .None}
+    .Some(response.clone())
+}
+priv fn client()->wood.req.Client {wood.req.Client.new("https://fixture.invalid/v1")}
+priv fn fixture_probe()->bool fails {std.json.Bad,wood.api.wire.WireError,wood.req.RequestError,wood.sse.DecodeError,wood.api.openai.responses.FunctionCollectError} {
+    let request=wood.api.openai.operations.prepare_typed_responses(client(),wood.req.Options.new(),first_request(true))?
+    if !expected_request(request,first_body(true),true) {return false}
+    let .Some(first)=streamed_first(collect_sse(fixture_sse())?) else {return false}
+    let .Some(second)=second_request(first) else {return false}
+    let prepared=wood.api.openai.operations.prepare_typed_responses(client(),wood.req.Options.new(),second)?
+    if !expected_request(prepared,second_body(),false) {return false}
+    let .Success{value:final,..}=wood.api.openai.operations.decode_typed_responses(wood.req.Response{status:200u16,headers:[],body:std.text.into_bytes(second_reply()).into_vec()}) else {return false}
+    final_is_expected(final)
+}
+@export("wood_responses_function_workflow")
+pub fn wood_responses_function_workflow()->u32 {
+    let ok:Option<bool> = try fixture_probe()
+    if ok==.Some(true) {1u32} else {0u32}
+}
+test "external Responses offline fixed two-turn SSE and typed declarative operations" {
+    assert fixture_probe()?
+}
+
+priv fn reply(body:str)->wood.req.Response {
+    wood.req.Response{status:200u16,headers:[],body:std.text.into_bytes(body).into_vec()}
+}
+priv layer wood.req.Transport.FixedColorFirst:wood.req.Transport {
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError} {
+        if !expected_request(request,first_body(false),false) {fail .Unavailable}
+        reply(first_reply())
+    }
+}
+priv layer wood.req.Transport.FixedColorSecond:wood.req.Transport {
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError} {
+        if !expected_request(request,second_body(),false) {fail .Unavailable}
+        reply(second_reply())
+    }
+}
+
+test "external Responses offline buffered operation and explicit fixed result" {
+    let first=wood.api.openai.operations.prepare_typed_responses(client(),wood.req.Options.new(),first_request(false))?
+    let response=provide {wood.req.Transport.FixedColorFirst} {wood.req.execute(first)?}
+    let .Success{value:parsed,..}=wood.api.openai.operations.decode_typed_responses(response) else {assert false;return}
+    assert first_is_expected(parsed)
+    let .Some(next)=second_request(parsed) else {assert false;return}
+    let request=wood.api.openai.operations.prepare_typed_responses(client(),wood.req.Options.new(),next)?
+    let final=provide {wood.req.Transport.FixedColorSecond} {wood.req.execute(request)?}
+    let .Success{value:answer,..}=wood.api.openai.operations.decode_typed_responses(final) else {assert false;return}
+    assert final_is_expected(answer)
+}
+
+/// Fixed transport fixture exercises the actual backpressure contract and
+/// one-byte transport fragmentation without opening a socket.
+priv layer wood.req.StreamTransport.FixedColorStream:wood.req.StreamTransport needs {wood.req.StreamSink} {
+    fn stream(request:wood.req.Request) fails {wood.req.TransportError} {
+        if !expected_request(request,first_body(true),true) {fail .Unavailable}
+        if !wood.req.StreamSink.head(wood.req.ResponseHead{status:200u16,headers:[wood.req.Field{name:"content-type",value:"text/event-stream"}]}) {fail .Cancelled}
+        let raw=std.text.into_bytes(fixture_sse())
+        for byte in raw.view_of() {
+            if !wood.req.StreamSink.chunk([byte]) {fail .Cancelled}
+        }
+    }
+}
+
+priv struct FixtureCapture {
+    pub decoder:wood.sse.Decoder
+    pub collector:wood.api.openai.responses.FunctionCollector
+    pub head_seen:bool
+    pub frames:u64
+    pub before_terminal:bool
+}
+priv fn capture_state()->std.sync.Shared<std.sync.Mutex<FixtureCapture>> {
+    std.sync.Shared.new_mutex<FixtureCapture>(FixtureCapture{
+        decoder:wood.sse.Decoder.new(4096,4096),
+        collector:wood.api.openai.responses.FunctionCollector.new(wood.api.openai.responses.FunctionCollectorLimits{max_events:8,max_bytes:8192,max_items:2,max_argument_bytes:64}),
+        head_seen:false,frames:0,before_terminal:false,
+    })
+}
+priv service FixtureResponse {fn first()->Option<wood.api.openai.responses.Response>;}
+priv layer wood.req.StreamSink.FixedColorCapture:wood.req.StreamSink,FixtureResponse {
+    let state:std.sync.Shared<std.sync.Mutex<FixtureCapture>> = capture_state()
+    fn head(head:wood.req.ResponseHead)->bool {
+        std.sync.Shared.with_mutex<FixtureCapture,bool>(state,|mut st:FixtureCapture|->bool{
+            if st.head_seen || head.status!=200u16 || head.headers.len()!=1u64 || !wood.sse.is_event_stream_media_type(head.headers[0].value){return false}
+            st.head_seen=true
+            true
+        })
+    }
+    fn chunk(bytes:Vec<u8>)->bool {
+        std.sync.Shared.with_mutex<FixtureCapture,bool>(state,|mut st:FixtureCapture|->bool{
+            if !st.head_seen || bytes.len()!=1u64 {return false}
+            let decoder=st.decoder.clone()
+            let result:Option<wood.sse.Step> = try decoder.push_one(bytes.view_of())
+            let .Some(step)=result else {return false}
+            st.decoder=move decoder
+            if step.consumed!=1u64 {return false}
+            if step.frame is .Some(frame) {
+                let collector=st.collector.clone()
+                let accepted=try collector.push_json(frame.data)
+                if accepted.is_err() {return false}
+                st.collector=move collector
+                st.frames=st.frames+1u64
+                // A completed event observed before the transport's final
+                // response demonstrates incremental frame delivery.
+                if st.frames==3u64 && (try st.collector.finish()) is .Err(.MissingTerminal) {
+                    st.before_terminal=true
+                }
+            }
+            true
+        })
+    }
+    fn first()->Option<wood.api.openai.responses.Response> {
+        std.sync.Shared.with_mutex<FixtureCapture,Option<wood.api.openai.responses.Response>>(state,|mut st:FixtureCapture|->Option<wood.api.openai.responses.Response>{
+            if !st.head_seen || !st.before_terminal || st.decoder.has_pending_input() {return .None}
+            let collection:Option<wood.api.openai.responses.FunctionCollection> = try st.collector.finish()
+            let .Some(value)=collection else {return .None}
+            streamed_first(value)
+        })
+    }
+}
+test "external Responses offline StreamTransport emits incremental frames before explicit second operation" {
+    let first=wood.api.openai.operations.prepare_typed_responses(client(),wood.req.Options.new(),first_request(true))?
+    let parsed=provide {wood.req.StreamSink.FixedColorCapture,wood.req.StreamTransport.FixedColorStream} {
+        wood.req.stream(first)?
+        FixtureResponse.first()
+    }
+    let .Some(response)=parsed else {assert false;return}
+    let .Some(next)=second_request(response) else {assert false;return}
+    let request=wood.api.openai.operations.prepare_typed_responses(client(),wood.req.Options.new(),next)?
+    let final=provide {wood.req.Transport.FixedColorSecond} {wood.req.execute(request)?}
+    let .Success{value:answer,..}=wood.api.openai.operations.decode_typed_responses(final) else {assert false;return}
+    assert final_is_expected(answer)
+}
+test "offline truncated or unknown call fixture cannot produce a continuation" {
+    let partial=""
+    let lines=frame_lines()
+    for i in 0u64..lines.len()-1u64 {
+        partial.push("data: ")
+        partial.push(lines[i])
+        partial.push("\r\n\r\n")
+    }
+    partial.push("data: ")
+    partial.push(lines[lines.len()-1u64])
+    assert (try collect_sse(partial)).is_err()
+    let response=wood.api.openai.responses.Response.decode(first_reply())?
+    response.output=[.FunctionCall{value:wood.api.openai.responses.FunctionCall.new("call_color","unrecognized","{}")}]
+    assert second_request(response).is_none()
+}

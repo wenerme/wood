@@ -1,0 +1,32 @@
+namespace common.woctl
+
+priv fn search_declaration(service_id:Option<str>,query:str,limit:u64,offset:u64)->wood.service.Call fails {wood.service.Error} {
+    let .Some(id)=service_id else {fail .InvalidInput}
+    if !wood.config.valid_name(id) || query.len()>4096u64 {fail .InvalidInput}
+    wood.service.search.Request{query:query.clone(),limit,offset}.call(id)?
+}
+
+priv fn search_output(value:std.json.Value)->RemoteOutput {
+    let valid:Option<bool>=try {wood.service.search.validate_response(value)?;true}
+    if valid.is_none(){return RemoteOutput{code:1u8,stdout:"",stderr:"service invocation failed: invalid output\n"}}
+    let text=value.encode()
+    RemoteOutput{code:0u8,stdout:"$text\n",stderr:""}
+}
+
+priv fn invoke_search(call:wood.service.Call)->u8
+    needs {wood.cli.io.Stdio,wood.service.Runtime} fails {wood.cli.io.Error} {
+    try {
+        let result=wood.service.invoke(call)?
+        emit_description(search_output(result))?
+    } catch {
+        wood.service.Error.InvalidInput=>usage_error("invalid search request")?,
+        wood.service.Error.UnknownService=>usage_error("unknown service")?,
+        wood.service.Error.UnknownOperation=>usage_error("unknown operation")?,
+        wood.service.Error.InvalidOutput=>service_failure(false,"failed: invalid output",1u8)?,
+        wood.service.Error.InvalidDefinition=>service_failure(false,"failed: invalid definition",1u8)?,
+        wood.service.Error.InvocationFailed{..}=>service_failure(false,"failed",1u8)?,
+        wood.service.Error.Unavailable=>service_failure(false,"failed: unavailable",1u8)?,
+        wood.service.Error.Cancelled=>service_failure(false,"cancelled",130u8)?,
+        _=>?,
+    }
+}

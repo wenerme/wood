@@ -1,0 +1,88 @@
+namespace wood.lang.sqlite.lex.operator
+
+@derive(Copy,Eq,Show)
+pub enum Error { StepLimit, DepthLimit, InputLimit, Invariant }
+
+priv fn fixed_operator(labels:Vec<NamedCapture>,text:str)->Option<Capture>{
+    if !labels.is_empty(){return .None}
+    .Some(.Text{units:std.utf16.utf8_to_utf16(text)})
+}
+priv fn hook_not_null(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{fixed_operator(labels,"NOT NULL")}
+priv fn hook_isnull(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{fixed_operator(labels,"ISNULL")}
+priv fn hook_notnull(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{fixed_operator(labels,"NOTNULL")}
+priv fn hook_is_not_distinct(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{fixed_operator(labels,"IS NOT DISTINCT FROM")}
+priv fn hook_is_distinct(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{fixed_operator(labels,"IS DISTINCT FROM")}
+priv fn hook_is_not(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{fixed_operator(labels,"IS NOT")}
+priv fn hook_is(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{fixed_operator(labels,"IS")}
+priv fn hook_not(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{fixed_operator(labels,"NOT")}
+priv fn hook_and(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{fixed_operator(labels,"AND")}
+priv fn hook_or(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{fixed_operator(labels,"OR")}
+priv fn hook_distinct(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{fixed_operator(labels,"DISTINCT")}
+priv fn hook_pattern(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=1u64||labels[0].name!=[111u16,112u16]{return .None}
+    let .Text{units}=labels[0].value else{return .None}
+    let result=Vec.new<u16>()
+    for unit in units{
+        if unit>127u16{return .None}
+        result.push(if unit>=97u16&&unit<=122u16{unit-32u16}else{unit})
+    }
+    .Some(.Text{units:move result})
+}
+/// PrefixOperator's canonical operator string; typed Prefix. precedence()
+/// retains the original action's precedence. Offset is 0 in full-input API.
+priv fn hook_prefix(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=1u64||labels[0].name!=[111u16,112u16,101u16,114u16,97u16,116u16,111u16,114u16]{return .None}
+    let popped:Option<NamedCapture> =try labels.pop()
+    let .Some(label)=popped else{return .None}
+    if !(label.value is .Text{..}){return .None}
+    .Some(move label.value)
+}
+priv fn operator_error(error:RecognitionError)->Error{match error{.StepLimit=>.StepLimit,.DepthLimit=>.DepthLimit,.InputLimit=>.InputLimit,_=>.Invariant}}
+priv fn spelling_from_capture(move capture:Capture)->str fails {Error}{
+    let .Text{units}=capture else{fail .Invariant}
+    std.utf16.utf16_to_utf8_strict(units) catch {std.Malformed{..}=>fail .Invariant}
+}
+/// Exact full-input Wode binary_operator: logical AND/OR are separate starts.
+pub fn parse_binary_units(input:Vec<u16>)->Option<Binary> fails {Error}{
+    let result=peg_parse_entry_0(input,peg_limits_defaults()) catch {error=>fail operator_error(error)}
+    let .Some(capture)=result else{return .None}
+    let .Some(value)=read_binary(spelling_from_capture(move capture)?) else{fail .Invariant}
+    .Some(value)
+}
+pub fn parse_binary(input:str)->Option<Binary> fails {Error}{parse_binary_units(std.utf16.utf8_to_utf16(input))?}
+pub fn parse_null_units(input:Vec<u16>)->Option<NullOperator> fails {Error}{
+    let result=peg_parse_entry_1(input,peg_limits_defaults()) catch {error=>fail operator_error(error)}
+    let .Some(capture)=result else{return .None}
+    let .Some(value)=read_nulloperator(spelling_from_capture(move capture)?) else{fail .Invariant}
+    .Some(value)
+}
+pub fn parse_null(input:str)->Option<NullOperator> fails {Error}{parse_null_units(std.utf16.utf8_to_utf16(input))?}
+pub fn parse_pattern_units(input:Vec<u16>)->Option<Pattern> fails {Error}{
+    let result=peg_parse_entry_2(input,peg_limits_defaults()) catch {error=>fail operator_error(error)}
+    let .Some(capture)=result else{return .None}
+    let .Some(value)=read_pattern(spelling_from_capture(move capture)?) else{fail .Invariant}
+    .Some(value)
+}
+pub fn parse_pattern(input:str)->Option<Pattern> fails {Error}{parse_pattern_units(std.utf16.utf8_to_utf16(input))?}
+pub fn parse_prefix_units(input:Vec<u16>)->Option<Prefix> fails {Error}{
+    let result=peg_parse_entry_3(input,peg_limits_defaults()) catch {error=>fail operator_error(error)}
+    let .Some(capture)=result else{return .None}
+    let .Some(value)=read_prefix(spelling_from_capture(move capture)?) else{fail .Invariant}
+    .Some(value)
+}
+pub fn parse_prefix(input:str)->Option<Prefix> fails {Error}{parse_prefix_units(std.utf16.utf8_to_utf16(input))?}
+/// Exact E_AND/E_OR full-input alternatives, identified by disjoint first unit.
+pub fn parse_logical_units(input:Vec<u16>)->Option<Binary> fails {Error}{
+    if input.len()>1048576u64{fail .InputLimit}
+    if input.is_empty(){return .None}
+    let first=input[0]
+    let result=if first==65u16||first==97u16{
+        peg_parse_entry_4(input,peg_limits_defaults()) catch {error=>fail operator_error(error)}
+    }else if first==79u16||first==111u16{
+        peg_parse_entry_5(input,peg_limits_defaults()) catch {error=>fail operator_error(error)}
+    }else{return .None}
+    let .Some(capture)=result else{return .None}
+    let .Some(value)=read_binary(spelling_from_capture(move capture)?) else{fail .Invariant}
+    .Some(value)
+}
+pub fn parse_logical(input:str)->Option<Binary> fails {Error}{parse_logical_units(std.utf16.utf8_to_utf16(input))?}

@@ -1,0 +1,95 @@
+namespace wood.query.jsonl
+
+pub const MAX_LINE_BYTES:u64=1048576u64
+
+@derive(Copy,std.Eq,std.Show)
+pub enum SinkError {Failed,Cancelled}
+@derive(Copy,std.Eq,std.Show)
+pub enum Error {
+    InvalidLimit
+    Closed
+    RecordCounterLimit
+    LineLimit {line:u64,max_bytes:u64}
+    InvalidUtf8 {line:u64}
+    InvalidRecord {line:u64}
+    Evaluation {line:u64}
+    SinkFailed {line:u64}
+    Cancelled {line:u64}
+}
+
+/// Synchronous backpressure: one matched record, including its LF, is
+/// accepted completely or fails. Earlier output is not replayed or rolled
+/// back. Sink is an explicitly selected effect, not an implicit host stream.
+pub service RecordSink {
+    fn record(bytes:[u8]) fails {SinkError};
+}
+
+pub struct Filter {
+    priv predicate:wood.query.eval.Predicate
+    priv pending:Vec<u8>
+    priv line:u64
+    priv max_line_bytes:u64
+    priv closed:bool
+}
+
+/// The caller supplies a compiled reusable predicate. Scan input once
+/// incrementally; never retain more than one record plus its output LF.
+pub fn Filter.new(move predicate:wood.query.eval.Predicate,max_line_bytes:u64)->Filter fails {Error} {
+    if max_line_bytes==0u64 || max_line_bytes>MAX_LINE_BYTES{fail .InvalidLimit}
+    Filter{predicate:move predicate,pending:[],line:1u64,max_line_bytes,closed:false}
+}
+
+pub fn Filter.is_closed(filter:Filter)->bool {filter.closed}
+
+priv fn close(mut filter:Filter) {
+    filter.pending=[]
+    filter.closed=true
+}
+
+priv fn complete_record(mut filter:Filter) needs {RecordSink} fails {Error} {
+    if !std.bytes.is_valid_utf8(filter.pending.view_of()){fail .InvalidUtf8{line:filter.line}}
+    let value=wood.json.parse_bytes(filter.pending.view_of()) catch {_=>fail .InvalidRecord{line:filter.line}}
+    wood.json.validate_unique_dom(value) catch {_=>fail .InvalidRecord{line:filter.line}}
+    let matches=filter.predicate.matches(value) catch {_=>fail .Evaluation{line:filter.line}}
+    if matches {
+        // Keep exact admitted source bytes, including optional CR before LF.
+        // A final unterminated record receives one LF in the output.
+        filter.pending.push(10u8)
+        RecordSink.record(filter.pending.view_of()) catch {
+            SinkError.Failed=>fail .SinkFailed{line:filter.line},
+            SinkError.Cancelled=>fail .Cancelled{line:filter.line},
+        }
+    }
+    filter.pending=[]
+    if filter.line==std.u64.MAX {fail .RecordCounterLimit}
+    filter.line=filter.line+1u64
+}
+
+/// Process arbitrary byte fragments. UTF-8 sequences and CRLF can be split
+/// across fragments. Strict JSON admission occurs once at each LF boundary.
+/// A blank line is invalid, and any failure closes the filter permanently.
+pub fn Filter.push(mut filter:Filter,bytes:[u8]) needs {RecordSink} fails {Error} {
+    if filter.closed {fail .Closed}
+    try {
+        for i in 0u64..bytes.len() {
+            if bytes[i]==10u8 {
+                complete_record(mut filter)?
+            } else {
+                if filter.pending.len()>=filter.max_line_bytes {
+                    fail .LineLimit{line:filter.line,max_bytes:filter.max_line_bytes}
+                }
+                filter.pending.push(bytes[i])
+            }
+        }
+    } catch {e=>{close(mut filter);fail e}}
+}
+
+/// Accept a final complete JSON record without LF; never synthesize an
+/// extra blank record after the last delimiter. Finish is one-shot.
+pub fn Filter.finish(mut filter:Filter) needs {RecordSink} fails {Error} {
+    if filter.closed{fail .Closed}
+    try {
+        if !filter.pending.is_empty(){complete_record(mut filter)?}
+    } catch {e=>{close(mut filter);fail e}}
+    close(mut filter)
+}

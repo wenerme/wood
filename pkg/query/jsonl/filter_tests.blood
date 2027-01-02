@@ -1,0 +1,81 @@
+namespace wood.query.jsonl
+
+priv service Count {fn count()->u64;}
+priv layer RecordSink.Expected(expected:Vec<str>):RecordSink,Count {
+    let counter:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0u64)
+    fn record(bytes:[u8]) fails {SinkError} {
+        let count=std.sync.Shared.with_mutex<u64,u64>(counter,|mut c:u64|->u64{c})
+        assert count<expected.len()
+        let text=std.bytes.to_str(bytes) catch {_=>fail .Failed}
+        assert text==expected[count]
+        std.sync.Shared.with_mutex<u64,()>(counter,|mut c:u64|{c=c+1u64})
+    }
+    fn count()->u64 {std.sync.Shared.with_mutex<u64,u64>(counter,|mut c:u64|->u64{c})}
+}
+priv layer RecordSink.Never:RecordSink {
+    fn record(_bytes:[u8]) fails {SinkError} {assert false;fail .Failed}
+}
+priv layer RecordSink.Refuse:RecordSink {
+    fn record(_bytes:[u8]) fails {SinkError} {fail .Cancelled}
+}
+
+test "JSONL filter evaluates each line before EOF, retains exact bytes and handles every split" {
+    let query=wood.json.parse(r#"{"kind":"keep"}"#)?
+    let wire=" {\"kind\":\"keep\",\"n\":9007199254740993,\"text\":\"雪\"} \r\n{\"kind\":\"drop\"}\n{\"kind\":\"keep\",\"n\":1.00e+2}"
+    let raw=std.bytes.of_str(wire)
+    let expected=[" {\"kind\":\"keep\",\"n\":9007199254740993,\"text\":\"雪\"} \r\n","{\"kind\":\"keep\",\"n\":1.00e+2}\n"]
+    let first=std.bytes.of_str(expected[0])
+    for split in 0u64..raw.len()+1u64 {
+        let predicate=wood.query.doc.compile(query)?
+        let filter=Filter.new(move predicate,1024u64)?
+        provide {RecordSink.Expected(expected.clone())} {
+            filter.push(raw.view_of()[0u64..split])?
+            if split>=first.len(){assert Count.count()==1u64}
+            filter.push(raw.view_of()[split..raw.len()])?
+            assert Count.count()==1u64
+            filter.finish()?
+            assert Count.count()==2u64 && filter.is_closed()
+            assert (try {filter.finish()?;false} catch {Error.Closed=>true,_=>?})
+        }
+    }
+}
+
+test "JSONL filter closes on invalid record UTF8 duplicate and bound without echoing data" {
+    let query=wood.json.parse(r#"{"kind":"keep"}"#)?
+    provide {RecordSink.Never} {
+        for source in ["\n","{\n","{\"a\":0,\"a\":1}\n"] {
+            let predicate=wood.query.doc.compile(query)?
+            let filter=Filter.new(move predicate,1024u64)?
+            let raw=std.bytes.of_str(source)
+            assert (try {filter.push(raw.view_of())?;false} catch {Error.InvalidRecord{line:1u64}=>true,_=>?})
+            assert filter.is_closed()
+        }
+        let predicate=wood.query.doc.compile(query)?
+        let malformed=Filter.new(move predicate,1024u64)?
+        assert (try {malformed.push([255u8,10u8])?;false} catch {Error.InvalidUtf8{line:1u64}=>true,_=>?})
+        let predicate=wood.query.doc.compile(query)?
+        let bounded=Filter.new(move predicate,2u64)?
+        bounded.push([123u8,125u8])?
+        assert (try {bounded.push([32u8])?;false} catch {Error.LineLimit{line:1u64,max_bytes:2u64}=>true,_=>?})
+        assert bounded.is_closed()
+    }
+}
+
+test "JSONL exact limit EOF and cancellation terminal behavior" {
+    let query=wood.json.parse("{}")?
+    let predicate=wood.query.doc.compile(query)?
+    let filter=Filter.new(move predicate,2u64)?
+    provide {RecordSink.Expected(["{}\n"])} {
+        filter.push([123u8,125u8])?
+        assert Count.count()==0u64
+        filter.finish()?
+        assert Count.count()==1u64
+    }
+    let predicate=wood.query.doc.compile(query)?
+    let cancelled=Filter.new(move predicate,10u64)?
+    provide {RecordSink.Refuse} {
+        assert (try {cancelled.push([123u8,125u8,10u8])?;false} catch {Error.Cancelled{line:1u64}=>true,_=>?})
+        assert cancelled.is_closed()
+        assert (try {cancelled.push([123u8,125u8])?;false} catch {Error.Closed=>true,_=>?})
+    }
+}

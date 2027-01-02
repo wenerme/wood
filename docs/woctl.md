@@ -942,3 +942,35 @@ A structural match is not a guarantee of a valid policy: the typed
 CLI still uses its existing fixed `Retry.Standard` policy; validation
 does not change or persist it. No retry scheduling, sleeping, transport,
 credential or runtime selection is added by this sample command.
+
+### Explicit typed search capability
+
+`woctl search "portable tools" --service SEARCH_ID --limit 10 --offset 0`
+uses an explicitly selected service with the Wode normalized `search`
+operation. The initial `wood.service.search` Blood package provides
+typed query/limit/offset request construction, a typed result-item
+projection, structural admission of known result fields, and a replaceable
+local `Engine` service adapter. It preserves the original returned JSON
+including supplier extensions in CLI output rather than rebuilding output
+from the partial typed projection.
+
+The wire shape is based on pinned
+[Wode SearchServiceContract](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/search/SearchServiceContract.ts)
+and the [search command](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/apps/woctl/src/services/search.ts).
+The initial typed subset requires query, limit and offset, which this CLI
+always explicitly sends. Other Wode request flags and provider-specific
+schema members are not yet implemented. Query must be nonblank and the
+CLI bounds it to 4096 bytes. Limit is positive, offset nonnegative;
+both are bounded by the upstream safe-integer contract. The command
+takes a quoted query, has no implicit stdin read, does not chain fetch
+or invent a default/provider alias, and performs no additional discovery.
+A remote profile must match the explicitly supplied service ID through
+the existing host admission path. A host may explicitly select the
+`wood.service.Runtime.Search(service_id)` layer with its own typed
+`Engine`. The shipped local CLI has no default search provider;
+testing uses independent offline typed layer and mocked local transport.
+No real provider calls, credentials, automatic replay or authorization
+inference are introduced. Result projection currently types url, title
+and summary; additional documented result fields receive structural
+checks and remain in the raw document (score tokens are not converted to
+JS numbers).

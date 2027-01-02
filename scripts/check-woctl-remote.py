@@ -71,7 +71,10 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers['Content-Length']))
         payload = json.loads(raw)
         assert set(payload) == {'toolName','input'}, payload
-        if payload['toolName'] == 'redirect':
+        if payload['toolName'] == 'search':
+            assert payload['input']=={'query':'portable','limit':1,'offset':1},payload
+            self.reply(200, {'items':[{'url':'https://fixture.test/result','title':'Fixture','vendor':9007199254740993}], 'nextCursor':'opaque'})
+        elif payload['toolName'] == 'redirect':
             self.reply(302, {'secret':secret}, {'Location':'/should-not-follow'})
         elif payload['toolName'] == 'oversized':
             self.reply(200, {'data':'x' * (2 * 1024 * 1024)})
@@ -170,6 +173,18 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
             # Listing describes only the configured identifier, not endpoint viability.
             assert json.loads(run('--context',bad,'service','list',auth=False)) == ['demo']
         assert not requests
+        start=len(requests)
+        search_args=('--context','loopback','search','portable','--service','demo','--limit','1','--offset','1')
+        assert json.loads(run(*search_args))=={'items':[{'url':'https://fixture.test/result','title':'Fixture','vendor':9007199254740993}], 'nextCursor':'opaque'}
+        assert requests[start:]==[('POST','/service/demo/call',secret)]
+        for wrong in [
+          ('--context','loopback','search','portable'),
+          ('--context','loopback','search','portable','--service','missing'),
+          ('--context','loopback','search','portable','--service','demo','--limit','0'),
+          ('--context','loopback','search',' ','--service','demo'),
+        ]:
+            run(*wrong,code=2)
+        assert requests[start:]==[('POST','/service/demo/call',secret)]
         full_without_metadata=run('--context','loopback','service','describe','demo')
         schema=json.loads(full_without_metadata)
         assert [o['name'] for o in schema['operations']] == [method,'legacy']

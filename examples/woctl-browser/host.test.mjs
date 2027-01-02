@@ -15,7 +15,8 @@ test('native and freestanding WebAssembly execute the same Blood command definit
   assert.deepEqual(WebAssembly.Module.imports(module), []);
   const cli = await loadWoodCli(module);
   const cases = [
-    ['--help'], ['--version'], ['context','list'], ['context','current'], ['service','list'], ['service','list','--details'],
+    ['--help'], ['--version'], ['search','portable','--service','missing'],
+    ['search','portable'], ['search','portable','--service','missing','--limit','0'],  ['context','list'], ['context','current'], ['service','list'], ['service','list','--details'],
     ['service','get','retry'], ['service','get','retry','--key'], ['service','get','missing'], ['service','get',''],
     ['service','list','--query','RETRY'], ['service','list','--query','missing','--details'],
     ['service','list','--type','builtin.retry','--query','POLICY'],

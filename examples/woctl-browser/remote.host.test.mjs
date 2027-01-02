@@ -424,3 +424,28 @@ test('supported bounded patterns validate remote samples locally with discovery-
   }
   assert.deepEqual(methods,Array(4).fill('GET'));
 });
+
+test('typed search command invokes only explicit selected service and preserves open Wode result bytes',async()=>{
+  const calls=[];
+  let result='{"items":[{"url":"https://fixture.test/result","title":"Fixture","vendor":9007199254740993,"score":1.00e+2}],"nextCursor":"opaque","extension":false}';
+  const remote=await loadWoodCliRemote(module,{endpoint,fetchImpl:async(url,options)=>{
+    calls.push(options.method);
+    assert.equal(url,endpoint+'/service/fixture/call');
+    assert.equal(options.method,'POST');
+    assert.deepEqual(JSON.parse(options.body),{toolName:'search',input:{query:'portable',limit:1,offset:1}});
+    return response(result);
+  }});
+  const args=['search','portable','--service','fixture','--limit','1','--offset','1'];
+  assert.equal(success(await remote.run(args,{config:config()})),result+'\n');
+  for(const invalid of [
+    ['search','portable'],['search','portable','--service','other'],
+    ['search','portable','--service','fixture','--limit','0'],['search',' ','--service','fixture'],
+  ]){
+    assert.equal((await remote.run(invalid,{config:config()})).abiError,'unsupported-command');
+  }
+  assert.deepEqual(calls,['POST']);
+  result='{"items":[{"url":null}]}';
+  const bad=failed(await remote.run(args,{config:config()}));
+  assert.equal(text(bad.stderr),'service invocation failed: invalid output\n');
+  assert.deepEqual(calls,['POST','POST']);
+});

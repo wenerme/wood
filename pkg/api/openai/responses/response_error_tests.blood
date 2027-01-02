@@ -1,0 +1,100 @@
+namespace wood.api.openai.responses
+
+test "native response errors construct and read every documented error code" {
+    let codes:Vec<ResponseErrorCode> = [
+        .ServerError,.RateLimitExceeded,.InvalidPrompt,.DataResidencyMismatch,
+        .BioPolicy,.MisalignmentPolicyViolation,.VectorStoreTimeout,.InvalidImage,
+        .InvalidImageFormat,.InvalidBase64Image,.InvalidImageUrl,.ImageTooLarge,
+        .ImageTooSmall,.ImageParseError,.ImageContentPolicyViolation,.InvalidImageMode,
+        .ImageFileTooLarge,.UnsupportedImageMediaType,.EmptyImageFile,.FailedToDownloadImage,
+        .ImageFileNotFound,
+    ]
+    let names:Vec<str> = [
+        "server_error","rate_limit_exceeded","invalid_prompt","data_residency_mismatch",
+        "bio_policy","misalignment_policy_violation","vector_store_timeout","invalid_image",
+        "invalid_image_format","invalid_base64_image","invalid_image_url","image_too_large",
+        "image_too_small","image_parse_error","image_content_policy_violation","invalid_image_mode",
+        "image_file_too_large","unsupported_image_media_type","empty_image_file","failed_to_download_image",
+        "image_file_not_found",
+    ]
+    for i in 0u64..codes.len(){
+        let code=codes[i].clone()
+        let name=names[i].clone()
+        let error=ResponseError.new(code,"fixture")
+        error.param=.Set{value:"fixture_param"}
+        error.kind=.Set{value:"fixture_type"}
+        let error_gold="{\"code\":\"${name}\",\"message\":\"fixture\",\"param\":\"fixture_param\",\"type\":\"fixture_type\"}"
+        assert error.encode()?==error_gold
+        let reply=Response.new("fixture",[])
+        reply.error=.Set{value:error}
+        reply.status=.Set{value:.Failed}
+        let golden="{\"id\":\"fixture\",\"object\":\"response\",\"output\":[],\"error\":${error_gold},\"status\":\"failed\"}"
+        assert reply.encode()?==golden
+        let read=Response.decode(golden)?
+        let .Set{value:e}=read.error else{assert false;return}
+        assert e.code==code&&e.message=="fixture"&&e.param==.Set{value:"fixture_param"}&&e.kind==.Set{value:"fixture_type"}
+        assert read.encode()?==golden
+        let event=LifecycleEvent.new(.Failed,1,read)
+        let event_gold="{\"type\":\"response.failed\",\"sequence_number\":1,\"response\":${golden}}"
+        assert event.encode()?==event_gold
+        let .Set{value:observed}=LifecycleEvent.decode(event_gold)?.response.error else{assert false;return}
+        assert observed.encode()?==error_gold
+    }
+}
+test "native response error nested metadata retains four classifications and opaque values" {
+    let kinds:Vec<MisalignmentErrorType> = [.PotentiallyUnintendedDataTransfer,.PotentiallyUnintendedDataAccess,.PotentiallyUnintendedDestructiveActivity,.Other]
+    let names:Vec<str> = ["potentially_unintended_data_transfer","potentially_unintended_data_access","potentially_unintended_destructive_activity","other"]
+    for i in 0u64..kinds.len(){
+        let kind=kinds[i].clone()
+        let name=names[i].clone()
+        let m=Misalignment{
+            detailed_explanation:.Set{value:"fixture"},
+            error_type:.Set{value:kind.clone()},
+            review_target:.Set{value:"opaque-fixture"},
+            steer:.Set{value:MisalignmentSteer.new("fixture text")},
+        }
+        let error=ResponseError.new(.MisalignmentPolicyViolation,"fixture")
+        error.misalignment=.Set{value:m}
+        let raw="{\"code\":\"misalignment_policy_violation\",\"message\":\"fixture\",\"misalignment\":{\"detailed_explanation\":\"fixture\",\"error_type\":\"${name}\",\"review_target\":\"opaque-fixture\",\"steer\":{\"message\":\"fixture text\"}}}"
+        assert error.encode()?==raw
+        let read=ResponseError.decode(raw)?
+        let .Set{value:metadata}=read.misalignment else{assert false;return}
+        assert metadata.detailed_explanation==.Set{value:"fixture"}&&metadata.error_type==.Set{value:kind}&&metadata.review_target==.Set{value:"opaque-fixture"}
+        let .Set{value:steer}=metadata.steer else{assert false;return}
+        assert steer.message=="fixture text"&&read.encode()?==raw
+    }
+    let future=r#"{"code":"future_code","message":"","misalignment":{"detailed_explanation":null,"error_type":"future_kind","review_target":null,"steer":{"message":"fixture","vendor":9007199254740993},"nested":false},"param":null,"type":null,"vendor":1.00e99,"vendor":false}"#
+    let read=ResponseError.decode(future)?
+    let .Unknown{wire:code}=read.code else{assert false;return}
+    let .Set{value:m}=read.misalignment else{assert false;return}
+    let .Set{value:.Unknown{wire:kind}}=m.error_type else{assert false;return}
+    assert code=="future_code"&&kind=="future_kind"&&m.detailed_explanation is .Clear&&m.review_target is .Clear&&read.param is .Clear&&read.kind is .Clear&&read.encode()?==future
+    let missing=Misalignment.new()
+    assert missing.error_type is .Unchanged&&missing.steer is .Unchanged&&missing.encode()?=="{}"
+    let all_null=Misalignment{detailed_explanation:.Clear,error_type:.Clear,review_target:.Clear,steer:.Clear}
+    let null_gold=r#"{"detailed_explanation":null,"error_type":null,"review_target":null,"steer":null}"#
+    assert all_null.encode()?==null_gold
+    let null_read=Misalignment.decode(null_gold)?
+    assert null_read.detailed_explanation is .Clear&&null_read.error_type is .Clear&&null_read.review_target is .Clear&&null_read.steer is .Clear
+    let future_kind=Misalignment{error_type:.Set{value:.Unknown{wire:"fixture_future"}}}
+    assert future_kind.encode()?==r#"{"error_type":"fixture_future"}"#
+}
+test "native response error keeps missing null and rejects malformed known error fields" {
+    assert Response.new("fixture",[]).error is .Unchanged
+    let gold=r#"{"id":"fixture","object":"response","output":[],"error":null}"#
+    let nullable=Response.decode(gold)?
+    assert nullable.error is .Clear&&nullable.encode()?==gold
+    let empty=ResponseError.decode(r#"{"code":"server_error","message":""}"#)?
+    assert empty.param is .Unchanged&&empty.kind is .Unchanged&&empty.misalignment is .Unchanged
+    let clear=ResponseError.decode(r#"{"code":"server_error","message":"","misalignment":null,"param":null,"type":null}"#)?
+    assert clear.param is .Clear&&clear.kind is .Clear&&clear.misalignment is .Clear
+    for raw in [
+        r#"{"message":"fixture"}"#,
+        r#"{"code":"server_error"}"#,
+        r#"{"code":null,"message":"fixture"}"#,
+        r#"{"code":"server_error","message":0}"#,
+        r#"{"code":"server_error","message":"fixture","misalignment":{"steer":{}}}"#,
+        r#"{"code":"server_error","message":"fixture","misalignment":{"error_type":false}}"#,
+        r#"{"code":"server_error","message":"fixture","code":"future"}"#,
+    ] {let invalid:Option<ResponseError> = try ResponseError.decode(raw);assert invalid.is_none()}
+}

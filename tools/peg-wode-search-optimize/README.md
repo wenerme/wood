@@ -43,5 +43,9 @@ changes 367 and leaves 312 unchanged; all expected results are idempotent
 and the original input remains unchanged. 18 optimized results are not
 formattable by the original Wode formatter, so expected AST comparison
 does not depend on formatter round trips. The reference fixture generation
-is deterministic and has been run independently; Blood native and
-freestanding WASM validation of this candidate remains pending.
+is deterministic and independently reran byte-identically, alongside the
+previous 371-case comparison normalization oracle. Blood 0.0.30 scoped
+check, lint (zero findings) and 31/31 native tests pass, including all 679
+AST expectations and idempotence. The independent consumer exits 0; its
+representative freestanding WASM module (232,492 bytes, zero imports)
+returns 1 in Wasmtime 52.0.1 and Node. See receipts/verified.json.
