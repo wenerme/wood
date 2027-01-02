@@ -40,7 +40,7 @@ pub struct Request {
     pub top_p:std.FieldPatch<std.json.Number> = .Unchanged
     pub user:std.FieldPatch<str> = .Unchanged
     pub verbosity:std.FieldPatch<str> = .Unchanged
-    pub web_search_options:std.FieldPatch<std.json.Value> = .Unchanged
+    pub web_search_options:std.FieldPatch<WebSearchOptions> = .Unchanged
     pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
 }
 priv fn request_fields() -> Vec<str> { ["model","messages","stream","store","max_completion_tokens","reasoning_effort","audio","frequency_penalty","function_call","functions","logit_bias","logprobs","max_tokens","metadata","modalities","moderation","n","parallel_tool_calls","prediction","presence_penalty","prompt_cache_key","prompt_cache_options","prompt_cache_retention","response_format","safety_identifier","seed","service_tier","stop","stream_options","temperature","tool_choice","tools","top_logprobs","top_p","user","verbosity","web_search_options"] }
@@ -111,7 +111,7 @@ pub fn Request.from_value(value: std.json.Value) -> Request fails {wood.api.wire
         top_p:wood.api.wire.field_number(value,"top_p")?,
         user:wood.api.wire.field_string(value,"user")?,
         verbosity:wood.api.wire.field_string(value,"verbosity")?,
-        web_search_options:read_shape(value,"web_search_options",.Object)?,
+        web_search_options:read_web_search_options(value)?,
         extensions:wood.api.wire.Extensions.from_object(value,request_fields())?}
 }
 priv fn push_bool(mut obj:std.json.ObjectBuilder,key:str,value:std.FieldPatch<bool>) {
@@ -166,7 +166,7 @@ pub fn Request.to_value(request: Request) -> std.json.Value fails {wood.api.wire
     emit_number(mut obj,"top_p",request.top_p)
     push_string(mut obj,"user",request.user)
     push_string(mut obj,"verbosity",request.verbosity)
-    emit_shape(mut obj,"web_search_options",request.web_search_options,.Object)?
+    emit_web_search_options(mut obj,request.web_search_options)?
     let value=request.extensions.merge(obj.finish(),request_fields())?
     wood.api.openai.validate_chat_request_value(value)?
     value

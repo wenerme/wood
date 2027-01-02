@@ -141,6 +141,8 @@ priv enum ServiceCommand {
         method: str
         @cli.Command(help: "JSON input (use - for one stdin document, max 1 MiB)", default: "{}")
         input: str
+        @cli.Command(help:"Require discovered input and output schemas and check both",default:"false")
+        checked:bool
     }
 }
 
@@ -331,11 +333,11 @@ priv fn run_service(command: ServiceCommand, catalog: wood.service.Catalog, sele
                 _ => ?,
             }
         },
-        .Call { name, method, input } => {
+        .Call { name, method, input, checked } => {
             if !backend_matches(selected,environment,backend)? {
                 return usage_error("selected service backend is not available in this host")?
             }
-            invoke(name, method, input)?
+            if checked {invoke_checked_local(name,method,input)?}else{invoke(name,method,input)?}
         },
     }
 }
@@ -531,11 +533,13 @@ pub fn start_remote_with_stdin(args:Vec<str>,environment:std.sys.EnvMap,document
                 presentation=.Validate{name:method.clone(),part,instance:move admitted}
                 .Describe{name:name.clone()}
             },
-            .Call { name,method,input } => {
+            .Call { name,method,input,checked } => {
                 if name!=service.value || input.len()>SERVICE_INPUT_MAX_BYTES { return .None }
                 let parsed_input:Option<std.json.Value> = if input=="-" { try wood.json.parse_bytes(stdin) } else { try wood.json.parse(input) }
                 let .Some(value)=parsed_input else { return .None }
-                .Call{body:wood.service.Call{service:name.clone(),operation:method.clone(),input:move value},context:wood.service.remote.Context.new()}
+                let body=wood.service.Call{service:name.clone(),operation:method.clone(),input:move value}
+                if checked {.CheckedCall{body:move body,context:wood.service.remote.Context.new(),work_limit:SERVICE_VALIDATION_WORK}}
+                else {.Call{body:move body,context:wood.service.remote.Context.new()}}
             },
             _ => return .None,
         },
@@ -571,6 +575,7 @@ pub fn remote_output_with_view(outcome:wood.service.remote.Outcome,presentation:
             else if presentation is .RetryResult {retry_output(value)}
             else {let text=value.encode();RemoteOutput{code:0u8,stdout:"$text\n",stderr:""}}
         },
+        .CheckedRejected{reason}=>checked_failure_output(reason),
         .InvalidOutput => RemoteOutput{code:1u8,stdout:"",stderr:"service invocation failed: invalid output\n"},
         .InvalidDefinition => RemoteOutput{code:1u8,stdout:"",stderr:"service discovery failed: invalid definition\n"},
         .Failed{describe} => RemoteOutput{code:1u8,stdout:"",stderr:if describe {"service discovery failed\n"} else {"service invocation failed\n"}},

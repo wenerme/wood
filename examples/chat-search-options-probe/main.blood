@@ -1,0 +1,31 @@
+namespace wood.examples.chat_search_options_probe
+
+/// Only checks declaration serialization, never sends a request.
+pub fn probe() -> bool fails {std.json.Bad, wood.api.wire.WireError, wood.req.RequestError} {
+    let location = wood.api.openai.chat.ApproximateLocation.new()
+    location.city = .Set {value: "fixture city"}
+    let options = wood.api.openai.chat.WebSearchOptions.new()
+    options.search_context_size = .Set {value: .Medium}
+    options.user_location = .Set {value: .Approximate {approximate: location}}
+    options.validate_param_shape()?
+    let request = wood.api.openai.chat.Request.new("fixture", [wood.api.openai.chat.Message.user(.Text {text: "fixture"})?])
+    request.web_search_options = .Set {value: options}
+    let declared = wood.api.openai.operations.prepare_typed_chat(wood.req.Client.new("https://fixture.invalid/v1"), wood.req.Options.new(), request)?
+    let .Some(body) = declared.body else { return false }
+    let golden = r#"{"model":"fixture","messages":[{"role":"user","content":"fixture"}],"web_search_options":{"search_context_size":"medium","user_location":{"type":"approximate","approximate":{"city":"fixture city"}}}}"#
+    let text: Option<str> = try body.clone().into_str()
+    if text != .Some(golden.clone()) { return false }
+    let read = wood.api.openai.chat.Request.decode(golden)?
+    let .Set {value: metadata} = read.web_search_options else { return false }
+    if !(metadata.search_context_size is .Set {value: .Medium}) { return false }
+    let .Set {value: .Approximate {approximate, ..}} = metadata.user_location else { return false }
+    declared.method == "POST" && approximate.city == .Set {value: "fixture city"} && read.encode()? == golden
+}
+
+@export("wood_chat_search_options_probe")
+pub fn wood_chat_search_options_probe() -> u32 {
+    let ok: Option<bool> = try probe()
+    if ok == .Some(true) { 1u32 } else { 0u32 }
+}
+
+test "external typed Chat request metadata binds direct declaration offline" { assert probe()? }

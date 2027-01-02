@@ -3,6 +3,7 @@ namespace wood.service.remote
 pub enum Goal {
     Describe { name: str }
     Call { body: wood.service.Call, context: Context }
+    CheckedCall { body:wood.service.Call, context:Context, work_limit:u64 }
 }
 @derive(Copy, std.Eq)
 pub enum SessionState { Ready, Awaiting, Terminal, Finished, Cancelled }
@@ -34,6 +35,7 @@ pub enum Outcome {
     Called { value: std.json.Value }
     InvalidOutput
     InvalidDefinition
+    CheckedRejected { reason:wood.service.CheckedError }
     Failed { describe: bool }
 }
 pub struct PendingRequest { pub id: u64, pub request: wood.req.Request }
@@ -45,6 +47,7 @@ pub struct Session {
     priv id: u64
     priv request: Option<wood.req.Request>
     priv result: Option<Outcome>
+    priv checked:Option<wood.service.PreparedOperation> = .None
     priv response_failure:Option<ResponseDiagnostic> = .None
 }
 priv fn session_new(c: Config, goal: Goal, phase: Phase, request: wood.req.Request) -> Session {
@@ -52,9 +55,15 @@ priv fn session_new(c: Config, goal: Goal, phase: Phase, request: wood.req.Reque
 }
 pub fn Session.new(c: Config, goal: Goal) -> Session fails { wood.service.Error } {
     if goal is .Call { body, .. } { wood.service.validate_call(body)? }
+    if goal is .CheckedCall{body,..} {wood.service.validate_call(body)?}
     try {
         match goal {
             .Describe { name } => session_new(c,goal,.Describe,schema_request(c,name)?),
+            .CheckedCall{body,..}=>{
+                validate_selector(body.service)?
+                validate_selector(body.operation)?
+                session_new(c,goal,.Preflight,schema_request(c,body.service)?)
+            },
             .Call { body, context } => {
                 // The common body was validated above. Refuse bad selectors
                 // before even preparing a gated discovery request.
@@ -79,6 +88,7 @@ pub fn Session.issue(mut s: Session,id:u64) -> bool {
 }
 priv fn terminal(mut s:Session,result:Outcome) {
     s.request=.None
+    s.checked=.None
     s.result=.Some(result.clone())
     s.state=.Terminal
 }
@@ -113,6 +123,36 @@ priv fn consume_response(mut s:Session,response:wood.req.Response) fails { Error
             s.phase=.Call
             s.state=.Ready
             s.request=.Some(request)
+        },
+        (.Preflight,.CheckedCall{body,context,work_limit})=>{
+            let discovery=Discovery.from_response(response)?
+            let operation:Option<Option<wood.service.Operation>>=try discovery.find_operation(body.operation)
+            let .Some(found)=operation else {terminal(mut s,.CheckedRejected{reason:.InvalidDefinition});return}
+            let .Some(selected)=found else {terminal(mut s,.CheckedRejected{reason:.UnknownOperation});return}
+            let admitted:Option<wood.service.Schema>=try wood.service.Schema.new(body.service,[selected])
+            let .Some(schema)=admitted else {terminal(mut s,.CheckedRejected{reason:.InvalidDefinition});return}
+            let prepared=wood.service.prepare_checked_operation(schema,body,work_limit) catch {
+                e=>{terminal(mut s,.CheckedRejected{reason:e});return},
+            }
+            // Existing Wode selector/dryRun preflight is applied to the
+            // same admitted discovery, never a second GET.
+            let request=admitted_call_request(s.config,body,context,.Some(discovery))?
+            s.checked=.Some(move prepared)
+            s.id=2u64
+            s.phase=.Call
+            s.state=.Ready
+            s.request=.Some(request)
+        },
+        (.Call,.CheckedCall{work_limit,..})=>{
+            let value=decode_call_response(response) catch {
+                wood.service.Error.InvalidOutput=>{terminal(mut s,.CheckedRejected{reason:.InvalidOutput});return},
+                _=>?,
+            }
+            let .Some(prepared)=s.checked else {terminal(mut s,.CheckedRejected{reason:.InvalidDefinition});return}
+            wood.service.validate_checked_output(prepared,value,work_limit) catch {
+                e=>{terminal(mut s,.CheckedRejected{reason:e});return},
+            }
+            terminal(mut s,.Called{value})
         },
         (.Call,.Call{..}) => {
             let value=decode_call_response(response) catch {
@@ -161,6 +201,7 @@ pub fn Session.cancel(mut s:Session) -> bool {
     if s.state == .Cancelled || s.state == .Finished { return false }
     s.request=.None
     s.result=.None
+    s.checked=.None
     s.response_failure=.None
     s.state=.Cancelled
     true

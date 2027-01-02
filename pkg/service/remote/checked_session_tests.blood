@@ -1,0 +1,40 @@
+namespace wood.service.remote
+
+priv fn checked_fixture(input:std.json.Value)->Session fails {wood.service.Error} {
+    Session.new(Config.new("http://127.0.0.1:43210",.None),.CheckedCall{
+        body:wood.service.Call{service:"fixture",operation:"run",input:input.clone()},
+        context:Context.new(),work_limit:1000000u64,
+    })?
+}
+priv fn checked_response(value:str)->wood.req.Response {
+    wood.req.Response{status:200u16,headers:[],body:std.bytes.of_str(value)}
+}
+test "checked session requires both schemas before one POST and validates the same snapshot result" {
+    let schema=r#"{"tools":{"run":{"inputSchema":{"type":"integer"},"outputSchema":{"type":"integer"}}}}"#
+    for text in ["1",r#""private""#] {
+        let session=checked_fixture(wood.json.parse(text)?)?
+        let .Some(get)=session.pending() else {assert false;return}
+        assert get.id==1u64 && get.request.method=="GET"
+        assert session.issue(get.id)
+        assert session.resume(get.id,.Some(checked_response(schema)))
+        if text!="1" {
+            assert session.outcome() is .Some(.CheckedRejected{reason:.InvalidInput})
+            assert session.pending().is_none()
+            continue
+        }
+        let .Some(post)=session.pending() else {assert false;return}
+        assert post.id==2u64 && post.request.method=="POST"
+        assert session.issue(post.id)
+        assert session.resume(post.id,.Some(checked_response(r#""private-result""#)))
+        assert session.outcome() is .Some(.CheckedRejected{reason:.InvalidOutput})
+        assert session.pending().is_none()
+        assert !session.resume(post.id,.Some(checked_response("2")))
+    }
+}
+test "checked session does not call with missing output schema" {
+    let session=checked_fixture(wood.json.parse("1")?)?
+    assert session.issue(1u64)
+    assert session.resume(1u64,.Some(checked_response(r#"{"tools":{"run":{"inputSchema":{"type":"integer"}}}}"#)))
+    assert session.outcome() is .Some(.CheckedRejected{reason:.MissingOutputSchema})
+    assert session.pending().is_none()
+}

@@ -983,3 +983,19 @@ inference are introduced. Result projection currently types url, title
 and summary; additional documented result fields receive structural
 checks and remain in the raw document (score tokens are not converted to
 JS numbers).
+
+
+### Explicit checked service invocation
+
+`woctl service call SERVICE METHOD --checked --input JSON` is opt-in.
+Unlike a normal direct call, it discovers the declared operation once
+and requires usable input **and** output JSON Schemas. It checks the
+input locally before invoking, and checks the result against the same
+prepared schema snapshot. The native remote host and browser guest
+use the same two-stage session: one GET, then at most one POST. The
+existing explicit Wode preflight checks use that same discovery.
+Missing output schema, unsupported schemas or invalid input prevent
+POST; invalid output is reported after the call (not rolled back).
+No permission inference, automatic retries, or schema-ref network
+loading. The existing unchecked call remains a direct arbitrary-JSON
+operation; use `service validate` when no invocation is desired.

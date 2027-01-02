@@ -1,0 +1,32 @@
+namespace wood.service
+
+/// Reduced structural admission outcomes. No schema/instance strings or
+/// permission claims; the caller may explicitly request detailed inspection.
+@derive(Copy,std.Eq,std.Show)
+pub enum CheckedError {
+    UnknownOperation
+    InvalidDefinition
+    MissingOutputSchema
+    InvalidInput
+    InvalidOutput
+}
+
+/// Explicit caller-selected contract, requiring both usable input and
+/// output schemas. Preparation and input validation are effect-free.
+pub fn prepare_checked_operation(schema:Schema,request:Call,work_limit:u64)->PreparedOperation fails {CheckedError} {
+    if schema.name!=request.service {fail .InvalidDefinition}
+    let .Some(operation)=schema.find(request.operation) else {fail .UnknownOperation}
+    if operation.output_schema.is_none(){fail .MissingOutputSchema}
+    let prepared=prepare_operation(schema,request.operation,work_limit) catch {_=>fail .InvalidDefinition}
+    prepared.validate_input(request,work_limit) catch {
+        wood.jsonschema.ValidationError.Mismatch{..} | wood.jsonschema.ValidationError.InvalidInstance{..}=>fail .InvalidInput,
+        _=>fail .InvalidDefinition,
+    }
+    prepared
+}
+
+/// Check the result against the same owned prepared schema snapshot, not
+/// a newly discovered schema. A failure cannot undo an already made call.
+pub fn validate_checked_output(prepared:PreparedOperation,value:std.json.Value,work_limit:u64) fails {CheckedError} {
+    prepared.validate_output(value,work_limit) catch {_=>fail .InvalidOutput}
+}

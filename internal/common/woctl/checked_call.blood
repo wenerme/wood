@@ -1,0 +1,102 @@
+namespace common.woctl
+
+// Use only fixed diagnostics. Request/response data and the remote schema
+// are not echoed. Checked calls are structural, not authorization decisions.
+priv fn checked_failure_output(reason:wood.service.CheckedError)->RemoteOutput {
+    match reason {
+        .UnknownOperation=>RemoteOutput{code:2u8,stdout:"",stderr:"unknown operation\n"},
+        .InvalidDefinition=>RemoteOutput{code:1u8,stdout:"",stderr:"checked call failed: unusable schema\n"},
+        .MissingOutputSchema=>RemoteOutput{code:2u8,stdout:"",stderr:"checked call requires output schema\n"},
+        .InvalidInput=>RemoteOutput{code:2u8,stdout:"",stderr:"checked call failed: invalid input\n"},
+        .InvalidOutput=>RemoteOutput{code:1u8,stdout:"",stderr:"checked call failed: invalid output\n"},
+    }
+}
+
+priv fn checked_service_error(error:wood.service.Error)->RemoteOutput {
+    match error {
+        .UnknownService=>RemoteOutput{code:2u8,stdout:"",stderr:"unknown service\n"},
+        .UnknownOperation=>checked_failure_output(.UnknownOperation),
+        .InvalidInput=>checked_failure_output(.InvalidInput),
+        .InvalidOutput=>checked_failure_output(.InvalidOutput),
+        .InvalidDefinition=>checked_failure_output(.InvalidDefinition),
+        .InvocationFailed{..}=>RemoteOutput{code:1u8,stdout:"",stderr:"service invocation failed\n"},
+        .Unavailable=>RemoteOutput{code:1u8,stdout:"",stderr:"service invocation failed: unavailable\n"},
+        .Cancelled=>RemoteOutput{code:130u8,stdout:"",stderr:"service invocation cancelled\n"},
+    }
+}
+
+priv fn checked_call_input(name:str,method:str,input:str)->wood.service.Call
+    needs {wood.cli.io.Stdio} fails {wood.cli.io.Error,std.json.Bad,wood.service.Error} {
+    let raw=service_input(input)?
+    let body=wood.service.Call{service:name.clone(),operation:method.clone(),input:move raw}
+    wood.service.validate_call(body)?
+    move body
+}
+
+priv fn invoke_checked_local(name:str,method:str,input:str)->u8
+    needs {wood.cli.io.Stdio,wood.service.Runtime} fails {wood.cli.io.Error} {
+    try {
+        let body=checked_call_input(name,method,input)?
+        let schema=wood.service.describe(name)?
+        let prepared=wood.service.prepare_checked_operation(schema,body,SERVICE_VALIDATION_WORK)?
+        let value=wood.service.invoke(body)?
+        wood.service.validate_checked_output(prepared,value,SERVICE_VALIDATION_WORK)?
+        emit_description(remote_output(.Called{value}))?
+    } catch {
+        std.json.Bad{..}=>usage_error("invalid JSON input")?,
+        wood.cli.io.Error.InputLimit{..}=>usage_error("service JSON input exceeds 1048576 bytes")?,
+        wood.service.CheckedError.UnknownOperation=>emit_description(checked_failure_output(.UnknownOperation))?,
+        wood.service.CheckedError.InvalidDefinition=>emit_description(checked_failure_output(.InvalidDefinition))?,
+        wood.service.CheckedError.MissingOutputSchema=>emit_description(checked_failure_output(.MissingOutputSchema))?,
+        wood.service.CheckedError.InvalidInput=>emit_description(checked_failure_output(.InvalidInput))?,
+        wood.service.CheckedError.InvalidOutput=>emit_description(checked_failure_output(.InvalidOutput))?,
+        wood.service.Error.UnknownService=>emit_description(checked_service_error(.UnknownService))?,
+        wood.service.Error.UnknownOperation=>emit_description(checked_service_error(.UnknownOperation))?,
+        wood.service.Error.InvalidDefinition=>emit_description(checked_service_error(.InvalidDefinition))?,
+        wood.service.Error.InvalidInput=>emit_description(checked_service_error(.InvalidInput))?,
+        wood.service.Error.InvalidOutput=>emit_description(checked_service_error(.InvalidOutput))?,
+        wood.service.Error.InvocationFailed{..}=>emit_description(checked_service_error(.InvocationFailed{message:""}))?,
+        wood.service.Error.Unavailable=>emit_description(checked_service_error(.Unavailable))?,
+        wood.service.Error.Cancelled=>emit_description(checked_service_error(.Cancelled))?,
+        _=>?,
+    }
+}
+
+/// Native host only drives the same portable checked session as the stepped
+/// guest. Return None for every ordinary command; no new transport effect.
+pub fn run_checked_remote(args:Vec<str>,environment:std.sys.EnvMap,config:wood.service.remote.Config,service_id:str)->Option<u8>
+    needs {wood.cli.io.Stdio,wood.req.Transport} fails {wood.cli.io.Error} {
+    let parsed:Option<Options>=try wood.cli.parse.parse<Options>(args.clone(),environment.clone())
+    let .Some(options)=parsed else {return .None}
+    let .Service{action:.Call{name,method,input,checked:true}}=options.command else {return .None}
+    if name!=service_id{return .Some(usage_error("unknown service")?)}
+    let code=try {
+        let body=checked_call_input(name,method,input)?
+        let session=wood.service.remote.Session.new(config,.CheckedCall{body:move body,context:wood.service.remote.Context.new(),work_limit:SERVICE_VALIDATION_WORK})?
+        // The only permitted sequence is discovery then at most one call.
+        // A transport failure is terminal; neither request can be replayed.
+        for _i in 0u64..2u64 {
+            let .Some(pending)=session.pending() else {break}
+            if !session.issue(pending.id){return .Some(usage_error("invalid checked session")?)}
+            let response:Option<wood.req.Response>=try wood.req.execute(pending.request)
+            if !session.resume(pending.id,response){return .Some(usage_error("invalid checked session")?)}
+        }
+        let .Some(outcome)=session.outcome() else {return .Some(usage_error("invalid checked session")?)}
+        let output=remote_output(outcome)
+        let _=session.finish()
+        emit_description(output)?
+    } catch {
+        std.json.Bad{..}=>usage_error("invalid JSON input")?,
+        wood.cli.io.Error.InputLimit{..}=>usage_error("service JSON input exceeds 1048576 bytes")?,
+        wood.service.Error.UnknownService=>emit_description(checked_service_error(.UnknownService))?,
+        wood.service.Error.UnknownOperation=>emit_description(checked_service_error(.UnknownOperation))?,
+        wood.service.Error.InvalidDefinition=>emit_description(checked_service_error(.InvalidDefinition))?,
+        wood.service.Error.InvalidInput=>emit_description(checked_service_error(.InvalidInput))?,
+        wood.service.Error.InvalidOutput=>emit_description(checked_service_error(.InvalidOutput))?,
+        wood.service.Error.InvocationFailed{..}=>emit_description(checked_service_error(.InvocationFailed{message:""}))?,
+        wood.service.Error.Unavailable=>emit_description(checked_service_error(.Unavailable))?,
+        wood.service.Error.Cancelled=>emit_description(checked_service_error(.Cancelled))?,
+        _=>?,
+    }
+    .Some(code)
+}

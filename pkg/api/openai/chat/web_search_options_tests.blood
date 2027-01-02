@@ -1,0 +1,71 @@
+namespace wood.api.openai.chat
+
+test "typed approximate location labels and context values encode independent request metadata" {
+    let approx = ApproximateLocation.new()
+    approx.city = .Set {value: "fixture city"}
+    approx.country = .Set {value: "ZZ"}
+    approx.r#region = .Set {value: ""}
+    approx.timezone = .Set {value: "fixture/zone"}
+    let config = WebSearchOptions.new()
+    config.search_context_size = .Set {value: .Low}
+    config.user_location = .Set {value: .Approximate {approximate: approx}}
+    config.validate_param_shape()?
+    let req = Request.new("fixture", [Message.user(.Text {text: "fixture"})?])
+    req.web_search_options = .Set {value: config}
+    let golden = r#"{"model":"fixture","messages":[{"role":"user","content":"fixture"}],"web_search_options":{"search_context_size":"low","user_location":{"type":"approximate","approximate":{"city":"fixture city","country":"ZZ","region":"","timezone":"fixture/zone"}}}}"#
+    assert req.encode()? == golden
+    let decoded = Request.decode(golden)?
+    let .Set {value: options} = decoded.web_search_options else { assert false; return }
+    assert options.search_context_size is .Set {value: .Low}
+    let .Set {value: .Approximate {approximate, ..}} = options.user_location else { assert false; return }
+    assert approximate.city == .Set {value: "fixture city"} && approximate.country == .Set {value: "ZZ"}
+    assert approximate.r#region == .Set {value: ""} && approximate.timezone == .Set {value: "fixture/zone"}
+    assert decoded.encode()? == golden
+    assert SearchContextSize.from_wire("medium") is .Medium
+    assert SearchContextSize.from_wire("high") is .High
+    assert SearchContextSize.Medium.wire() == "medium"
+    assert SearchContextSize.High.wire() == "high"
+}
+
+test "search metadata preserves absence explicit null nested unknowns and open variants" {
+    let missing = WebSearchOptions.decode("{}")?
+    assert missing.search_context_size is .Unchanged && missing.user_location is .Unchanged
+    assert missing.encode()? == "{}"
+    let nullable = WebSearchOptions.decode(r#"{"user_location":null}"#)?
+    assert nullable.user_location is .Clear
+    nullable.validate_param_shape()?
+    assert nullable.encode()? == r#"{"user_location":null}"#
+    let raw = r#"{"search_context_size":"future","user_location":{"type":"approximate","approximate":{"city":null,"x":1.00e50,"x":false},"outer":9007199254740993},"future":null}"#
+    let decoded = WebSearchOptions.decode(raw)?
+    assert decoded.search_context_size is .Set {value: .Unknown {wire: "future"}}
+    assert decoded.encode()? == raw
+    assert (try decoded.validate_param_shape()).is_err()
+    let future = r#"{"user_location":{"type":"future_location","approximate":false,"vendor":0}}"#
+    let later = WebSearchOptions.decode(future)?
+    assert later.user_location is .Set {value: .Unknown {kind: "future_location", ..}}
+    assert later.encode()? == future
+    let changed = WebSearchOptions.decode(raw)?
+    changed.search_context_size = .Set {value: .High}
+    assert changed.encode()? == r#"{"search_context_size":"high","user_location":{"type":"approximate","approximate":{"city":null,"x":1.00e50,"x":false},"outer":9007199254740993},"future":null}"#
+}
+
+test "search metadata rejects malformed known fields and discriminators" {
+    for raw in [
+        "[]",
+        r#"{"search_context_size":false}"#,
+        r#"{"search_context_size":"low","search_context_size":"high"}"#,
+        r#"{"user_location":{}}"#,
+        r#"{"user_location":{"type":"approximate"}}"#,
+        r#"{"user_location":{"type":"approximate","approximate":null}}"#,
+        r#"{"user_location":{"type":"approximate","approximate":{"country":false}}}"#,
+    ] {
+        let bad: Option<WebSearchOptions> = try WebSearchOptions.decode(raw)
+        assert bad.is_none()
+    }
+    let raw = WebSearchOptions.decode(r#"{"search_context_size":null}"#)?
+    assert raw.encode()? == r#"{"search_context_size":null}"#
+    assert (try raw.validate_param_shape()).is_err()
+    let forged = SearchUserLocation.Unknown {kind:"approximate",extensions:wood.api.wire.Extensions.empty()}
+    let rejected: Option<std.json.Value> = try forged.to_value()
+    assert rejected.is_none()
+}

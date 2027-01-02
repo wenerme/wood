@@ -56,3 +56,32 @@ Use an external writable XDG_CACHE_HOME and the installed pinned compiler.
 Run on an otherwise idle machine to minimize contention; record host,
 toolchain and any competing tasks. Source provenance for production API
 choices is the child-access and batch-properties evidence notes.
+
+## Quiet-window native release result
+
+See [host and hashes](receipts/host.txt), [56 raw paired measurements](receipts/result.jsonl)
+and [validated medians](receipts/summary.json). On Linux x86_64 AMD EPYC
+9V74, Blood 0.0.30 #b47e811c, Clang 19.1.7, one benchmark process
+with other project compiler tasks stopped during timing. Same executable
+SHA256 24169b2e5b7bc7501f4ad76a10660695a6ff1b43d987d3ff2b443163f025a766.
+Exact base 6f11a66 + independently verified child-access and batch-property
+overlays. Release proof exited 0; scoped check/lint0. All four exact
+published schema bytes and all measured rolling checksums matched.
+No guarantee of a dedicated bare-metal host.
+
+| Workload | Changes | Median µs sequential → batch | Time ratio | Blood allocs/op sequential → batch | Blood bytes/op sequential → batch | Buffer copies/op sequential → batch |
+|---|---:|---:|---:|---:|---:|---:|
+| Search request | 3 | 7.442 → 4.277 | 1.74x | 178 → 77 | 21,585 → 9,745 | 42 → 26 |
+| Search result item | 7 | 23.202 → 6.593 | 3.52x | 603 → 154 | 68,617 → 18,161 | 112 → 40 |
+| Service-window input | 3 | 7.728 → 3.877 | 1.99x | 178 → 77 | 21,742 → 9,694 | 42 → 26 |
+| Retry config | 2 | 4.718 → 3.233 | 1.46x | 97 → 61 | 11,656 → 7,448 | 26 → 20 |
+
+All seven allocation-count, cumulative-byte and buffer-copy per-operation
+measurements are identical within each workload/mode. The result-item
+case improves the most, consistent with replacing more whole-schema edits.
+This is a real local measured gain for these four particular edit+encode
+workloads, not a general application speedup, a prediction for very large
+schemas, an allocation lifetime/RSS measurement or a WASM claim. The
+benchmark does not quantify compiler time or memory used by source
+generation. Retain raw samples rather than derive statistical precision
+from only seven paired batches.

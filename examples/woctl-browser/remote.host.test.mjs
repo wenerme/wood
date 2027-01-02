@@ -478,3 +478,38 @@ test('typed retry-delay remote command uses identical declared operation and val
   assert.equal(success(await remote.run(['service','call','retry','delay','--input','{}'],{config:cfg})),'{"unexpected":true}\n');
   assert.equal(calls.length,1); // generic call retains native arbitrary JSON output
 });
+
+test('explicit checked call has one discovery, at most one invocation, and checked result parity',async()=>{
+  let methods=[],schema={tools:{run:{inputSchema:{type:'integer'},outputSchema:{type:'integer'}}}},result='9007199254740993';
+  const remote=await loadWoodCliRemote(module,{endpoint,fetchImpl:async(url,options)=>{
+    methods.push(options.method);
+    if(options.method==='GET'){
+      assert.equal(url,endpoint+'/service/fixture/schema');assert.equal(options.body,undefined);
+      return response(JSON.stringify(schema));
+    }
+    assert.equal(url,endpoint+'/service/fixture/call');
+    assert.equal(text(options.body),'{"toolName":"run","input":1}');
+    return response(result);
+  }});
+  const args=(input='1')=>['service','call','fixture','run','--checked','--input',input];
+  assert.equal(success(await remote.run(args(),{config:config()})),'9007199254740993\n');
+  assert.deepEqual(methods,['GET','POST']);
+  methods=[];
+  let out=await remote.run(args('"private-fixture-input"'),{config:config()});
+  assert.equal(out.exitCode,2);assert.equal(text(out.stderr),'checked call failed: invalid input\n');assert.deepEqual(methods,['GET']);
+  methods=[];result='"private-fixture-output"';
+  out=await remote.run(args(),{config:config()});
+  assert.equal(out.exitCode,1);assert.equal(text(out.stderr),'checked call failed: invalid output\n');assert.deepEqual(methods,['GET','POST']);
+  methods=[];delete schema.tools.run.outputSchema;
+  out=await remote.run(args(),{config:config()});
+  assert.equal(out.exitCode,2);assert.equal(text(out.stderr),'checked call requires output schema\n');assert.deepEqual(methods,['GET']);
+  methods=[];schema.tools.run.outputSchema={'$ref':'https://example.invalid/never-fetch.json'};
+  out=await remote.run(args(),{config:config()});
+  assert.equal(out.exitCode,1);assert.equal(text(out.stderr),'checked call failed: unusable schema\n');assert.deepEqual(methods,['GET']);
+  methods=[];
+  assert.equal((await remote.run(args('{'),{config:config()})).abiError,'unsupported-command');
+  assert.deepEqual(methods,[]);
+  // Existing raw operation bypasses discovery and typed structural checking.
+  assert.equal(success(await remote.run(['service','call','fixture','run','--input','1'],{config:config()})),'"private-fixture-output"\n');
+  assert.deepEqual(methods,['POST']);
+});

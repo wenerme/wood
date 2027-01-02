@@ -1,0 +1,183 @@
+namespace wood.api.openai.chat
+
+/// Inert request metadata; never resolves a user's location or performs a search.
+pub enum SearchContextSize {
+    Low
+    Medium
+    High
+    Unknown {wire: str}
+}
+
+pub fn SearchContextSize.from_wire(value: str) -> SearchContextSize {
+    match value {
+        "low" => .Low,
+        "medium" => .Medium,
+        "high" => .High,
+        _ => .Unknown {wire: value.clone()},
+    }
+}
+
+pub fn SearchContextSize.wire(value: SearchContextSize) -> str {
+    match value {
+        .Low => "low",
+        .Medium => "medium",
+        .High => "high",
+        .Unknown {wire} => wire.clone(),
+    }
+}
+
+/// Supplied approximate location labels, not inferred or resolved coordinates.
+pub struct ApproximateLocation {
+    pub city: std.FieldPatch<str> = .Unchanged
+    pub country: std.FieldPatch<str> = .Unchanged
+    pub r#region: std.FieldPatch<str> = .Unchanged
+    pub timezone: std.FieldPatch<str> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+
+pub fn ApproximateLocation.new() -> ApproximateLocation { ApproximateLocation {} }
+
+pub fn ApproximateLocation.from_value(value: std.json.Value) -> ApproximateLocation fails {wood.api.wire.WireError} {
+    ApproximateLocation {
+        city: wood.api.wire.field_string(value, "city")?,
+        country: wood.api.wire.field_string(value, "country")?,
+        r#region: wood.api.wire.field_string(value, "region")?,
+        timezone: wood.api.wire.field_string(value, "timezone")?,
+        extensions: wood.api.wire.Extensions.from_object(value, ["city", "country", "region", "timezone"])?,
+    }
+}
+
+pub fn ApproximateLocation.to_value(value: ApproximateLocation) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    push_string(mut b, "city", value.city)
+    push_string(mut b, "country", value.country)
+    push_string(mut b, "region", value.r#region)
+    push_string(mut b, "timezone", value.timezone)
+    value.extensions.merge(b.finish(), ["city", "country", "region", "timezone"])?
+}
+
+pub fn ApproximateLocation.decode(text: str) -> ApproximateLocation fails {std.json.Bad, wood.api.wire.WireError} {
+    ApproximateLocation.from_value(wood.api.wire.parse_object(text)?)?
+}
+
+pub fn ApproximateLocation.encode(value: ApproximateLocation) -> str fails {wood.api.wire.WireError} {
+    value.to_value()?.encode()
+}
+
+pub fn ApproximateLocation.validate_param_shape(value: ApproximateLocation) fails {wood.api.wire.WireError} {
+    if value.city is .Clear { fail .WrongType {field: "city", expected: "string"} }
+    if value.country is .Clear { fail .WrongType {field: "country", expected: "string"} }
+    if value.r#region is .Clear { fail .WrongType {field: "region", expected: "string"} }
+    if value.timezone is .Clear { fail .WrongType {field: "timezone", expected: "string"} }
+}
+
+pub enum SearchUserLocation {
+    Approximate {approximate: ApproximateLocation, extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()}
+    Unknown {kind: str, extensions: wood.api.wire.Extensions}
+}
+
+pub fn SearchUserLocation.from_value(value: std.json.Value) -> SearchUserLocation fails {wood.api.wire.WireError} {
+    let kind = wood.api.wire.required_string(value, "type")?
+    if kind == "approximate" {
+        return .Approximate {
+            approximate: ApproximateLocation.from_value(wood.api.wire.required_kind(value, "approximate", .Object)?)?,
+            extensions: wood.api.wire.Extensions.from_object(value, ["type", "approximate"])?,
+        }
+    }
+    .Unknown {kind: move kind, extensions: wood.api.wire.Extensions.from_object(value, ["type"])?}
+}
+
+pub fn SearchUserLocation.to_value(value: SearchUserLocation) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    match value {
+        .Approximate {approximate, extensions} => {
+            b.push("type", .Str {value: "approximate"})
+            b.push("approximate", approximate.to_value()?)
+            extensions.merge(b.finish(), ["type", "approximate"])?
+        },
+        .Unknown {kind, extensions} => {
+            if kind == "approximate" { fail .WrongProtocol {expected: "typed approximate location"} }
+            b.push("type", .Str {value: kind.clone()})
+            extensions.merge(b.finish(), ["type"])?
+        },
+    }
+}
+
+pub fn SearchUserLocation.decode(text: str) -> SearchUserLocation fails {std.json.Bad, wood.api.wire.WireError} {
+    SearchUserLocation.from_value(wood.api.wire.parse_object(text)?)?
+}
+
+pub fn SearchUserLocation.encode(value: SearchUserLocation) -> str fails {wood.api.wire.WireError} {
+    value.to_value()?.encode()
+}
+
+pub struct WebSearchOptions {
+    pub search_context_size: std.FieldPatch<SearchContextSize> = .Unchanged
+    pub user_location: std.FieldPatch<SearchUserLocation> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+
+pub fn WebSearchOptions.new() -> WebSearchOptions { WebSearchOptions {} }
+
+pub fn WebSearchOptions.from_value(value: std.json.Value) -> WebSearchOptions fails {wood.api.wire.WireError} {
+    WebSearchOptions {
+        search_context_size: match wood.api.wire.field_string(value, "search_context_size")? {
+            .Unchanged => .Unchanged,
+            .Clear => .Clear,
+            .Set {value: wire} => .Set {value: SearchContextSize.from_wire(wire)},
+        },
+        user_location: match wood.api.wire.wire_field(value, "user_location")? {
+            .Unchanged => .Unchanged,
+            .Clear => .Clear,
+            .Set {value: wire} => .Set {value: SearchUserLocation.from_value(wire)?},
+        },
+        extensions: wood.api.wire.Extensions.from_object(value, ["search_context_size", "user_location"])?,
+    }
+}
+
+pub fn WebSearchOptions.to_value(value: WebSearchOptions) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    match value.search_context_size {
+        .Unchanged => {},
+        .Clear => { b.push("search_context_size", .Null) },
+        .Set {value: size} => { b.push("search_context_size", .Str {value: size.wire()}) },
+    }
+    match value.user_location {
+        .Unchanged => {},
+        .Clear => { b.push("user_location", .Null) },
+        .Set {value: location} => { b.push("user_location", location.to_value()?) },
+    }
+    value.extensions.merge(b.finish(), ["search_context_size", "user_location"])?
+}
+
+pub fn WebSearchOptions.decode(text: str) -> WebSearchOptions fails {std.json.Bad, wood.api.wire.WireError} {
+    WebSearchOptions.from_value(wood.api.wire.parse_object(text)?)?
+}
+
+pub fn WebSearchOptions.encode(value: WebSearchOptions) -> str fails {wood.api.wire.WireError} {
+    value.to_value()?.encode()
+}
+
+/// Explicit strict-known-field shape check; tolerant decoding retains nulls.
+pub fn WebSearchOptions.validate_param_shape(value: WebSearchOptions) fails {wood.api.wire.WireError} {
+    if value.search_context_size is .Clear { fail .WrongType {field: "search_context_size", expected: "string"} }
+    if value.user_location is .Set {value: .Approximate {approximate, ..}} {
+        approximate.validate_param_shape()?
+    }
+}
+
+priv fn read_web_search_options(value: std.json.Value) -> std.FieldPatch<WebSearchOptions> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(value, "web_search_options")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set {value: raw} => .Set {value: WebSearchOptions.from_value(raw)?},
+    }
+}
+
+priv fn emit_web_search_options(mut b: std.json.ObjectBuilder, value: std.FieldPatch<WebSearchOptions>) fails {wood.api.wire.WireError} {
+    match value {
+        .Unchanged => {},
+        .Clear => { b.push("web_search_options", .Null) },
+        .Set {value: options} => { b.push("web_search_options", options.to_value()?) },
+    }
+}
