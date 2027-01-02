@@ -1,0 +1,48 @@
+namespace wood.service
+
+priv fn description_golden()->str {
+    r#"{"name":"fixture","operations":[{"name":"typed","description":"Fixture","inputSchema":{"type":"object","required":["n"],"x-number":1.00e+2},"outputSchema":{"type":"integer","x-max":9007199254740993},"readOnly":true,"title":"","annotations":{"readOnlyHint":true,"destructiveHint":false,"supportsDryRun":false}},{"name":"boolean","inputSchema":true,"outputSchema":false,"readOnly":false},{"name":"legacy","inputSchema":{},"readOnly":false,"annotations":{}}]}"#
+}
+test "portable full snapshot round trips schemas including booleans, extensions, exact numerics and absent fields" {
+    let raw=wood.json.parse(description_golden())?
+    let schema=Schema.from_operation_descriptions(raw)?
+    assert schema.name=="fixture" && schema.metadata.is_none()
+    assert schema.operation_descriptions(.Full).encode()==description_golden()
+    let .Some(boolean)=schema.find("boolean") else {assert false;return}
+    let .Some(denied)=boolean.output_schema else {assert false;return}
+    assert boolean.input_schema.encode()=="true" && denied.encode()=="false"
+    let .Some(legacy)=schema.find("legacy") else {assert false;return}
+    assert legacy.output_schema.is_none() && legacy.annotations.is_some()
+    schema.metadata=.Some(SchemaMetadata{declared_service:.Some(ServiceDeclaration{id:.Some("private-declaration")}),identity_count:.Some(3u64),principal_binding:.Some(true)})
+    assert schema.operation_descriptions(.Full).encode()==description_golden()
+    let compact=schema.operation_descriptions(.Compact)
+    assert compact.encode()==r#"{"name":"fixture","operations":[{"name":"typed","description":"Fixture","required":["n"],"readOnly":true,"title":"","annotations":{"readOnlyHint":true,"destructiveHint":false,"supportsDryRun":false}},{"name":"boolean","readOnly":false},{"name":"legacy","readOnly":false,"annotations":{}}]}"#
+    assert (try {let _=Schema.from_operation_descriptions(compact)?;false} catch {Error.InvalidDefinition=>true,_=>?})
+}
+
+test "saved portable description admission rejects ambiguous incomplete or misleading metadata" {
+    for text in [
+        r#"null"#,
+        r#"{"operations":[]}"#,
+        r#"{"name":"","operations":[]}"#,
+        r#"{"name":"fixture","operations":{}}"#,
+        r#"{"name":"fixture","operations":[],"metadata":{"principalBinding":true}}"#,
+        r#"{"name":"fixture","name":"other","operations":[]}"#,
+        r#"{"name":"fixture","operations":[{"name":"page","readOnly":true}]}"#,
+        r#"{"name":"fixture","operations":[{"name":"page","inputSchema":{},"readOnly":true,"outputSchema":null}]}"#,
+        r#"{"name":"fixture","operations":[{"name":"page","inputSchema":null,"readOnly":true}]}"#,
+        r#"{"name":"fixture","operations":[{"name":"page","inputSchema":{},"readOnly":true,"title":null}]}"#,
+        r#"{"name":"fixture","operations":[{"name":"page","inputSchema":{},"readOnly":true,"annotations":{"readOnlyHint":false}}]}"#,
+        r#"{"name":"fixture","operations":[{"name":"page","inputSchema":{},"readOnly":true,"annotations":{"supportsDryRun":"true"}}]}"#,
+        r#"{"name":"fixture","operations":[{"name":"page","inputSchema":{},"readOnly":true,"annotations":{"unknown":true}}]}"#,
+        r#"{"name":"fixture","operations":[{"name":"page","inputSchema":{},"readOnly":true,"required":[]}]}"#,
+        r#"{"name":"fixture","operations":[{"name":"page","inputSchema":{"x":1,"x":2},"readOnly":true}]}"#,
+        r#"{"name":"fixture","operations":[{"name":"page","inputSchema":{},"readOnly":true},{"name":"page","inputSchema":{},"readOnly":true}]}"#,
+    ] {
+        let raw=wood.json.parse(text)?
+        assert (try {let _=Schema.from_operation_descriptions(raw)?;false} catch {Error.InvalidDefinition=>true,_=>?})
+    }
+    // A full schema snapshot of an empty catalog is still complete.
+    let empty=wood.json.parse(r#"{"name":"fixture","operations":[]}"#)?
+    assert Schema.from_operation_descriptions(empty)?.operation_descriptions(.Full).encode()==empty.encode()
+}

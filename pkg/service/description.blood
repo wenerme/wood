@@ -1,0 +1,135 @@
+namespace wood.service
+
+@derive(Copy,std.Eq)
+pub enum DescriptionMode { Full, Compact }
+
+/// Project the stable portable operation description used by woctl.
+/// Full retains object/boolean schema documents; compact includes only an
+/// explicitly declared unique top-level required array. Metadata is separate
+/// and intentionally excluded in both modes. Project an admitted Schema:
+/// this function itself does not validate or infer permission.
+pub fn Schema.operation_descriptions(schema: Schema,mode: DescriptionMode) -> std.json.Value {
+    let operations = std.buf.new<std.json.Value>()
+    for operation in schema.operations {
+        let object = std.json.object()
+        object.push("name", .Str { value: operation.name.clone() })
+        if operation.description is .Some(description) { object.push("description", .Str { value: description.clone() }) }
+        if mode==.Full {
+            object.push("inputSchema", operation.input_schema.as_value().clone())
+            if operation.output_schema is .Some(output) { object.push("outputSchema", output.as_value().clone()) }
+        } else if declared_required(operation.input_schema) is .Some(required) {
+            object.push("required",required)
+        }
+        object.push("readOnly", .Bool { value: operation.read_only })
+        if operation.title is .Some(title) { object.push("title", .Str { value: title.clone() }) }
+        if operation.annotations is .Some(hints) {
+            let annotations = std.json.object()
+            if hints.read_only_hint is .Some(value) { annotations.push("readOnlyHint",.Bool{value}) }
+            if hints.destructive_hint is .Some(value) { annotations.push("destructiveHint",.Bool{value}) }
+            if hints.supports_dry_run is .Some(value) { annotations.push("supportsDryRun",.Bool{value}) }
+            object.push("annotations",annotations.finish())
+        }
+        operations.push(object.finish())
+    }
+    let object = std.json.object()
+    object.push("name", .Str { value: schema.name.clone() })
+    object.push("operations", .List { items: move operations })
+    object.finish()
+}
+
+/// Compact discovery is descriptive only; no inferred defaults, permission,
+/// nested requirements or synthesized request examples.
+priv fn declared_required(schema:wood.jsonschema.Schema)->Option<std.json.Value> {
+    let .Some(raw)=schema.keyword("required") else {return .None}
+    let .List{items}=raw else {return .None}
+    let seen=std.Map.new<str,bool>()
+    for i in 0u64..items.len() {
+        let .Some(name)=items.get(i).as_str() else {return .None}
+        if seen.contains_str(name){return .None}
+        seen.insert(name.clone(),true)
+    }
+    .Some(raw.clone())
+}
+
+
+/// Validate the owned portable snapshot shape, without imposing a closed
+/// vocabulary on the actual JSON Schema documents inside that snapshot.
+priv fn description_keys(value:std.json.Value,allowed:[str]) fails { Error } {
+    let .Object{keys,..}=value else {fail .InvalidDefinition}
+    for i in 0u64..keys.len() {
+        let key=keys.get(i)
+        let known=false
+        for name in allowed {if name==key {known=true}}
+        if !known {fail .InvalidDefinition}
+    }
+}
+priv fn description_member(value:std.json.Value,key:str)->Option<std.json.Value> {
+    match value.get_view(key) {
+        .Some(v)=>.Some(v.to_owned()),
+        .None=>.None,
+    }
+}
+priv fn description_required(value:std.json.Value,key:str)->std.json.Value fails { Error } {
+    let .Some(v)=description_member(value,key) else {fail .InvalidDefinition}
+    v
+}
+priv fn description_string(value:std.json.Value,key:str)->Option<str> fails { Error } {
+    let .Some(v)=description_member(value,key) else {return .None}
+    let .Some(text)=v.as_str() else {fail .InvalidDefinition}
+    .Some(text.clone())
+}
+priv fn description_bool(value:std.json.Value,key:str)->Option<bool> fails { Error } {
+    let .Some(v)=description_member(value,key) else {return .None}
+    let .Some(flag)=v.as_bool() else {fail .InvalidDefinition}
+    .Some(flag)
+}
+priv fn description_annotations(value:std.json.Value)->OperationAnnotations fails { Error } {
+    description_keys(value,["readOnlyHint","destructiveHint","supportsDryRun"])?
+    OperationAnnotations{
+        read_only_hint:description_bool(value,"readOnlyHint")?,
+        destructive_hint:description_bool(value,"destructiveHint")?,
+        supports_dry_run:description_bool(value,"supportsDryRun")?,
+    }
+}
+priv fn description_operation(value:std.json.Value)->Operation fails { Error } {
+    description_keys(value,["name","description","inputSchema","outputSchema","readOnly","title","annotations"])?
+    let .Some(name)=description_string(value,"name")? else {fail .InvalidDefinition}
+    let .Some(read_only)=description_bool(value,"readOnly")? else {fail .InvalidDefinition}
+    let input=wood.jsonschema.Schema.from_value(description_required(value,"inputSchema")?) catch {_=>fail .InvalidDefinition}
+    let output:Option<wood.jsonschema.Schema>=match description_member(value,"outputSchema") {
+        .Some(raw)=>.Some(wood.jsonschema.Schema.from_value(raw.clone()) catch {_=>fail .InvalidDefinition}),
+        .None=>.None,
+    }
+    let annotations:Option<OperationAnnotations>=match description_member(value,"annotations") {
+        .Some(raw)=>.Some(description_annotations(raw)?),
+        .None=>.None,
+    }
+    Operation{
+        name:name.clone(),
+        description:description_string(value,"description")?,
+        input_schema:move input,
+        output_schema:move output,
+        read_only,
+        title:description_string(value,"title")?,
+        annotations,
+    }
+}
+
+/// Admit a complete saved portable operation description without discovery.
+/// Compact summaries, null optional fields and unknown envelope/operation
+/// fields are not complete contracts and are rejected. Schema documents
+/// keep unknown keywords, boolean forms and number lexemes. The imported
+/// name is descriptive snapshot routing information; metadata, credentials,
+/// identities and authorization are never reconstructed from this format.
+pub fn Schema.from_operation_descriptions(value:std.json.Value)->Schema fails { Error } {
+    wood.json.validate_unique_dom(value) catch {_=>fail .InvalidDefinition}
+    description_keys(value,["name","operations"])?
+    let .Some(name)=description_string(value,"name")? else {fail .InvalidDefinition}
+    let raw=description_required(value,"operations")?
+    let .List{items}=raw else {fail .InvalidDefinition}
+    let operations=Vec.new<Operation>()
+    for i in 0u64..items.len() {
+        operations.push(description_operation(items.get(i))?)
+    }
+    Schema.new(name,move operations)?
+}

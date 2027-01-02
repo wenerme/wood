@@ -147,35 +147,6 @@ priv fn copy_stream() needs { wood.cli.io.Stdio } fails { wood.cli.io.Error } {
     }
 }
 
-priv fn service_description_json(schema: wood.service.Schema, include_schemas:bool) -> std.json.Value {
-    let operations = std.buf.new<std.json.Value>()
-    for operation in schema.operations {
-        let object = std.json.object()
-        object.push("name", .Str { value: operation.name.clone() })
-        if operation.description is .Some(description) { object.push("description", .Str { value: description.clone() }) }
-        if include_schemas {
-            object.push("inputSchema", operation.input_schema.as_value().clone())
-            if operation.output_schema is .Some(output) { object.push("outputSchema", output.as_value().clone()) }
-        } else if declared_required(operation.input_schema) is .Some(required) {
-            object.push("required",required)
-        }
-        object.push("readOnly", .Bool { value: operation.read_only })
-        if operation.title is .Some(title) { object.push("title", .Str { value: title.clone() }) }
-        if operation.annotations is .Some(hints) {
-            let annotations = std.json.object()
-            if hints.read_only_hint is .Some(value) { annotations.push("readOnlyHint",.Bool{value}) }
-            if hints.destructive_hint is .Some(value) { annotations.push("destructiveHint",.Bool{value}) }
-            if hints.supports_dry_run is .Some(value) { annotations.push("supportsDryRun",.Bool{value}) }
-            object.push("annotations",annotations.finish())
-        }
-        operations.push(object.finish())
-    }
-    let object = std.json.object()
-    object.push("name", .Str { value: schema.name.clone() })
-    object.push("operations", .List { items: move operations })
-    object.finish()
-}
-
 priv const SERVICE_INPUT_MAX_BYTES: u64 = 1048576
 priv fn service_input(input: str) -> std.json.Value needs { wood.cli.io.Stdio } fails { std.json.Bad, wood.cli.io.Error } {
     if input == "-" {
@@ -477,21 +448,4 @@ pub fn remote_output_with_view(outcome:wood.service.remote.Outcome,presentation:
         .InvalidDefinition => RemoteOutput{code:1u8,stdout:"",stderr:"service discovery failed: invalid definition\n"},
         .Failed{describe} => RemoteOutput{code:1u8,stdout:"",stderr:if describe {"service discovery failed\n"} else {"service invocation failed\n"}},
     }
-}
-
-priv fn service_schema_json(schema:wood.service.Schema)->std.json.Value {
-    service_description_json(schema,true)
-}
-/// Compact discovery is descriptive only; no inferred defaults, permission,
-/// nested requirements or synthesized request examples.
-priv fn declared_required(schema:wood.jsonschema.Schema)->Option<std.json.Value> {
-    let .Some(raw)=schema.keyword("required") else {return .None}
-    let .List{items}=raw else {return .None}
-    let seen=std.Map.new<str,bool>()
-    for i in 0u64..items.len() {
-        let .Some(name)=items.get(i).as_str() else {return .None}
-        if seen.contains_str(name){return .None}
-        seen.insert(name.clone(),true)
-    }
-    .Some(raw.clone())
 }

@@ -45,7 +45,10 @@ woctl service.
 A host may explicitly prepare the selected typed operation with
 `wood.service.prepare_operation(page_schema(), "window", work_limit)` and
 reuse its structural input/output receipts across independent requests.
-The example checks route-bound input and exact numeric output, but typed
+The example obtains this receipt from a saved full portable operation
+description (`Schema.operation_descriptions(.Full)` and
+`Schema.from_operation_descriptions`) without another discovery. It checks
+route-bound input and exact numeric output, but typed
 decoder and domain invariants still run in the selected implementation.
 The same prepared example confirms that an integral exponent token and a
 cross-field-invalid request can pass structural validation and still fail

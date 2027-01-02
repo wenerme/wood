@@ -223,6 +223,21 @@ absent output schema returns usage exit 2 with fixed stderr and no stdout.
 This selection is performed after one validated service discovery in both the
 native and browser stepped hosts; it never sends a POST or follows discovery
 with an automatic invocation. Invalid selector combinations fail before GET.
+The full portable JSON operation description is also a reusable offline
+snapshot, not merely CLI presentation. Use
+`wood.service.Schema.operation_descriptions(.Full)` to export it
+(`woctl service describe NAME` uses the same serializer), and
+`wood.service.Schema.from_operation_descriptions(value)` to admit a saved
+full snapshot without discovery or execution. Compact descriptions
+(`.Compact`, or `--operations`) with actual operations cannot be imported
+because they omit input schemas. The format supports native boolean schemas
+and preserves unknown schema keywords and exact number lexemes; unlike
+Wode tools publication, it is explicitly the portable Wood description.
+Envelope/operation keys are closed, optional null fields and ambiguous or
+duplicate metadata are rejected. Configured name and operation declarations
+are descriptive only; no service metadata, credentials, identity declarations
+or authorization may be reconstructed from this snapshot.
+
 For a reusable structural check of one known contract, separately call
 `wood.service.prepare_operation(schema, method, work_limit)`. It prepares
 the input and optional declared output with the bounded
