@@ -20,6 +20,8 @@ test('native and freestanding WebAssembly execute the same Blood command definit
     ['service','list','--type',''],
     ['service','type','info','builtin.retry'],
     ['service','type','info','builtin.retry','--schema'],
+    ['service','type','info','builtin.retry','--methods'],
+    ['service','type','info','builtin.retry','--methods','--schema'],
     ['service','type','info','unknown'],
     ['service','describe','retry'], ['service','describe','retry','--method','delay'],
     ['service','describe','retry','--operations'],
@@ -60,6 +62,10 @@ test('native and freestanding WebAssembly execute the same Blood command definit
   const typeInfo=cli.run(['service','type','info','builtin.retry'],{env});
   assert.equal(typeInfo.exitCode,0);assert.equal(text(typeInfo.stderr),'');
   assert.deepEqual(JSON.parse(text(typeInfo.stdout)),{id:'builtin.retry',description:'Retry policy'});
+  const methods=cli.run(['service','type','info','builtin.retry','--methods'],{env});
+  assert.equal(methods.exitCode,0);assert.equal(text(methods.stderr),'');
+  const live=JSON.parse(text(cli.run(['service','describe','retry'],{env}).stdout));
+  assert.deepEqual(JSON.parse(text(methods.stdout)),{id:'builtin.retry',operations:live.operations});
   const absentConfig=cli.run(['service','type','info','builtin.retry','--schema'],{env});
   assert.equal(absentConfig.exitCode,2);assert.equal(text(absentConfig.stdout),'');
   assert.equal(text(absentConfig.stderr),'service type has no public configuration schema\n');
@@ -243,7 +249,11 @@ test('buffered catalog lists configured remote IDs without opening a remote requ
   const independent=cli.run(['service','type','info','remote'],{config:invalidInstance});
   assert.equal(independent.exitCode,0);assert.deepEqual(independent.stdout,type.stdout);
   assert.equal(independent.stderr.length,0);assert.equal(independent.configUpdate,undefined);
+  const undeclared=cli.run(['service','type','info','remote','--methods'],{config:invalidInstance});
+  assert.equal(undeclared.exitCode,2);assert.equal(text(undeclared.stdout),'');
+  assert.equal(text(undeclared.stderr),'service type has no declared method contracts\n');
 });
+
 
 test('native and browser context lifecycle uses the same snapshots, metadata-only storage and refusal semantics',async()=>{
   const {createBrowserConfigStore}=await import('./config-store.mjs');

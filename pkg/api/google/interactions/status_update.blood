@@ -1,0 +1,38 @@
+namespace wood.api.google.interactions
+
+/// A status update references the interaction by ID instead of embedding
+/// the partial resource. Continuation and SSE resume tokens are distinct.
+pub struct StatusUpdate {
+    pub interaction_id: str
+    pub status: Status
+    pub continuation_token: std.FieldPatch<str> = .Unchanged
+    pub event_id: std.FieldPatch<str> = .Unchanged
+    pub usage: std.FieldPatch<Usage> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn StatusUpdate.new(id: str, status: Status) -> StatusUpdate {
+    StatusUpdate{interaction_id: id.clone(), status: status.clone()}
+}
+priv fn update_fields() -> Vec<str> {
+    ["interaction_id", "status", "continuation_token", "event_id", "event_type", "usage"]
+}
+priv fn status_update_parts(v: std.json.Value) -> StatusUpdate fails {wood.api.wire.WireError} {
+    StatusUpdate{
+        interaction_id: wood.api.wire.required_string(v, "interaction_id")?,
+        status: Status.from_wire(wood.api.wire.required_string(v, "status")?),
+        continuation_token: wood.api.wire.field_string(v, "continuation_token")?,
+        event_id: wood.api.wire.field_string(v, "event_id")?,
+        usage: read_usage(v)?,
+        extensions: wood.api.wire.Extensions.from_object(v, update_fields())?
+    }
+}
+priv fn emit_status_update(v: StatusUpdate) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("interaction_id", .Str{value: v.interaction_id.clone()})
+    b.push("status", .Str{value: v.status.wire()})
+    emit_string(mut b, "continuation_token", v.continuation_token)
+    emit_string(mut b, "event_id", v.event_id)
+    b.push("event_type", .Str{value: "interaction.status_update"})
+    emit_usage(mut b, v.usage)?
+    v.extensions.merge(b.finish(), update_fields())?
+}

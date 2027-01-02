@@ -5,6 +5,12 @@ pub struct DelayInput { pub attempt: u64 }
 @derive(Copy, std.Json, std.JsonSchema)
 pub struct DelayOutput { pub delay_ms: u64 }
 
+// One authored contract supplies both live service discovery and the
+// registered type's explicit static methods. No hand-written duplicate schema.
+priv fn retry_operation()->wood.service.Operation fails {wood.service.Error} {
+    wood.service.Operation.typed<DelayInput,DelayOutput>("delay",.Some("Calculate retry delay in milliseconds"),true)?
+}
+
 pub service Retry {
     fn delay(input: DelayInput) -> DelayOutput fails { wood.service.Error };
 }
@@ -20,7 +26,7 @@ pub layer Retry.Standard: Retry {
 pub layer wood.service.Runtime.LocalRetry: wood.service.Runtime needs { Retry } {
     fn describe(name: str) -> wood.service.Schema fails { wood.service.Error } {
         if name != "retry" { fail .UnknownService }
-        wood.service.Schema.new(name, [wood.service.Operation.typed<DelayInput, DelayOutput>("delay", .Some("Calculate retry delay in milliseconds"), true)?])?
+        wood.service.Schema.new(name,[retry_operation()?])?
     }
     fn call(request: wood.service.Call) -> std.json.Value fails { wood.service.Error } {
         if request.service != "retry" { fail .UnknownService }
@@ -31,8 +37,13 @@ pub layer wood.service.Runtime.LocalRetry: wood.service.Runtime needs { Retry } 
     }
 }
 pub fn local_catalog() -> wood.service.Catalog {
+    let operation:Option<wood.service.Operation>=try retry_operation()
+    let declared:Option<Vec<wood.service.Operation>>=match operation{
+        .Some(value)=>.Some([move value]),
+        .None=>.None,
+    }
     wood.service.Catalog {
         instances: [wood.service.Instance { id: "retry", type_id: "builtin.retry", description: .Some("Retry policy"), read_only: true }]
-        types: [wood.service.ServiceType { id: "builtin.retry", description: .Some("Retry policy"), public_config_schema: .None }]
+        types: [wood.service.ServiceType { id: "builtin.retry", description: .Some("Retry policy"), public_config_schema: .None, declared_operations:move declared }]
     }
 }

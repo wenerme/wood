@@ -1,0 +1,39 @@
+namespace wood.api.google.interactions
+
+/// Per-modality token count in the Interactions protocol.
+pub struct ModalityTokens {
+    /// Native lowercase open modality.
+    pub modality: std.FieldPatch<Modality> = .Unchanged
+    /// Nonnegative count for this modality.
+    pub tokens: std.FieldPatch<u64> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+
+pub fn ModalityTokens.new() -> ModalityTokens { ModalityTokens{} }
+priv fn modality_tokens_fields() -> Vec<str> { ["modality", "tokens"] }
+
+pub fn ModalityTokens.from_value(v: std.json.Value) -> ModalityTokens fails {wood.api.wire.WireError} {
+    ModalityTokens{
+        modality: match wood.api.wire.field_string(v, "modality")? {
+            .Unchanged => .Unchanged, .Clear => .Clear,
+            .Set{value} => .Set{value: Modality.from_wire(value)}
+        },
+        tokens: wood.api.wire.field_u64(v, "tokens")?,
+        extensions: wood.api.wire.Extensions.from_object(v, modality_tokens_fields())?
+    }
+}
+
+pub fn ModalityTokens.to_value(v: ModalityTokens) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    match v.modality {
+        .Unchanged => {}, .Clear => { b.push("modality", .Null) },
+        .Set{value} => { b.push("modality", .Str{value: value.wire()}) }
+    }
+    emit_count(mut b, "tokens", v.tokens)
+    v.extensions.merge(b.finish(), modality_tokens_fields())?
+}
+
+pub fn ModalityTokens.decode(text: str) -> ModalityTokens fails {std.json.Bad, wood.api.wire.WireError} {
+    ModalityTokens.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn ModalityTokens.encode(v: ModalityTokens) -> str fails {wood.api.wire.WireError} { v.to_value()?.encode() }

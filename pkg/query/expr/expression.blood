@@ -23,6 +23,9 @@ pub enum Operand {
     /// Count Unicode code points in text or elements in a raw row array.
     /// NULL propagates; all other operand domains are rejected explicitly.
     Length { operand: Box<Operand> }
+    /// Ordered collection operands, evaluated before the consuming operator.
+    /// Public scalar evaluation rejects a final collection result.
+    Collection { items: Vec<Operand> }
     /// A predicate produces a boolean or NULL value.
     Predicate { expression: Box<Expr> }
     /// Test conditions in order and evaluate only the selected result.
@@ -42,6 +45,8 @@ pub struct SimpleBranch {
 }
 @derive(Copy, Eq, Show)
 pub enum CompareOp { Eq, Ne, Lt, Le, Gt, Ge }
+@derive(Copy, Eq, Show)
+pub enum ContainmentOp { Contains, ContainedBy }
 
 /// Shared expression slice for both document and text query frontends.
 /// Membership is raw SQL-style (NULL yields unknown); document query lowers
@@ -60,6 +65,9 @@ pub enum Expr {
     DynamicIn { operand: Operand, values: Vec<Operand>, negate: bool }
     /// Evaluate the subject once and compare the lower bound before the upper.
     Between { operand: Operand, low: Operand, high: Operand, negate: bool }
+    /// Set containment of flat scalar arrays; evaluate left then right,
+    /// even for ContainedBy. NULL propagates before checking array types.
+    Containment { op: ContainmentOp, left: Operand, right: Operand }
     /// LIKE takes a literal pattern, not an expression evaluated per row.
     Like { operand: Operand, pattern: str, negate: bool }
     All { items: Vec<Expr> }

@@ -1,0 +1,29 @@
+namespace wood.api.google.interactions
+
+/// Native error event; an omitted payload is structurally permitted.
+pub struct ErrorEvent {
+    pub error: std.FieldPatch<Error> = .Unchanged
+    pub event_id: std.FieldPatch<str> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ErrorEvent.new() -> ErrorEvent { ErrorEvent{} }
+priv fn error_event_parts(v: std.json.Value) -> ErrorEvent fails {wood.api.wire.WireError} {
+    ErrorEvent{
+        error: match wood.api.wire.wire_field(v, "error")? {
+            .Unchanged => .Unchanged, .Clear => .Clear,
+            .Set{value} => .Set{value: Error.from_value(value)?}
+        },
+        event_id: wood.api.wire.field_string(v, "event_id")?,
+        extensions: wood.api.wire.Extensions.from_object(v, ["error", "event_id", "event_type"])?
+    }
+}
+priv fn emit_error_event(v: ErrorEvent) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    match v.error {
+        .Unchanged => {}, .Clear => { b.push("error", .Null) },
+        .Set{value} => { b.push("error", value.to_value()?) }
+    }
+    emit_string(mut b, "event_id", v.event_id)
+    b.push("event_type", .Str{value: "error"})
+    v.extensions.merge(b.finish(), ["error", "event_id", "event_type"])?
+}

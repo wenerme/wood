@@ -6,6 +6,7 @@ namespace wood.query.eval
 priv enum ReadValue{
     Scalar{value:wood.query.expr.Scalar}
     Raw{value:std.json.Value}
+    Collection{items:Vec<ReadValue>}
 }
 priv fn read_is_null(v:ReadValue)->bool{
     v is .Scalar{value:.Null}||v is .Raw{value:.Null}
@@ -18,7 +19,7 @@ priv fn read_is_boolean(v:ReadValue,expected:bool)->bool{
     }
 }
 priv fn read_scalar(v:ReadValue)->wood.query.expr.Scalar fails {Error}{
-    match v{.Scalar{value}=>value.clone(),.Raw{value}=>scalar_from_value(value)?}
+    match v{.Scalar{value}=>value.clone(),.Raw{value}=>scalar_from_value(value)?,.Collection{..}=>fail .NonScalar}
 }
 priv fn read_truth(v:ReadValue)->wood.query.expr.Truth fails {Error}{
     if read_is_null(v){return .Unknown}
@@ -108,6 +109,7 @@ priv fn read_length(v:ReadValue)->ReadValue fails {Error}{
         .Scalar{value:.Text{value}}=>length_text(value),
         .Raw{value:.Str{value}}=>length_text(value),
         .Raw{value:.List{items}}=>items.len(),
+        .Collection{items}=>items.len(),
         _=>fail .LengthOperand,
     }
     .Scalar{value:.Number{value:size.to_f64()}}
@@ -128,6 +130,11 @@ priv fn read_value(operand:wood.query.expr.Operand,row:std.json.Value,patterns:M
             arithmetic(op,a,b)?
         },
         .Length{operand:value}=>read_length(read_value(value.view(),row,patterns)?)?,
+        .Collection{items}=>{
+            let values=Vec.new<ReadValue>()
+            for item in items{values.push(read_value(item,row,patterns)?)}
+            .Collection{items:move values}
+        },
         .Predicate{expression}=>truth_read(evaluate(expression.view(),row,patterns,true)?),
         .SearchedCase{branches,otherwise}=>{
             for branch in branches{

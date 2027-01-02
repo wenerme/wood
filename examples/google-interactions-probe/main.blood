@@ -1,0 +1,23 @@
+namespace wood.examples.google_interactions_probe
+
+pub fn probe() -> bool fails {std.json.Bad, wood.api.wire.WireError} {
+    let snapshot = wood.api.google.interactions.Snapshot.new("offline", .RequiresContinuation)
+    snapshot.continuation_token = .Set{value:"opaque_checkpoint"}
+    snapshot.usage = .Set{value:wood.api.google.interactions.Usage{
+        total_tokens:.Set{value:9007199254740993u64},
+        total_thought_tokens:.Set{value:0}
+    }}
+    let event = wood.api.google.interactions.Event.Completed{value:wood.api.google.interactions.SnapshotEvent.new(snapshot)}
+    let expected = r#"{"interaction":{"id":"offline","status":"requires_continuation","continuation_token":"opaque_checkpoint","usage":{"total_thought_tokens":0,"total_tokens":9007199254740993}},"event_type":"interaction.completed"}"#
+    if event.encode()? != expected { return false }
+    let decoded = wood.api.google.interactions.Event.decode(expected)?
+    let .Completed{value: terminal} = decoded else { return false }
+    let .Set{value: usage} = terminal.interaction.usage else { return false }
+    terminal.interaction.status.wire() == "requires_continuation" && usage.total_tokens == .Set{value:9007199254740993u64}
+}
+@export("wood_google_interactions_probe")
+pub fn wood_google_interactions_probe() -> u32 {
+    let ok: Option<bool> = try probe()
+    if ok == .Some(true) { 1u32 } else { 0u32 }
+}
+test "external native interaction lifecycle and usage construction" { assert probe()? }

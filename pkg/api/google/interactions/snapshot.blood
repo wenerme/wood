@@ -1,0 +1,108 @@
+namespace wood.api.google.interactions
+
+/// Partial interaction resource emitted on lifecycle events, not the full
+/// unary Interaction resource. Steps remain explicit opaque objects until
+/// their individual discriminator variants are implemented.
+pub struct Snapshot {
+    pub id: str
+    pub status: Status
+    pub agent: std.FieldPatch<str> = .Unchanged
+    pub continuation_token: std.FieldPatch<str> = .Unchanged
+    pub created: std.FieldPatch<str> = .Unchanged
+    pub model: std.FieldPatch<str> = .Unchanged
+    pub object: std.FieldPatch<str> = .Unchanged
+    pub service_tier: std.FieldPatch<str> = .Unchanged
+    pub steps: std.FieldPatch<Vec<std.json.Value>> = .Unchanged
+    pub updated: std.FieldPatch<str> = .Unchanged
+    pub usage: std.FieldPatch<Usage> = .Unchanged
+    pub extensions: wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn Snapshot.new(id: str, status: Status) -> Snapshot {
+    Snapshot{id: id.clone(), status: status.clone()}
+}
+priv fn snapshot_fields() -> Vec<str> {
+    ["id", "status", "agent", "continuation_token", "created", "model", "object", "service_tier", "steps", "updated", "usage"]
+}
+priv fn read_usage(v: std.json.Value) -> std.FieldPatch<Usage> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v, "usage")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set{value} => .Set{value: Usage.from_value(value)?}
+    }
+}
+priv fn emit_usage(mut b: std.json.ObjectBuilder, p: std.FieldPatch<Usage>) fails {wood.api.wire.WireError} {
+    match p {
+        .Unchanged => {},
+        .Clear => { b.push("usage", .Null) },
+        .Set{value} => { b.push("usage", value.to_value()?) }
+    }
+}
+priv fn check_raw_step(v: std.json.Value) fails {wood.api.wire.WireError} {
+    let _kind = wood.api.wire.required_string(v, "type")?
+}
+priv fn read_steps(v: std.json.Value) -> std.FieldPatch<Vec<std.json.Value>> fails {wood.api.wire.WireError} {
+    match wood.api.wire.wire_field(v, "steps")? {
+        .Unchanged => .Unchanged,
+        .Clear => .Clear,
+        .Set{value} => {
+            if !value.is_array() { fail .WrongType{field: "steps", expected: "array"} }
+            let entries = Vec.new<std.json.Value>()
+            for i in 0u64..value.len() {
+                let .Some(entry) = value.at_view(i) else { fail .OutOfRange{field: "steps"} }
+                let raw = entry.to_owned()
+                check_raw_step(raw)?
+                entries.push(move raw)
+            }
+            .Set{value: move entries}
+        }
+    }
+}
+priv fn emit_steps(mut b: std.json.ObjectBuilder, p: std.FieldPatch<Vec<std.json.Value>>) fails {wood.api.wire.WireError} {
+    match p {
+        .Unchanged => {},
+        .Clear => { b.push("steps", .Null) },
+        .Set{value} => {
+            let entries = std.buf.new<std.json.Value>()
+            for entry in value {
+                check_raw_step(entry)?
+                entries.push(entry.clone())
+            }
+            b.push("steps", .List{items: move entries})
+        }
+    }
+}
+pub fn Snapshot.from_value(v: std.json.Value) -> Snapshot fails {wood.api.wire.WireError} {
+    Snapshot{
+        id: wood.api.wire.required_string(v, "id")?,
+        status: Status.from_wire(wood.api.wire.required_string(v, "status")?),
+        agent: wood.api.wire.field_string(v, "agent")?,
+        continuation_token: wood.api.wire.field_string(v, "continuation_token")?,
+        created: wood.api.wire.field_string(v, "created")?,
+        model: wood.api.wire.field_string(v, "model")?,
+        object: wood.api.wire.field_string(v, "object")?,
+        service_tier: wood.api.wire.field_string(v, "service_tier")?,
+        steps: read_steps(v)?,
+        updated: wood.api.wire.field_string(v, "updated")?,
+        usage: read_usage(v)?,
+        extensions: wood.api.wire.Extensions.from_object(v, snapshot_fields())?
+    }
+}
+pub fn Snapshot.to_value(v: Snapshot) -> std.json.Value fails {wood.api.wire.WireError} {
+    let b = std.json.object()
+    b.push("id", .Str{value: v.id.clone()})
+    b.push("status", .Str{value: v.status.wire()})
+    emit_string(mut b, "agent", v.agent)
+    emit_string(mut b, "continuation_token", v.continuation_token)
+    emit_string(mut b, "created", v.created)
+    emit_string(mut b, "model", v.model)
+    emit_string(mut b, "object", v.object)
+    emit_string(mut b, "service_tier", v.service_tier)
+    emit_steps(mut b, v.steps)?
+    emit_string(mut b, "updated", v.updated)
+    emit_usage(mut b, v.usage)?
+    v.extensions.merge(b.finish(), snapshot_fields())?
+}
+pub fn Snapshot.decode(text: str) -> Snapshot fails {std.json.Bad, wood.api.wire.WireError} {
+    Snapshot.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn Snapshot.encode(v: Snapshot) -> str fails {wood.api.wire.WireError} { v.to_value()?.encode() }

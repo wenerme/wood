@@ -4,6 +4,7 @@ namespace wood.api.openai.responses
 /// typed; unimplemented provider tags and future events remain opaque.
 /// This dispatch performs no transport, collection, tool invocation, or interpretation.
 pub enum ResponseStreamEvent {
+    CustomToolInput{value:CustomToolInputEvent}
     Audio{value:AudioEvent}
     Compaction{value:CompactionCompactingEvent}
     Lifecycle{value:LifecycleEvent}
@@ -24,13 +25,14 @@ pub enum ResponseStreamEvent {
 }
 @derive(Copy)
 priv enum ResponseStreamFamily {
-    Audio, Compaction, Lifecycle, OutputItem, ContentPart, OutputText, Refusal,
+    CustomToolInput, Audio, Compaction, Lifecycle, OutputItem, ContentPart, OutputText, Refusal,
     ReasoningSummaryPart, ReasoningSummaryText, ReasoningText, FunctionArguments,
     FileSearch, WebSearch, CodeInterpreter, ImageGeneration, Error
 }
 /// Single dispatch inventory, also used to disallow known-tag opaque construction.
 priv fn response_stream_family(tag:str)->Option<ResponseStreamFamily>{
     match tag{
+        "response.custom_tool_call_input.delta"|"response.custom_tool_call_input.done"=>.Some(.CustomToolInput),
         "response.audio.delta"|"response.audio.done"|"response.audio.transcript.delta"|"response.audio.transcript.done"=>.Some(.Audio),
         "response.compaction.compacting"=>.Some(.Compaction),
         "response.created"|"response.queued"|"response.in_progress"|"response.completed"|"response.failed"|"response.incomplete"=>.Some(.Lifecycle),
@@ -53,6 +55,7 @@ priv fn response_stream_family(tag:str)->Option<ResponseStreamFamily>{
 pub fn ResponseStreamEvent.from_value(v:std.json.Value)->ResponseStreamEvent fails {wood.api.wire.WireError}{
     let tag=wood.api.wire.required_string(v,"type")?
     match response_stream_family(tag){
+        .Some(.CustomToolInput)=>.CustomToolInput{value:CustomToolInputEvent.from_value(v)?},
         .Some(.Audio)=>.Audio{value:AudioEvent.from_value(v)?},
         .Some(.Compaction)=>.Compaction{value:CompactionCompactingEvent.from_value(v)?},
         .Some(.Lifecycle)=>.Lifecycle{value:LifecycleEvent.from_value(v)?},
@@ -74,6 +77,7 @@ pub fn ResponseStreamEvent.from_value(v:std.json.Value)->ResponseStreamEvent fai
 }
 pub fn ResponseStreamEvent.to_value(v:ResponseStreamEvent)->std.json.Value fails {wood.api.wire.WireError}{
     match v{
+        .CustomToolInput{value}=>value.to_value()?,
         .Audio{value}=>value.to_value()?,
         .Compaction{value}=>value.to_value()?,
         .Lifecycle{value}=>value.to_value()?,
@@ -102,6 +106,7 @@ pub fn ResponseStreamEvent.encode(v:ResponseStreamEvent)->str fails {wood.api.wi
 /// Exact sequence number; unknown tags may omit it.
 pub fn ResponseStreamEvent.sequence(v:ResponseStreamEvent)->Option<u64> fails {wood.api.wire.WireError}{
     match v{
+        .CustomToolInput{value}=>.Some(value.sequence_number),
         .Audio{value}=>.Some(value.sequence_number),
         .Compaction{value}=>.Some(value.sequence_number),
         .Lifecycle{value}=>.Some(value.sequence_number),

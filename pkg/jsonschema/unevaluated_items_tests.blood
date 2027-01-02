@@ -1,0 +1,102 @@
+namespace wood.jsonschema
+
+priv fn unevaluated_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+test "pinned official local unevaluatedItems vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/unevaluatedItems.json,
+    // twenty 2019/2020-compatible vectors for direct items/prefix/contains,
+    // boolean/schema, negation and nested instance location. No branch
+    // annotation collection or legacy additionalItems/array-form items.
+    // MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE.
+    unevaluated_case(r#"{"unevaluatedItems":true}"#,r#"[]"#,true)?
+    unevaluated_case(r#"{"unevaluatedItems":true}"#,r#"["foo"]"#,true)?
+    unevaluated_case(r#"{"unevaluatedItems":false}"#,r#"[]"#,true)?
+    unevaluated_case(r#"{"unevaluatedItems":false}"#,r#"["foo"]"#,false)?
+    unevaluated_case(r#"{"unevaluatedItems":{"type":"string"}}"#,r#"[]"#,true)?
+    unevaluated_case(r#"{"unevaluatedItems":{"type":"string"}}"#,r#"["foo"]"#,true)?
+    unevaluated_case(r#"{"unevaluatedItems":{"type":"string"}}"#,r#"[42]"#,false)?
+    unevaluated_case(r#"{"items":{"type":"string"},"unevaluatedItems":false}"#,r#"["foo","bar"]"#,true)?
+    unevaluated_case(r#"{"items":true,"unevaluatedItems":false}"#,r#"[1,2]"#,true)?
+    unevaluated_case(r#"{"prefixItems":[{"type":"string"}],"unevaluatedItems":false}"#,r#"["foo"]"#,true)?
+    unevaluated_case(r#"{"prefixItems":[{"type":"string"}],"unevaluatedItems":false}"#,r#"["foo","bar"]"#,false)?
+    unevaluated_case(r#"{"prefixItems":[{"type":"string"}],"items":true,"unevaluatedItems":false}"#,r#"["foo",42]"#,true)?
+    unevaluated_case(r#"{"items":{"type":"number"},"unevaluatedItems":{"type":"string"}}"#,r#"[5,6,7,8]"#,true)?
+    unevaluated_case(r#"{"items":{"type":"number"},"unevaluatedItems":{"type":"string"}}"#,r#"["foo","bar","baz"]"#,false)?
+    unevaluated_case(r#"{"prefixItems":[{"const":"foo"}],"not":{"not":{"prefixItems":[true,{"const":"bar"}]}},"unevaluatedItems":false}"#,r#"["foo","bar"]"#,false)?
+    unevaluated_case(r#"{"prefixItems":[true],"contains":{"type":"string"},"unevaluatedItems":false}"#,r#"[1,"foo"]"#,true)?
+    unevaluated_case(r#"{"prefixItems":[true],"contains":{"type":"string"},"unevaluatedItems":false}"#,r#"[1,2]"#,false)?
+    unevaluated_case(r#"{"prefixItems":[true],"contains":{"type":"string"},"unevaluatedItems":false}"#,r#"[1,2,"foo"]"#,false)?
+    unevaluated_case(r#"{"prefixItems":[{"contains":{"type":"string"}}],"unevaluatedItems":false}"#,r#"[[1,"foo"]]"#,true)?
+    unevaluated_case(r#"{"prefixItems":[{"contains":{"type":"string"}}],"unevaluatedItems":false}"#,r#"[[1,"foo"],"bar"]"#,false)?
+}
+
+test "adjacent contains coverage is independent of min/max counts and member order" {
+    unevaluated_case(r#"{"unevaluatedItems":false,"contains":{"type":"string"},"minContains":0}"#,r#"["a","b"]"#,true)?
+    unevaluated_case(r#"{"unevaluatedItems":false,"contains":{"type":"string"},"minContains":0}"#,r#"["a",1]"#,false)?
+    unevaluated_case(r#"{"contains":{"type":"string"},"minContains":0,"unevaluatedItems":{"type":"integer"}}"#,r#"["a",0,"b",1]"#,true)?
+    unevaluated_case(r#"{"contains":{"type":"string"},"minContains":0,"unevaluatedItems":{"type":"integer"}}"#,r#"["a",false,"b",1]"#,false)?
+    unevaluated_case(r#"{"contains":{"type":"integer"},"minContains":0,"maxContains":1,"unevaluatedItems":{"type":"string"}}"#,r#"[1,"x"]"#,true)?
+    unevaluated_case(r#"{"contains":{"type":"integer"},"minContains":0,"maxContains":1,"unevaluatedItems":{"type":"string"}}"#,r#"[1,2,"x"]"#,false)?
+    unevaluated_case(r#"{"unevaluatedItems":false,"prefixItems":[true,true],"contains":{"type":"integer"}}"#,r#"[false,1,2,3]"#,true)?
+    unevaluated_case(r#"{"unevaluatedItems":false,"prefixItems":[true,true],"contains":{"type":"integer"}}"#,r#"[false,1,false,3]"#,false)?
+    unevaluated_case(r#"{"prefixItems":[true,true,false],"unevaluatedItems":false}"#,r#"[0]"#,true)?
+    unevaluated_case(r#"{"unevaluatedItems":false}"#,r#"null"#,true)?
+    unevaluated_case(r#"{"unevaluatedItems":false}"#,r#"{"key":1}"#,true)?
+    unevaluated_case(r#"{"items":{"unevaluatedItems":false}}"#,r#"[[],[]]"#,true)?
+    unevaluated_case(r#"{"items":{"unevaluatedItems":false}}"#,r#"[[],[1]]"#,false)?
+}
+
+test "local unevaluatedItems subschema is a recognized pointer and anchor location" {
+    unevaluated_case(r#"{"$defs":{"holder":{"unevaluatedItems":{"type":"integer"}}},"$ref":"\u0023/$defs/holder/unevaluatedItems"}"#,r#"1"#,true)?
+    unevaluated_case(r#"{"$defs":{"holder":{"unevaluatedItems":{"type":"integer"}}},"$ref":"\u0023/$defs/holder/unevaluatedItems"}"#,r#"false"#,false)?
+    unevaluated_case(r#"{"$defs":{"holder":{"unevaluatedItems":{"$anchor":"remaining","const":9}}},"$ref":"\u0023remaining"}"#,r#"9"#,true)?
+    unevaluated_case(r#"{"$defs":{"holder":{"unevaluatedItems":{"$anchor":"remaining","const":9}}},"$ref":"\u0023remaining"}"#,r#"0"#,false)?
+}
+
+test "local subset refuses adjacent cross-schema annotation-producing keywords" {
+    for source in [
+        r#"{"allOf":[true],"unevaluatedItems":false}"#,
+        r#"{"unevaluatedItems":false,"anyOf":[true]}"#,
+        r#"{"oneOf":[true],"unevaluatedItems":false}"#,
+        r#"{"if":true,"then":true,"unevaluatedItems":false}"#,
+        r#"{"then":true,"unevaluatedItems":false}"#,
+        r#"{"else":true,"unevaluatedItems":false}"#,
+        r#"{"$ref":"\u0023","unevaluatedItems":false}"#,
+        r#"{"dependentSchemas":{"x":true},"unevaluatedItems":false}"#,
+    ] {
+        let schema=Schema.parse(source)?
+        let unsupported=try {check_schema(schema,100000u64)?;false} catch {
+            ValidationError.Unsupported{schema_path}=>schema_path=="/unevaluatedItems",_=>?,
+        }
+        assert unsupported
+    }
+    let malformed=Schema.parse(r#"{"unevaluatedItems":null}"#)?
+    let invalid=try {check_schema(malformed,100000u64)?;false} catch {ValidationError.InvalidSchema{schema_path}=>schema_path=="/unevaluatedItems",_=>?}
+    assert invalid
+    let hidden=Schema.parse(r#"{"anyOf":[true,{"allOf":[true],"unevaluatedItems":false}]}"#)?
+    let denied=try {check_schema(hidden,100000u64)?;false} catch {ValidationError.Unsupported{schema_path}=>schema_path=="/anyOf/1/unevaluatedItems",_=>?}
+    assert denied
+}
+
+test "local unevaluatedItems retains exact target path and fail-closed work budget" {
+    let schema=Schema.with_prefix_items(Schema.typed(.Array),[Schema.boolean(true)])?
+    let schema=Schema.with_unevaluated_items(move schema,Schema.typed(.String))?
+    validate(schema,wood.json.parse(r#"[0,"x"]"#)?,100000u64)?
+    let invalid=try {validate(schema,wood.json.parse(r#"[0,false]"#)?,100000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/1"&&schema_path=="/unevaluatedItems/type"&&keyword=="type",_=>?,
+    }
+    assert invalid
+    let cycle=Schema.parse(r#"{"contains":{"$ref":"\u0023/$defs/loop"},"minContains":0,"unevaluatedItems":false,"$defs":{"loop":{"$ref":"\u0023/$defs/loop"}}}"#)?
+    let exhausted=try {validate(cycle,wood.json.parse(r#"[1]"#)?,1000000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert exhausted
+    let prepared=prepare_schema(cycle,100000u64)?
+    let exhausted=try {validate_prepared(prepared,wood.json.parse(r#"[1]"#)?,1000000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert exhausted
+}

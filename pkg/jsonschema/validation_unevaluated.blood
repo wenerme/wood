@@ -1,0 +1,55 @@
+namespace wood.jsonschema
+
+// This intentionally implements only same-schema array coverage. These
+// same-instance applicators can contribute annotations from other schema
+// objects and require annotation collection not yet implemented. "not"
+// is allowed because its annotations are discarded by definition.
+priv fn preflight_local_unevaluated(root:std.json.Value,schema:std.json.Value,nested:std.json.Value,path:str,mut budget:u64) fails {ValidationError} {
+    for adjacent in ["allOf","anyOf","oneOf","if","then","else","$$ref","dependentSchemas"] {
+        lookup_cost(schema,adjacent,mut budget)?
+        if schema.get_view(adjacent).is_some(){fail .Unsupported{schema_path:path.clone()}}
+    }
+    preflight(root,nested,path,mut budget)?
+}
+
+// Called only after all ordinary sibling assertions have succeeded.
+// Coverage here is local: prefixItems covers its existing prefix, items
+// covers all remaining indices, contains covers matching children. No
+// annotations are returned or propagated across schema-object boundaries.
+priv fn evaluate_local_unevaluated(root:std.json.Value,schema:std.json.Value,nested:std.json.Value,
+    value:std.json.Value,sp:str,ip:str,depth:u64,mut budget:u64,
+)->Option<Nonmatch> fails {ValidationError} {
+    let .List{items}=value else {return .None}
+    spend(mut budget,sp.len()+17u64)?
+    let path=pointer(sp,"unevaluatedItems")
+    lookup_cost(schema,"items",mut budget)?
+    // Since ordinary items already succeeded, its explicit presence means
+    // every index was evaluated by the local prefix/tail applicators.
+    if schema.get_view("items").is_some(){return .None}
+    let start=0u64
+    lookup_cost(schema,"prefixItems",mut budget)?
+    if schema.get_view("prefixItems") is .Some(prefix) {
+        if prefix is .List{items:schemas} {start=schemas.len()}
+    }
+    if start>=items.len(){return .None}
+    lookup_cost(schema,"contains",mut budget)?
+    let contains=schema.get_view("contains")
+    spend(mut budget,sp.len()+9u64)?
+    let contains_path=pointer(sp,"contains")
+    for i in start..items.len(){
+        spend(mut budget,1u64)?
+        let index=std.text.show(i)
+        spend(mut budget,ip.len()+index.len()+1u64)?
+        let child_path=pointer(ip,index)
+        if contains is .Some(candidate) {
+            // contains may have already stopped after its minimum match
+            // count; determine this remaining index's coverage explicitly.
+            // Only a normal nonmatch means this item is unevaluated.
+            if evaluate_at(root,candidate,items.get(i),contains_path,child_path,depth+1u64,mut budget)?.is_none(){
+                continue
+            }
+        }
+        if evaluate_at(root,nested,items.get(i),path,child_path,depth+1u64,mut budget)? is .Some(f){return .Some(f)}
+    }
+    .None
+}

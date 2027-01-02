@@ -25,6 +25,13 @@ pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
     if compaction.encode()?!=compaction_raw{return false}
     let compact_read=wood.api.openai.responses.ResponseStreamEvent.decode(compaction_raw)?
     if !(compact_read is .Compaction{..}){return false}
+    let custom:wood.api.openai.responses.ResponseStreamEvent=.CustomToolInput{value:wood.api.openai.responses.CustomToolInputEvent.new("fixture",0,2,.Done{input:"opaque fixture"})}
+    let custom_raw=r#"{"type":"response.custom_tool_call_input.done","item_id":"fixture","output_index":0,"sequence_number":2,"input":"opaque fixture"}"#
+    if custom.encode()?!=custom_raw{return false}
+    let custom_read=wood.api.openai.responses.ResponseStreamEvent.decode(custom_raw)?
+    let .CustomToolInput{value:custom_observed}=custom_read else{return false}
+    let .Done{input}=custom_observed.payload else{return false}
+    if input!="opaque fixture"{return false}
     typed is .OutputText{..}&&unknown is .Opaque{..}&&decoded.sequence()?==.Some(9007199254740993u64)&&typed.sequence()?==.Some(9007199254740994u64)&&unknown.sequence()?.is_none()
 }
 @export("wood_responses_native_stream_probe")

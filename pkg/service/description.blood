@@ -3,14 +3,11 @@ namespace wood.service
 @derive(Copy,std.Eq)
 pub enum DescriptionMode { Full, Compact }
 
-/// Project the stable portable operation description used by woctl.
-/// Full retains object/boolean schema documents; compact includes only an
-/// explicitly declared unique top-level required array. Metadata is separate
-/// and intentionally excluded in both modes. Project an admitted Schema:
-/// this function itself does not validate or infer permission.
-pub fn Schema.operation_descriptions(schema: Schema,mode: DescriptionMode) -> std.json.Value {
-    let operations = std.buf.new<std.json.Value>()
-    for operation in schema.operations {
+// Shared operation serialization for configured service schemas and static
+// registered-type method contracts, without pretending a type is an instance.
+priv fn operation_description_values(declared:Vec<Operation>,mode:DescriptionMode)->std.json.Value {
+    let operations=std.buf.new<std.json.Value>()
+    for operation in declared {
         let object = std.json.object()
         object.push("name", .Str { value: operation.name.clone() })
         if operation.description is .Some(description) { object.push("description", .Str { value: description.clone() }) }
@@ -31,9 +28,18 @@ pub fn Schema.operation_descriptions(schema: Schema,mode: DescriptionMode) -> st
         }
         operations.push(object.finish())
     }
-    let object = std.json.object()
-    object.push("name", .Str { value: schema.name.clone() })
-    object.push("operations", .List { items: move operations })
+    .List{items:move operations}
+}
+
+/// Project the stable portable operation description used by woctl.
+/// Full retains object/boolean schema documents; compact includes only an
+/// explicitly declared unique top-level required array. Metadata is separate
+/// and intentionally excluded in both modes. Project an admitted Schema:
+/// this function itself does not validate or infer permission.
+pub fn Schema.operation_descriptions(schema:Schema,mode:DescriptionMode)->std.json.Value {
+    let object=std.json.object()
+    object.push("name",.Str{value:schema.name.clone()})
+    object.push("operations",operation_description_values(schema.operations,mode))
     object.finish()
 }
 

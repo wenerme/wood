@@ -1,0 +1,65 @@
+namespace wood.query.eval
+
+priv fn collection_value(value:ReadValue)->bool{
+    value is .Collection{..}||value is .Raw{value:.List{..}}
+}
+// Convert only after both operand domains have passed the array check.
+// Validate every element, including when the required array is empty or a
+// previous required item was absent. Nested arrays/objects are non-scalars.
+priv fn collection_scalars(value:ReadValue)->Vec<wood.query.expr.Scalar> fails {Error}{
+    let out=Vec.new<wood.query.expr.Scalar>()
+    match value{
+        .Collection{items}=>{for item in items{out.push(read_scalar(item)?)}},
+        .Raw{value:.List{items}}=>{for i in 0u64..items.len(){out.push(scalar_from_value(items.get(i))?)}},
+        _=>fail .ContainmentOperand,
+    }
+    move out
+}
+priv fn containment_number_key(number:f64)->u64{
+    // Wode uses SameValueZero set membership; finite domain already excludes
+    // NaN/Infinity, and positive and negative zero are identical keys.
+    if number==0.0{0u64}else{number.to_bits()}
+}
+priv fn contains_small(available:Vec<wood.query.expr.Scalar>,required:Vec<wood.query.expr.Scalar>)->bool{
+    for value in required{
+        let found=false
+        for candidate in available{if equal(candidate,value){found=true;break}}
+        if !found{return false}
+    }
+    true
+}
+priv fn contains_indexed(available:Vec<wood.query.expr.Scalar>,required:Vec<wood.query.expr.Scalar>)->bool{
+    // Separate sets preserve type-strict equality. Avoid quadratic search
+    // when there are many available items and multiple required values.
+    let numbers=std.Set.new<u64>()
+    let texts=std.Set.new<str>()
+    let has_null=false
+    let has_true=false
+    let has_false=false
+    for value in available{
+        match value{
+            .Null=>has_null=true,
+            .Bool{value:flag}=>{if flag{has_true=true}else{has_false=true}},
+            .Number{value:number}=>{numbers.insert(containment_number_key(number));},
+            .Text{value:text}=>{texts.insert(text.clone());},
+        }
+    }
+    for value in required{
+        let found=match value{
+            .Null=>has_null,
+            .Bool{value:flag}=>if flag{has_true}else{has_false},
+            .Number{value:number}=>numbers.contains(containment_number_key(number)),
+            .Text{value:text}=>texts.contains(text),
+        }
+        if !found{return false}
+    }
+    true
+}
+priv fn read_containment(available:ReadValue,required:ReadValue)->wood.query.expr.Truth fails {Error}{
+    if read_is_null(available)||read_is_null(required){return .Unknown}
+    if !collection_value(available)||!collection_value(required){fail .ContainmentOperand}
+    let left=collection_scalars(available)?
+    let right=collection_scalars(required)?
+    let found=if left.len()>=16u64&&right.len()>1u64{contains_indexed(left,right)}else{contains_small(left,right)}
+    wood.query.expr.Truth.of(found)
+}

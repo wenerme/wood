@@ -142,7 +142,8 @@ match or a structured `ValidationError`. The supported constraints are:
   `exclusiveMaximum`, exact `multipleOf`, `enum` and `const`.
 - `minItems`/`maxItems`, `minProperties`/`maxProperties`,
   `minLength`/`maxLength`, and exact `uniqueItems`.
-- Match-count applicator `contains`, with `minContains` and `maxContains`.
+- Match-count applicator `contains`, with `minContains` and `maxContains`,
+  plus local `unevaluatedItems` coverage (restricted combinations below).
 - Logical applicators `allOf`, `anyOf`, `oneOf`, `not` and conditional
   `if`, `then`, `else`.
 - Bounded local `$ref` via root (`#`), recognized schema-location JSON Pointers
@@ -157,8 +158,8 @@ unsupported keyword inside an absent property fails with `Unsupported`. This
 is deliberately stricter than a general dialect implementation that can treat
 unknown vocabulary as annotations. External and non-schema-location references,
 resource IDs, dynamic anchors/references, legacy dependencies, format assertions,
-regex/patterns, legacy array-form items, additionalItems, unevaluatedItems
-and any other keyword are currently
+regex/patterns, legacy array-form items, additionalItems, unevaluatedProperties,
+cross-applicator unevaluatedItems and any other keyword are currently
 unsupported. Representation remains able to carry these keywords. Invalid
 keyword shapes return `InvalidSchema`. An invalid or duplicate member in
 a `type` array or `required` now points to its exact index (not the whole
@@ -186,7 +187,8 @@ caught errors; attempted branches share one monotonically consumed work
 budget. Unsupported, invalid-schema and limit errors are not negated or
 treated as a non-match. Keywords in different branches do not merge property
 sets: additionalProperties uses only its own schema object's properties.
-No unevaluatedProperties/unevaluatedItems annotation processing is provided.
+No cross-applicator unevaluatedProperties/unevaluatedItems annotation
+collection is provided; only the local array coverage subset below is supported.
 
 ### Local references (bounded, self-contained)
 
@@ -202,7 +204,7 @@ names retain their identity. At each step from a schema object:
 - `allOf`, `anyOf`, `oneOf` and `prefixItems` consume a canonical
   zero-based array index. Empty, hyphen, leading-zero, overflowing and
   out-of-bounds index tokens are invalid.
-- `items`, `contains`, `additionalProperties`, `propertyNames`, `not`,
+- `items`, `contains`, `unevaluatedItems`, `additionalProperties`, `propertyNames`, `not`,
   `if`, `then`, `else` and `contentSchema` select a schema directly.
 
 The target must be a schema, not a map/array of schemas or arbitrary
@@ -320,7 +322,7 @@ elements occur. Mismatch paths contain the positional schema index or the
 tail schema location and actual instance index. Resource exhaustion
 propagates from all recursive evaluations. No annotations are produced;
 legacy array-form items is invalid, and additionalItems and
-unevaluatedItems remain unsupported.
+cross-applicator unevaluatedItems remain unsupported.
 
 The pinned [items.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/items.json)
 and 2020-12 prefix sections of [uniqueItems.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/uniqueItems.json)
@@ -354,7 +356,8 @@ evaluation may end when the minimum is reached with no maximum, the maximum
 is exceeded, or an admitted array cannot reach the required minimum.
 A mismatch reports the actual array instance pointer and the explicit
 bound's canonical schema location; the default minimum reports `contains`.
-There is no evaluated-index annotation output or unevaluatedItems support.
+There is no evaluated-index annotation output; local unevaluatedItems
+coverage is supported separately without cross-schema collection.
 
 75 selected official vectors from the pinned [contains.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/contains.json)
 exclude older tuple dialect and unsupported conditional cases. Another
@@ -870,3 +873,57 @@ malformed names, unsupported scopes, work exhaustion and recursive
 references are separate Wood controls. This is intentionally limited to
 static same-document anchors, not the general JSON Schema resource
 resolution model.
+
+
+### Local unevaluated array items (explicit subset)
+
+Draft 2020-12 [Core §11.2](https://json-schema.org/draft/2020-12/json-schema-core#section-11.2)
+defines `unevaluatedItems` as applying a schema to elements not covered by
+other successful array applicators. Wood now supports the local coverage
+case: adjacent `prefixItems` covers its existing prefix, explicit `items`
+covers all remaining indices, and adjacent `contains` covers its matching
+children, even with `minContains:0`. An unevaluated element is checked
+against the `unevaluatedItems` subschema. Non-array instances are unaffected.
+Use `Schema.with_unevaluated_items(move schema, nested)` to author it.
+
+For example:
+
+```json
+{
+  "prefixItems": [true],
+  "contains": {"type": "string"},
+  "unevaluatedItems": false
+}
+```
+
+This admits `[1,"foo","bar"]`: the first index is covered by the prefix,
+and both strings by contains. It rejects `[1,2,"foo"]`, since index 1
+matches neither local applicator. The keyword runs after ordinary sibling
+assertions, independent of object member order. Successful negation
+(`not`) contributes no evaluated-index annotations.
+
+The bounded validator **rejects** `unevaluatedItems` when adjacent to
+`allOf`, `anyOf`, `oneOf`, `if`, `then`, `else`, `$ref` or
+`dependentSchemas`. Those same-instance cross-schema combinations need
+annotation collection that Wood does not implement. This conservative
+restriction applies even when a particular combination would be harmless.
+`unevaluatedProperties` remains unsupported. This is not general annotation
+processing and does not expose evaluated-index output. Schema-location
+pointers and static anchor search can identify a supported
+`unevaluatedItems` subschema using the existing root-only resource model.
+
+The ordinary contains assertion may stop once the required count is
+established. To determine remaining-index coverage, the local evaluator
+may re-evaluate its subschema on the uncovered tail; no unbounded
+annotation set is allocated. Each lookup, remaining index, path and
+nested evaluation uses the existing aggregate work and depth bounds.
+Resource/unsupported errors are never interpreted as normal nonmatches.
+There is no repeated work for schemas without the keyword.
+
+Independent jsonschema 4.26.0 comparison covers 20 pinned raw vectors
+from [unevaluatedItems.json at 8f7e745](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/unevaluatedItems.json)
+and 17 Wood controls, including contains counts, keyword order, nested
+instance locations and pointer/anchor targets. Cross-applicator refusal,
+malformed/unvisited subschemas, canonical diagnostics and Limit under
+recursive contains are separate Wood tests. No external resource retrieval
+or generic annotation engine is introduced.
