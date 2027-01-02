@@ -184,3 +184,6 @@ miniquery-values-reference wode peggy:
 
 miniquery-expr-reference wode peggy:
     node tools/peg-wode-miniquery-expr/oracle.cjs "{{wode}}" "{{peggy}}" --check
+
+miniquery-alias-exprs-reference wode peggy:
+    node tools/peg-wode-miniquery-alias-exprs/oracle.cjs "{{wode}}" "{{peggy}}" --check
