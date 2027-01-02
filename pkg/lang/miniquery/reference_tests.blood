@@ -135,29 +135,49 @@ test "Wode generated-parser and evaluator compatibility matrix" {
     ]
     for entry in cases {
         let expr=parse(entry.0)?
+        let native_expr=lower_predicate(parse_ast(entry.0)?)?
+        assert format(native_expr)?==entry.1
         let text=format(expr)?
         assert text==entry.1
         let reparsed=parse(text)?
         assert format(reparsed)?==text
         let compiled=wood.query.eval.compile(expr)?
         let formatted=wood.query.eval.compile(reparsed)?
+        let native_compiled=wood.query.eval.compile(native_expr)?
+        let native_formatted=wood.query.eval.compile(lower_predicate(parse_ast(entry.1)?)?)?
         let actual=""
         let roundtrip=""
+        let native_actual=""
+        let native_roundtrip=""
         for input in rows {
             let row=std.json.Value.parse(input)?
             let result=try compiled.evaluate(row)
             actual.push(match result {.Ok(value)=>match value {.True=>"T",.False=>"F",.Unknown=>"U"},.Err(_)=>"E"})
             let again=try formatted.evaluate(row)
             roundtrip.push(match again {.Ok(value)=>match value {.True=>"T",.False=>"F",.Unknown=>"U"},.Err(_)=>"E"})
+            let native_result=try native_compiled.evaluate(row)
+            native_actual.push(match native_result {.Ok(value)=>match value {.True=>"T",.False=>"F",.Unknown=>"U"},.Err(_)=>"E"})
+            let native_again=try native_formatted.evaluate(row)
+            native_roundtrip.push(match native_again {.Ok(value)=>match value {.True=>"T",.False=>"F",.Unknown=>"U"},.Err(_)=>"E"})
         }
         assert actual==entry.2
         assert roundtrip==entry.2
+        assert native_actual==entry.2
+        assert native_roundtrip==entry.2
     }
 }
 
 test "reference invalid syntax and unsupported workflow boundaries" {
-    for query in ["","a =","a === 1","a in [1,,2]","a = \"unclosed","a Is null","a = 1 And b = 2","a=1&&b=2","a=1||b=2","a = 1 /* * */","-- crlf\r\na = 1","_foo = 1","a = 1 trailing","a = 1 + 2","a in [b]","length(a) = 2","a @> [1]","a ~ \"x\"","case when true then true end"] {
+    for query in ["","a =","a === 1","a in [1,,2]","a = \"unclosed","a Is null","a = 1 And b = 2","a=1&&b=2","a=1||b=2","a = 1 /* * */","-- crlf\r\na = 1","_foo = 1","a = 1 trailing"] {
         let result: Option<wood.query.expr.Expr> = try parse(query)
         assert result.is_none()
+        let typed:Result<wood.lang.miniquery.ast.Expr,AstParseError> =try parse_ast(query)
+        assert typed is .Err(.NoMatch)
+    }
+    for query in ["a = 1 + 2","a in [b]","length(a) = 2","a @> [1]","a ~ \"x\"","case when true then true end"] {
+        let result: Option<wood.query.expr.Expr> = try parse(query)
+        assert result.is_none()
+        let unsupported:Result<wood.query.expr.Expr,LowerError> =try lower_predicate(parse_ast(query)?)
+        assert unsupported.is_err()
     }
 }

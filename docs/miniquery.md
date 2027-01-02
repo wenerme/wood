@@ -139,3 +139,39 @@ where no semantic action is defined. Both independent Native and
 freestanding WASM oracles pass. This is a meaningful grammar/semantics
 fixture milestone, not exhaustive equivalence, diagnostic parity, a
 production public typed AST or full evaluator/formatter replacement.
+
+
+## Opt-in typed native MiniQuery AST
+
+The public `wood.lang.miniquery.ast` preserves native Wode syntax, with
+`parse_ast` and `parse_ast_units` exposing the generated Main parser through
+a typed projection. `lower_predicate` explicitly converts supported predicates
+to the existing `wood.query.expr` evaluator; no second evaluator or JSON
+encode/decode bridge is introduced. Private generated captures and hooks
+are excluded from the public AST. The grammar owns normalization (`==` to
+`=`, `!` to `NOT`, preserve `<>` versus `!=`), raw UTF-16 string units,
+signed zero and exact binary64 representations, and CASE absence versus
+literal null. Wode syntax such as arithmetic, CASE, dynamic membership and
+functions parses, but lowering refuses unsupported predicate behavior.
+
+    let syntax = wood.lang.miniquery.parse_ast("a BETWEEN low AND high")?
+    let predicate = wood.lang.miniquery.lower_predicate(syntax)?
+
+Independent Wode 89-query x 38-row evaluator and format/reparse reference
+passes both the legacy path and generated AST+lower: 3,382 original and
+3,382 canonical typed outcomes. Thirteen pinned invalid inputs return
+NoMatch; six valid but unsupported evaluator forms parse and explicitly fail
+lowering. Independent importing Native/WASM tests also pass, imports zero.
+Reproducible generation derives production sources from the exact Main
+fixture, including namespace-only hook transformation, checked in native
+CI. No separate runtime dependency on `wood.peg`.
+
+**Keep legacy `parse` unchanged:** generated frame-depth accounting counts
+intermediate rule/combinator calls. Default generated limits reject eight
+nested parentheses and 64 repeated NOTs where legacy accepts them; both
+paths accept 64 path segments and 4,096 literal membership entries and
+reject the next one at different boundaries. Generated parser errors do
+not invent legacy byte offsets. Native syntax AST is an additive API, not a
+drop-in parser replacement. A distinct resource/diagnostic policy and
+native syntax formatter are future steps; current shared predicate formatter
+and evaluator remain independent.

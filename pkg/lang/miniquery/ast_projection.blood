@@ -1,0 +1,126 @@
+namespace wood.lang.miniquery
+
+// Capture is private generated implementation data, not a public DTO.
+priv fn ast_tag(c:Capture,name:str)->bool{
+    let .Text{units}=c else{return false}
+    if units.len()!=name.len(){return false}
+    for i in 0u64..units.len(){if units[i]!=name.byte(i).to_u16(){return false}}
+    true
+}
+priv fn ast_name(c:Capture)->wood.lang.miniquery.ast.Name fails {AstParseError}{
+    let .Text{units}=c else{fail .CaptureInvariant}
+    let text=std.utf16.utf16_to_utf8_strict(units) catch {_=>fail .CaptureInvariant}
+    wood.lang.miniquery.ast.Name.new(text) catch {_=>fail .CaptureInvariant}
+}
+priv fn ast_literal(c:Capture)->wood.lang.miniquery.ast.Literal fails {AstParseError}{
+    if c is .Null{return .Null}
+    if c is .Text{units}{return .Text{value:wood.lang.miniquery.ast.Text.new(units.clone())}}
+    let .List{items}=c else{fail .CaptureInvariant}
+    if items.len()==2u64&&ast_tag(items[0],"bool"){
+        let .Integer{value}=items[1] else{fail .CaptureInvariant}
+        if value!=0i64&&value!=1i64{fail .CaptureInvariant}
+        return .Bool{value:value==1i64}
+    }
+    if items.len()!=5u64||!ast_tag(items[0],"f64"){fail .CaptureInvariant}
+    let bits=0u64
+    for i in 1u64..5u64{
+        let .Integer{value}=items[i] else{fail .CaptureInvariant}
+        if value<0i64||value>65535i64{fail .CaptureInvariant}
+        bits=(bits<<16u64)|value.to_u64()
+    }
+    .Number{value:wood.lang.miniquery.ast.Number.from_bits(bits)}
+}
+priv fn ast_project_value(c:Capture)->wood.lang.miniquery.ast.Value fails {AstParseError}{
+    let .List{items}=c else{fail .CaptureInvariant}
+    if items.len()!=2u64{fail .CaptureInvariant}
+    if ast_tag(items[0],"literal"){return .Literal{value:ast_literal(items[1])?}}
+    if !ast_tag(items[0],"ref"){fail .CaptureInvariant}
+    let .List{items:segments}=items[1] else{fail .CaptureInvariant}
+    if segments.len()==0u64{fail .CaptureInvariant}
+    let path=Vec.new<wood.lang.miniquery.ast.Name>()
+    for segment in segments{path.push(ast_name(segment)?)}
+    .Ref{segments:move path}
+}
+priv fn ast_project_values(c:Capture)->Vec<wood.lang.miniquery.ast.Value> fails {AstParseError}{
+    let .List{items}=c else{fail .CaptureInvariant}
+    let out=Vec.new<wood.lang.miniquery.ast.Value>()
+    for item in items{out.push(ast_project_value(item)?)}
+    move out
+}
+priv fn ast_binary_op(c:Capture)->wood.lang.miniquery.ast.BinaryOp fails {AstParseError}{
+    if ast_tag(c,"+"){.Add}else if ast_tag(c,"-"){.Subtract}else if ast_tag(c,"*"){.Multiply}
+    else if ast_tag(c,"/"){.Divide}else if ast_tag(c,"%"){.Remainder}else{fail .CaptureInvariant}
+}
+priv fn ast_compare_op(c:Capture)->wood.lang.miniquery.ast.CompareOp fails {AstParseError}{
+    if ast_tag(c,"="){.Eq}else if ast_tag(c,"!="){.Ne}else if ast_tag(c,"<>"){.NeAngle}
+    else if ast_tag(c,">"){.Gt}else if ast_tag(c,">="){.Ge}else if ast_tag(c,"<"){.Lt}else if ast_tag(c,"<="){.Le}
+    else if ast_tag(c,"IN"){.In}else if ast_tag(c,"NOT IN"){.NotIn}
+    else if ast_tag(c,"BETWEEN"){.Between}else if ast_tag(c,"NOT BETWEEN"){.NotBetween}
+    else if ast_tag(c,"LIKE"){.Like}else if ast_tag(c,"NOT LIKE"){.NotLike}
+    else if ast_tag(c,"IS"){.Is}else if ast_tag(c,"IS NOT"){.IsNot}
+    else if ast_tag(c,"@>"){.Contains}else if ast_tag(c,"<@"){.ContainedBy}
+    else if ast_tag(c,"~"){.Regex}else{fail .CaptureInvariant}
+}
+priv fn ast_project_exprs(c:Capture,depth:u64)->Vec<wood.lang.miniquery.ast.Expr> fails {AstParseError}{
+    let .List{items}=c else{fail .CaptureInvariant}
+    let out=Vec.new<wood.lang.miniquery.ast.Expr>()
+    for item in items{out.push(ast_project_expr(item,depth)?)}
+    move out
+}
+priv fn ast_project_clauses(c:Capture,depth:u64)->Vec<wood.lang.miniquery.ast.CaseClause> fails {AstParseError}{
+    let .List{items}=c else{fail .CaptureInvariant}
+    if items.len()==0u64{fail .CaptureInvariant}
+    let out=Vec.new<wood.lang.miniquery.ast.CaseClause>()
+    for clause in items{
+        let .List{items:parts}=clause else{fail .CaptureInvariant}
+        if parts.len()!=3u64||!ast_tag(parts[0],"when"){fail .CaptureInvariant}
+        out.push(wood.lang.miniquery.ast.CaseClause{
+            when_expr:Box.new(ast_project_expr(parts[1],depth)?),
+            then_expr:Box.new(ast_project_expr(parts[2],depth)?),
+        })
+    }
+    move out
+}
+priv fn ast_project_expr(c:Capture,depth:u64)->wood.lang.miniquery.ast.Expr fails {AstParseError}{
+    if depth>256u64{fail .DepthLimit}
+    let .List{items}=c else{fail .CaptureInvariant}
+    if items.len()==0u64{fail .CaptureInvariant}
+    if ast_tag(items[0],"literal")||ast_tag(items[0],"ref"){
+        return .Value{value:ast_project_value(c)?}
+    }
+    if ast_tag(items[0],"list"){
+        if items.len()!=2u64{fail .CaptureInvariant}
+        return .List{items:ast_project_values(items[1])?}
+    }
+    if ast_tag(items[0],"func"){
+        if items.len()!=3u64{fail .CaptureInvariant}
+        return .Function{name:ast_name(items[1])?,args:ast_project_values(items[2])?}
+    }
+    if ast_tag(items[0],"binary"){
+        if items.len()!=4u64{fail .CaptureInvariant}
+        return .Binary{operator:ast_binary_op(items[1])?,left:Box.new(ast_project_expr(items[2],depth+1u64)?),right:Box.new(ast_project_expr(items[3],depth+1u64)?)}
+    }
+    if ast_tag(items[0],"compare"){
+        if items.len()!=4u64{fail .CaptureInvariant}
+        return .Compare{operator:ast_compare_op(items[1])?,left:Box.new(ast_project_expr(items[2],depth+1u64)?),right:Box.new(ast_project_expr(items[3],depth+1u64)?)}
+    }
+    if ast_tag(items[0],"logic"){
+        if items.len()!=3u64{fail .CaptureInvariant}
+        let operator:wood.lang.miniquery.ast.LogicOp=if ast_tag(items[1],"AND"){.And}else if ast_tag(items[1],"OR"){.Or}else{fail .CaptureInvariant}
+        let children=ast_project_exprs(items[2],depth+1u64)?
+        if children.len()<2u64{fail .CaptureInvariant}
+        return .Logic{operator,items:move children}
+    }
+    if ast_tag(items[0],"unary"){
+        if items.len()!=3u64||!ast_tag(items[1],"NOT"){fail .CaptureInvariant}
+        return .Unary{operator:.Not,operand:Box.new(ast_project_expr(items[2],depth+1u64)?)}
+    }
+    if ast_tag(items[0],"case"){
+        if items.len()!=4u64{fail .CaptureInvariant}
+        let condition:Option<Box<wood.lang.miniquery.ast.Expr>>=if items[1] is .Null{.None}else{.Some(Box.new(ast_project_expr(items[1],depth+1u64)?))}
+        let clauses=ast_project_clauses(items[2],depth+1u64)?
+        let otherwise:Option<Box<wood.lang.miniquery.ast.Expr>>=if items[3] is .Undefined{.None}else{.Some(Box.new(ast_project_expr(items[3],depth+1u64)?))}
+        return .Case{condition,clauses:move clauses,otherwise}
+    }
+    fail .CaptureInvariant
+}

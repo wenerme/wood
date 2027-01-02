@@ -1,0 +1,29 @@
+namespace wood.examples.miniquery_typed_probe
+
+priv fn smoke()->bool{
+    let parsed:Option<wood.lang.miniquery.ast.Expr> =try wood.lang.miniquery.parse_ast("profile.age BETWEEN 18 AND 64 AND title IS NOT FALSE")
+    let .Some(ast)=parsed else{return false}
+    let .Logic{operator:.And,items}=ast else{return false}
+    if items.len()!=2u64{return false}
+    let .Compare{operator:.Between,right,..}=items[0] else{return false}
+    let .List{items:bounds}=right.view() else{return false}
+    if bounds.len()!=2u64{return false}
+    let lowered:Option<wood.query.expr.Expr> =try wood.lang.miniquery.lower_predicate(ast)
+    let .Some(predicate)=lowered else{return false}
+    let prepared:Option<wood.query.eval.Predicate> =try wood.query.eval.compile(predicate)
+    let .Some(compiled)=prepared else{return false}
+    let row_value:Option<std.json.Value> =try std.json.Value.parse(r#"{"profile":{"age":23},"title":"x"}"#)
+    let .Some(row)=row_value else{return false}
+    let result:Option<wood.query.expr.Truth> =try compiled.evaluate(row)
+    if result!=.Some(.True){return false}
+    let arithmetic_value:Option<wood.lang.miniquery.ast.Expr> =try wood.lang.miniquery.parse_ast("1+2*3")
+    let .Some(arithmetic)=arithmetic_value else{return false}
+    let .Binary{operator:.Add,right:multiply,..}=arithmetic else{return false}
+    if !(multiply.view() is .Binary{operator:.Multiply,..}){return false}
+    let unsupported:Result<wood.query.expr.Expr,wood.lang.miniquery.LowerError> =try wood.lang.miniquery.lower_predicate(arithmetic)
+    unsupported.is_err()
+}
+@export("wood_miniquery_typed_smoke")
+pub fn wood_miniquery_typed_smoke()->u32{if smoke(){1u32}else{0u32}}
+pub fn main()->u8{if smoke(){0u8}else{1u8}}
+test "independent importing typed AST and existing shared evaluator"{assert smoke()}

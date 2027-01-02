@@ -1,0 +1,121 @@
+namespace wood.lang.miniquery
+
+/// Typed native syntax is broader than the reusable predicate evaluator.
+@derive(Show)
+pub enum LowerError{
+    Unsupported { feature:str }
+    InvalidShape
+    Limit
+    NonFiniteNumber
+    UnrepresentableText
+}
+priv fn lower_literal(literal_value:wood.lang.miniquery.ast.Literal)->wood.query.expr.Scalar fails {LowerError}{
+    match literal_value{
+        .Null=>.Null,
+        .Bool{value}=>.Bool{value},
+        .Number{value}=>{
+            let number=value.as_f64()
+            if !number.is_finite(){fail .NonFiniteNumber}
+            .Number{value:number}
+        },
+        .Text{value}=>{
+            let text=value.to_utf8() catch {_=>fail .UnrepresentableText}
+            .Text{value:move text}
+        },
+    }
+}
+priv fn lower_value(native_value:wood.lang.miniquery.ast.Value)->wood.query.expr.Operand fails {LowerError}{
+    match native_value{
+        .Literal{value}=>.Literal{value:lower_literal(value)?},
+        .Ref{segments}=>{
+            if segments.len()==0u64{fail .InvalidShape}
+            if segments.len()>64u64{fail .Limit}
+            let path=Vec.new<str>()
+            for segment in segments{path.push(segment.as_str())}
+            .Field{path:wood.query.expr.Path.new(path)}
+        },
+    }
+}
+priv fn lower_operand(expr:wood.lang.miniquery.ast.Expr)->wood.query.expr.Operand fails {LowerError}{
+    let .Value{value}=expr else{fail .Unsupported{feature:"non-value operand"}}
+    lower_value(value)?
+}
+priv fn lower_compare(op:wood.lang.miniquery.ast.CompareOp,left:wood.lang.miniquery.ast.Expr,right:wood.lang.miniquery.ast.Expr)->wood.query.expr.Expr fails {LowerError}{
+    let lhs=lower_operand(left)?
+    match op{
+        .Eq|.Ne|.NeAngle|.Gt|.Ge|.Lt|.Le=>{
+            let operator:wood.query.expr.CompareOp=match op{
+                .Eq=>.Eq,
+                .Ne|.NeAngle=>.Ne,
+                .Gt=>.Gt,.Ge=>.Ge,.Lt=>.Lt,.Le=>.Le,
+                _=>fail .InvalidShape,
+            }
+            .Compare{op:operator,left:move lhs,right:lower_operand(right)?}
+        },
+        .Is|.IsNot=>{
+            let .Value{value:.Literal{value}}=right else{fail .InvalidShape}
+            let negate=op==.IsNot
+            match value{
+                .Null=>.IsNull{operand:move lhs,negate},
+                .Bool{value}=>.IsBoolean{operand:move lhs,value,negate},
+                _=>fail .InvalidShape,
+            }
+        },
+        .Like|.NotLike=>{
+            let .Value{value:.Literal{value:.Text{value}}}=right else{fail .InvalidShape}
+            let pattern=value.to_utf8() catch {_=>fail .UnrepresentableText}
+            .Like{operand:move lhs,pattern:move pattern,negate:op==.NotLike}
+        },
+        .In|.NotIn=>{
+            let .List{items}=right else{fail .InvalidShape}
+            if items.len()>4096u64{fail .Limit}
+            let values=Vec.new<wood.query.expr.Scalar>()
+            for item in items{
+                let .Literal{value}=item else{fail .Unsupported{feature:"dynamic membership item"}}
+                values.push(lower_literal(value)?)
+            }
+            .In{operand:move lhs,values:move values,negate:op==.NotIn}
+        },
+        .Between|.NotBetween=>{
+            let .List{items}=right else{fail .InvalidShape}
+            if items.len()!=2u64{fail .InvalidShape}
+            let low=lower_value(items[0])?
+            let high=lower_value(items[1])?
+            // Reuse the already verified low-first, short-circuit semantics.
+            let inner:wood.query.expr.Expr=.All{items:[
+                .Compare{op:.Ge,left:lhs.clone(),right:move low},
+                .Compare{op:.Le,left:move lhs,right:move high},
+            ]}
+            if op==.NotBetween{.Not{operand:Box.new(move inner)}}else{move inner}
+        },
+        .Contains|.ContainedBy=>fail .Unsupported{feature:"containment"},
+        .Regex=>fail .Unsupported{feature:"regular expression"},
+    }
+}
+priv fn lower_expr(expr:wood.lang.miniquery.ast.Expr,depth:u64,mut budget:u64)->wood.query.expr.Expr fails {LowerError}{
+    if depth>64u64||budget==0u64{fail .Limit}
+    budget=budget-1u64
+    match expr{
+        .Value{value:.Literal{value:.Bool{value}}}=>.Constant{value},
+        .Value{value}=>.TruthValue{operand:lower_value(value)?},
+        .Compare{operator,left,right}=>lower_compare(operator,left.view(),right.view())?,
+        .Logic{operator,items}=>{
+            if items.len()<2u64{fail .InvalidShape}
+            let children=Vec.new<wood.query.expr.Expr>()
+            for item in items{children.push(lower_expr(item,depth+1u64,mut budget)?)}
+            if operator==.And{.All{items:move children}}else{.Any{items:move children}}
+        },
+        .Unary{operator:.Not,operand}=>.Not{operand:Box.new(lower_expr(operand.view(),depth+1u64,mut budget)?)},
+        .Binary{..}=>fail .Unsupported{feature:"arithmetic"},
+        .Function{..}=>fail .Unsupported{feature:"function call"},
+        .Case{..}=>fail .Unsupported{feature:"CASE"},
+        .List{..}=>fail .Unsupported{feature:"list-valued predicate"},
+    }
+}
+/// Lower only the supported predicate semantics. Parsing a native syntax
+/// node and evaluating it are separate contracts; never silently reinterpret
+/// a native feature, an unpaired surrogate, or a nonfinite number.
+pub fn lower_predicate(expr:wood.lang.miniquery.ast.Expr)->wood.query.expr.Expr fails {LowerError}{
+    let budget=65536u64
+    lower_expr(expr,0u64,mut budget)?
+}

@@ -1,0 +1,88 @@
+namespace wood.lang.miniquery.ast
+
+/// Native Wode string literals use UTF-16 code units, not Unicode scalar
+/// values. A lone surrogate is preserved rather than silently replaced.
+pub struct Text { priv units:Vec<u16> }
+pub fn Text.new(move units:Vec<u16>)->Text{Text{units:move units}}
+pub fn Text.from_utf8(value:str)->Text{Text.new(std.utf16.utf8_to_utf16(value))}
+pub fn Text.utf16(value:Text)->Vec<u16>{value.units.clone()}
+pub fn Text.to_utf8(value:Text)->str fails {std.Malformed}{std.utf16.utf16_to_utf8_strict(value.units)?}
+
+/// A JavaScript binary64 literal, preserving -0 and overflow to infinity.
+/// Only lowering to the finite shared query domain rejects nonfinite data.
+@derive(Copy)
+pub struct Number { priv bits:u64 }
+pub fn Number.from_bits(bits:u64)->Number{Number{bits}}
+pub fn Number.new(value:f64)->Number{Number.from_bits(value.to_bits())}
+pub fn Number.bits(value:Number)->u64{value.bits}
+pub fn Number.as_f64(value:Number)->f64{std.f64.from_bits(value.bits)}
+
+@derive(Copy,Eq,Show)
+pub enum NameError { InvalidName }
+/// A non-reserved ASCII identifier. This is a single path component,
+/// function name or alias, not a dotted path or quoted string.
+pub struct Name { priv text:str }
+pub fn Name.new(value:str)->Name fails {NameError}{
+    if value.len()==0u64{fail .InvalidName}
+    for i in 0u64..value.len(){
+        let c=value.byte(i)
+        let letter=(c>=65u8&&c<=90u8)||(c>=97u8&&c<=122u8)
+        let digit=c>=48u8&&c<=57u8
+        if !(letter||(i>0u64&&(digit||c==95u8))){fail .InvalidName}
+    }
+    let lower=std.text.ascii_lower_str(value)
+    for word in ["false","null","true","and","as","between","case","else","end","ilike","in","is","like","not","or","rlike","then","when"]{
+        if lower==word{fail .InvalidName}
+    }
+    Name{text:value.clone()}
+}
+pub fn Name.as_str(name:Name)->str{name.text.clone()}
+
+pub enum Literal{
+    Null
+    Bool { value:bool }
+    Number { value:Number }
+    Text { value:Text }
+}
+
+/// Value is a grammar subdomain, not a generic runtime value. List items
+/// and function arguments accept only these two forms in pinned Wode.
+pub enum Value{
+    Literal { value:Literal }
+    Ref { segments:Vec<Name> }
+}
+
+@derive(Copy,Eq,Show)
+pub enum BinaryOp { Add, Subtract, Multiply, Divide, Remainder }
+
+/// The native grammar normalizes == to Eq but preserves <> vs !=.
+/// ILIKE/RLIKE are not produced by the pinned expression grammar.
+@derive(Copy,Eq,Show)
+pub enum CompareOp{
+    Eq, Ne, NeAngle, Gt, Ge, Lt, Le
+    In, NotIn, Between, NotBetween, Like, NotLike, Is, IsNot
+    Contains, ContainedBy, Regex
+}
+@derive(Copy,Eq,Show)
+pub enum LogicOp { And, Or }
+@derive(Copy,Eq,Show)
+pub enum UnaryOp { Not }
+
+pub struct CaseClause{
+    pub when_expr:Box<Expr>
+    pub then_expr:Box<Expr>
+}
+
+/// Closed typed semantic AST. This preserves the parser's normalized
+/// expression shape, not source spelling, comments, or parentheses.
+pub enum Expr{
+    Value { value:Value }
+    List { items:Vec<Value> }
+    Function { name:Name, args:Vec<Value> }
+    Binary { operator:BinaryOp, left:Box<Expr>, right:Box<Expr> }
+    Compare { operator:CompareOp, left:Box<Expr>, right:Box<Expr> }
+    Logic { operator:LogicOp, items:Vec<Expr> }
+    Unary { operator:UnaryOp, operand:Box<Expr> }
+    /// None is absent condition/ELSE; Some(literal NULL) is explicit NULL.
+    Case { condition:Option<Box<Expr>>, clauses:Vec<CaseClause>, otherwise:Option<Box<Expr>> }
+}

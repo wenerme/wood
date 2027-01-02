@@ -1,0 +1,36 @@
+namespace wood.lang.miniquery
+
+// Private generated Main parser and trusted hooks must be integrated in
+// this namespace with generate_scoped_private_bound_parser. It must have
+// Main as its default start. Consumer packages never import wood.peg.
+@derive(Copy,Eq,Show)
+pub struct AstLimits { pub max_steps:u64, pub max_depth:u64, pub max_input_units:u64 }
+pub fn AstLimits.defaults()->AstLimits{
+    AstLimits{max_steps:1000000,max_depth:256,max_input_units:1048576}
+}
+@derive(Copy,Eq,Show)
+pub enum AstParseError{
+    StepLimit
+    DepthLimit
+    InputLimit
+    InvalidLimits
+    NoMatch
+    CaptureInvariant
+}
+/// Bounds count UTF-16 code units and generated recognition frames.
+/// These are not legacy UTF-8 byte offsets or handwritten nesting counts.
+pub fn parse_ast_units(units:Vec<u16>,limits:AstLimits)->wood.lang.miniquery.ast.Expr fails {AstParseError}{
+    let parser_limits=RecognitionLimits{max_steps:limits.max_steps,max_depth:limits.max_depth,max_input_units:limits.max_input_units}
+    let result=parse_capture_with(units,.None,parser_limits) catch{
+        RecognitionError.StepLimit=>fail .StepLimit,
+        RecognitionError.DepthLimit=>fail .DepthLimit,
+        RecognitionError.InputLimit=>fail .InputLimit,
+        RecognitionError.InvalidLimits=>fail .InvalidLimits,
+        RecognitionError.InvalidStartRule|RecognitionError.NonProgress|RecognitionError.SemanticHookFailed=>fail .CaptureInvariant,
+    }
+    let .Some(value)=result else{fail .NoMatch}
+    ast_project_expr(value,0u64)?
+}
+pub fn parse_ast(source:str)->wood.lang.miniquery.ast.Expr fails {AstParseError}{
+    parse_ast_units(std.utf16.utf8_to_utf16(source),AstLimits.defaults())?
+}

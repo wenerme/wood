@@ -1,0 +1,83 @@
+namespace wood.lang.miniquery
+
+// Expectations below were obtained from the exact pinned Wode grammar
+// (blob 6a08d3732a3ead3908cd5f7d8099400bce44aea2), Peggy 5.1.1 Main.
+// They assert typed shape, not another handwritten miniquery parser.
+test "native comparisons preserve normalized operator and signed zero" {
+    let parsed=parse_ast("a <> -0")?
+    let .Compare{operator:.NeAngle,left,right}=parsed else{assert false;return}
+    let .Value{value:.Ref{segments}}=left.view() else{assert false;return}
+    assert segments.len()==1u64&&segments[0].as_str()=="a"
+    let .Value{value:.Literal{value:.Number{value}}}=right.view() else{assert false;return}
+    assert value.bits()==9223372036854775808u64
+    assert parse_ast("a == 1")? is .Compare{operator:.Eq,..}
+    assert parse_ast("a != 1")? is .Compare{operator:.Ne,..}
+    let lowered=lower_predicate(parsed)?
+    assert lowered is .Compare{op:.Ne,..}
+}
+test "native logical shape and arithmetic associativity" {
+    let nested=parse_ast("a AND (b AND c)")?
+    let .Logic{operator:.And,items}=nested else{assert false;return}
+    assert items.len()==2u64
+    let .Logic{operator:.And,items:inner}=items[1] else{assert false;return}
+    assert inner.len()==2u64
+    let flat=parse_ast("(a AND b) AND c")?
+    let .Logic{operator:.And,items:children}=flat else{assert false;return}
+    assert children.len()==3u64
+    let arithmetic=parse_ast("10-3-2")?
+    let .Binary{operator:.Subtract,left,right}=arithmetic else{assert false;return}
+    assert left.view() is .Binary{operator:.Subtract,..}
+    let .Value{value:.Literal{value:.Number{value}}}=right.view() else{assert false;return}
+    assert value.as_f64()==2.0
+    let result:Result<wood.query.expr.Expr,LowerError> = try lower_predicate(arithmetic)
+    match result{.Err{error:.Unsupported{feature}}=>assert feature=="arithmetic",_=>assert false}
+}
+test "native CASE absence is not an explicit NULL literal" {
+    let searched=parse_ast("case when true then null end")?
+    let .Case{condition,clauses,otherwise}=searched else{assert false;return}
+    assert condition.is_none()&&otherwise.is_none()&&clauses.len()==1u64
+    assert clauses[0].when_expr.view() is .Value{value:.Literal{value:.Bool{value:true}}}
+    assert clauses[0].then_expr.view() is .Value{value:.Literal{value:.Null}}
+    let explicit=parse_ast("case null when null then 1 else null end")?
+    let .Case{condition:cond,clauses:branches,otherwise:fallback}=explicit else{assert false;return}
+    let .Some(input)=cond else{assert false;return}
+    let .Some(output)=fallback else{assert false;return}
+    assert branches.len()==1u64
+    assert input.view() is .Value{value:.Literal{value:.Null}}
+    assert output.view() is .Value{value:.Literal{value:.Null}}
+    let result:Result<wood.query.expr.Expr,LowerError> =try lower_predicate(explicit)
+    match result{.Err{error:.Unsupported{feature}}=>assert feature=="CASE",_=>assert false}
+}
+test "native functions and lists have the grammar Value subdomain" {
+    let call=parse_ast("f(1, a.b)")?
+    let .Function{name,args}=call else{assert false;return}
+    assert name.as_str()=="f"&&args.len()==2u64
+    let .Literal{value:.Number{value}}=args[0] else{assert false;return}
+    assert value.as_f64()==1.0
+    let .Ref{segments}=args[1] else{assert false;return}
+    assert segments.len()==2u64&&segments[0].as_str()=="a"&&segments[1].as_str()=="b"
+    let .Compare{operator:.In,right,..}=parse_ast("a IN [b,null]")? else{assert false;return}
+    let .List{items}=right.view() else{assert false;return}
+    assert items.len()==2u64&&items[0] is .Ref{..}&&items[1] is .Literal{value:.Null}
+    let result:Result<wood.query.expr.Expr,LowerError> =try lower_predicate(parse_ast("a IN [b,null]")?)
+    match result{.Err{error:.Unsupported{feature}}=>assert feature=="dynamic membership item",_=>assert false}
+    let bounds=lower_predicate(parse_ast("a BETWEEN low AND high")?)?
+    let .All{items:comparisons}=bounds else{assert false;return}
+    assert comparisons.len()==2u64&&comparisons[0] is .Compare{op:.Ge,..}&&comparisons[1] is .Compare{op:.Le,..}
+    assert parse_ast("a@>b")? is .Compare{operator:.Contains,..}
+    assert parse_ast("a ~ \"x\"")? is .Compare{operator:.Regex,..}
+}
+test "native lone UTF16 surrogate and overflowing binary64 are preserved" {
+    let text=parse_ast_units([39u16,55296u16,39u16],AstLimits.defaults())?
+    let .Value{value:.Literal{value:.Text{value}}}=text else{assert false;return}
+    assert value.utf16()==[55296u16]
+    let lowered:Result<wood.query.expr.Expr,LowerError> =try lower_predicate(text)
+    match lowered{.Err{error:.UnrepresentableText}=>{},_=>assert false}
+    let big=""
+    for _ in 0u64..309u64{big.push("9")}
+    let number=parse_ast(big)?
+    let .Value{value:.Literal{value:.Number{value}}}=number else{assert false;return}
+    assert value.bits()==9218868437227405312u64
+    let numeric:Result<wood.query.expr.Expr,LowerError> =try lower_predicate(number)
+    match numeric{.Err{error:.NonFiniteNumber}=>{},_=>assert false}
+}
