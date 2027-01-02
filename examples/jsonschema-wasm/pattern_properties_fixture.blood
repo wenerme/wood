@@ -1,0 +1,19 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn pattern_properties_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.with_pattern_property(wood.jsonschema.Schema.typed(.Object),"^a",wood.jsonschema.Schema.boolean(true))?
+    let schema=wood.jsonschema.Schema.with_pattern_property(move schema,"a$",wood.jsonschema.Schema.typed(.Integer))?
+    let schema=wood.jsonschema.Schema.with_additional_properties(move schema,wood.jsonschema.Schema.boolean(false))?
+    wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"a":1}"#)?,100000u64)?
+    let overlap=try {wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"a":"x"}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{schema_path,instance_path,keyword}=>schema_path=="/patternProperties/a$/type"&&instance_path=="/a"&&keyword=="type",_=>?,
+    }
+    let coverage=wood.jsonschema.Schema.parse(r#"{"allOf":[{"patternProperties":{"^.$":true}}],"unevaluatedProperties":false}"#)?
+    wood.jsonschema.validate(coverage,std.json.Value.parse(r#"{"😀":1}"#)?,100000u64)?
+    let invalid=try {wood.jsonschema.validate(coverage,std.json.Value.parse(r#"{"\r":1}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{schema_path,keyword,..}=>schema_path=="/unevaluatedProperties"&&keyword=="false",_=>?,
+    }
+    overlap&&invalid
+}
+
+test "portable all matching pattern properties and successful branch coverage" {assert pattern_properties_fixture()?}

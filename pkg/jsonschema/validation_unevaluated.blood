@@ -62,11 +62,10 @@ priv fn evaluate_local_unevaluated(root:std.json.Value,schema:std.json.Value,nes
 
 
 // Called only after ordinary sibling assertions have succeeded.
-// properties marks existing members with matching names, and an explicit
-// additionalProperties marks all other members in this local schema.
+// properties and patternProperties mark selected members, and explicit
+// additionalProperties marks all remaining members in this local schema.
 // required, propertyNames and dependentRequired do not mark any member.
-// Successful adjacent conjunction/disjunction branches can also cover members; pattern-based
-// and other cross-applicator coverage remain unsupported.
+// Successful adjacent admitted applicators can also cover members.
 priv fn evaluate_local_unevaluated_properties(root:std.json.Value,schema:std.json.Value,nested:std.json.Value,
     value:std.json.Value,sp:str,ip:str,depth:u64,has_all_of:bool,has_disjunction:bool,has_if:bool,has_dependencies:bool,has_reference:bool,mut budget:u64,
 )->Option<Nonmatch> fails {ValidationError} {
@@ -77,12 +76,17 @@ priv fn evaluate_local_unevaluated_properties(root:std.json.Value,schema:std.jso
     if schema.get_view("additionalProperties").is_some(){return .None}
     lookup_cost(schema,"properties",mut budget)?
     let properties=schema.get_view("properties")
+    lookup_cost(schema,"patternProperties",mut budget)?
+    let patterns=schema.get_view("patternProperties")
     for i in 0u64..keys.len(){
         spend(mut budget,1u64)?
         let name=keys.get(i)
         if properties is .Some(known) {
             lookup_cost(known,name,mut budget)?
             if known.get_view(name).is_some(){continue}
+        }
+        if patterns is .Some(mapping) {
+            if pattern_property_map_covers(mapping,name,sp,mut budget)?{continue}
         }
         if adjacent_property_covered(root,schema,value,name,sp,ip,depth,has_all_of,has_disjunction,has_if,has_dependencies,has_reference,mut budget)?{continue}
         spend(mut budget,ip.len()+2u64*name.len()+1u64)?

@@ -342,3 +342,9 @@ preserves absence, explicit null and unknown nested fields. Existing
 direct typed consumers use the new representation; the legacy raw
 projection remains independent. These are data contracts only, without
 automatic retry, steering or continuation behavior.
+
+CreateRequest's background options and context-management fields are now
+native typed controls, preserving absence, null, extensions and exact
+integer threshold spelling on decoded documents. The checked-in codec is
+reproducibly generated from the canonical template. These contracts do
+not schedule a request, assign priority, or invoke compaction.

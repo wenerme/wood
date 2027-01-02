@@ -1,0 +1,61 @@
+namespace wood.api.openai.responses
+
+/// Reported request completion window; unknown values remain open.
+/// No scheduling, priority or continuation is performed by this schema.
+@derive(std.Eq)
+pub enum BackgroundCompletionWindow {
+    Soonest
+    TwoHours
+    EightHours
+    Unknown{wire:str}
+}
+pub fn BackgroundCompletionWindow.from_wire(s:str)->BackgroundCompletionWindow{
+    match s{"soonest"=>.Soonest,"2h"=>.TwoHours,"8h"=>.EightHours,_=>.Unknown{wire:s.clone()}}
+}
+pub fn BackgroundCompletionWindow.wire(v:BackgroundCompletionWindow)->str{
+    match v{.Soonest=>"soonest",.TwoHours=>"2h",.EightHours=>"8h",.Unknown{wire}=>wire.clone()}
+}
+pub struct BackgroundOptions {
+    pub completion_window:std.FieldPatch<BackgroundCompletionWindow> = .Unchanged
+    /// Customer-provided opaque identifier, not an input-history reference.
+    pub continuation_id:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn BackgroundOptions.new()->BackgroundOptions{BackgroundOptions{}}
+pub fn BackgroundOptions.from_value(v:std.json.Value)->BackgroundOptions fails {wood.api.wire.WireError}{
+    BackgroundOptions{
+        completion_window:match wood.api.wire.field_string(v,"completion_window")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:BackgroundCompletionWindow.from_wire(value)},
+        },
+        continuation_id:wood.api.wire.field_string(v,"continuation_id")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["completion_window","continuation_id"])?,
+    }
+}
+pub fn BackgroundOptions.to_value(v:BackgroundOptions)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.completion_window{
+        .Unchanged=>{},
+        .Clear=>{b.push("completion_window",.Null)},
+        .Set{value}=>{b.push("completion_window",.Str{value:value.wire()})},
+    }
+    emit_str(mut b,"continuation_id",v.continuation_id)
+    v.extensions.merge(b.finish(),["completion_window","continuation_id"])?
+}
+pub fn BackgroundOptions.decode(v:str)->BackgroundOptions fails {std.json.Bad,wood.api.wire.WireError}{
+    BackgroundOptions.from_value(wood.api.wire.parse_object(v)?)?
+}
+pub fn BackgroundOptions.encode(v:BackgroundOptions)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+/// SDK Param allows omission, not explicit null for these two fields.
+/// Other request/model constraints are outside this wire shape check.
+pub fn BackgroundOptions.validate_param_shape(v:BackgroundOptions) fails {wood.api.wire.WireError}{
+    if v.completion_window is .Clear{fail .WrongType{field:"completion_window",expected:"string or omitted"}}
+    if v.continuation_id is .Clear{fail .WrongType{field:"continuation_id",expected:"string or omitted"}}
+}
+priv fn read_background_options(v:std.json.Value)->std.FieldPatch<BackgroundOptions> fails {wood.api.wire.WireError}{
+    match read_shape(v,"background_options",.Object)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:BackgroundOptions.from_value(value)?},
+    }
+}
+priv fn emit_background_options(mut b:std.json.ObjectBuilder,p:std.FieldPatch<BackgroundOptions>) fails {wood.api.wire.WireError}{
+    match p{.Unchanged=>{},.Clear=>{b.push("background_options",.Null)},.Set{value}=>{b.push("background_options",value.to_value()?)}}
+}

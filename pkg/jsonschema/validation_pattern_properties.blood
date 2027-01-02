@@ -1,0 +1,67 @@
+namespace wood.jsonschema
+
+// Both pattern syntax and every nested schema must be admitted even
+// if the object has no matching members or the instance is not an
+// object. Pattern keys have their own canonical schema locations.
+priv fn preflight_pattern_properties(root:std.json.Value,raw:std.json.Value,sp:str,mut budget:u64) fails {ValidationError} {
+    let .Object{keys,values}=raw else {fail .InvalidSchema{schema_path:sp.clone()}}
+    for i in 0u64..keys.len() {
+        let pattern=keys.get(i)
+        let path=coverage_path(sp,pattern,mut budget)?
+        let _=compile_pattern(pattern,path,mut budget)?
+        preflight(root,values.get(i),path,mut budget)?
+    }
+}
+
+// A name may match multiple patterns and a named property at once.
+// Every matching subschema applies. Compile each pattern once for
+// this assertion pass, then match its entire object member set.
+priv fn evaluate_pattern_properties(root:std.json.Value,raw:std.json.Value,value:std.json.Value,
+    sp:str,ip:str,depth:u64,mut budget:u64,
+)->Option<Nonmatch> fails {ValidationError} {
+    let .Object{keys:instance_keys,values:instance_values}=value else {return .None}
+    if instance_keys.len()==0u64{return .None}
+    let .Object{keys:patterns,values:schemas}=raw else {fail .InvalidSchema{schema_path:sp.clone()}}
+    for i in 0u64..patterns.len(){
+        let pattern=patterns.get(i)
+        let path=coverage_path(sp,pattern,mut budget)?
+        let plan=compile_pattern(pattern,path,mut budget)?
+        for j in 0u64..instance_keys.len(){
+            spend(mut budget,1u64)?
+            let name=instance_keys.get(j)
+            if match_pattern(plan,name,mut budget)? {
+                let child=coverage_path(ip,name,mut budget)?
+                if evaluate_at(root,schemas.get(i),instance_values.get(j),path,child,depth+1u64,mut budget)? is .Some(f){
+                    return .Some(f)
+                }
+            }
+        }
+    }
+    .None
+}
+
+// Matching is independent of whether a particular nested schema
+// succeeds: additionalProperties applies only to names not selected
+// by any local property/pattern. In coverage searches the surrounding
+// schema has already succeeded, so the same selection marks a name
+// evaluated. All checks reuse the exact bounded /u implementation.
+priv fn pattern_property_map_covers(raw:std.json.Value,name:str,sp:str,mut budget:u64)->bool fails {ValidationError} {
+    if raw is .Object{keys,..} {
+        let path=coverage_path(sp,"patternProperties",mut budget)?
+        for i in 0u64..keys.len(){
+            let pattern=keys.get(i)
+            let child=coverage_path(path,pattern,mut budget)?
+            let plan=compile_pattern(pattern,child,mut budget)?
+            if match_pattern(plan,name,mut budget)?{return true}
+        }
+    }
+    false
+}
+
+priv fn local_pattern_property_covered(schema:std.json.Value,name:str,sp:str,mut budget:u64)->bool fails {ValidationError} {
+    lookup_cost(schema,"patternProperties",mut budget)?
+    if schema.get_view("patternProperties") is .Some(raw) {
+        return pattern_property_map_covers(raw,name,sp,mut budget)?
+    }
+    false
+}

@@ -1,0 +1,68 @@
+namespace wood.api.openai.responses
+
+test "typed request background options preserve all completion windows and exact context metadata" {
+    let windows:Vec<BackgroundCompletionWindow> = [.Soonest,.TwoHours,.EightHours]
+    let names:Vec<str> = ["soonest","2h","8h"]
+    for i in 0u64..windows.len(){
+        let window=windows[i].clone()
+        let name=names[i].clone()
+        let options=BackgroundOptions{completion_window:.Set{value:window.clone()},continuation_id:.Set{value:"fixture"}}
+        options.validate_param_shape()?
+        let context=ContextManagement.compaction()
+        context.compact_threshold=.Set{value:9007199254740993i64}
+        let req=CreateRequest.new()
+        req.background=.Set{value:true}
+        req.background_options=.Set{value:options}
+        req.context_management=.Set{value:[context]}
+        let golden="{\"background\":true,\"background_options\":{\"completion_window\":\"${name}\",\"continuation_id\":\"fixture\"},\"context_management\":[{\"type\":\"compaction\",\"compact_threshold\":9007199254740993}]}"
+        assert req.encode()?==golden
+        let read=CreateRequest.decode(golden)?
+        let .Set{value:observed}=read.background_options else{assert false;return}
+        let .Set{value:contexts}=read.context_management else{assert false;return}
+        assert observed.completion_window==.Set{value:window}&&observed.continuation_id==.Set{value:"fixture"}
+        assert contexts[0].kind==.Compaction&&contexts[0].compact_threshold==.Set{value:9007199254740993i64}
+        assert read.encode()?==golden
+        assert req.to_wire_request()?.encode()==golden
+    }
+}
+test "typed request controls retain missing null unknown false and numeric values" {
+    let req=CreateRequest.new()
+    assert req.background_options is .Unchanged&&req.context_management is .Unchanged
+    assert BackgroundOptions.new().encode()?=="{}"
+    assert ContextManagement.compaction().encode()?==r#"{"type":"compaction"}"#
+    let raw=r#"{"background_options":null,"context_management":null}"#
+    let clear=CreateRequest.decode(raw)?
+    assert clear.background_options is .Clear&&clear.context_management is .Clear&&clear.encode()?==raw
+    let nested=r#"{"background_options":{"completion_window":null,"continuation_id":null,"future":false},"context_management":[{"type":"compaction","compact_threshold":null},{"type":"future","compact_threshold":0,"vendor":9007199254740993},{"type":"compaction","compact_threshold":-1}]}"#
+    let read=CreateRequest.decode(nested)?
+    let .Set{value:bg}=read.background_options else{assert false;return}
+    let .Set{value:contexts}=read.context_management else{assert false;return}
+    assert bg.completion_window is .Clear&&bg.continuation_id is .Clear&&(try bg.validate_param_shape()).is_err()
+    assert contexts[0].compact_threshold is .Clear&&contexts[1].compact_threshold==.Set{value:0i64}&&contexts[2].compact_threshold==.Set{value:-1i64}
+    let .Unknown{wire}=contexts[1].kind else{assert false;return}
+    assert wire=="future"&&read.encode()?==nested
+    let future=BackgroundOptions.decode(r#"{"completion_window":"future","continuation_id":"","vendor":1.00e99,"vendor":false}"#)?
+    let .Set{value:.Unknown{wire:window}}=future.completion_window else{assert false;return}
+    assert window=="future"&&future.encode()?==r#"{"completion_window":"future","continuation_id":"","vendor":1.00e99,"vendor":false}"#
+    future.completion_window=.Set{value:.Soonest}
+    assert future.encode()?==r#"{"completion_window":"soonest","continuation_id":"","vendor":1.00e99,"vendor":false}"#
+    let empty=CreateRequest.decode(r#"{"background_options":{},"context_management":[]}"#)?
+    assert empty.encode()?==r#"{"background_options":{},"context_management":[]}"#
+}
+test "typed request controls reject malformed known fields and extension collisions" {
+    for raw in [
+        r#"{"background_options":{"completion_window":false}}"#,
+        r#"{"background_options":{"continuation_id":0}}"#,
+        r#"{"context_management":[{}]}"#,
+        r#"{"context_management":[{"type":"compaction","compact_threshold":0.5}]}"#,
+        r#"{"context_management":[{"type":"compaction","compact_threshold":false}]}"#,
+        r#"{"context_management":[{"type":"compaction","type":"future"}]}"#,
+        r#"{"background_options":{"completion_window":null,"completion_window":"soonest"}}"#,
+    ] {let invalid:Option<CreateRequest> = try CreateRequest.decode(raw);assert invalid.is_none()}
+    let options=BackgroundOptions.new()
+    options.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"continuation_id":"collision"}"#)?,[])?
+    assert (try options.encode()).is_err()
+    let context=ContextManagement.compaction()
+    context.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"compact_threshold":1}"#)?,[])?
+    assert (try context.encode()).is_err()
+}

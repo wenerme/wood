@@ -1,0 +1,100 @@
+namespace wood.api.google.interactions
+
+/// Inert provider configuration metadata. No agent runtime or capabilities.
+pub struct DynamicAgentConfig {
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn DynamicAgentConfig.new()->DynamicAgentConfig{DynamicAgentConfig{}}
+
+pub struct AntigravityAgentConfig {
+    pub max_total_tokens:std.FieldPatch<i64> = .Unchanged
+    pub model:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn AntigravityAgentConfig.new()->AntigravityAgentConfig{AntigravityAgentConfig{}}
+
+/// Visualization selection metadata, retaining unfamiliar wire values.
+pub enum Visualization {
+    Off, Auto, Unknown{wire:str}
+}
+pub fn Visualization.from_wire(s:str)->Visualization{
+    match s{"off"=>.Off,"auto"=>.Auto,_=>.Unknown{wire:s.clone()}}
+}
+pub fn Visualization.wire(v:Visualization)->str{
+    match v{.Off=>"off",.Auto=>"auto",.Unknown{wire}=>wire.clone()}
+}
+
+pub struct DeepResearchAgentConfig {
+    pub collaborative_planning:std.FieldPatch<bool> = .Unchanged
+    pub enable_bigquery_tool:std.FieldPatch<bool> = .Unchanged
+    pub thinking_summaries:std.FieldPatch<ThinkingSummaries> = .Unchanged
+    pub visualization:std.FieldPatch<Visualization> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn DeepResearchAgentConfig.new()->DeepResearchAgentConfig{DeepResearchAgentConfig{}}
+
+/// Open configuration union; three typed variants, documented CodeMender
+/// configuration and future variants remain opaque and inert.
+pub enum AgentConfig {
+    Dynamic{value:DynamicAgentConfig}
+    Antigravity{value:AntigravityAgentConfig}
+    DeepResearch{value:DeepResearchAgentConfig}
+    Opaque{wire:std.json.Value}
+}
+priv fn known_agent_config(kind:str)->bool{
+    kind=="dynamic" || kind=="antigravity" || kind=="deep-research"
+}
+priv fn antigravity_fields()->Vec<str>{["max_total_tokens","model","type"]}
+priv fn deep_research_fields()->Vec<str>{["collaborative_planning","enable_bigquery_tool","thinking_summaries","type","visualization"]}
+pub fn AgentConfig.from_value(v:std.json.Value)->AgentConfig fails {wood.api.wire.WireError}{
+    match wood.api.wire.required_string(v,"type")? {
+        "dynamic"=>.Dynamic{value:DynamicAgentConfig{
+            extensions:wood.api.wire.Extensions.from_object(v,["type"])?
+        }},
+        "antigravity"=>.Antigravity{value:AntigravityAgentConfig{
+            max_total_tokens:wood.api.wire.field_i64(v,"max_total_tokens")?,
+            model:wood.api.wire.field_string(v,"model")?,
+            extensions:wood.api.wire.Extensions.from_object(v,antigravity_fields())?
+        }},
+        "deep-research"=>.DeepResearch{value:DeepResearchAgentConfig{
+            collaborative_planning:wood.api.wire.field_bool(v,"collaborative_planning")?,
+            enable_bigquery_tool:wood.api.wire.field_bool(v,"enable_bigquery_tool")?,
+            thinking_summaries:match wood.api.wire.field_string(v,"thinking_summaries")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ThinkingSummaries.from_wire(value)}},
+            visualization:match wood.api.wire.field_string(v,"visualization")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:Visualization.from_wire(value)}},
+            extensions:wood.api.wire.Extensions.from_object(v,deep_research_fields())?
+        }},
+        _=>.Opaque{wire:v.clone()}
+    }
+}
+pub fn AgentConfig.to_value(v:AgentConfig)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v{
+        .Dynamic{value}=>{
+            b.push("type",.Str{value:"dynamic"})
+            value.extensions.merge(b.finish(),["type"])?
+        },
+        .Antigravity{value}=>{
+            match value.max_total_tokens{
+                .Unchanged=>{},.Clear=>{b.push("max_total_tokens",.Null)},
+                .Set{value:n}=>{b.push("max_total_tokens",.Number{value:std.json.Number{text:std.text.show(n)}})}
+            }
+            emit_string(mut b,"model",value.model)
+            b.push("type",.Str{value:"antigravity"})
+            value.extensions.merge(b.finish(),antigravity_fields())?
+        },
+        .DeepResearch{value}=>{
+            emit_function_bool(mut b,"collaborative_planning",value.collaborative_planning)
+            emit_function_bool(mut b,"enable_bigquery_tool",value.enable_bigquery_tool)
+            match value.thinking_summaries{.Unchanged=>{},.Clear=>{b.push("thinking_summaries",.Null)},.Set{value:s}=>{b.push("thinking_summaries",.Str{value:s.wire()})}}
+            b.push("type",.Str{value:"deep-research"})
+            match value.visualization{.Unchanged=>{},.Clear=>{b.push("visualization",.Null)},.Set{value:s}=>{b.push("visualization",.Str{value:s.wire()})}}
+            value.extensions.merge(b.finish(),deep_research_fields())?
+        },
+        .Opaque{wire}=>{
+            if known_agent_config(wood.api.wire.required_string(wire,"type")?){fail .WrongProtocol{expected:"unimplemented agent config type"}}
+            wire.clone()
+        }
+    }
+}
+pub fn AgentConfig.decode(text:str)->AgentConfig fails {std.json.Bad,wood.api.wire.WireError}{AgentConfig.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn AgentConfig.encode(v:AgentConfig)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

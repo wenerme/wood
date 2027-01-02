@@ -135,7 +135,8 @@ an already admitted `Schema` and a `std.json.Value` and returns unit on a
 match or a structured `ValidationError`. The supported constraints are:
 
 - Boolean schemas and `type` (all seven kinds, or a nonempty union).
-- `properties`, `required`, `additionalProperties` (boolean or schema),
+- `properties`, `patternProperties` (bounded sequence pattern subset),
+  `required`, `additionalProperties` (boolean or schema),
   `propertyNames`, `dependentRequired`, `dependentSchemas`,
   and `prefixItems` plus `items` for positional and tail schemas.
 - Inclusive `minimum` and `maximum`, numeric `exclusiveMinimum` and
@@ -163,8 +164,8 @@ is deliberately stricter than a general dialect implementation that can treat
 unknown vocabulary as annotations. External and non-schema-location references,
 relative resource IDs without an admitted hierarchical base, dynamic anchors/references,
 legacy dependencies, format assertions, general regex beyond the bounded
-sequence pattern subset, patternProperties, legacy array-form items,
-additionalItems, and unknown keywords are currently
+sequence pattern subset (including patternProperties keys), legacy
+array-form items, additionalItems, and unknown keywords are currently
 unsupported. Representation remains able to carry these keywords. Invalid
 keyword shapes return `InvalidSchema`. An invalid or duplicate member in
 a `type` array or `required` now points to its exact index (not the whole
@@ -173,8 +174,9 @@ admitted as a valid unsatisfiable assertion, not a malformed schema.
 This is a subset of 2020-12 semantics,
 not a claim of full compliance or meta-schema validation. The incremental
 coverage sections below describe earlier restrictions and their subsequent
-expansion; the latest bounded relative static resource section defines
-the current resource boundary.
+expansion; the bounded relative static resource section defines the
+current resource boundary, and the latest pattern-selected property
+section defines current pattern coverage.
 
 `Mismatch` identifies the first failing constraint in deterministic document
 order with an instance JSON Pointer, a schema JSON Pointer and the keyword.
@@ -512,8 +514,9 @@ Do not substitute Default, POSIX or PCRE recognition for arbitrary
 `pattern` or `patternProperties`. The latter would additionally need
 all simultaneously matching subschemas and correct interaction with
 `additionalProperties`. The later bounded sequence pattern section
-defines a deliberately limited recognition implementation; other
-regex constructs and patternProperties remain Unsupported at
+defines a deliberately limited recognition implementation. The
+subsequent pattern-selected property section applies the same subset
+to patternProperties. Other regex constructs remain Unsupported at
 preflight, including within non-asserting contentSchema.
 
 ### Object member names
@@ -1510,3 +1513,86 @@ repetition, competing quantifier paths and lazy modifiers. Native
 tests additionally cover typed authoring, malformed and unsupported
 syntax, preflight refusal, canonical diagnostics and shared work
 limits. The source contains a freestanding WASM fixture.
+
+
+### Bounded pattern-selected properties and annotation coverage
+
+`patternProperties` now applies the previously verified bounded
+ECMAScript Unicode sequence pattern implementation to decoded JSON
+object member names. Each value in the map is a schema. All
+matching schemas apply to a member, including overlapping patterns
+and a simultaneously matching literal `properties` entry. Empty
+patterns match every name; matching is case-sensitive Unicode
+substring recognition unless anchored. Non-object instances
+satisfy the keyword. The map must be an object and every pattern
+and nested schema is preflighted irrespective of instance shape,
+matching names or surrounding Boolean branch selection.
+
+The local `additionalProperties` keyword applies only to members
+not selected by either local named properties or any local pattern;
+it never uses annotations exported by a different applicator.
+When ordinary assertions succeed, the corresponding named and
+pattern-selected members are evaluated. Explicit additionalProperties
+covers the remaining members in that same schema. If
+unevaluatedProperties is present, its bounded coverage search now
+also considers successful pattern-selection annotations from the
+admitted same-instance conjunction, disjunction, conditional,
+dependent-schema and static reference branches. Failed branches,
+negation, child-instance annotations and unselected conditions stay
+isolated. A matching pattern does not make its nested validation
+optional; every applicable assertion must succeed.
+
+Pattern syntax, scalar/class matching and repetition limits are
+exactly the previously verified subset. Unsupported grouped,
+alternation, lookaround, shorthand and property-escape patterns
+remain Unsupported during preflight, even inside pattern map keys.
+No native regex engine, arbitrary regex, external data retrieval
+or dynamic resource scope is introduced.
+
+The assertion pass compiles each pattern once and checks its
+member set, with deterministic iteration order. Additional-property
+selection and the unevaluated coverage search reuse the same
+matcher, checking for any locally matching pattern; they may
+recompile a plan during a subsequent member/branch lookup. Every
+pattern, input scalar, DP cell, class-range check, branch traversal
+and escaped path consumes the existing shared work budget. Matching
+errors propagate, never becoming ordinary absence of a match.
+The coverage search remains bounded and uncached. No performance
+improvement claim is made.
+
+`patternProperties` is also a recognized schema-map position for
+local JSON Pointer, static anchor and resource traversal. Canonical
+diagnostics use the escaped pattern key as the nested schema
+location and the escaped actual member key as the instance location.
+`Schema.with_pattern_property` retains the authored regex key and
+its nested schema, enabling typed schema construction without
+requiring string-assembled JSON.
+
+Independent jsonschema 4.26.0 agrees with 106 goldens: 63 exact
+modern official cases from the pinned 8f7e745
+[patternProperties.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/patternProperties.json)
+(26),
+[additionalProperties.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/additionalProperties.json)
+(8) and
+[unevaluatedProperties.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/unevaluatedProperties.json)
+(29), plus 43 Wood controls. This includes all 21 static nested
+reference/disjunction cases previously excluded because they
+contained patternProperties. The 3 official Unicode property-escape
+cases are unsupported and excluded. The oracle denies every
+external retrieval.
+
+A separate Node 24.24.0 ECMAScript /u direct Boolean selection
+oracle checks 23 additional Wood cases, including strict dollar
+anchoring, line terminators, astral scalars, empty/inverted classes,
+escaped literals and overlapping selectors. It also checks the
+empty pattern with additionalProperties false: the empty regex
+matches every property, so an object with these fields is valid.
+Python jsonschema 4.26.0's additional-property helper joins the
+pattern keys and truth-tests the joined string, so a lone empty
+pattern incorrectly produces a mismatch for that case. This is a
+documented reference divergence, tested against ECMAScript
+recognition and explicit local selection rather than silently
+adjusting expected behavior to match Python. Native tests also
+cover typed replacement, malformed map/key/nested shapes,
+unsupported syntax in unvisited branches, canonical locations,
+limits and portable annotation coverage.

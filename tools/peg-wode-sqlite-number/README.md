@@ -1,5 +1,12 @@
 # Exact Wode SQLite number_token lexical closure
 
+**Current generator:** the unsigned start now shares the canonical dual-start
+parser with [SignedNumber](../peg-wode-sqlite-signed-number/README.md). The
+existing `generate.sh` entry point delegates to the new canonical generator;
+the original unsigned oracle, fixture, API and default start are unchanged.
+The source size/hash and compiler measurements below describe the historical
+single-start verification receipt, not the new combined snapshot.
+
 `wood.lang.sqlite.lex.number.parse` / `parse_units` returns `Token { kind,
 raw }` with Decimal or Hexadecimal and the original spelling, including
 underscores, case and exponents. No number conversion or binary precision

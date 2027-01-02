@@ -422,3 +422,15 @@ the original hex spelling and optional UTF-16 span. 707 inputs across three
 modes produce 2,121 independently verified outcomes; native and
 freestanding WASM consumers agree. CURRENT_DATE/TIME/TIMESTAMP are tokens,
 not clock access or SQL evaluation.
+
+[SQLite signed numeric tokens](../tools/peg-wode-sqlite-signed-number/README.md)
+reuse the number parser's dual-start generated source while preserving the
+ordinary unsigned entry. The sign and raw magnitude are retained with Wode
+trivia behavior: 2,231 independently verified signed cases plus the original
+963 unsigned cases; both Native and freestanding consumers passed.
+
+[PostgreSQL dynamic repetition design](../tools/peg-wode-pg-dynamic/README.md)
+records the exact seven-rule string_literal closure, 230 independent Peggy
+cases and 44 controls. Two generator blockers are demonstrated: dynamic
+counts and semantic predicates nested inside text captures. This is reference
+evidence and a bounded design, not an admitted generated parser.

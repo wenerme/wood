@@ -817,3 +817,21 @@ discarding metadata or silently replacing contracts. For an intentional
 contract revision, import a fresh metadata descriptor and attach the new
 snapshot explicitly. No configured instance, provider discovery, network
 connection, runtime, permission or authentication boundary is implied.
+
+### Portable instance metadata DTO
+
+The common `wood.service.Instance.to_value()` and
+`Instance.from_value(value)` reuse the existing woctl catalog metadata
+shape without exposing configured endpoints or option values.
+Its identity, type, optional short key, display metadata and read-only
+mode reflect the pinned [Wode ServiceInfo contract](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/catalog/IServiceCatalog.ts).
+Wood retains its established `readOnly` serialized spelling rather than
+Wode's TypeScript `readonly` spelling; this is a portable Wood metadata
+snapshot, not an unchanged Wode wire payload. Required fields, nonblank
+IDs/type/keys (using Blood trim), exact optional strings and boolean mode
+are checked; unknown envelope fields, null optional values and ambiguous
+objects are rejected. A descriptor may be imported even if a registered type
+is not visible. Exact ID lookup now refuses duplicates in a caller-supplied
+catalog, consistent with Wode's unique ID registration contract; lookup
+by optional key remains separate. Neither import nor lookup registers a
+service, substitutes identifiers, chooses a route or grants access.

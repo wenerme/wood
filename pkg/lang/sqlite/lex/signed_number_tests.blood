@@ -1,0 +1,34 @@
+namespace wood.lang.sqlite.lex.number
+
+test "actual Wode SignedNumber Peggy raw value/error matrix"{
+    let total=0u64;let accepted=0u64;let mismatch=0u64;let invalid=0u64
+    for group in 0u64..signed_number_case_groups(){
+        for c in signed_number_cases(group){
+            let result:Result<Option<SignedToken>,Error> =try parse_signed_units(c.input)
+            total=total+1u64
+            match c.expected{
+                .Mismatch=>{assert result is .Ok(.None);mismatch=mismatch+1u64},
+                .InvalidLiteral=>{assert result is .Err(.InvalidLiteral);invalid=invalid+1u64},
+                .Accepted{sign,kind,raw}=>{
+                    let .Ok(.Some(token))=result else{assert false;return}
+                    assert token.sign==sign&&token.number.kind==kind&&token.raw()==raw
+                    accepted=accepted+1u64
+                },
+            }
+        }
+    }
+    assert total==2231u64&&accepted==326u64&&mismatch==1837u64&&invalid==68u64
+}
+test "signed and unsigned starts independent; explicit resource failure"{
+    let .Some(token)=parse_signed("- /*x*/ 0X00_fF")? else{assert false;return}
+    assert token.sign==.Minus&&token.number.raw=="0X00_fF"&&token.raw()=="-0X00_fF"
+    assert parse("- /*x*/ 0X00_fF")?.is_none()
+    let .Some(leading)=parse_signed(" /*x*/ 1")? else{assert false;return}
+    assert leading.sign==.Unsigned&&leading.raw()=="1"
+    assert parse(" /*x*/ 1")?.is_none()
+    let invalid:Result<Option<SignedToken>,Error> =try parse_signed("+ /*x*/ 0x123456789abcdef01!")
+    assert invalid is .Err(.InvalidLiteral)
+    let oversized=Vec.filled<u16>(1048577u64,32u16)
+    let result:Result<Option<SignedToken>,Error> =try parse_signed_units(oversized)
+    assert result is .Err(.InputLimit)
+}

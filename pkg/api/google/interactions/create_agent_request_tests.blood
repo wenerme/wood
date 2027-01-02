@@ -1,0 +1,41 @@
+namespace wood.api.google.interactions
+
+test "agent root requires agent not model and has no model-only fields" {
+    let request=CreateAgentRequest.new("fixture-agent")
+    request.input=.Set{value:Input.text("offline")}
+    assert request.encode()?==r#"{"agent":"fixture-agent","input":"offline"}"#
+    let wrong:Option<CreateAgentRequest> = try CreateAgentRequest.decode(r#"{"model":"fixture-model"}"#)
+    assert wrong is .None
+    let wrong_model:Option<CreateModelRequest> = try CreateModelRequest.decode(r#"{"agent":"fixture-agent"}"#)
+    assert wrong_model is .None
+}
+test "agent root 18 fields preserve presence and extension metadata" {
+    let raw=r#"{"agent":"fixture","agent_config":{"type":"dynamic","other":1.00e99},"background":false,"continuation_token":"","environment":{"future":1.00e99},"input":[],"labels":{"fixture":"","fixture":"second"},"previous_interaction_id":null,"response_format":{"mime_type":"application/json","type":"text"},"response_mime_type":null,"response_modalities":["text","future"],"safety_settings":[],"service_tier":"future","store":false,"stream":null,"system_instruction":"","tools":[],"webhook_config":{"uris":[],"user_metadata":{}},"future":1.00e99}"#
+    let v=CreateAgentRequest.decode(raw)?
+    let .Set{value:config}=v.agent_config else {assert false;return}
+    assert config is .Dynamic{..}
+    assert v.store==.Set{value:false} && v.encode()?==raw
+}
+test "typed configuration fields and open variants are inert round-trip metadata" {
+    let raw=r#"{"max_total_tokens":0,"model":null,"type":"antigravity","future":1.00e99}"#
+    let config=AgentConfig.decode(raw)?
+    let .Antigravity{value:c}=config else {assert false;return}
+    assert c.max_total_tokens==.Set{value:0} && c.model==.Clear && config.encode()?==raw
+    let raw2=r#"{"collaborative_planning":false,"enable_bigquery_tool":false,"thinking_summaries":"future","type":"deep-research","visualization":"future","extra":1.00e99}"#
+    let config2=AgentConfig.decode(raw2)?
+    assert config2 is .DeepResearch{..} && config2.encode()?==raw2
+    for future in [r#"{"type":"code-mender","future":1.00e99}"#,r#"{"type":"future","x":null}"#]{
+        let unknown=AgentConfig.decode(future)?
+        assert unknown is .Opaque{..} && unknown.encode()?==future
+    }
+}
+test "agent config validates known shape without executing or selecting capabilities" {
+    for raw in [r#"{"agent":null}"#,r#"{"agent":"fixture","agent_config":{}}"#,r#"{"agent":"fixture","agent_config":{"type":"antigravity","max_total_tokens":"bad"}}"#,r#"{"agent":"fixture","agent_config":{"type":"deep-research","visualization":false}}"#]{
+        let invalid:Option<CreateAgentRequest> = try CreateAgentRequest.decode(raw)
+        assert invalid is .None
+    }
+    let cfg=AgentConfig.DeepResearch{value:DeepResearchAgentConfig{collaborative_planning:.Set{value:false}}}
+    let request=CreateAgentRequest.new("fixture")
+    request.agent_config=.Set{value:cfg}
+    assert request.encode()?==r#"{"agent":"fixture","agent_config":{"collaborative_planning":false,"type":"deep-research"}}"#
+}
