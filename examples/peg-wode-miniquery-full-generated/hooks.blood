@@ -1,0 +1,320 @@
+namespace wood.examples.peg_wode_miniquery_full_generated
+
+priv fn slice_units(input:Vec<u16>,start:u64,end:u64)->Vec<u16>{
+    let units=Vec.new<u16>()
+    for i in start..end{units.push(input[i])}
+    units
+}
+priv fn literal(move value:Capture)->Capture{
+    .List{items:[.Text{units:[108u16,105u16,116u16,101u16,114u16,97u16,108u16]},move value]}
+}
+priv fn hook_ref(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=1u64||labels[0].name!=[97u16]{return .None}
+    let popped:Option<NamedCapture> = try labels.pop()
+    let .Some(label)=popped else {return .None}
+    let .List{items}=label.value else {return .None}
+    if items.len()==0u64{return .None}
+    for item in items{if !(item is .Text{..}){return .None}}
+    .Some(.List{items:[.Text{units:[114u16,101u16,102u16]},.List{items:move items}]})
+}
+priv fn hook_name(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=1u64||labels[0].name!=[110u16,97u16,109u16,101u16]{return .None}
+    let popped:Option<NamedCapture> = try labels.pop()
+    let .Some(label)=popped else {return .None}
+    if !(label.value is .Text{..}){return .None}
+    .Some(move label.value)
+}
+priv fn hook_bare(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=0u64||start>=end||end>input.len(){return .None}
+    .Some(.Text{units:slice_units(input,start,end)})
+}
+priv fn hook_number(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=0u64||start>=end||end>input.len(){return .None}
+    let bytes=std.bytes.Bytes.with_capacity(end-start)
+    for i in start..end{let unit=input[i];if unit>127u16{return .None};bytes.push_byte(unit.to_u8())}
+    let raw=bytes.into_str() catch {std.Malformed{..}=>return .None}
+    let number=std.num.parse_f64(raw) catch {std.Malformed{..}=>return .None}
+    let bits=number.to_bits()
+    .Some(literal(.List{items:[.Text{units:[102u16,54u16,52u16]},.Integer{value:((bits>>48u64)&65535u64).to_i64()},.Integer{value:((bits>>32u64)&65535u64).to_i64()},.Integer{value:((bits>>16u64)&65535u64).to_i64()},.Integer{value:(bits&65535u64).to_i64()}]}))
+}
+priv fn hook_string(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=1u64||labels[0].name!=[118u16]||start+2u64>end||end>input.len(){return .None}
+    .Some(literal(.Text{units:slice_units(input,start+1u64,end-1u64)}))
+}
+priv fn hook_null(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=0u64{return .None}
+    .Some(literal(.Null))
+}
+priv fn hook_bool(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=0u64||end>input.len()||start>=end{return .None}
+    let first=input[start]
+    let value:i64=if first==116u16||first==84u16{1i64}else{0i64}
+    .Some(literal(.List{items:[.Text{units:[98u16,111u16,111u16,108u16]},.Integer{value}]}))
+}
+priv fn hook_space(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=0u64{return .None}
+    .Some(.Text{units:[]})
+}
+priv fn hook_reserved(input:Vec<u16>,position:u64,labels:Vec<NamedCapture>)->bool{
+    // ASCII bare_name guarantees JS uppercase has one-to-one code units here.
+    if labels.len()!=1u64||labels[0].name!=[110u16,97u16,109u16,101u16]{return true}
+    let .Text{units}=labels[0].value else {return true}
+    let upper=Vec.new<u16>()
+    for unit in units{upper.push(if unit>=97u16&&unit<=122u16{unit-32u16}else{unit})}
+    let words:Vec<Vec<u16>>=[[70u16,65u16,76u16,83u16,69u16],[78u16,85u16,76u16,76u16],[84u16,82u16,85u16,69u16],[65u16,78u16,68u16],[65u16,83u16],[66u16,69u16,84u16,87u16,69u16,69u16,78u16],[67u16,65u16,83u16,69u16],[69u16,76u16,83u16,69u16],[69u16,78u16,68u16],[73u16,76u16,73u16,75u16,69u16],[73u16,78u16],[73u16,83u16],[76u16,73u16,75u16,69u16],[78u16,79u16,84u16],[79u16,82u16],[82u16,76u16,73u16,75u16,69u16],[84u16,72u16,69u16,78u16],[87u16,72u16,69u16,78u16]]
+    for reserved in words{if upper==reserved{return true}}
+    false
+}
+
+priv fn is_value(value:Capture)->bool{
+    let .List{items}=value else {return false}
+    if items.len()!=2u64{return false}
+    let .Text{units}=items[0] else {return false}
+    units==[108u16,105u16,116u16,101u16,114u16,97u16,108u16]||units==[114u16,101u16,102u16]
+}
+priv fn one_value(move labels:Vec<NamedCapture>,name:Vec<u16>)->Option<Capture>{
+    if labels.len()!=1u64||labels[0].name!=name{return .None}
+    let v:Option<NamedCapture> = try labels.pop()
+    let .Some(item)=v else {return .None}
+    .Some(move item.value)
+}
+priv fn values_or_empty(move value:Capture)->Option<Capture>{
+    match value{
+        .Null=>.Some(.List{items:[]}),
+        .List{items}=>{
+            for item in items{if !is_value(item){return .None}}
+            .Some(.List{items:move items})
+        },
+        _=>.None,
+    }
+}
+// Inner repeated action has an inherited a and one owned next. The exact
+// Wode body returns next, but its lexical signature must include a.
+priv fn hook_values_tail(input:Vec<u16>,start:u64,end:u64,inherited:Vec<NamedCapture>,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if inherited.len()!=1u64||inherited[0].name!=[97u16]||!is_value(inherited[0].value){return .None}
+    let .Some(value)=one_value(move labels,[110u16,101u16,120u16,116u16]) else {return .None}
+    if !is_value(value){return .None}
+    .Some(move value)
+}
+priv fn hook_values_middle(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=2u64||labels[0].name!=[97u16]||labels[1].name!=[98u16]{return .None}
+    let tail:Option<NamedCapture> = try labels.pop()
+    let head:Option<NamedCapture> = try labels.pop()
+    let .Some(a)=head else {return .None}
+    let .Some(b)=tail else {return .None}
+    let .List{items}=b.value else {return .None}
+    if !is_value(a.value){return .None}
+    let result=Vec.new<Capture>()
+    result.push(move a.value)
+    for item in items{if !is_value(item){return .None};result.push(item.clone())}
+    // JS [] is truthy; Wode always returns [a,...b] on this path.
+    .Some(.List{items:move result})
+}
+priv fn hook_values(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(value)=one_value(move labels,[110u16,101u16,120u16,116u16]) else {return .None}
+    values_or_empty(move value)
+}
+priv fn hook_list(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(value)=one_value(move labels,[105u16,116u16,101u16,109u16,115u16]) else {return .None}
+    let .Some(items)=values_or_empty(move value) else {return .None}
+    .Some(.List{items:[.Text{units:[108u16,105u16,115u16,116u16]},move items]})
+}
+priv fn hook_function_call(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=2u64||labels[0].name!=[110u16,97u16,109u16,101u16]||labels[1].name!=[97u16,114u16,103u16,115u16]{return .None}
+    let args:Option<NamedCapture> = try labels.pop()
+    let name:Option<NamedCapture> = try labels.pop()
+    let .Some(a)=args else {return .None}
+    let .Some(n)=name else {return .None}
+    if !(n.value is .Text{..}){return .None}
+    let .Some(items)=values_or_empty(move a.value) else {return .None}
+    .Some(.List{items:[.Text{units:[102u16,117u16,110u16,99u16]},move n.value,move items]})
+}
+
+// Trusted semantics of the pinned Wode Expr closure. The tagged fixture
+// representation intentionally uses the existing Value/Values tags and
+// preserves expression tree ordering. These aren't public MiniQuery DTOs.
+priv fn tagged_text(units:Vec<u16>)->Capture {
+    .Text{units:units.clone()}
+}
+priv fn known_expr(value:Capture)->bool {
+    let .List{items}=value else {return false}
+    if items.len()<2u64 {return false}
+    let .Text{units}=items[0] else {return false}
+    if units==[108u16,105u16,116u16,101u16,114u16,97u16,108u16]||units==[114u16,101u16,102u16]||units==[108u16,105u16,115u16,116u16] {return items.len()==2u64}
+    if units==[102u16,117u16,110u16,99u16]||units==[108u16,111u16,103u16,105u16,99u16]||units==[117u16,110u16,97u16,114u16,121u16] {return items.len()==3u64}
+    if units==[99u16,111u16,109u16,112u16,97u16,114u16,101u16]||units==[98u16,105u16,110u16,97u16,114u16,121u16]||units==[99u16,97u16,115u16,101u16] {return items.len()==4u64}
+    false
+}
+priv fn captures(labels:Vec<NamedCapture>,names:Vec<Vec<u16>>)->Option<Vec<Capture>> {
+    if labels.len()!=names.len(){return .None}
+    let result=Vec.new<Capture>()
+    for i in 0u64..names.len(){
+        if labels[i].name!=names[i]{return .None}
+        result.push(labels[i].value.clone())
+    }
+    .Some(move result)
+}
+// Wode _op: flatten sequence once, filter null/empty whitespace,
+// join nonempty tokens with spaces, uppercase and normalize aliases.
+// The corresponding grammar only permits ASCII operator/keyword text.
+priv fn append_operator(mut out:Vec<u16>,value:Capture,depth:u64)->bool{
+    match value{
+        .Null=>true,
+        .Text{units}=>{
+            if units.len()==0u64{return true}
+            if out.len()>0u64{out.push(32u16)}
+            for unit in units{
+                if unit>127u16{return false}
+                out.push(if unit>=97u16&&unit<=122u16{unit-32u16}else{unit})
+            }
+            true
+        },
+        .List{items}=>{
+            if depth>=2u64{return false}
+            for item in items{if !append_operator(mut out,item,depth+1u64){return false}}
+            true
+        },
+        _=>false,
+    }
+}
+priv fn operator(value:Capture)->Option<Vec<u16>>{
+    let units=Vec.new<u16>()
+    if !append_operator(mut units,value,0u64)||units.len()==0u64{return .None}
+    if units==[33u16]{return .Some([78u16,79u16,84u16])}
+    if units==[38u16,38u16]{return .Some([65u16,78u16,68u16])}
+    if units==[124u16,124u16]{return .Some([79u16,82u16])}
+    if units==[61u16,61u16]||units==[61u16,61u16,61u16]{return .Some([61u16])}
+    .Some(move units)
+}
+priv fn comparison_right_value(op:Vec<u16>,move right:Capture)->Capture{
+    .List{items:[tagged_text([99u16,111u16,109u16,112u16,97u16,114u16,105u16,115u16,111u16,110u16,95u16,114u16,105u16,103u16,104u16,116u16]),tagged_text(op),move right]}
+}
+priv fn hook_comparison_right(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(values)=captures(labels,[[111u16,112u16],[114u16,105u16,103u16,104u16,116u16]]) else {return .None}
+    let .Some(op)=operator(values[0]) else {return .None}
+    if !known_expr(values[1]){return .None}
+    .Some(comparison_right_value(op,values[1].clone()))
+}
+priv fn hook_comparison_between(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(values)=captures(labels,[[111u16,112u16],[97u16],[98u16]]) else {return .None}
+    let .Some(op)=operator(values[0]) else {return .None}
+    if !is_value(values[1])||!is_value(values[2]){return .None}
+    let list=Capture.List{items:[tagged_text([108u16,105u16,115u16,116u16]),.List{items:[values[1].clone(),values[2].clone()]}]}
+    .Some(comparison_right_value(op,move list))
+}
+priv fn hook_comparison(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(values)=captures(labels,[[108u16,101u16,102u16,116u16],[114u16,105u16,103u16,104u16,116u16]]) else {return .None}
+    if !known_expr(values[0]){return .None}
+    if values[1] is .Null{return .Some(values[0].clone())}
+    let .List{items}=values[1] else {return .None}
+    if items.len()!=3u64{return .None}
+    let .Text{units}=items[0] else {return .None}
+    if units!=[99u16,111u16,109u16,112u16,97u16,114u16,105u16,115u16,111u16,110u16,95u16,114u16,105u16,103u16,104u16,116u16]||!(items[1] is .Text{..})||!known_expr(items[2]){return .None}
+    .Some(.List{items:[tagged_text([99u16,111u16,109u16,112u16,97u16,114u16,101u16]),items[1].clone(),values[0].clone(),items[2].clone()]})
+}
+priv fn hook_unary(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(values)=captures(labels,[[111u16,112u16],[101u16,120u16,112u16,114u16]]) else {return .None}
+    let .Some(op)=operator(values[0]) else {return .None}
+    if !known_expr(values[1]){return .None}
+    .Some(.List{items:[tagged_text([117u16,110u16,97u16,114u16,121u16]),tagged_text(op),values[1].clone()]})
+}
+priv fn chain_item(move left:Capture,op:Vec<u16>,move right:Capture)->Option<Capture>{
+    if !known_expr(left)||!known_expr(right){return .None}
+    if op==[65u16,78u16,68u16]||op==[79u16,82u16]||op==[88u16,79u16,82u16]{
+        // JS mutates left.exprs if left.op matches. Only a logic node
+        // can carry these op values in this precise grammar.
+        if left is .List{items}{
+            if items.len()==3u64&&items[0] is .Text{units:kind}&&kind==[108u16,111u16,103u16,105u16,99u16]{
+                if items[1] is .Text{units:prior}&&prior==op{
+                    let .List{items:children}=items[2] else {return .None}
+                    let next=children.clone()
+                    next.push(move right)
+                    return .Some(.List{items:[tagged_text([108u16,111u16,103u16,105u16,99u16]),tagged_text(op),.List{items:move next}]})
+                }
+            }
+        }
+        return .Some(.List{items:[tagged_text([108u16,111u16,103u16,105u16,99u16]),tagged_text(op),.List{items:[move left,move right]}]})
+    }
+    .Some(.List{items:[tagged_text([98u16,105u16,110u16,97u16,114u16,121u16]),tagged_text(op),move left,move right]})
+}
+priv fn hook_chain(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(values)=captures(labels,[[104u16,101u16,97u16,100u16],[116u16,97u16,105u16,108u16]]) else {return .None}
+    let left=values[0].clone()
+    if !known_expr(left){return .None}
+    let .List{items}=values[1] else {return .None}
+    for item in items{
+        let .List{items:parts}=item else {return .None}
+        if parts.len()!=4u64{return .None}
+        let .Some(op)=operator(parts[1]) else {return .None}
+        let .Some(next)=chain_item(move left,op,parts[3].clone()) else {return .None}
+        left=move next
+    }
+    .Some(move left)
+}
+priv fn hook_case_when(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(values)=captures(labels,[[119u16,104u16,101u16,110u16],[116u16,104u16,101u16,110u16]]) else {return .None}
+    if !known_expr(values[0])||!known_expr(values[1]){return .None}
+    .Some(.List{items:[tagged_text([119u16,104u16,101u16,110u16]),values[0].clone(),values[1].clone()]})
+}
+priv fn hook_case_else(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(value)=one_value(move labels,[101u16,120u16,112u16,114u16]) else {return .None}
+    if !known_expr(value){return .None}
+    .Some(.List{items:[tagged_text([69u16,76u16,83u16,69u16]),move value]})
+}
+priv fn hook_case(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(values)=captures(labels,[[99u16,111u16,110u16,100u16,105u16,116u16,105u16,111u16,110u16],[99u16,97u16,115u16,101u16,115u16],[101u16,108u16,101u16]]) else {return .None}
+    if !(values[0] is .Null)&&!known_expr(values[0]){return .None}
+    let .List{items}=values[1] else {return .None}
+    if items.len()==0u64{return .None}
+    for item in items{
+        let .List{items:parts}=item else {return .None}
+        if parts.len()!=3u64{return .None}
+        let .Text{units}=parts[0] else {return .None}
+        if units!=[119u16,104u16,101u16,110u16]||!known_expr(parts[1])||!known_expr(parts[2]){return .None}
+    }
+    let fallback=Capture.Undefined
+    if !(values[2] is .Null){
+        let .List{items:parts}=values[2] else {return .None}
+        if parts.len()!=2u64{return .None}
+        let .Text{units}=parts[0] else {return .None}
+        if units!=[69u16,76u16,83u16,69u16]||!known_expr(parts[1]){return .None}
+        fallback=parts[1].clone()
+    }
+    .Some(.List{items:[tagged_text([99u16,97u16,115u16,101u16]),values[0].clone(),values[1].clone(),move fallback]})
+}
+
+priv fn keyword_constant(labels:Vec<NamedCapture>,units:Vec<u16>)->Option<Capture>{
+    if labels.len()!=0u64{return .None}
+    .Some(tagged_text(units))
+}
+priv fn hook_keyword_case(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{keyword_constant(labels,[67u16,65u16,83u16,69u16])}
+priv fn hook_keyword_when(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{keyword_constant(labels,[87u16,72u16,69u16,78u16])}
+priv fn hook_keyword_then(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{keyword_constant(labels,[84u16,72u16,69u16,78u16])}
+priv fn hook_keyword_else(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{keyword_constant(labels,[69u16,76u16,83u16,69u16])}
+priv fn hook_keyword_end(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{keyword_constant(labels,[69u16,78u16,68u16])}
+priv fn hook_keyword_in(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{keyword_constant(labels,[73u16,78u16])}
+priv fn hook_keyword_is(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{keyword_constant(labels,[73u16,83u16])}
+priv fn hook_keyword_like(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{keyword_constant(labels,[76u16,73u16,75u16,69u16])}
+priv fn hook_keyword_between(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{keyword_constant(labels,[66u16,69u16,84u16,87u16,69u16,69u16,78u16])}
+priv fn hook_keyword_and(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{keyword_constant(labels,[65u16,78u16,68u16])}
+priv fn hook_keyword_not(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{keyword_constant(labels,[78u16,79u16,84u16])}
+priv fn hook_keyword_or(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{keyword_constant(labels,[79u16,82u16])}
+
+// AliasExpr extends the previously trusted Expr hooks. The local pluck
+// yields one alias name, not a sequence, and the optional alias is null.
+priv fn hook_alias(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(values)=captures(labels,[[101u16,120u16,112u16,114u16],[97u16,108u16,105u16,97u16,115u16]]) else {return .None}
+    if !known_expr(values[0]){return .None}
+    if values[1] is .Null{return .Some(values[0].clone())}
+    if !(values[1] is .Text{..}){return .None}
+    .Some(.List{items:[tagged_text([97u16,108u16,105u16,97u16,115u16]),values[0].clone(),values[1].clone()]})
+}
+priv fn hook_keyword_ilike(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    keyword_constant(labels,[73u16,76u16,73u16,75u16,69u16])
+}
+priv fn hook_keyword_rlike(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    keyword_constant(labels,[82u16,76u16,73u16,75u16,69u16])
+}
+priv fn hook_nonempty_space(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    keyword_constant(labels,[32u16])
+}

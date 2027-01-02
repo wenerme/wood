@@ -126,3 +126,16 @@ Native and freestanding WASM. This is not a full 53-rule semantic parser;
 Main/QueryExpr and the remaining independently scoped rule hooks still need
 actual end-to-end implementation and distinct oracles. Existing Expr and
 Values generated outputs remain byte-identical.
+
+
+The fixture-level generated implementation also includes the exact
+45-rule Main closure (44 for QueryExpr) and a separate exact 53-rule full
+grammar with 47 trusted lexical sites. Main and QueryExpr each execute 283
+inputs (242 accepted, 41 rejected), covering all 272 earlier Expr-start
+rows and wrapper-specific EOF and malformed input cases. The full grammar
+fixture executes 175 independent rows, including all eight alternate rules
+outside the Main closure; it preserves rule-native raw sequence output
+where no semantic action is defined. Both independent Native and
+freestanding WASM oracles pass. This is a meaningful grammar/semantics
+fixture milestone, not exhaustive equivalence, diagnostic parity, a
+production public typed AST or full evaluator/formatter replacement.
