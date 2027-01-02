@@ -50,7 +50,7 @@ test "configured catalog metadata distinguishes local instances and registered t
         assert run(["service","list","--details"],environment,local_catalog(),"local")? == 0u8
         let output=wood.cli.io.Capture.snapshot()
         assert std.bytes.to_str(output.stdout.view_of())? ==
-            "[\"retry\"]\n{\"context\":\"local\",\"backend\":\"local\",\"source\":\"local-catalog\",\"instances\":[{\"id\":\"retry\",\"type\":\"builtin.retry\",\"description\":\"Retry policy\",\"readOnly\":true}],\"types\":[{\"id\":\"builtin.retry\",\"description\":\"Retry policy\"}]}\n"
+            "[\"retry\"]\n{\"context\":\"local\",\"backend\":\"local\",\"source\":\"local-catalog\",\"instances\":[{\"id\":\"retry\",\"type\":\"builtin.retry\",\"description\":\"Retry policy\",\"readOnly\":true}],\"types\":[{\"id\":\"builtin.retry\",\"description\":\"Retry policy\",\"publicConfigSchema\":{\"type\":\"object\",\"properties\":{\"initial_ms\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":18446744073709551615},\"maximum_ms\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":18446744073709551615}},\"required\":[\"initial_ms\",\"maximum_ms\"],\"additionalProperties\":false}}]}\n"
         assert output.stderr.len()==0u64 && output.stdin_remaining==1u64
     }
 }
@@ -297,9 +297,9 @@ test "registered type list remains independent of configured instances and inclu
         assert run(["service","type","list","--query","missing"],environment,local_catalog(),"local")?==0u8
         assert run(["--context","invalid-name","service","type","list"],environment,local_catalog(),"local")?==0u8
         let captured=wood.cli.io.Capture.snapshot()
-        let expected=r#"[{"id":"builtin.retry","description":"Retry policy","hasPublicConfigSchema":false,"declaredMethodCount":1}]"#
+        let expected=r#"[{"id":"builtin.retry","description":"Retry policy","hasPublicConfigSchema":true,"declaredMethodCount":1}]"#
         expected.push("\n")
-        expected.push(r#"[{"id":"builtin.retry","description":"Retry policy","hasPublicConfigSchema":false,"declaredMethodCount":1}]"#)
+        expected.push(r#"[{"id":"builtin.retry","description":"Retry policy","hasPublicConfigSchema":true,"declaredMethodCount":1}]"#)
         expected.push("\n[]\n")
         expected.push(r#"[{"id":"remote","hasPublicConfigSchema":false}]"#)
         expected.push("\n")
@@ -391,4 +391,42 @@ test "registered public config sample validates with same static admission, no R
         assert captured.stdin_remaining==1u64
     }
     assert !service_executes_runtime(["service","type","validate-config","example","--input","-"],environment)
+}
+
+test "builtin retry config describes real typed host policy rather than delay input or stored settings" {
+    let schema=retry_config_schema()?
+    assert schema.encode()==r#"{"type":"object","properties":{"initial_ms":{"type":"integer","minimum":1,"maximum":18446744073709551615},"maximum_ms":{"type":"integer","minimum":1,"maximum":18446744073709551615}},"required":["initial_ms","maximum_ms"],"additionalProperties":false}"#
+    let config=std.json.Value.parse(r#"{"initial_ms":10,"maximum_ms":25}"#)?
+    wood.jsonschema.validate(schema,config,100000u64)?
+    let bounds=decode_retry_config(config)?
+    provide {Retry.Configured(bounds),wood.service.Runtime.LocalRetry} {
+        let result=wood.service.invoke_typed<DelayInput,DelayOutput>("retry","delay",DelayInput{attempt:2u64})?
+        assert result.delay_ms==25u64
+    }
+    provide {Retry.Standard,wood.service.Runtime.LocalRetry} {
+        let result=wood.service.invoke_typed<DelayInput,DelayOutput>("retry","delay",DelayInput{attempt:2u64})?
+        assert result.delay_ms==1000u64
+    }
+    let reversed=std.json.Value.parse(r#"{"initial_ms":25,"maximum_ms":10}"#)?
+    wood.jsonschema.validate(schema,reversed,100000u64)?
+    assert (try {let _=decode_retry_config(reversed)?;false} catch {wood.service.Error.InvalidInput=>true,_=>?})
+    let invalid=std.json.Value.parse(r#"{"initial_ms":0,"maximum_ms":25}"#)?
+    assert (try {let _=decode_retry_config(invalid)?;false} catch {wood.service.Error.InvalidInput=>true,_=>?})
+    let extra=std.json.Value.parse(r#"{"initial_ms":10,"maximum_ms":25,"attempt":0}"#)?
+    assert (try {let _=decode_retry_config(extra)?;false} catch {wood.service.Error.InvalidInput=>true,_=>?})
+}
+
+test "builtin retry configuration sample checks structural bounds without instantiating or changing policy" {
+    let environment=std.sys.EnvMap.from_in(.Exact,[])?
+    provide {wood.cli.io.Stdio.Buffered(catalog_buffer()),wood.config.Store.CatalogFixture,wood.service.Runtime.NoCatalogRuntime} {
+        assert run(["service","type","info","builtin.retry","--schema"],environment,local_catalog(),"local")?==0u8
+        assert run(["service","type","validate-config","builtin.retry","--input",r#"{"initial_ms":10,"maximum_ms":25}"#],environment,local_catalog(),"local")?==0u8
+        assert run(["service","type","validate-config","builtin.retry","--input",r#"{"initial_ms":0,"maximum_ms":25}"#],environment,local_catalog(),"local")?==2u8
+        let captured=wood.cli.io.Capture.snapshot()
+        let expected=r#"{"type":"object","properties":{"initial_ms":{"type":"integer","minimum":1,"maximum":18446744073709551615},"maximum_ms":{"type":"integer","minimum":1,"maximum":18446744073709551615}},"required":["initial_ms","maximum_ms"],"additionalProperties":false}"#
+        expected.push("\n{\"valid\":true}\n")
+        assert std.bytes.to_str(captured.stdout.view_of())?==expected
+        assert std.bytes.to_str(captured.stderr.view_of())?.contains("schema_mismatch")
+        assert captured.stdin_remaining==1u64
+    }
 }

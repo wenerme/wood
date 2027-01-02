@@ -23,6 +23,41 @@ pub layer Retry.Standard: Retry {
         DelayOutput { delay_ms: delay }
     }
 }
+/// Host-selected typed policy; the shipped CLI still chooses Standard.
+/// The layer never retries operations or sleeps; it only calculates delay.
+pub layer Retry.Configured(bounds:wood.retry.Bounds):Retry {
+    fn delay(input:DelayInput)->DelayOutput fails {wood.service.Error} {
+        let delay=wood.retry.delay_ms(bounds,input.attempt) catch {_=>fail .InvalidInput}
+        DelayOutput{delay_ms:delay}
+    }
+}
+
+/// Decode actual retry policy inputs, not the separate delay operation.
+/// Enforce the typed cross-field minimum/cap invariant independently of
+/// structural schema checking. The caller chooses the host layer explicitly.
+pub fn decode_retry_config(value:std.json.Value)->wood.retry.Bounds fails {wood.service.Error} {
+    let bounds=wood.service.decode_input<wood.retry.Bounds>(value)?
+    bounds.validate() catch {_=>fail .InvalidInput}
+    bounds
+}
+
+priv fn bound_retry_field(move schema:wood.jsonschema.Schema,name:str)->wood.jsonschema.Schema fails {wood.jsonschema.Error} {
+    let .Some(properties)=schema.keyword("properties") else {fail .ExpectedObject}
+    let nested=properties.get(name) catch {_=>fail .ExpectedObject}
+    let property=wood.jsonschema.Schema.from_value(nested)?
+    let minimum=wood.jsonschema.Schema.with_keyword(move property,"minimum",.Number{value:std.json.Number{text:"1"}})?
+    let maximum=wood.jsonschema.Schema.with_keyword(move minimum,"maximum",.Number{value:std.json.Number{text:std.text.show(std.u64.MAX)}})?
+    wood.jsonschema.Schema.with_property(move schema,name,move maximum)?
+}
+
+/// Compiler-derived closed Bounds schema, tightened to the actual numeric
+/// domain. Comparison between the fields remains a typed invariant.
+pub fn retry_config_schema()->wood.jsonschema.Schema fails {wood.jsonschema.Error} {
+    let schema=wood.jsonschema.Schema.from_type<wood.retry.Bounds>()?
+    let initial=bound_retry_field(move schema,"initial_ms")?
+    bound_retry_field(move initial,"maximum_ms")?
+}
+
 pub layer wood.service.Runtime.LocalRetry: wood.service.Runtime needs { Retry } {
     fn describe(name: str) -> wood.service.Schema fails { wood.service.Error } {
         if name != "retry" { fail .UnknownService }
@@ -42,8 +77,9 @@ pub fn local_catalog() -> wood.service.Catalog {
         .Some(value)=>.Some([move value]),
         .None=>.None,
     }
+    let config:Option<wood.jsonschema.Schema>=try retry_config_schema()
     wood.service.Catalog {
         instances: [wood.service.Instance { id: "retry", type_id: "builtin.retry", description: .Some("Retry policy"), read_only: true }]
-        types: [wood.service.ServiceType { id: "builtin.retry", description: .Some("Retry policy"), public_config_schema: .None, declared_operations:move declared }]
+        types: [wood.service.ServiceType { id: "builtin.retry", description: .Some("Retry policy"), public_config_schema:move config, declared_operations:move declared }]
     }
 }

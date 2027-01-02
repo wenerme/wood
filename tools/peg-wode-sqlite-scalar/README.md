@@ -46,7 +46,7 @@ numeric-error controls. Exact projected reference closure SHA-256
 `b8f80ea9075d7475193ae31b80fcd2ff0e6ae499c7aa35f454c2daa856cac1cd`, E_NULL
 closure `cf91dc1208de59b345e0d90d35cee24e1cbae2af7e2721af16ee07fd73426a6a`,
 JSON `62e57f71e1a21794f35a8a9eb80cb685fd39f78be52744dbe58ae99628abb647`,
-Blood `17090762d985d2f17568b506debb839f809a88fa48fad2c7b122524bed601f5d`.
+Blood `3a7793f686c09e50b21d5722cee258fcdb3006dbf003463df822197bdb61f4e3`.
 
 ```sh
 node tools/peg-wode-sqlite-scalar/oracle.mjs /path/to/pinned/wode /path/to/peggy --check
@@ -56,5 +56,27 @@ tools/peg-wode-sqlite-scalar/generate.sh /path/to/woody
 Actual Woody action-free generation admitted the exact two-rule E_NULL
 closure; two outputs byte-identical3,877 bytes SHA-256
 `8b896c994530b786dfb17f5e3743d51833ed61532f83a67f2f44cfedff360b57`.
-The scalar envelope, independent importing example and native tests are
-source-only pending pinned compiler, Native, and freestanding WASM checks.
+The scalar envelope and independent importing example are verified below.
+
+
+## Verified implementation receipt
+
+Exact Wood `a658c18548da665755830c9d5937f479eac623b1`, tree
+`0a8ca0d32a3ca6ee99bfcac9a4605b189932bbf7` plus this isolated overlay,
+pinned Blood 0.0.30: library and independent importer check/lint zero
+findings, Native lexical suite 23/23 including previous regressions and
+all 892×2=1,784 projected global scalar/location outcomes; the independently
+verified Peggy reference also checks the 892 exact E_NULL outcomes, totaling
+2,676 oracle checks. Native importing example 1/1 and actual release
+executable exit0. Only test/fixture lint/typo corrections, no runtime
+semantics changes. Null generated source and JSON oracle byte-identical on
+regeneration; Blood fixture updated only with explicit Copy annotation.
+`blood pkg lock` verified five external dependencies, original lock unchanged.
+
+Freestanding release `wasm32-unknown-unknown` export
+`wood.examples.sqlite_scalar.wood_sqlite_scalar_smoke` produced 57,464 bytes,
+SHA-256 `3e23c89116721d684bc40fe519b9a8ffd218c0ad61940817c528dfea7b94a800`.
+Actual Wasmtime and Node independently execute return1, module has zero
+imports. The only generated addition is the independent action-free null
+recognizer; all other processing is typed composition of existing portable
+lexical APIs. No SQL/clock/network execution or full parser claim.

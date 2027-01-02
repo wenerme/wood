@@ -929,6 +929,16 @@ This follows the separation of public configuration schema and provider
 validation in pinned [Wode ServiceOptionsSchema](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/runtime/types.ts).
 It validates only the supported JSON Schema subset, not provider-specific
 safeParse coercion/defaults, credentials, connectivity or permissions.
-It does not load, edit or save actual profile options. The built-in retry
-and synthetic remote type currently declare no public configuration schema;
-only a host-supplied type with an explicit schema can validate a sample.
+It does not load, edit or save actual profile options. The synthetic remote type still declares no public configuration schema.
+The built-in retry type now declares the real `wood.retry.Bounds` policy
+configuration, distinct from its delay operation input. The schema is
+derived from the closed Blood DTO and tightened to both numeric fields'
+actual positive u64 range. For example:
+`woctl service type validate-config builtin.retry --input '{"initial_ms":10,"maximum_ms":25}'`.
+A structural match is not a guarantee of a valid policy: the typed
+`decode_retry_config` boundary additionally enforces
+`maximum_ms >= initial_ms`. A host may then explicitly select
+`Retry.Configured(bounds)` with the local service layer. The shipped
+CLI still uses its existing fixed `Retry.Standard` policy; validation
+does not change or persist it. No retry scheduling, sleeping, transport,
+credential or runtime selection is added by this sample command.

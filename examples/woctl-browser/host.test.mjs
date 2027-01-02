@@ -26,6 +26,8 @@ test('native and freestanding WebAssembly execute the same Blood command definit
     ['service','type','info','builtin.retry'],
     ['service','type','info','builtin.retry','--schema'],
     ['service','type','validate-config','builtin.retry'],
+    ['service','type','validate-config','builtin.retry','--input','{"initial_ms":10,"maximum_ms":25}'],
+    ['service','type','validate-config','builtin.retry','--input','{"initial_ms":0,"maximum_ms":25}'],
     ['service','type','validate-config','missing'],
     ['service','type','info','builtin.retry','--methods'],
     ['service','type','validate','builtin.retry','delay','--input','{"attempt":3}'],
@@ -84,7 +86,8 @@ test('native and freestanding WebAssembly execute the same Blood command definit
   assert.equal(noType.exitCode,0);assert.deepEqual(JSON.parse(text(noType.stdout)),{context:'local',backend:'local',source:'local-catalog',instances:[],types:[]});
   const typeInfo=cli.run(['service','type','info','builtin.retry'],{env});
   assert.equal(typeInfo.exitCode,0);assert.equal(text(typeInfo.stderr),'');
-  assert.deepEqual(JSON.parse(text(typeInfo.stdout)),{id:'builtin.retry',description:'Retry policy'});
+  const retrySchema=JSON.parse('{"type":"object","properties":{"initial_ms":{"type":"integer","minimum":1,"maximum":18446744073709551615},"maximum_ms":{"type":"integer","minimum":1,"maximum":18446744073709551615}},"required":["initial_ms","maximum_ms"],"additionalProperties":false}');
+  assert.deepEqual(JSON.parse(text(typeInfo.stdout)),{id:'builtin.retry',description:'Retry policy',publicConfigSchema:retrySchema});
   const methods=cli.run(['service','type','info','builtin.retry','--methods'],{env});
   assert.equal(methods.exitCode,0);assert.equal(text(methods.stderr),'');
   const live=JSON.parse(text(cli.run(['service','describe','retry'],{env}).stdout));
@@ -107,10 +110,15 @@ test('native and freestanding WebAssembly execute the same Blood command definit
   assert.deepEqual(staticChecked.stderr,new Uint8Array(staticNative.stderr));
   const missingConfigValidation=cli.run(['service','type','validate-config','builtin.retry','--input','-'],{env,stdin:new Uint8Array([255])});
   assert.equal(missingConfigValidation.exitCode,2);assert.equal(text(missingConfigValidation.stdout),'');
-  assert.equal(text(missingConfigValidation.stderr),'service type has no public configuration schema\n');
-  const absentConfig=cli.run(['service','type','info','builtin.retry','--schema'],{env});
-  assert.equal(absentConfig.exitCode,2);assert.equal(text(absentConfig.stdout),'');
-  assert.equal(text(absentConfig.stderr),'service type has no public configuration schema\n');
+  assert.equal(text(missingConfigValidation.stderr),'invalid JSON input\n');
+  const configSchema=cli.run(['service','type','info','builtin.retry','--schema'],{env});
+  assert.equal(configSchema.exitCode,0);assert.deepEqual(JSON.parse(text(configSchema.stdout)),retrySchema);
+  const sampleConfig=Buffer.from('{"initial_ms":10,"maximum_ms":25}');
+  const configArgs=['service','type','validate-config','builtin.retry','--input','-'];
+  const guestConfig=cli.run(configArgs,{env,stdin:sampleConfig});
+  const nativeConfig=spawnSync(native,configArgs,{env,input:sampleConfig});
+  assert.equal(guestConfig.exitCode,0);assert.equal(nativeConfig.status,0);
+  assert.equal(text(guestConfig.stdout),'{"valid":true}\n');assert.deepEqual(guestConfig.stdout,new Uint8Array(nativeConfig.stdout));
   const outputArgs=['service','validate','retry','delay','--output','-'];
   const outputSample=Buffer.from('{"delay_ms":9007199254740993}');
   const checked=cli.run(outputArgs,{stdin:outputSample,env});

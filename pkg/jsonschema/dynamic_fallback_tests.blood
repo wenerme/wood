@@ -43,24 +43,6 @@ test "pinned dynamic reference static fallback and unique dynamic anchor cases" 
     dynamic_case(r#"{"$ref":"\u0023/$defs/integer","$dynamicRef":"\u0023atLeastFive","$defs":{"integer":{"type":"integer"},"atLeastFive":{"$dynamicAnchor":"atLeastFive","minimum":5}}}"#,r#"1"#,false)?
 }
 
-test "dynamic override paths explicitly refuse even before instance evaluation" {
-    // All seven remaining local modern groups require dynamic scope tracking.
-    for source in [
-        r#"{"$id":"https://test.json-schema.org/typical-dynamic-resolution/root","$ref":"list","$defs":{"foo":{"$dynamicAnchor":"items","type":"string"},"list":{"$id":"list","type":"array","items":{"$dynamicRef":"\u0023items"},"$defs":{"items":{"$comment":"This is only needed to satisfy the bookending requirement","$dynamicAnchor":"items"}}}}}"#,
-        r#"{"$id":"https://test.json-schema.org/dynamic-resolution-with-intermediate-scopes/root","$ref":"intermediate-scope","$defs":{"foo":{"$dynamicAnchor":"items","type":"string"},"intermediate-scope":{"$id":"intermediate-scope","$ref":"list"},"list":{"$id":"list","type":"array","items":{"$dynamicRef":"\u0023items"},"$defs":{"items":{"$comment":"This is only needed to satisfy the bookending requirement","$dynamicAnchor":"items"}}}}}"#,
-        r#"{"$id":"https://test.json-schema.org/dynamic-ref-leaving-dynamic-scope/main","if":{"$id":"first_scope","$defs":{"thingy":{"$comment":"this is first_scope\u0023thingy","$dynamicAnchor":"thingy","type":"number"}}},"then":{"$id":"second_scope","$ref":"start","$defs":{"thingy":{"$comment":"this is second_scope\u0023thingy, the final destination of the $dynamicRef","$dynamicAnchor":"thingy","type":"null"}}},"$defs":{"start":{"$comment":"this is the landing spot from $ref","$id":"start","$dynamicRef":"inner_scope\u0023thingy"},"thingy":{"$comment":"this is the first stop for the $dynamicRef","$id":"inner_scope","$dynamicAnchor":"thingy","type":"string"}}}"#,
-        r#"{"$id":"https://test.json-schema.org/dynamic-ref-skips-intermediate-resource/main","type":"object","properties":{"bar-item":{"$ref":"item"}},"$defs":{"bar":{"$id":"bar","type":"array","items":{"$ref":"item"},"$defs":{"item":{"$id":"item","type":"object","properties":{"content":{"$dynamicRef":"\u0023content"}},"$defs":{"defaultContent":{"$dynamicAnchor":"content","type":"integer"}}},"content":{"$dynamicAnchor":"content","type":"string"}}}}}"#,
-        r#"{"$id":"https://test.json-schema.org/dynamic-ref-avoids-root-of-each-schema/base","$ref":"first\u0023/$defs/stuff","$defs":{"first":{"$id":"first","$defs":{"stuff":{"$ref":"second\u0023/$defs/stuff"},"length":{"$comment":"unused, because there is no $dynamicAnchor here","maxLength":1}}},"second":{"$id":"second","$defs":{"stuff":{"$ref":"third\u0023/$defs/stuff"},"length":{"$dynamicAnchor":"length","maxLength":2}}},"third":{"$id":"third","$defs":{"stuff":{"$dynamicRef":"\u0023length"},"length":{"$dynamicAnchor":"length","maxLength":3}}}}}"#,
-        r#"{"$id":"https://test.json-schema.org/relative-dynamic-reference/root","$dynamicAnchor":"meta","type":"object","properties":{"foo":{"const":"pass"}},"$ref":"extended","$defs":{"extended":{"$id":"extended","$dynamicAnchor":"meta","type":"object","properties":{"bar":{"$ref":"bar"}}},"bar":{"$id":"bar","type":"object","properties":{"baz":{"$dynamicRef":"extended\u0023meta"}}}}}"#,
-        r#"{"$id":"https://test.json-schema.org/dynamic-ref-with-multiple-paths/main","if":{"properties":{"kindOfList":{"const":"numbers"}},"required":["kindOfList"]},"then":{"$ref":"numberList"},"else":{"$ref":"stringList"},"$defs":{"genericList":{"$id":"genericList","properties":{"list":{"items":{"$dynamicRef":"\u0023itemType"}}},"$defs":{"defaultItemType":{"$comment":"Only needed to satisfy bookending requirement","$dynamicAnchor":"itemType"}}},"numberList":{"$id":"numberList","$defs":{"itemType":{"$dynamicAnchor":"itemType","type":"number"}},"$ref":"genericList"},"stringList":{"$id":"stringList","$defs":{"itemType":{"$dynamicAnchor":"itemType","type":"string"}},"$ref":"genericList"}}}"#,
-    ] {
-        let refused=try {check_schema(Schema.parse(source)?,1000000u64)?;false} catch {
-            ValidationError.Unsupported{schema_path}=>schema_path.ends_with("/$$dynamicRef"),_=>?,
-        }
-        assert refused
-    }
-}
-
 test "static fallback annotations union both reference keywords and retain unknown member diagnostics" {
     dynamic_case(r#"{"$defs":{"a":{"properties":{"a":true}},"b":{"$dynamicAnchor":"b","properties":{"b":true}}},"$ref":"\u0023/$defs/a","$dynamicRef":"\u0023b","unevaluatedProperties":false}"#,r#"{"a":1,"b":2}"#,true)?
     dynamic_case(r#"{"$defs":{"a":{"properties":{"a":true}},"b":{"$dynamicAnchor":"b","properties":{"b":true}}},"$ref":"\u0023/$defs/a","$dynamicRef":"\u0023b","unevaluatedProperties":false}"#,r#"{"a":1,"b":2,"c":3}"#,false)?
@@ -86,10 +68,8 @@ test "dynamic anchor malformed and missing targets and static namespace collisio
         assert invalid
     }
     let hidden=Schema.parse(r#"{"$id":"https://example.invalid/base","$defs":{"a":{"$dynamicAnchor":"node"},"b":{"$id":"b","$dynamicAnchor":"node","$dynamicRef":"\u0023node"}},"anyOf":[true,false]}"#)?
-    let refused=try {check_schema(hidden,100000u64)?;false} catch {
-        ValidationError.Unsupported{schema_path}=>schema_path=="/$$defs/b/$$dynamicRef",_=>?,
-    }
-    assert refused
+    check_schema(hidden,100000u64)?
+    validate(hidden,.Null,100000u64)?
     let external=Schema.parse(r#"{"$dynamicRef":"https://example.invalid/other\u0023node"}"#)?
     let no_retrieval=try {check_schema(external,100000u64)?;false} catch {ValidationError.Unsupported{..}=>true,_=>?}
     assert no_retrieval

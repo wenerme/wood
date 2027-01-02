@@ -1,0 +1,21 @@
+namespace wood.examples.search_typed
+
+priv struct OptimizeExpected{input:wood.lang.search.Query,expected:wood.lang.search.Query}
+priv fn optimize_golden_cases()->bool{
+    let count=0u64
+    for group in 0u64..optimize_expected_groups(){
+        let expected:Result<Vec<OptimizeExpected>,wood.lang.search.ValueError> =try optimize_expected_cases(group)
+        let .Ok{value:cases}=expected else{return false}
+        for c in cases{
+            let actual:Result<wood.lang.search.Query,wood.lang.search.OptimizeError> =try wood.lang.search.optimize(c.input,wood.lang.search.OptimizeLimits.defaults())
+            let .Ok{value}=actual else{return false}
+            if !same_exprs(c.expected.items,value.items){return false}
+            let again:Result<wood.lang.search.Query,wood.lang.search.OptimizeError> =try wood.lang.search.optimize(value,wood.lang.search.OptimizeLimits.defaults())
+            let .Ok{value:twice}=again else{return false}
+            if !same_exprs(value.items,twice.items){return false}
+            count=count+1u64
+        }
+    }
+    count==optimize_expected_count()
+}
+test "exact pinned Wode fixed-point Search optimizer and idempotence oracle"{assert optimize_golden_cases()}

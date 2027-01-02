@@ -1,7 +1,7 @@
 namespace wood.jsonschema
 
 // Self-contained JSON Pointer and static named-anchor references through
-// admitted schema locations and exact static absolute resource IDs. No dynamic scopes or external data.
+// admitted schema locations and exact static absolute resource IDs. No external data.
 priv struct LocalReference {
     pub tokens: Vec<str>
     pub target_path: str
@@ -165,17 +165,29 @@ priv fn resolve_reference_target(
 }
 // Static named anchors resolve to a canonical root-relative pointer.
 // No extra target cloning, resource loading or evaluation occurs here.
-priv fn canonical_local_reference(root:std.json.Value,move reference:LocalReference,ref_path:str,
+priv fn canonical_local_reference(root:std.json.Value,scope:DynamicScope,move reference:LocalReference,ref_path:str,
     depth:u64,mut budget:u64,
 )->LocalReference fails {ValidationError} {
     if reference.anchor is .Some(name) {
-        let target=if reference.resource is .Some(scope){
-            locate_anchor(root,name,ref_path,scope,depth,mut budget)?
+        let target=if reference.resource is .Some(initial_resource){
+            locate_anchor(root,name,ref_path,initial_resource,depth,mut budget)?
         } else {
             locate_anchor(root,name,ref_path,StaticResource{path:"",identity:""},depth,mut budget)?
         }
-        if reference.dynamic&&target.dynamic {
-            prove_unique_dynamic_anchor(root,name,ref_path,depth,mut budget)?
+        // Preflight supplies a disabled scope and checks only the required
+        // initial static target. During evaluation a matching named dynamic
+        // anchor may be replaced by the outermost active resource's anchor.
+        if reference.dynamic&&target.dynamic&&scope.enabled {
+            for i in 0u64..scope.resources.len(){
+                let resource=scope.resources.get(i)
+                let candidate=find_anchor(root,name,ref_path,resource,depth,mut budget)?
+                if candidate is .Some(anchor) {
+                    if anchor.dynamic {
+                        spend(mut budget,anchor.path.len()+1u64)?
+                        return parse_pointer_fragment(anchor.path,ref_path,mut budget)?
+                    }
+                }
+            }
         }
         spend(mut budget,target.path.len()+1u64)?
         return parse_pointer_fragment(target.path,ref_path,mut budget)?
@@ -192,18 +204,19 @@ priv fn canonical_local_reference(root:std.json.Value,move reference:LocalRefere
     move reference
 }
 
-priv fn resolve_local_reference(root:std.json.Value,move reference:LocalReference,ref_path:str,
+priv fn resolve_local_reference(root:std.json.Value,scope:DynamicScope,move reference:LocalReference,ref_path:str,
     instance:std.json.Value,instance_path:str,depth:u64,check_only:bool,mut budget:u64,
 )->Option<Nonmatch> fails {ValidationError} {
-    let canonical=canonical_local_reference(root,move reference,ref_path,depth,mut budget)?
+    let canonical=canonical_local_reference(root,scope,move reference,ref_path,depth,mut budget)?
     let resolved_depth=depth
     let target=resolve_reference_target(root,canonical,0u64,ref_path,mut resolved_depth,mut budget)?
     if check_only{return .None}
-    evaluate_at(root,target,instance,canonical.target_path,instance_path,resolved_depth+1u64,mut budget)?
+    evaluate_at(root,scope,target,instance,canonical.target_path,instance_path,resolved_depth+1u64,mut budget)?
 }
 
 priv fn check_target(root:std.json.Value,move reference:LocalReference,path:str,mut budget:u64) fails {ValidationError} {
-    let _=resolve_local_reference(root,move reference,path,.Null,"",0u64,true,mut budget)?
+    let scope=DynamicScope{enabled:false,resources:Vec.new<StaticResource>()}
+    let _=resolve_local_reference(root,scope,move reference,path,.Null,"",0u64,true,mut budget)?
 }
 
 priv fn parse_reference_keyword(root:std.json.Value,raw:std.json.Value,path:str,keyword:str,depth:u64,mut budget:u64)->LocalReference fails {ValidationError} {

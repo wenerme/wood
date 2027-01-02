@@ -1,6 +1,7 @@
 namespace wood.retry
 
-@derive(Copy)
+@derive(Copy,std.Json,std.JsonSchema)
+@std.Json(deny_unknown_fields)
 pub struct Bounds {
     pub initial_ms: u64
     pub maximum_ms: u64
@@ -11,11 +12,15 @@ pub enum Error {
     InvalidBounds
 }
 
+/// The cross-field invariant is not expressible by the portable JSON
+/// Schema subset. Reuse it at typed configuration and execution boundaries.
+pub fn Bounds.validate(bounds:Bounds) fails {Error} {
+    if bounds.initial_ms==0 || bounds.maximum_ms<bounds.initial_ms {fail .InvalidBounds}
+}
+
 // Attempt 0 uses initial_ms. Double without overflowing; cap early.
 pub fn delay_ms(bounds: Bounds, attempt: u64) -> u64 fails { Error } {
-    if bounds.initial_ms == 0 || bounds.maximum_ms < bounds.initial_ms {
-        fail .InvalidBounds
-    }
+    bounds.validate()?
     let delay = bounds.initial_ms
     let remaining = attempt
     while remaining > 0 && delay < bounds.maximum_ms {

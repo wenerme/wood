@@ -1,0 +1,41 @@
+namespace wood.jsonschema
+
+// Path-local ordered resources, outermost first. No global mutable
+// traversal state: a sibling evaluation or failed conditional receives
+// the original parent scope. Static-only schemas use an empty disabled
+// scope and retain their previous logical work charges.
+priv struct DynamicScope {
+    pub enabled:bool
+    pub resources:Vec<StaticResource>
+}
+
+priv fn enter_dynamic_scope(root:std.json.Value,parent:DynamicScope,sp:str,depth:u64,mut budget:u64)->DynamicScope fails {ValidationError} {
+    let resources=Vec.new<StaticResource>()
+    if !parent.enabled{return DynamicScope{enabled:false,resources:move resources}}
+    if depth>128u64{fail .Limit}
+    // The existing static scope finder accepts a descendant schema
+    // keyword path; append a synthetic member to include the current
+    // schema itself. A direct reference to a nested resource jumps to
+    // its nearest lexical resource, not the physical ancestors skipped.
+    let path=anchor_child_path(sp,"$$id",mut budget)?
+    let active=nearest_static_resource(root,path,depth,mut budget)?
+    // Copy charged scope entries only for dynamic documents. The
+    // evaluation depth cap bounds the number of active resource entries.
+    for i in 0u64..parent.resources.len(){
+        let prior=parent.resources.get(i)
+        spend(mut budget,prior.path.len()+prior.identity.len()+1u64)?
+        resources.push(StaticResource{path:prior.path.clone(),identity:prior.identity.clone()})
+    }
+    let append=true
+    if resources.len()>0u64 {
+        let last=resources.get(resources.len()-1u64)
+        spend(mut budget,last.path.len()+active.path.len()+1u64)?
+        append=last.path!=active.path
+    }
+    if append {
+        if resources.len()>=129u64{fail .Limit}
+        spend(mut budget,active.path.len()+active.identity.len()+1u64)?
+        resources.push(move active)
+    }
+    DynamicScope{enabled:true,resources:move resources}
+}

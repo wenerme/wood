@@ -7,11 +7,13 @@ priv fn dynamic_fallback_fixture()->bool fails {std.json.Bad,wood.jsonschema.Err
     let invalid=try {wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"{"a":1,"b":2,"c":3}"#)?,100000u64)?;false} catch {
         wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,..}=>instance_path=="/c"&&schema_path=="/unevaluatedProperties",_=>?,
     }
-    let ambiguous=wood.jsonschema.Schema.parse(r#"{"$id":"https://example.invalid/base","$dynamicAnchor":"node","$ref":"child","$defs":{"child":{"$id":"child","$dynamicAnchor":"node","$dynamicRef":"\u0023node"}}}"#)?
-    let refused=try {wood.jsonschema.check_schema(ambiguous,100000u64)?;false} catch {
-        wood.jsonschema.ValidationError.Unsupported{schema_path}=>schema_path=="/$$defs/child/$$dynamicRef",_=>?,
+    let override=wood.jsonschema.Schema.parse(r#"{"$id":"https://example.invalid/root","$defs":{"override":{"$dynamicAnchor":"selected","properties":{"outer":true}},"branch":{"$id":"branch","$dynamicRef":"\u0023selected","$defs":{"default":{"$dynamicAnchor":"selected","properties":{"inner":true}}}}},"$ref":"branch","unevaluatedProperties":false}"#)?
+    let prepared_override=wood.jsonschema.prepare_schema(move override,100000u64)?
+    wood.jsonschema.validate_prepared(prepared_override,std.json.Value.parse(r#"{"outer":1}"#)?,100000u64)?
+    let overridden=try {wood.jsonschema.validate_prepared(prepared_override,std.json.Value.parse(r#"{"inner":1}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,..}=>instance_path=="/inner"&&schema_path=="/unevaluatedProperties",_=>?,
     }
-    invalid&&refused
+    invalid&&overridden
 }
 
-test "portable static dynamic-reference fallback and refusal" {assert dynamic_fallback_fixture()?}
+test "portable static fallback and dynamic resource override" {assert dynamic_fallback_fixture()?}

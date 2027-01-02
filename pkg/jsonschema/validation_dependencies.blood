@@ -19,12 +19,12 @@ priv fn preflight_dependent_required(raw:std.json.Value,path:str,mut budget:u64)
     }
 }
 
-priv fn preflight_dependent_schemas(root:std.json.Value,raw:std.json.Value,path:str,mut budget:u64) fails {ValidationError} {
+priv fn preflight_dependent_schemas(root:std.json.Value,raw:std.json.Value,path:str,mut uses_dynamic:bool,mut budget:u64) fails {ValidationError} {
     let .Object{keys,values}=raw else {fail .InvalidSchema{schema_path:path.clone()}}
     for i in 0u64..keys.len() {
         let trigger=keys.get(i)
         spend(mut budget,trigger.len()+1u64)?
-        preflight(root,values.get(i),pointer(path,trigger),mut budget)?
+        preflight(root,values.get(i),pointer(path,trigger),mut uses_dynamic,mut budget)?
     }
 }
 
@@ -53,7 +53,7 @@ priv fn evaluate_dependent_required(raw:std.json.Value,value:std.json.Value,sp:s
     .None
 }
 
-priv fn evaluate_dependent_schemas(root:std.json.Value,raw:std.json.Value,value:std.json.Value,sp:str,ip:str,depth:u64,mut budget:u64)->Option<Nonmatch> fails {ValidationError} {
+priv fn evaluate_dependent_schemas(root:std.json.Value,scope:DynamicScope,raw:std.json.Value,value:std.json.Value,sp:str,ip:str,depth:u64,mut budget:u64)->Option<Nonmatch> fails {ValidationError} {
     if !value.is_object(){return .None}
     let .Object{keys,values}=raw else {fail .InvalidSchema{schema_path:sp.clone()}}
     for i in 0u64..keys.len() {
@@ -63,7 +63,7 @@ priv fn evaluate_dependent_schemas(root:std.json.Value,raw:std.json.Value,value:
         if value.get_view(trigger).is_some() {
             // Apply the dependent subschema to the entire same object, not
             // the member's value. No synthetic object or annotation merge.
-            if evaluate_at(root,values.get(i),value,pointer(sp,trigger),ip,depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
+            if evaluate_at(root,scope,values.get(i),value,pointer(sp,trigger),ip,depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
         }
     }
     .None

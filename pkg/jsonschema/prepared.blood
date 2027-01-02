@@ -11,14 +11,15 @@ namespace wood.jsonschema
 pub struct PreparedSchema {
     priv schema: Schema
     priv admission_work: u64
+    priv uses_dynamic:bool
 }
 
 /// Prepare the whole schema against the supported bounded structural subset.
 /// No provider, authorization or execution policy is inferred.
 pub fn prepare_schema(move schema: Schema, work_limit: u64) -> PreparedSchema fails { ValidationError } {
     let remaining=work_limit
-    admit_schema(schema,mut remaining)?
-    PreparedSchema{schema:move schema,admission_work:work_limit-remaining}
+    let uses_dynamic=admit_schema(schema,mut remaining)?
+    PreparedSchema{schema:move schema,admission_work:work_limit-remaining,uses_dynamic}
 }
 
 /// Logical admission work units, not time, allocations or byte size.
@@ -40,7 +41,7 @@ pub fn validate_prepared(prepared:PreparedSchema,instance:std.json.Value,work_li
     let budget=work_limit
     spend(mut budget,prepared.admission_work)?
     admit_dom(instance,"",false,0u64,mut budget)?
-    evaluate_instance(prepared.schema,instance,mut budget)?
+    evaluate_instance(prepared.schema,instance,prepared.uses_dynamic,mut budget)?
 }
 
 /// Selectively combine with an already admitted instance. The original
@@ -49,5 +50,5 @@ pub fn validate_prepared(prepared:PreparedSchema,instance:std.json.Value,work_li
 pub fn validate_prepared_admitted(prepared:PreparedSchema,instance:AdmittedInstance) fails {ValidationError} {
     let budget=instance.remaining
     spend(mut budget,prepared.admission_work)?
-    evaluate_instance(prepared.schema,instance.value,mut budget)?
+    evaluate_instance(prepared.schema,instance.value,prepared.uses_dynamic,mut budget)?
 }

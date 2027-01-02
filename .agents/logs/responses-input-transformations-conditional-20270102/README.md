@@ -18,3 +18,12 @@ are metadata, not permission or instructions.
 Response.blood base includes verified pending ToolUsage overlay and must be
 integrated after that slice. Conditional canonical inventory coverage 13
 sites/26 dimensions; no Blood compiler yet.
+
+Verified exact candidate bbb03279 (tree fd6f22d0), 5 frozen dependencies,
+scoped/full workspace check pass, lint zero, uncached native 199/199.
+Actual freestanding Wasmtime invoke returned 1, zero imports, 833439
+bytes (gzip 243880), SHA256
+300fc1f9aa9c6062098504f7c43719708661ea84f52a096e546cac73991860cc.
+Actual merged ledger passes 13 sites/26 prior-unassessed dimensions
+against 8695 canonical targets. Test-only needless clone removed; latest
+overlay includes correction, source snapshot stable from native through WASM.

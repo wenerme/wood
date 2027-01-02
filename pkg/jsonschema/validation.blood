@@ -71,7 +71,7 @@ priv fn type_matches(v: std.json.Value, name: str) -> bool fails { ValidationErr
         _ => false,
     }
 }
-priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget: u64) fails { ValidationError } {
+priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut uses_dynamic:bool,mut budget: u64) fails { ValidationError } {
     spend(mut budget,1u64)?
     if v.is_bool() { return }
     let .Object{keys,values}=v else { fail .InvalidSchema{schema_path:path.clone()} }
@@ -96,9 +96,9 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
             },
             "properties" => {
                 let .Object{keys:ks,values:vs}=x else { fail .InvalidSchema{schema_path:p} }
-                for j in 0u64..ks.len() {preflight(root,vs.get(j),pointer(p,ks.get(j)),mut budget)?}
+                for j in 0u64..ks.len() {preflight(root,vs.get(j),pointer(p,ks.get(j)),mut uses_dynamic,mut budget)?}
             },
-            "patternProperties" => preflight_pattern_properties(root,x,p,mut budget)?,
+            "patternProperties" => preflight_pattern_properties(root,x,p,mut uses_dynamic,mut budget)?,
             "required" => {
                 let .List{items}=x else { fail .InvalidSchema{schema_path:p} }
                 let seen=std.Map.new<str,bool>()
@@ -110,14 +110,14 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
                 }
             },
             "dependentRequired" => preflight_dependent_required(x,p,mut budget)?,
-            "dependentSchemas" => preflight_dependent_schemas(root,x,p,mut budget)?,
-            "prefixItems" => preflight_choices(root,x,p,mut budget)?,
-            "items" => preflight(root,x,p,mut budget)?,
-            "contains" => preflight(root,x,p,mut budget)?,
-            "unevaluatedItems" => preflight_local_unevaluated(root,v,x,path,p,mut budget)?,
-            "additionalProperties" => preflight(root,x,p,mut budget)?,
-            "unevaluatedProperties" => preflight_local_unevaluated(root,v,x,path,p,mut budget)?,
-            "propertyNames" => preflight(root,x,p,mut budget)?,
+            "dependentSchemas" => preflight_dependent_schemas(root,x,p,mut uses_dynamic,mut budget)?,
+            "prefixItems" => preflight_choices(root,x,p,mut uses_dynamic,mut budget)?,
+            "items" => preflight(root,x,p,mut uses_dynamic,mut budget)?,
+            "contains" => preflight(root,x,p,mut uses_dynamic,mut budget)?,
+            "unevaluatedItems" => preflight_local_unevaluated(root,v,x,path,p,mut uses_dynamic,mut budget)?,
+            "additionalProperties" => preflight(root,x,p,mut uses_dynamic,mut budget)?,
+            "unevaluatedProperties" => preflight_local_unevaluated(root,v,x,path,p,mut uses_dynamic,mut budget)?,
+            "propertyNames" => preflight(root,x,p,mut uses_dynamic,mut budget)?,
             "minimum" | "maximum" | "exclusiveMinimum" | "exclusiveMaximum" => {
                 if !(x is .Number{..}) {fail .InvalidSchema{schema_path:p}}
             },
@@ -139,11 +139,11 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
                 if !(x is .List{..}) {fail .InvalidSchema{schema_path:p}}
             },
             "const" => {},
-            "allOf" => preflight_choices(root,x,p,mut budget)?,
-            "anyOf" => preflight_choices(root,x,p,mut budget)?,
-            "oneOf" => preflight_choices(root,x,p,mut budget)?,
-            "not" => preflight(root,x,p,mut budget)?,
-            "if" | "then" | "else" => preflight(root,x,p,mut budget)?,
+            "allOf" => preflight_choices(root,x,p,mut uses_dynamic,mut budget)?,
+            "anyOf" => preflight_choices(root,x,p,mut uses_dynamic,mut budget)?,
+            "oneOf" => preflight_choices(root,x,p,mut uses_dynamic,mut budget)?,
+            "not" => preflight(root,x,p,mut uses_dynamic,mut budget)?,
+            "if" | "then" | "else" => preflight(root,x,p,mut uses_dynamic,mut budget)?,
             "$$schema" => {
                 if !path.is_empty() {fail .Unsupported{schema_path:p}}
                 let .Str{value:dialect}=x else {fail .InvalidSchema{schema_path:p}}
@@ -157,7 +157,7 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
                 // Definitions may appear at any admitted schema location.
                 // Without resource IDs every ref remains relative to root.
                 let .Object{keys:ks,values:vs}=x else {fail .InvalidSchema{schema_path:p}}
-                for j in 0u64..ks.len() {preflight(root,vs.get(j),pointer(p,ks.get(j)),mut budget)?}
+                for j in 0u64..ks.len() {preflight(root,vs.get(j),pointer(p,ks.get(j)),mut uses_dynamic,mut budget)?}
             },
             "$$anchor" | "$$dynamicAnchor" => {
                 let .Str{value:name}=x else {fail .InvalidSchema{schema_path:p}}
@@ -167,13 +167,14 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
                 let _=locate_anchor(root,name,p,scope,0u64,mut budget)?
             },
             "$$ref" | "$$dynamicRef" => {
+                if k=="$$dynamicRef"{uses_dynamic=true}
                 let reference=parse_reference_keyword(root,x,p,k,0u64,mut budget)?
                 check_target(root,move reference,p,mut budget)?
             },
             "contentEncoding" | "contentMediaType" => {
                 if !(x is .Str{..}) {fail .InvalidSchema{schema_path:p}}
             },
-            "contentSchema" => preflight(root,x,p,mut budget)?,
+            "contentSchema" => preflight(root,x,p,mut uses_dynamic,mut budget)?,
             // Format is annotation-only in the default 2020-12 dialect.
             // Do not perform format checking, lookups, parsing or coercion.
             "pattern" => preflight_pattern(x,p,mut budget)?,
@@ -192,11 +193,11 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
     }
 }
 
-priv fn preflight_choices(root:std.json.Value,value: std.json.Value, path: str, mut budget: u64) fails {ValidationError} {
+priv fn preflight_choices(root:std.json.Value,value: std.json.Value, path: str, mut uses_dynamic:bool,mut budget: u64) fails {ValidationError} {
     let .List{items}=value else {fail .InvalidSchema{schema_path:path.clone()}}
     if items.len()==0u64 {fail .InvalidSchema{schema_path:path.clone()}}
     for i in 0u64..items.len() {
-        preflight(root,items.get(i),pointer(path,std.text.show(i)),mut budget)?
+        preflight(root,items.get(i),pointer(path,std.text.show(i)),mut uses_dynamic,mut budget)?
     }
 }
 
@@ -253,13 +254,14 @@ priv fn mismatch(instance_path: str, schema_path: str, keyword: str) -> Option<N
     .Some(Nonmatch{instance_path:instance_path.clone(),schema_path:schema_path.clone(),keyword:keyword.clone()})
 }
 priv fn evaluate(schema: std.json.Value, value: std.json.Value, sp: str, ip: str, mut budget: u64) -> Option<Nonmatch> fails { ValidationError } {
-    evaluate_at(schema,schema,value,sp,ip,0u64,mut budget)?
+    evaluate_at(schema,DynamicScope{enabled:false,resources:Vec.new<StaticResource>()},schema,value,sp,ip,0u64,mut budget)?
 }
-priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Value,sp:str,ip:str,depth:u64,mut budget:u64)->Option<Nonmatch> fails {ValidationError} {
+priv fn evaluate_at(root:std.json.Value,parent_scope:DynamicScope,schema:std.json.Value,value:std.json.Value,sp:str,ip:str,depth:u64,mut budget:u64)->Option<Nonmatch> fails {ValidationError} {
     // DOM admission bounds tree depth, but traversing ref edges is not a
     // DOM descent. Limit total evaluation recursion independently.
     if depth>128u64 {fail .Limit}
     spend(mut budget,1u64)?
+    let scope=enter_dynamic_scope(root,parent_scope,sp,depth,mut budget)?
     if schema is .Bool{value:allowed} {
         if !allowed {return mismatch(ip,sp,"false")}
         return .None
@@ -304,13 +306,13 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                         for j in 0u64..props.len() {
                             let name=props.get(j)
                             lookup_cost(value,name,mut budget)?
-                            if value.get_view(name) is .Some(member) {if evaluate_at(root,schemas.get(j),member,pointer(p,name),pointer(ip,name),depth+1u64,mut budget)? is .Some(f) {return .Some(f)}}
+                            if value.get_view(name) is .Some(member) {if evaluate_at(root,scope,schemas.get(j),member,pointer(p,name),pointer(ip,name),depth+1u64,mut budget)? is .Some(f) {return .Some(f)}}
                         }
                     }
                 }
             },
             "patternProperties" => {
-                if evaluate_pattern_properties(root,x,value,p,ip,depth,mut budget)? is .Some(f){return .Some(f)}
+                if evaluate_pattern_properties(root,scope,x,value,p,ip,depth,mut budget)? is .Some(f){return .Some(f)}
             },
             "additionalProperties" => {
                 if value is .Object{keys:instance_keys,values:instance_values} {
@@ -329,7 +331,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                         }
                         if !known {
                             if x is .Bool{value:false} { return mismatch(pointer(ip,name),p,k) }
-                            if evaluate_at(root,x,instance_values.get(j),p,pointer(ip,name),depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
+                            if evaluate_at(root,scope,x,instance_values.get(j),p,pointer(ip,name),depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
                         }
                     }
                 }
@@ -343,7 +345,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                         // evaluating the ordinary subschema with the shared budget.
                         spend(mut budget,name.len()+1u64)?
                         let key_value:std.json.Value=.Str{value:name.clone()}
-                        if evaluate_at(root,x,key_value,p,pointer(ip,name),depth+1u64,mut budget)? is .Some(f) {
+                        if evaluate_at(root,scope,x,key_value,p,pointer(ip,name),depth+1u64,mut budget)? is .Some(f) {
                             return .Some(f)
                         }
                     }
@@ -354,7 +356,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
             },
             "dependentSchemas" => {
                 has_dependencies=true
-                if evaluate_dependent_schemas(root,x,value,p,ip,depth,mut budget)? is .Some(f) {return .Some(f)}
+                if evaluate_dependent_schemas(root,scope,x,value,p,ip,depth,mut budget)? is .Some(f) {return .Some(f)}
             },
             "prefixItems" => {
                 if value is .List{items} {
@@ -362,7 +364,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                         let count=if items.len()<prefix.len(){items.len()}else{prefix.len()}
                         for j in 0u64..count {
                             let index=std.text.show(j)
-                            if evaluate_at(root,prefix.get(j),items.get(j),pointer(p,index),pointer(ip,index),depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
+                            if evaluate_at(root,scope,prefix.get(j),items.get(j),pointer(p,index),pointer(ip,index),depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
                         }
                     }
                 }
@@ -379,13 +381,13 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                     }
                     if start<items.len() {
                         for j in start..items.len() {
-                            if evaluate_at(root,x,items.get(j),p,pointer(ip,std.text.show(j)),depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
+                            if evaluate_at(root,scope,x,items.get(j),p,pointer(ip,std.text.show(j)),depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
                         }
                     }
                 }
             },
             "contains" => {
-                if evaluate_contains(root,schema,x,value,sp,ip,depth,mut budget)? is .Some(f) {
+                if evaluate_contains(root,scope,schema,x,value,sp,ip,depth,mut budget)? is .Some(f) {
                     return .Some(f)
                 }
             },
@@ -442,7 +444,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                 // Keep the first failing child's more precise diagnostic.
                 if x is .List{items} {
                     for j in 0u64..items.len() {
-                        if evaluate_at(root,items.get(j),value,pointer(p,std.text.show(j)),ip,depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
+                        if evaluate_at(root,scope,items.get(j),value,pointer(p,std.text.show(j)),ip,depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
                     }
                 }
             },
@@ -451,7 +453,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                 let matched=false
                 if x is .List{items} {
                     for j in 0u64..items.len() {
-                        if evaluate_at(root,items.get(j),value,pointer(p,std.text.show(j)),ip,depth+1u64,mut budget)?.is_none() {
+                        if evaluate_at(root,scope,items.get(j),value,pointer(p,std.text.show(j)),ip,depth+1u64,mut budget)?.is_none() {
                             matched=true
                             break
                         }
@@ -466,7 +468,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                 let matches=0u64
                 if x is .List{items} {
                     for j in 0u64..items.len() {
-                        if evaluate_at(root,items.get(j),value,pointer(p,std.text.show(j)),ip,depth+1u64,mut budget)?.is_none() {
+                        if evaluate_at(root,scope,items.get(j),value,pointer(p,std.text.show(j)),ip,depth+1u64,mut budget)?.is_none() {
                             matches=matches+1u64
                             if matches>1u64 {return mismatch(ip,p,k)}
                         }
@@ -475,7 +477,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                 if matches!=1u64 {return mismatch(ip,p,k)}
             },
             "not" => {
-                if evaluate_at(root,x,value,p,ip,depth+1u64,mut budget)?.is_none() {return mismatch(ip,p,k)}
+                if evaluate_at(root,scope,x,value,p,ip,depth+1u64,mut budget)?.is_none() {return mismatch(ip,p,k)}
             },
             "if" => {
                 has_if=true
@@ -487,13 +489,13 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
                 let then_branch=schema.get_view("then")
                 let else_branch=schema.get_view("else")
                 if then_branch.is_some() || else_branch.is_some() {
-                    if evaluate_at(root,x,value,p,ip,depth+1u64,mut budget)?.is_none() {
+                    if evaluate_at(root,scope,x,value,p,ip,depth+1u64,mut budget)?.is_none() {
                         if then_branch is .Some(selected) {
-                            if evaluate_at(root,selected,value,pointer(sp,"then"),ip,depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
+                            if evaluate_at(root,scope,selected,value,pointer(sp,"then"),ip,depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
                         }
                     } else {
                         if else_branch is .Some(selected) {
-                            if evaluate_at(root,selected,value,pointer(sp,"else"),ip,depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
+                            if evaluate_at(root,scope,selected,value,pointer(sp,"else"),ip,depth+1u64,mut budget)? is .Some(f) {return .Some(f)}
                         }
                     }
                 }
@@ -503,7 +505,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
             "$$ref" | "$$dynamicRef" => {
                 has_reference=true
                 let reference=parse_reference_keyword(root,x,p,k,depth+1u64,mut budget)?
-                if resolve_local_reference(root,move reference,p,value,ip,depth+1u64,false,mut budget)? is .Some(f) {return .Some(f)}
+                if resolve_local_reference(root,scope,move reference,p,value,ip,depth+1u64,false,mut budget)? is .Some(f) {return .Some(f)}
             },
             // These are Draft 2020-12 annotations only. Do not decode or
             // parse annotated payloads, or apply contentSchema to the instance.
@@ -519,7 +521,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
     if has_unevaluated_items {
         lookup_cost(schema,"unevaluatedItems",mut budget)?
         if schema.get_view("unevaluatedItems") is .Some(nested) {
-            if evaluate_local_unevaluated(root,schema,nested,value,sp,ip,depth,has_all_of,has_disjunction,has_if,has_reference,mut budget)? is .Some(f) {
+            if evaluate_local_unevaluated(root,scope,schema,nested,value,sp,ip,depth,has_all_of,has_disjunction,has_if,has_reference,mut budget)? is .Some(f) {
                 return .Some(f)
             }
         }
@@ -527,7 +529,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
     if has_unevaluated_properties {
         lookup_cost(schema,"unevaluatedProperties",mut budget)?
         if schema.get_view("unevaluatedProperties") is .Some(nested) {
-            if evaluate_local_unevaluated_properties(root,schema,nested,value,sp,ip,depth,has_all_of,has_disjunction,has_if,has_dependencies,has_reference,mut budget)? is .Some(f) {
+            if evaluate_local_unevaluated_properties(root,scope,schema,nested,value,sp,ip,depth,has_all_of,has_disjunction,has_if,has_dependencies,has_reference,mut budget)? is .Some(f) {
                 return .Some(f)
             }
         }
@@ -537,9 +539,11 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
 
 // Shared schema admission for inspection and instance validation. Keeping
 // it here makes known-vocabulary/failure semantics identical in both paths.
-priv fn admit_schema(schema:Schema,mut budget:u64) fails {ValidationError} {
+priv fn admit_schema(schema:Schema,mut budget:u64)->bool fails {ValidationError} {
     admit_dom(schema.as_value(),"",true,0u64,mut budget)?
-    preflight(schema.as_value(),schema.as_value(),"",mut budget)?
+    let uses_dynamic=false
+    preflight(schema.as_value(),schema.as_value(),"",mut uses_dynamic,mut budget)?
+    uses_dynamic
 }
 
 /// Check the document against Wood's explicitly supported bounded structural
@@ -550,13 +554,14 @@ priv fn admit_schema(schema:Schema,mut budget:u64) fails {ValidationError} {
 /// execute providers, cache admission, or prove that a future instance matches.
 pub fn check_schema(schema:Schema,work_limit:u64) fails {ValidationError} {
     let budget=work_limit
-    admit_schema(schema,mut budget)?
+    let _=admit_schema(schema,mut budget)?
 }
 
 // All instance evaluation paths share the same evaluator and mismatch
 // conversion. Admission remains explicit and outside this helper.
-priv fn evaluate_instance(schema:Schema,instance:std.json.Value,mut budget:u64) fails {ValidationError} {
-    if evaluate(schema.as_value(),instance,"","",mut budget)? is .Some(f) {
+priv fn evaluate_instance(schema:Schema,instance:std.json.Value,uses_dynamic:bool,mut budget:u64) fails {ValidationError} {
+    let scope=DynamicScope{enabled:uses_dynamic,resources:Vec.new<StaticResource>()}
+    if evaluate_at(schema.as_value(),scope,schema.as_value(),instance,"","",0u64,mut budget)? is .Some(f) {
         fail .Mismatch{instance_path:f.instance_path.clone(),schema_path:f.schema_path.clone(),keyword:f.keyword.clone()}
     }
 }
@@ -567,9 +572,9 @@ priv fn evaluate_instance(schema:Schema,instance:std.json.Value,mut budget:u64) 
 /// Work is bounded by the supplied budget and a fixed maximum nesting depth.
 pub fn validate(schema: Schema, instance: std.json.Value, work_limit: u64) fails { ValidationError } {
     let budget=work_limit
-    admit_schema(schema,mut budget)?
+    let uses_dynamic=admit_schema(schema,mut budget)?
     admit_dom(instance,"",false,0u64,mut budget)?
-    evaluate_instance(schema,instance,mut budget)?
+    evaluate_instance(schema,instance,uses_dynamic,mut budget)?
 }
 
 /// An immutable instance admitted against the supplied work budget. The
@@ -588,6 +593,6 @@ pub fn admit_instance(move value:std.json.Value,work_limit:u64)->AdmittedInstanc
 /// undergoes the original admission and preflight, without rescanning input.
 pub fn validate_admitted(schema:Schema,instance:AdmittedInstance) fails {ValidationError} {
     let budget=instance.remaining
-    admit_schema(schema,mut budget)?
-    evaluate_instance(schema,instance.value,mut budget)?
+    let uses_dynamic=admit_schema(schema,mut budget)?
+    evaluate_instance(schema,instance.value,uses_dynamic,mut budget)?
 }
