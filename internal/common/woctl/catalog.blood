@@ -38,13 +38,7 @@ priv fn catalog_document(catalog: wood.service.Catalog, context: str, backend: s
     }
     let types = std.buf.new<std.json.Value>()
     for registered in catalog.types {
-        let info = std.json.object()
-        info.push("id",.Str{value:registered.id.clone()})
-        if registered.description is .Some(description) { info.push("description",.Str{value:description.clone()}) }
-        if registered.public_config_schema is .Some(schema) { info.push("publicConfigSchema",schema.as_value().clone()) }
-        if registered.title is .Some(title) { info.push("title",.Str{value:title.clone()}) }
-        if registered.summary is .Some(summary) { info.push("summary",.Str{value:summary.clone()}) }
-        types.push(info.finish())
+        types.push(registered.to_value())
     }
     let document = std.json.object()
     document.push("context",.Str{value:context.clone()})
@@ -68,20 +62,52 @@ priv fn emit_catalog(catalog: wood.service.Catalog, context: str, backend: str, 
     0u8
 }
 
+@derive(Copy,std.Eq)
+priv enum CatalogBackend { Local, Remote }
+
+/// Backend selection is configuration-only and shared by instance lists
+/// and independent registered-type inspection.
+priv fn selected_catalog_backend(selected:wood.config.SelectedContext,environment:std.sys.EnvMap,backend:str)->Option<CatalogBackend> fails {wood.config.Error} {
+    let resolved=selected.resolve("backend",.None,environment.get("WOCTL_BACKEND"))?
+    let configured=match resolved {.Some(value)=>value.value.clone(),.None=>"local"}
+    if configured=="remote"{return .Some(.Remote)}
+    if configured==backend{return .Some(.Local)}
+    .None
+}
+
+priv fn show_service_type(catalog:wood.service.Catalog,selected:wood.config.SelectedContext,environment:std.sys.EnvMap,
+    backend:str,id:str,schema_only:bool)->u8 needs {wood.cli.io.Stdio} fails {wood.cli.io.Error,wood.config.Error} {
+    if id.is_empty(){return usage_error("invalid service type selection")?}
+    let .Some(kind)=selected_catalog_backend(selected,environment,backend)? else {
+        return usage_error("selected service backend is not available in this host")?
+    }
+    // Registered type metadata is independent of the configured instances.
+    // In remote contexts do not resolve remote_service or remote_url.
+    let found=if kind==.Remote{remote_catalog(.None).find_type(id)}else{catalog.find_type(id)}
+    let .Some(registered)=found else {return usage_error("unknown service type")?}
+    if schema_only {
+        let .Some(schema)=registered.public_config_schema else {
+            return usage_error("service type has no public configuration schema")?
+        }
+        line(schema.encode())?
+    } else {
+        line(registered.to_value().encode())?
+    }
+    0u8
+}
+
 priv fn list_configured_services(catalog: wood.service.Catalog, selected: wood.config.SelectedContext, environment: std.sys.EnvMap,
     backend: str, details: bool, type_id:Option<str>) -> u8 needs {wood.cli.io.Stdio} fails {wood.cli.io.Error,wood.config.Error} {
     if type_id is .Some(id) {if id.is_empty(){return usage_error("invalid service type selection")?}}
-    let resolved = selected.resolve("backend",.None,environment.get("WOCTL_BACKEND"))?
-    let configured_backend = match resolved {.Some(value) => value.value.clone(), .None => "local"}
-    if configured_backend == "remote" {
+    let .Some(kind)=selected_catalog_backend(selected,environment,backend)? else {
+        return usage_error("selected service backend is not available in this host")?
+    }
+    if kind==.Remote {
         let configured = configured_remote_catalog(selected)?
         if type_id is .Some(id) {
             return emit_catalog(configured.filter_type(id),selected.name,"remote","remote-config",details)?
         }
         return emit_catalog(configured,selected.name,"remote","remote-config",details)?
-    }
-    if configured_backend != backend {
-        return usage_error("selected service backend is not available in this host")?
     }
     if type_id is .Some(id) {
         return emit_catalog(catalog.filter_type(id),selected.name,backend,"local-catalog",details)?

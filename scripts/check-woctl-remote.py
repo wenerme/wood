@@ -117,6 +117,11 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
         assert json.loads(run('--context','loopback','service','list','--type','REMOTE','--details')) == {
           'context':'loopback','backend':'remote','source':'remote-config','instances':[],'types':[]}
         run('--context','loopback','service','list','--type','',code=2)
+        assert json.loads(run('service','type','info','builtin.retry'))=={'id':'builtin.retry','description':'Retry policy'}
+        run('service','type','info','builtin.retry','--schema',code=2)
+        assert json.loads(run('--context','loopback','service','type','info','remote'))=={'id':'remote'}
+        run('--context','loopback','service','type','info','remote','--schema',code=2)
+        assert json.loads(run('--context','invalid-http','service','type','info','remote',auth=False))=={'id':'remote'}
         assert not requests
         details = json.loads(run('--context','loopback','service','list','--details'))
         assert details == {'context':'loopback','backend':'remote','source':'remote-config',

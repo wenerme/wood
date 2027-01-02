@@ -35,3 +35,19 @@ test "catalog type filtering keeps independent declarations and exact configured
     let duplicate=Catalog{instances:[key.clone(),Instance{id:"different",type_id:"type-A",key:.Some("short"),description:.None,read_only:false}],types:[]}
     assert duplicate.find_instance_by_key("short").is_none()
 }
+
+test "registered type public descriptor is reusable and ambiguous type IDs are never selected" {
+    let schema=wood.jsonschema.Schema.parse(r#"{"type":"object","x-number":1.00e+2,"x-big":9007199254740993}"#)?
+    let registered=ServiceType{id:"fixture",description:.Some("Declared"),public_config_schema:.Some(schema),title:.Some(""),summary:.Some("Summary")}
+    assert registered.to_value().encode()==r#"{"id":"fixture","description":"Declared","publicConfigSchema":{"type":"object","x-number":1.00e+2,"x-big":9007199254740993},"title":"","summary":"Summary"}"#
+    let catalog=Catalog{instances:[],types:[registered.clone()]}
+    let .Some(found)=catalog.find_type("fixture") else {assert false;return}
+    assert found.to_value().encode()==registered.to_value().encode()
+    assert catalog.find_type("Fixture").is_none()
+    let ambiguous=Catalog{instances:[],types:[registered.clone(),registered.clone()]}
+    assert ambiguous.find_type("fixture").is_none()
+    let boolean=ServiceType{id:"boolean",description:.None,public_config_schema:.Some(wood.jsonschema.Schema.boolean(false))}
+    assert boolean.to_value().encode()==r#"{"id":"boolean","publicConfigSchema":false}"#
+    let absent=ServiceType{id:"absent",description:.None,public_config_schema:.None}
+    assert absent.to_value().encode()==r#"{"id":"absent"}"#
+}

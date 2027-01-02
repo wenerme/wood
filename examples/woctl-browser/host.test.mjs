@@ -18,6 +18,9 @@ test('native and freestanding WebAssembly execute the same Blood command definit
     ['--help'], ['--version'], ['context','list'], ['context','current'], ['service','list'], ['service','list','--details'],
     ['service','list','--type','builtin.retry'], ['service','list','--type','unknown','--details'],
     ['service','list','--type',''],
+    ['service','type','info','builtin.retry'],
+    ['service','type','info','builtin.retry','--schema'],
+    ['service','type','info','unknown'],
     ['service','describe','retry'], ['service','describe','retry','--method','delay'],
     ['service','describe','retry','--operations'],
     ['service','describe','retry','--metadata'],
@@ -54,6 +57,12 @@ test('native and freestanding WebAssembly execute the same Blood command definit
   assert.equal(typeMatch.exitCode,0);assert.equal(text(typeMatch.stdout),'["retry"]\n');
   const noType=cli.run(['service','list','--type','BUILTIN.RETRY','--details'],{env});
   assert.equal(noType.exitCode,0);assert.deepEqual(JSON.parse(text(noType.stdout)),{context:'local',backend:'local',source:'local-catalog',instances:[],types:[]});
+  const typeInfo=cli.run(['service','type','info','builtin.retry'],{env});
+  assert.equal(typeInfo.exitCode,0);assert.equal(text(typeInfo.stderr),'');
+  assert.deepEqual(JSON.parse(text(typeInfo.stdout)),{id:'builtin.retry',description:'Retry policy'});
+  const absentConfig=cli.run(['service','type','info','builtin.retry','--schema'],{env});
+  assert.equal(absentConfig.exitCode,2);assert.equal(text(absentConfig.stdout),'');
+  assert.equal(text(absentConfig.stderr),'service type has no public configuration schema\n');
   const outputArgs=['service','validate','retry','delay','--output','-'];
   const outputSample=Buffer.from('{"delay_ms":9007199254740993}');
   const checked=cli.run(outputArgs,{stdin:outputSample,env});
@@ -226,6 +235,14 @@ test('buffered catalog lists configured remote IDs without opening a remote requ
   assert.equal(unmatched.exitCode,0);
   assert.deepEqual(JSON.parse(text(unmatched.stdout)),{context:'remote',backend:'remote',source:'remote-config',instances:[],types:[]});
   assert.equal(unmatched.stderr.length,0);assert.equal(unmatched.configUpdate,undefined);
+  const type=cli.run(['service','type','info','remote'],{config});
+  assert.equal(type.exitCode,0);assert.deepEqual(JSON.parse(text(type.stdout)),{id:'remote'});
+  assert.equal(type.stderr.length,0);assert.equal(type.configUpdate,undefined);
+  const invalidInstance=structuredClone(config);
+  invalidInstance.profiles[0].entries.find(x=>x.key==='remote_service').value='bad/service';
+  const independent=cli.run(['service','type','info','remote'],{config:invalidInstance});
+  assert.equal(independent.exitCode,0);assert.deepEqual(independent.stdout,type.stdout);
+  assert.equal(independent.stderr.length,0);assert.equal(independent.configUpdate,undefined);
 });
 
 test('native and browser context lifecycle uses the same snapshots, metadata-only storage and refusal semantics',async()=>{

@@ -37,6 +37,23 @@ filtered details; an instance's type need not have a visible registered
 description. Unmatched type IDs produce an empty snapshot; an explicitly empty
 filter is invalid. No additional connection or request is made.
 
+`service type info TYPE` exports one exact registered type's public descriptor,
+in the same JSON shape as a `types` entry from `service list --details`.
+`service type info TYPE --schema` exports only its declared public
+configuration schema, including boolean schemas and exact numeric lexemes.
+An absent schema, unknown or ambiguous type returns usage exit 2 without
+inventing configuration. This follows Wode's independently registered
+`ServiceSchema` and explicit [svc type info workflow](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/docs/woctl/development.md#discover-configured-services),
+without legacy schema conversion or alias resolution. The library's
+`ServiceType.to_value()` is the same public metadata serializer.
+
+Registered-type inspection uses the selected backend but never resolves
+instance routes or endpoint settings. A remote profile can inspect its
+synthetic registered `remote` type with no instance or an invalid instance
+name; this is not a remote provider capability probe. Neither metadata nor
+a public configuration schema contains live configuration values or grants
+permission to connect or invoke a service.
+
 The local source is `local-catalog`; a selected remote context is
 `remote-config`. Its list describes only explicitly configured
 `remote_service` metadata, not a discovered remote global inventory.

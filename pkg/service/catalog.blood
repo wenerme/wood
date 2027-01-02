@@ -31,9 +31,29 @@ pub fn Catalog.find_instance(catalog: Catalog, id: str) -> Option<Instance> {
     .None
 }
 
+/// Exact registered type lookup. Refuse duplicate descriptors rather than
+/// choosing one ambiguous public declaration.
 pub fn Catalog.find_type(catalog: Catalog, id: str) -> Option<ServiceType> {
-    for item in catalog.types { if item.id == id { return .Some(item.clone()) } }
-    .None
+    let found:Option<ServiceType>=.None
+    for item in catalog.types {
+        if item.id==id {
+            if found.is_some(){return .None}
+            found=.Some(item.clone())
+        }
+    }
+    found
+}
+
+/// Public registered-type metadata; no instance configuration, credentials,
+/// endpoint, authorization or invocation details are available here.
+pub fn ServiceType.to_value(registered:ServiceType)->std.json.Value {
+    let info=std.json.object()
+    info.push("id",.Str{value:registered.id.clone()})
+    if registered.description is .Some(description) {info.push("description",.Str{value:description.clone()})}
+    if registered.public_config_schema is .Some(schema) {info.push("publicConfigSchema",schema.as_value().clone())}
+    if registered.title is .Some(title) {info.push("title",.Str{value:title.clone()})}
+    if registered.summary is .Some(summary) {info.push("summary",.Str{value:summary.clone()})}
+    info.finish()
 }
 
 /// Exact key lookup within the supplied catalog only; never reinterpret an
