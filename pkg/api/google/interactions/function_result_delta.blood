@@ -1,0 +1,33 @@
+namespace wood.api.google.interactions
+
+/// Stream fragment payload: the envelope index binds it to the native step,
+/// so the delta does not require or infer a call_id.
+pub struct FunctionResultDelta {
+    pub result:ResultValue
+    pub is_error:std.FieldPatch<bool> = .Unchanged
+    pub name:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn FunctionResultDelta.new(result:ResultValue)->FunctionResultDelta{FunctionResultDelta{result:result.clone()}}
+priv fn result_delta_fields()->Vec<str>{["result","is_error","name","type"]}
+pub fn FunctionResultDelta.from_value(v:std.json.Value)->FunctionResultDelta fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="function_result"{fail .WrongProtocol{expected:"function_result delta"}}
+    FunctionResultDelta{
+        result:ResultValue.from_value(wood.api.wire.required(v,"result")?)?,
+        is_error:wood.api.wire.field_bool(v,"is_error")?,
+        name:wood.api.wire.field_string(v,"name")?,
+        extensions:wood.api.wire.Extensions.from_object(v,result_delta_fields())?
+    }
+}
+pub fn FunctionResultDelta.to_value(v:FunctionResultDelta)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("result",v.result.to_value()?)
+    emit_function_bool(mut b,"is_error",v.is_error)
+    emit_string(mut b,"name",v.name)
+    b.push("type",.Str{value:"function_result"})
+    v.extensions.merge(b.finish(),result_delta_fields())?
+}
+pub fn FunctionResultDelta.decode(text:str)->FunctionResultDelta fails {std.json.Bad,wood.api.wire.WireError}{
+    FunctionResultDelta.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn FunctionResultDelta.encode(v:FunctionResultDelta)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

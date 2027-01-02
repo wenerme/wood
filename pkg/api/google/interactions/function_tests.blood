@@ -1,0 +1,64 @@
+namespace wood.api.google.interactions
+
+test "native function declaration uses the canonical wire schema with typed authoring" {
+    let definition=FunctionDefinition.with_parameters(FunctionDefinition.new("lookup"),wood.jsonschema.Schema.typed(.Object))
+    definition.defer_loading=.Set{value:false}
+    definition.short_description=.Set{value:""}
+    assert definition.encode()?==r#"{"defer_loading":false,"name":"lookup","parameters":{"type":"object"},"short_description":"","type":"function"}"#
+    let projected=definition.typed_parameters()?
+    let .Set{value:schema}=projected else {assert false;return}
+    assert schema.encode()==r#"{"type":"object"}"#
+    let raw=r#"{"defer_loading":null,"description":"","name":"search","parameters":{"future":1.00e99},"short_description":null,"type":"function","unknown":false}"#
+    assert FunctionDefinition.decode(raw)?.encode()?==raw
+    let opaque=FunctionDefinition.decode(r#"{"parameters":0,"type":"function"}"#)?
+    assert opaque.encode()?==r#"{"parameters":0,"type":"function"}"#
+    assert (try opaque.typed_parameters()).is_err()
+}
+test "native function call and result step implement actual typed linkage without execution" {
+    let started=r#"{"index":2,"step":{"arguments":{},"id":"call_fixture","name":"lookup","type":"function_call","future":false},"event_type":"step.start"}"#
+    let event=Event.decode(started)?
+    let .StepStart{value:step_start}=event else {assert false;return}
+    let .FunctionCall{value:call}=step_start.step else {assert false;return}
+    assert call.id=="call_fixture" && call.name=="lookup" && call.arguments.encode()=="{}"
+    assert event.encode()?==started
+    let typed=FunctionResult.new(call.id,.Text{value:"offline result"})
+    typed.is_error=.Set{value:false}
+    typed.name=.Set{value:call.name.clone()}
+    let result=Step.FunctionResult{value:typed}
+    assert result.encode()?==r#"{"call_id":"call_fixture","result":"offline result","is_error":false,"name":"lookup","type":"function_result"}"#
+    let raw=r#"{"call_id":"call_fixture","result":{"content":[{"type":"text","text":"fixture"}],"future":1.00e99,"future":false},"is_error":null,"type":"function_result"}"#
+    let round=Step.decode(raw)?
+    let .FunctionResult{value:result_step}=round else {assert false;return}
+    let .Object{value:obj}=result_step.result else {assert false;return}
+    assert obj.is_object() && round.encode()?==raw
+}
+test "function result subcontent includes typed function declaration and preserves independent stream shape" {
+    let raw=r#"{"call_id":"call_fixture","result":[{"text":"fixture","type":"text","future":false},{"defer_loading":true,"name":"next","parameters":{"type":"object"},"type":"function"},{"type":"future","value":1.00e99}],"type":"function_result"}"#
+    let step=Step.decode(raw)?
+    let .FunctionResult{value:result}=step else {assert false;return}
+    let .Items{value:items}=result.result else {assert false;return}
+    let .Content{value:content}=items[0] else {assert false;return}
+    let .Text{value:text}=content else {assert false;return}
+    let .Function{value:fun}=items[1] else {assert false;return}
+    assert text.text=="fixture" && fun.name==.Set{value:"next"}
+    assert step.encode()?==raw
+    let delta=r#"{"index":2,"delta":{"result":[],"is_error":false,"name":"","type":"function_result","future":null},"event_type":"step.delta"}"#
+    let event=Event.decode(delta)?
+    let .StepDelta{value:change}=event else {assert false;return}
+    let .FunctionResult{value:fragment}=change.delta else {assert false;return}
+    let .Items{value:list}=fragment.result else {assert false;return}
+    assert list.len()==0u64 && fragment.is_error==.Set{value:false}
+    assert event.encode()?==delta
+}
+test "malformed required function contracts and discriminator spoofing fail" {
+    for raw in [r#"{"type":"function_call","id":"x","name":"lookup"}"#,r#"{"type":"function_call","id":"x","name":"lookup","arguments":[]}"#,r#"{"type":"function_call","id":"x","name":null,"arguments":{}}"#,r#"{"type":"function_result","result":"ok"}"#,r#"{"type":"function_result","call_id":"x","result":null}"#,r#"{"type":"function_result","call_id":"x","result":42}"#,r#"{"type":"function_result","call_id":"x","result":[false]}"#,r#"{"type":"function_result","call_id":"x","result":[],"is_error":1}"#]{
+        let bad:Option<Step> = try Step.decode(raw)
+        assert bad is .None
+    }
+    let forged=Step.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"function_call"}"#)?}
+    assert (try forged.to_value()).is_err()
+    let fake=ResultSubcontent.Content{value:Content.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"function"}"#)?}}
+    assert (try fake.to_value()).is_err()
+    let invalid=Delta.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"function_result"}"#)?}
+    assert (try invalid.to_value()).is_err()
+}

@@ -1,0 +1,38 @@
+namespace wood.api.google.interactions
+
+/// A completed function result references the call's ID. Unlike the
+/// streamed result delta, this required linkage is part of the full step.
+pub struct FunctionResult {
+    pub call_id:str
+    pub result:ResultValue
+    pub is_error:std.FieldPatch<bool> = .Unchanged
+    pub name:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn FunctionResult.new(call_id:str,result:ResultValue)->FunctionResult{
+    FunctionResult{call_id:call_id.clone(),result:result.clone()}
+}
+priv fn result_fields()->Vec<str>{["call_id","result","is_error","name","type"]}
+pub fn FunctionResult.from_value(v:std.json.Value)->FunctionResult fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="function_result"{fail .WrongProtocol{expected:"function_result"}}
+    FunctionResult{
+        call_id:wood.api.wire.required_string(v,"call_id")?,
+        result:ResultValue.from_value(wood.api.wire.required(v,"result")?)?,
+        is_error:wood.api.wire.field_bool(v,"is_error")?,
+        name:wood.api.wire.field_string(v,"name")?,
+        extensions:wood.api.wire.Extensions.from_object(v,result_fields())?
+    }
+}
+pub fn FunctionResult.to_value(v:FunctionResult)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("call_id",.Str{value:v.call_id.clone()})
+    b.push("result",v.result.to_value()?)
+    emit_function_bool(mut b,"is_error",v.is_error)
+    emit_string(mut b,"name",v.name)
+    b.push("type",.Str{value:"function_result"})
+    v.extensions.merge(b.finish(),result_fields())?
+}
+pub fn FunctionResult.decode(text:str)->FunctionResult fails {std.json.Bad,wood.api.wire.WireError}{
+    FunctionResult.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn FunctionResult.encode(v:FunctionResult)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

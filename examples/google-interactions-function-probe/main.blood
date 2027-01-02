@@ -1,0 +1,24 @@
+namespace wood.examples.google_interactions_function_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let fun=wood.api.google.interactions.FunctionDefinition.with_parameters(
+        wood.api.google.interactions.FunctionDefinition.new("lookup"),wood.jsonschema.Schema.typed(.Object))
+    if fun.encode()?!=r#"{"name":"lookup","parameters":{"type":"object"},"type":"function"}"#{return false}
+    let call=wood.api.google.interactions.Step.decode(r#"{"arguments":{},"id":"offline","name":"lookup","type":"function_call"}"#)?
+    let .FunctionCall{value:typed}=call else {return false}
+    let response=wood.api.google.interactions.FunctionResult.new(typed.id,.Text{value:"offline result"})
+    response.name=.Set{value:typed.name.clone()}
+    let step=wood.api.google.interactions.Step.FunctionResult{value:response}
+    let expected=r#"{"call_id":"offline","result":"offline result","name":"lookup","type":"function_result"}"#
+    if step.encode()?!=expected{return false}
+    let parsed=wood.api.google.interactions.Step.decode(expected)?
+    let .FunctionResult{value:result}=parsed else {return false}
+    let .Text{value:text}=result.result else {return false}
+    result.call_id=="offline" && text=="offline result"
+}
+@export("wood_google_interactions_function_probe")
+pub fn wood_google_interactions_function_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Interactions function tool declaration and result step" {assert probe()?}

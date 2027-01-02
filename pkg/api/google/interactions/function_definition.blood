@@ -1,0 +1,58 @@
+namespace wood.api.google.interactions
+
+/// Native function tool declaration. All five fields are optional in the
+/// pinned wire contract; parameters is a provider JSON-Schema subset (Any).
+/// The raw field is authoritative; a typed Schema may be supplied or projected.
+pub struct FunctionDefinition {
+    pub defer_loading:std.FieldPatch<bool> = .Unchanged
+    pub description:std.FieldPatch<str> = .Unchanged
+    pub name:std.FieldPatch<str> = .Unchanged
+    pub parameters:std.FieldPatch<std.json.Value> = .Unchanged
+    pub short_description:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn FunctionDefinition.new(name:str)->FunctionDefinition{
+    FunctionDefinition{name:.Set{value:name.clone()}}
+}
+pub fn FunctionDefinition.with_parameters(move v:FunctionDefinition,move schema:wood.jsonschema.Schema)->FunctionDefinition{
+    v.parameters=.Set{value:wood.jsonschema.Schema.into_value(move schema)}
+    v
+}
+pub fn FunctionDefinition.typed_parameters(v:FunctionDefinition)->std.FieldPatch<wood.jsonschema.Schema> fails {wood.jsonschema.Error}{
+    match v.parameters{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,
+        .Set{value}=>.Set{value:wood.jsonschema.Schema.from_value(value.clone())?}
+    }
+}
+priv fn function_fields()->Vec<str>{["defer_loading","description","name","parameters","short_description","type"]}
+priv fn emit_function_bool(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<bool>){
+    match p{.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{b.push(key,.Bool{value:value})}}
+}
+pub fn FunctionDefinition.from_value(v:std.json.Value)->FunctionDefinition fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="function"{fail .WrongProtocol{expected:"function"}}
+    FunctionDefinition{
+        defer_loading:wood.api.wire.field_bool(v,"defer_loading")?,
+        description:wood.api.wire.field_string(v,"description")?,
+        name:wood.api.wire.field_string(v,"name")?,
+        parameters:wood.api.wire.wire_field(v,"parameters")?,
+        short_description:wood.api.wire.field_string(v,"short_description")?,
+        extensions:wood.api.wire.Extensions.from_object(v,function_fields())?
+    }
+}
+pub fn FunctionDefinition.to_value(v:FunctionDefinition)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_function_bool(mut b,"defer_loading",v.defer_loading)
+    emit_string(mut b,"description",v.description)
+    emit_string(mut b,"name",v.name)
+    match v.parameters{
+        .Unchanged=>{},.Clear=>{b.push("parameters",.Null)},
+        .Set{value}=>{b.push("parameters",value)}
+    }
+    emit_string(mut b,"short_description",v.short_description)
+    b.push("type",.Str{value:"function"})
+    v.extensions.merge(b.finish(),function_fields())?
+}
+pub fn FunctionDefinition.decode(text:str)->FunctionDefinition fails {std.json.Bad,wood.api.wire.WireError}{
+    FunctionDefinition.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn FunctionDefinition.encode(v:FunctionDefinition)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

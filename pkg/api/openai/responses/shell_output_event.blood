@@ -1,0 +1,58 @@
+namespace wood.api.openai.responses
+
+/// Observed output event. Output snapshots are not additional fragments.
+pub enum ShellOutputPayload {
+    Delta{delta:ShellOutputDelta}
+    Done{output:Vec<ShellOutputContent>}
+}
+pub fn ShellOutputPayload.wire(v:ShellOutputPayload)->str{
+    match v{.Delta{..}=>"response.shell_call_output_content.delta",.Done{..}=>"response.shell_call_output_content.done"}
+}
+pub struct ShellOutputEvent {
+    pub command_index:u64
+    pub item_id:str
+    pub output_index:u64
+    pub sequence_number:u64
+    pub payload:ShellOutputPayload
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ShellOutputEvent.new(command_index:u64,item_id:str,output_index:u64,sequence_number:u64,payload:ShellOutputPayload)->ShellOutputEvent{
+    ShellOutputEvent{command_index,item_id:item_id.clone(),output_index,sequence_number,payload:payload.clone()}
+}
+priv fn shell_output_fields(v:ShellOutputPayload)->Vec<str>{
+    let key=match v{.Delta{..}=>"delta",.Done{..}=>"output"}
+    ["type","command_index","item_id","output_index","sequence_number",key]
+}
+pub fn ShellOutputEvent.from_value(v:std.json.Value)->ShellOutputEvent fails {wood.api.wire.WireError}{
+    let payload:ShellOutputPayload=match wood.api.wire.required_string(v,"type")?{
+        "response.shell_call_output_content.delta"=>.Delta{delta:ShellOutputDelta.from_value(wood.api.wire.required_kind(v,"delta",.Object)?)?},
+        "response.shell_call_output_content.done"=>{
+            let raw=wood.api.wire.required_kind(v,"output",.Array)?
+            let output=Vec.new<ShellOutputContent>()
+            for i in 0u64..raw.len(){
+                let .Some(item)=raw.at_view(i) else{fail .OutOfRange{field:"output"}}
+                output.push(ShellOutputContent.from_value(item.to_owned())?)
+            }
+            .Done{output:move output}
+        },
+        _=>fail .WrongProtocol{expected:"shell output notification"},
+    }
+    let extensions=wood.api.wire.Extensions.from_object(v,shell_output_fields(payload))?
+    ShellOutputEvent{command_index:wood.api.wire.required_u64(v,"command_index")?,item_id:wood.api.wire.required_string(v,"item_id")?,output_index:wood.api.wire.required_u64(v,"output_index")?,sequence_number:wood.api.wire.required_u64(v,"sequence_number")?,payload:move payload,extensions:move extensions}
+}
+pub fn ShellOutputEvent.to_value(v:ShellOutputEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:v.payload.wire()})
+    b.push("command_index",count_json(v.command_index));b.push("item_id",.Str{value:v.item_id.clone()})
+    b.push("output_index",count_json(v.output_index));b.push("sequence_number",count_json(v.sequence_number))
+    match v.payload{
+        .Delta{delta}=>b.push("delta",delta.to_value()?),
+        .Done{output}=>{
+            let list=std.buf.new<std.json.Value>();for item in output{list.push(item.to_value()?)}
+            b.push("output",.List{items:move list})
+        },
+    }
+    v.extensions.merge(b.finish(),shell_output_fields(v.payload))?
+}
+pub fn ShellOutputEvent.decode(v:str)->ShellOutputEvent fails {std.json.Bad,wood.api.wire.WireError}{ShellOutputEvent.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn ShellOutputEvent.encode(v:ShellOutputEvent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

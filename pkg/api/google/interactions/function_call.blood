@@ -1,0 +1,37 @@
+namespace wood.api.google.interactions
+
+/// A complete function call step. Even at step.start the native contract
+/// supplies id, name and the initial argument object (often empty).
+pub struct FunctionCall {
+    pub arguments:std.json.Value
+    pub id:str
+    pub name:str
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn FunctionCall.new(id:str,name:str,arguments:std.json.Value)->FunctionCall fails {wood.api.wire.WireError}{
+    if !arguments.is_object(){fail .WrongType{field:"arguments",expected:"object"}}
+    FunctionCall{arguments:arguments.clone(),id:id.clone(),name:name.clone()}
+}
+priv fn call_fields()->Vec<str>{["arguments","id","name","type"]}
+pub fn FunctionCall.from_value(v:std.json.Value)->FunctionCall fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="function_call"{fail .WrongProtocol{expected:"function_call"}}
+    FunctionCall{
+        arguments:wood.api.wire.required_kind(v,"arguments",.Object)?,
+        id:wood.api.wire.required_string(v,"id")?,
+        name:wood.api.wire.required_string(v,"name")?,
+        extensions:wood.api.wire.Extensions.from_object(v,call_fields())?
+    }
+}
+pub fn FunctionCall.to_value(v:FunctionCall)->std.json.Value fails {wood.api.wire.WireError}{
+    if !v.arguments.is_object(){fail .WrongType{field:"arguments",expected:"object"}}
+    let b=std.json.object()
+    b.push("arguments",v.arguments)
+    b.push("id",.Str{value:v.id.clone()})
+    b.push("name",.Str{value:v.name.clone()})
+    b.push("type",.Str{value:"function_call"})
+    v.extensions.merge(b.finish(),call_fields())?
+}
+pub fn FunctionCall.decode(text:str)->FunctionCall fails {std.json.Bad,wood.api.wire.WireError}{
+    FunctionCall.from_value(wood.api.wire.parse_object(text)?)?
+}
+pub fn FunctionCall.encode(v:FunctionCall)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
