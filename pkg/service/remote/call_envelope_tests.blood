@@ -96,3 +96,42 @@ test "context-free projection never silently drops a supplied requested context"
         assert decoded.to_value().encode()==wire
     }
 }
+
+test "typed Wode envelope construction shares wire admission and explicit route without execution" {
+    let input=std.json.Value.parse(r#"{"n":9007199254740993,"number":1.00e+2,"explicit":null}"#)?
+    let body=wood.service.Call{service:"fixture/alias",operation:"echo",input}
+    let plain=CallEnvelope.new(body,.Ordinary,Context.new())?
+    assert plain.route()==.Ordinary
+    assert plain.to_value().encode()==r#"{"toolName":"echo","input":{"n":9007199254740993,"number":1.00e+2,"explicit":null}}"#
+    assert plain.context_free_call()?.service=="fixture/alias"
+    let roundtrip=CallEnvelope.from_value("fixture/alias",.Ordinary,plain.to_value())?
+    assert roundtrip.route()==plain.route() && roundtrip.to_value().encode()==plain.to_value().encode()
+
+    let ctx=Context{identity:.Some(""),principal:.Some(" fixture-principal ")}
+    let bound=CallEnvelope.new(body,.Bound,ctx)?
+    assert bound.route()==.Bound
+    assert bound.to_value().encode()==r#"{"toolName":"echo","input":{"n":9007199254740993,"number":1.00e+2,"explicit":null},"identity":"","principal":" fixture-principal "}"#
+    let parsed=CallEnvelope.from_value("fixture/alias",.Bound,bound.to_value())?
+    assert parsed.route()==.Bound && parsed.requested_context().principal==ctx.principal
+    assert parsed.requested_context().identity==.Some("")
+    assert (try {let _=bound.context_free_call()?;false} catch {CallEnvelopeError.ContextRequired=>true,_=>?})
+}
+
+test "typed envelope refuses ambiguous or malformed input and route mismatches before any effect" {
+    let body=wood.service.Call{service:"fixture",operation:"echo",input:.Null}
+    assert (try {let _=CallEnvelope.new(body,.Bound,Context.new())?;false} catch {CallEnvelopeError.PrincipalRequired=>true,_=>?})
+    assert (try {let _=CallEnvelope.new(body,.Ordinary,Context{identity:.None,principal:.Some("synthetic")})?;false} catch {CallEnvelopeError.UnexpectedPrincipal=>true,_=>?})
+    assert (try {let _=CallEnvelope.new(body,.Bound,Context{identity:.None,principal:.Some(" \t\n")})?;false} catch {CallEnvelopeError.PrincipalRequired=>true,_=>?})
+    for selector in ["",".",".."] {
+        let wrong_service=wood.service.Call{service:selector.clone(),operation:"echo",input:.Null}
+        let wrong_method=wood.service.Call{service:"fixture",operation:selector.clone(),input:.Null}
+        assert (try {let _=CallEnvelope.new(wrong_service,.Ordinary,Context.new())?;false} catch {CallEnvelopeError.InvalidSelector=>true,_=>?})
+        assert (try {let _=CallEnvelope.new(wrong_method,.Ordinary,Context.new())?;false} catch {CallEnvelopeError.InvalidSelector=>true,_=>?})
+    }
+    for raw in [r#"{"nested":{"a":0,"a":1}}"#,r#"{"a":0,"a":1}"#] {
+        let wrong=wood.service.Call{service:"fixture",operation:"echo",input:std.json.Value.parse(raw)?}
+        assert (try {let _=CallEnvelope.new(wrong,.Ordinary,Context.new())?;false} catch {CallEnvelopeError.InvalidBody=>true,_=>?})
+    }
+    let invalid=wood.service.Call{service:"fixture",operation:"echo",input:.Number{value:std.json.Number{text:"1e"}}}
+    assert (try {let _=CallEnvelope.new(invalid,.Ordinary,Context.new())?;false} catch {CallEnvelopeError.InvalidBody=>true,_=>?})
+}

@@ -694,3 +694,18 @@ headers, route, request data, identities or credential details. It does
 not diagnose semantic schema errors or infer that an invocation executed.
 No retry, discovery, fallback, authentication or CLI behavior changes.
 Finishing or cancelling the session clears the diagnostic.
+
+### Typed Wode call body construction
+
+A caller can encode its concrete request DTO with `wood.service.encode_input`
+and construct a common `Call`, then use
+`wood.service.remote.CallEnvelope.new(call, route, context)` to admit the
+body directly. This is the same typed route and input admission used by
+`CallEnvelope.from_value`. `route()` exposes the explicitly supplied
+ordinary/bound route, while `to_value()` emits only the Wode body fields
+(`toolName`, `input` and explicitly supplied requested context), as defined
+in the pinned [Wode service contract](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/runtime/types.ts).
+The factory is not an HTTP declaration executor or an authentication
+boundary. It cannot verify or authorize a caller, select a route from
+untrusted data, or run the call. Existing outbound request behavior is
+unchanged.

@@ -146,3 +146,23 @@ pub fn response_diagnostic_fixture()->bool fails {wood.service.Error} {
 test "external host can inspect reduced typed response diagnostics in portable code" {
     assert response_diagnostic_fixture()?
 }
+
+/// The common typed service request creates a native Wode body without
+/// manually manipulating documented JSON fields, selecting a transport or
+/// calling a service. The synthetic route remains external to the wire body.
+pub fn typed_envelope_fixture()->bool fails {wood.service.Error,wood.service.remote.CallEnvelopeError} {
+    let raw=wood.service.encode_input(Input{offset:2u64,limit:3u64,total:10u64})?
+    let call=wood.service.Call{service:"page",operation:"window",input:move raw}
+    let envelope=wood.service.remote.CallEnvelope.new(call,.Ordinary,wood.service.remote.Context.new())?
+    if envelope.route()!=.Ordinary{return false}
+    let value=envelope.to_value()
+    if value.encode()!=r#"{"toolName":"window","input":{"offset":2,"limit":3,"total":10}}"# {return false}
+    let imported=wood.service.remote.CallEnvelope.from_value("page",.Ordinary,value)?
+    let body=imported.context_free_call()?
+    let typed=wood.service.decode_input<Input>(body.input)?
+    imported.route()==.Ordinary && body.service=="page" && typed.offset==2u64 && typed.limit==3u64 && typed.total==10u64
+}
+
+test "typed consumer constructs portable admitted call envelope before any execution" {
+    assert typed_envelope_fixture()?
+}
