@@ -94,6 +94,30 @@ def audit_registry_packages(registry, source_root=ROOT):
     return len(packages), len(required)
 
 
+# Historical baseline for the migration proof. New artifacts can be
+# inserted anywhere, but the original rows retain their relative order,
+# build metadata and expected outputs unless deliberately re-reviewed.
+BASELINE_FIELDS_SHA256 = "4e93ae06d118a4766587f16d3b228684922d97609f5e5c3e8dde44b5ac17e9ad"
+BASELINE_TRACE_SHA256 = "2d60b34bfcec16ad31e97dbbfaeddc4ae1886f1199375a7cb372c1a18d54f841"
+
+
+def historical_baseline(registry, source_root=ROOT):
+    ids = [line for line in (source_root / "scripts/wasm-registry-baseline.txt").read_text().splitlines()
+           if line and not line.startswith("#")]
+    assert len(ids) == len(set(ids)) == 144
+    selected = [row for row in registry if row[1] in set(ids)]
+    assert [row[1] for row in selected] == ids, "Historical WASM baseline missing or reordered"
+    fields = hashlib.sha256(json.dumps([row[1:] for row in selected], separators=(",", ":")).encode()).hexdigest()
+    assert fields == BASELINE_FIELDS_SHA256, "Historical WASM build/assertion fields changed"
+    return selected
+
+
+def baseline_trace(trace, selected):
+    names = {row[1] for row in selected}
+    return [command for command in trace if any(
+        arg.startswith("target/") and arg.endswith(".wasm") and Path(arg).stem in names for arg in command)]
+
+
 def expected_trace(registry, test=True):
     builds, invocations = [], []
     for group, artifact, entrypoint, mode, export, checks in registry:
@@ -169,6 +193,20 @@ def main():
                 assert "Missing example WASM targets" in str(error)
             else:
                 raise AssertionError(f"Removed required target not detected: {artifact}")
+        baseline = historical_baseline(registry)
+        # Ensure an omitted, reordered or changed historical assertion
+        # fails even if the current registry remains structurally valid.
+        first, second = baseline[:2]
+        missing = [row for row in registry if row[1] != first[1]]
+        reordered = [second if row[1] == first[1] else first if row[1] == second[1] else row for row in registry]
+        changed = [[*row[:-1], "-:1"] if row[1] == first[1] else row for row in registry]
+        for altered in (missing, reordered, changed):
+            try:
+                historical_baseline(altered)
+            except AssertionError:
+                pass
+            else:
+                raise AssertionError("Historical baseline drift not detected")
         all_trace, out, _ = run(root, "wasm-test")
         assert all_trace == expected_trace(registry)
         assert "WASM host checks passed" in out
@@ -176,11 +214,17 @@ def main():
         checks = sum(c[0] == "wasmtime" for c in all_trace)
         digest = hashlib.sha256(json.dumps(all_trace, separators=(",", ":")).encode()).hexdigest()
         print(f"WASM registry: {builds} build commands, {checks} host assertions, trace sha256={digest}")
+        historical = baseline_trace(all_trace, baseline)
+        assert historical == expected_trace(baseline)
+        assert sum(c[0] == "blood" for c in historical) == 144
+        assert sum(c[0] == "wasmtime" for c in historical) == 145
+        assert hashlib.sha256(json.dumps(historical, separators=(",", ":")).encode()).hexdigest() == BASELINE_TRACE_SHA256
+        print("Pinned historical 144-build/145-assertion migration trace unchanged")
         if args.compare_legacy:
             legacy = setup(temp, args.compare_legacy)
             legacy_trace, _, _ = run(legacy, "wasm-test")
-            assert legacy_trace == all_trace
-            print("Exact legacy command trace matches (including order, flags, exports and arguments)")
+            assert legacy_trace == historical
+            print("Exact legacy command trace matches historical subset (including order, flags, exports and arguments)")
 
         # Independently exercise exact selectors and host-only compatibility.
         core = [r for r in registry if r[1] == "jsonschema"]

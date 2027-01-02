@@ -147,8 +147,16 @@ ABI exports are unchanged. Running both the old and new scripts
 against fake compiler and Wasmtime programs produced identical
 ordered 144 build / 145 invocation argument vectors (trace SHA-256
 `2d60b34bfcec16ad31e97dbbfaeddc4ae1886f1199375a7cb372c1a18d54f841`).
-This proves command migration, not actual compiler correctness or
-performance. The CI self-test `python3 scripts/test-wasm-registry.py`
+The immutable historical artifact list and normalized row digest are
+in `scripts/wasm-registry-baseline.txt`. The self-test checks the
+historical subset in its original order, including expected values,
+and compares the actual historical command trace to the pinned
+digest; new rows may be inserted in the live registry without
+rewriting historical evidence. The live registry is still the only
+operational source and every new row is built/tested by default.
+Changing an existing baseline contract requires an intentional
+review of the pinned migration evidence. This proves command
+migration, not actual compiler correctness or performance. The CI self-test `python3 scripts/test-wasm-registry.py`
 checks the registry interpreter and negative cases. It also checks the
 example manifests: all packages with declared FFI exports or a
 `*_wasm` name require a registry row, and each host scalar export

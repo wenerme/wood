@@ -171,8 +171,8 @@ priv fn verify_script_members(blood:str,root:str,plan:ScriptPlan,env:Vec<str>) n
 /// staging or running a script. Inspect may describe any local member; this
 /// is discovery only, not a grant to use capability-bearing packages.
 priv fn workspace_command_inner(temp:str,command:WorkspaceCommand)->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Process,std.sys.Stdio} fails {std.sys.IoError,ScriptRunError}{
-    let workspace=match command{.List{workspace,..}|.Inspect{workspace,..}=>workspace.clone()}
-    let explicit=match command{.List{blood,..}|.Inspect{blood,..}=>blood.clone()}
+    let workspace=match command{.List{workspace,..}|.Inspect{workspace,..}|.Affected{workspace,..}=>workspace.clone()}
+    let explicit=match command{.List{blood,..}|.Inspect{blood,..}|.Affected{blood,..}=>blood.clone()}
     let root=std.path.resolve(workspace)?
     let _=std.sys.Fs.read_regular_bounded_nofollow(std.path.join(root,"workspace.blood"),1048576u64)?
     let env=script_environment(temp,std.path.join(temp,"cache"))?
@@ -186,6 +186,12 @@ priv fn workspace_command_inner(temp:str,command:WorkspaceCommand)->u8 needs {st
             let info=read_workspace_info(blood,root,member.name,env)?
             let _=decode_workspace_info(info,member.name)?
             std.sys.Stdio.write_out(info)?
+        },
+        .Affected{path,..}=>{
+            if path.is_empty(){fail .InvalidPath}
+            let impact=workspace_impact(graph,path)?
+            let encoded=std.json.encode(impact)
+            std.sys.Stdio.write_out("$encoded\n")?
         },
     }
     0u8

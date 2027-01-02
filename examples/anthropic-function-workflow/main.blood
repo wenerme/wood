@@ -1,0 +1,246 @@
+namespace wood.examples.anthropic_function_workflow
+
+priv fn user()->wood.api.anthropic.messages.MessageParam {
+    wood.api.anthropic.messages.MessageParam.user(.Text{value:"What is the fixture color?"})
+}
+priv fn tool_definition()->wood.api.anthropic.messages.ToolDeclaration fails {std.json.Bad,wood.jsonschema.Error} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"type":"object","properties":{},"additionalProperties":false}"#)?
+    .Custom{tool:wood.api.anthropic.messages.CustomTool.new("fixture_color",schema)}
+}
+priv fn request(stream:bool)->wood.api.anthropic.messages.Request fails {std.json.Bad,wood.jsonschema.Error} {
+    let value=wood.api.anthropic.messages.Request.new("fixture",32,[user()])
+    value.stream=.Set{value:stream}
+    value.tools=.Set{value:[tool_definition()?]}
+    value
+}
+priv fn client()->wood.req.Client {
+    wood.req.Client.new("https://fixture.invalid/v1")
+}
+priv fn options()->wood.req.Options {
+    let value=wood.req.Options.new()
+    value.headers=[.Set{name:"anthropic-version",value:"2023-06-01"}]
+    value
+}
+priv fn first_body(stream:bool)->str {
+    if stream {
+        r#"{"model":"fixture","max_tokens":32,"messages":[{"role":"user","content":"What is the fixture color?"}],"stream":true,"tools":[{"name":"fixture_color","input_schema":{"type":"object","properties":{},"additionalProperties":false}}]}"#
+    } else {
+        r#"{"model":"fixture","max_tokens":32,"messages":[{"role":"user","content":"What is the fixture color?"}],"stream":false,"tools":[{"name":"fixture_color","input_schema":{"type":"object","properties":{},"additionalProperties":false}}]}"#
+    }
+}
+priv fn second_body()->str {
+    r#"{"model":"fixture","max_tokens":32,"messages":[{"role":"user","content":"What is the fixture color?"},{"role":"assistant","content":[{"type":"tool_use","id":"tool_color","name":"fixture_color","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_color","content":"blue"}]}],"stream":false,"tools":[{"name":"fixture_color","input_schema":{"type":"object","properties":{},"additionalProperties":false}}]}"#
+}
+priv fn first_reply()->str {
+    r#"{"type":"message","id":"msg_1","model":"fixture","role":"assistant","content":[{"type":"tool_use","id":"tool_color","name":"fixture_color","input":{}}],"usage":{"input_tokens":10,"output_tokens":3},"stop_reason":"tool_use","stop_sequence":null}"#
+}
+priv fn second_reply()->str {
+    r#"{"type":"message","id":"msg_2","model":"fixture","role":"assistant","content":[{"type":"text","text":"Blue."}],"usage":{"input_tokens":15,"output_tokens":2},"stop_reason":"end_turn","stop_sequence":null}"#
+}
+priv fn expected_request(req:wood.req.Request,body:str,stream:bool)->bool {
+    if req.url!="https://fixture.invalid/v1/messages" || req.method!="POST" || req.replay!=.NonIdempotent || req.response_format!=(if stream {.Stream} else {.Json}) {return false}
+    let version=false
+    let mime=false
+    for field in req.headers {
+        if field.name=="anthropic-version" && field.value=="2023-06-01" {version=true}
+        if std.text.ascii_lower_str(field.name)=="content-type" && field.value=="application/json" {mime=true}
+    }
+    let .Some(payload)=req.body else {return false}
+    let text:Option<str> = try payload.clone().into_str()
+    version && mime && text==.Some(body.clone())
+}
+priv fn is_first(value:wood.api.anthropic.messages.Response)->bool {
+    if value.id!="msg_1" || value.content.len()!=1u64 || value.usage.input_tokens!=10u64 || value.usage.output_tokens!=3u64 {return false}
+    let .Set{value:.ToolUse}=value.stop_reason else {return false}
+    let .ToolUse{value:call}=value.content[0] else {return false}
+    call.id=="tool_color" && call.name=="fixture_color" && call.input.encode()=="{}"
+}
+/// Explicitly supplied result for this one fixed inert fixture; no tool
+/// executor, registry, arbitrary name resolution or automatic continuation.
+priv fn continuation(first:wood.api.anthropic.messages.Response)->Option<wood.api.anthropic.messages.Request> fails {std.json.Bad,wood.jsonschema.Error,wood.api.wire.WireError} {
+    if !is_first(first) {return .None}
+    let .ToolUse{value:call}=first.content[0] else {return .None}
+    let result=wood.api.anthropic.messages.ToolResultBlockParam.new(call.id)
+    result.content=.Set{value:.Text{value:"blue"}}
+    let next=request(false)?
+    next.messages=[user(),first.to_param()?,wood.api.anthropic.messages.MessageParam.user(.Blocks{items:[.ToolResult{value:result}]})]
+    .Some(move next)
+}
+priv fn is_final(value:wood.api.anthropic.messages.Response)->bool {
+    if value.id!="msg_2" || value.content.len()!=1u64 || value.usage.input_tokens!=15u64 || value.usage.output_tokens!=2u64 {return false}
+    let .Set{value:.EndTurn}=value.stop_reason else {return false}
+    let .Text{value:text}=value.content[0] else {return false}
+    text.text=="Blue."
+}
+priv fn frames()->Vec<str> {
+    [
+        r#"{"type":"message_start","message":{"type":"message","id":"msg_1","model":"fixture","role":"assistant","content":[],"usage":{"input_tokens":10,"output_tokens":0},"stop_reason":null,"stop_sequence":null}}"#,
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"tool_color","name":"fixture_color","input":{}}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{"}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"}"}}"#,
+        r#"{"type":"content_block_stop","index":0}"#,
+        r#"{"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":3}}"#,
+        r#"{"type":"message_stop"}"#,
+    ]
+}
+priv fn frame_names()->Vec<str> {
+    ["message_start","content_block_start","content_block_delta","content_block_delta","content_block_stop","message_delta","message_stop"]
+}
+priv fn fixture_sse(complete:bool)->str {
+    let out=""
+    let events=frames()
+    let names=frame_names()
+    let count=if complete {events.len()} else {events.len()-1u64}
+    for i in 0u64..count {
+        out.push("event: ");out.push(names[i]);out.push("\r\ndata: ");out.push(events[i]);out.push("\r\n\r\n")
+    }
+    out
+}
+priv fn collect_wire(raw:str)->wood.api.anthropic.messages.MessageCollection fails {wood.sse.DecodeError,wood.api.anthropic.messages.MessageCollectError} {
+    let decoder=wood.sse.Decoder.new(4096,4096)
+    let collector=wood.api.anthropic.messages.MessageCollector.new(wood.api.anthropic.messages.MessageCollectorLimits{max_events:8,max_bytes:8192,max_blocks:2,max_fragment_bytes:64})
+    let bytes=std.text.into_bytes(raw.clone())
+    for byte in bytes.view_of() {
+        let part=decoder.push_one([byte])?
+        if part.frame is .Some(frame) {collector.push_json(frame.data)?}
+    }
+    if decoder.has_pending_input() {fail wood.api.anthropic.messages.MessageCollectError.InvalidEvent}
+    decoder.finish()
+    collector.finish()?
+}
+priv fn reply(body:str)->wood.req.Response {
+    wood.req.Response{status:200u16,headers:[],body:std.text.into_bytes(body.clone()).into_vec()}
+}
+priv fn fixture_probe()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.api.wire.WireError,wood.req.RequestError,wood.sse.DecodeError,wood.api.anthropic.messages.MessageCollectError} {
+    let prepared=wood.api.anthropic.operations.prepare_messages(client(),options(),request(true)?)?
+    if !expected_request(prepared,first_body(true),true) {return false}
+    let collected=collect_wire(fixture_sse(true))?
+    let .Completed{message}=collected.outcome else {return false}
+    let .Some(next)=continuation(message)? else {return false}
+    let prepared_next=wood.api.anthropic.operations.prepare_messages(client(),options(),next)?
+    if !expected_request(prepared_next,second_body(),false) {return false}
+    let .Success{value,..}=wood.api.anthropic.operations.decode_messages(reply(second_reply())) else {return false}
+    is_final(value)
+}
+@export("wood_anthropic_function_workflow")
+pub fn wood_anthropic_function_workflow()->u32 {
+    let ok:Option<bool> = try fixture_probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external Anthropic fixed two-turn workflow uses typed native replay and SSE framing" {
+    assert fixture_probe()?
+}
+priv layer wood.req.Transport.FixedAnthropicFirst:wood.req.Transport {
+    fn send(req:wood.req.Request)->wood.req.Response fails {wood.req.TransportError} {
+        if !expected_request(req,first_body(false),false){fail .Unavailable}
+        reply(first_reply())
+    }
+}
+priv layer wood.req.Transport.FixedAnthropicSecond:wood.req.Transport {
+    fn send(req:wood.req.Request)->wood.req.Response fails {wood.req.TransportError} {
+        if !expected_request(req,second_body(),false){fail .Unavailable}
+        reply(second_reply())
+    }
+}
+test "external Anthropic buffered mock operations and explicit fixed result" {
+    let prepared=wood.api.anthropic.operations.prepare_messages(client(),options(),request(false)?)?
+    let raw=provide {wood.req.Transport.FixedAnthropicFirst}{wood.req.execute(prepared)?}
+    let .Success{value:message,..}=wood.api.anthropic.operations.decode_messages(raw) else {assert false;return}
+    let .Some(next)=continuation(message)? else {assert false;return}
+    let prepared_next=wood.api.anthropic.operations.prepare_messages(client(),options(),next)?
+    let raw_final=provide {wood.req.Transport.FixedAnthropicSecond}{wood.req.execute(prepared_next)?}
+    let .Success{value:final,..}=wood.api.anthropic.operations.decode_messages(raw_final) else {assert false;return}
+    assert is_final(final)
+}
+test "Anthropic truncated or unknown call and non-success HTTP cannot produce fixture continuation" {
+    let incomplete=collect_wire(fixture_sse(false))?
+    assert incomplete.outcome is .Incomplete
+    let value=wood.api.anthropic.messages.Response.decode(first_reply())?
+    value.content=[.ToolUse{value:wood.api.anthropic.messages.ToolUseBlock.new("tool_color","unrecognized",std.json.object().finish())}]
+    assert continuation(value)?.is_none()
+    let failure=reply(r#"{"type":"error","error":{"type":"overloaded_error","message":"fixture only"},"request_id":"req_fixture"}"#)
+    failure.status=529u16
+    let .HttpError{raw,native:.Some(error)}=wood.api.anthropic.operations.decode_messages(failure) else {assert false;return}
+    assert raw.status==529u16 && error.error.message=="fixture only" && error.request_id==.Set{value:"req_fixture"}
+    let invalid=wood.api.anthropic.operations.decode_messages(reply("{}"))
+    assert invalid is .InvalidBody{reason:.InvalidNativeBody,..}
+}
+
+priv layer wood.req.StreamTransport.FixedAnthropicStream:wood.req.StreamTransport needs {wood.req.StreamSink} {
+    fn stream(req:wood.req.Request) fails {wood.req.TransportError} {
+        if !expected_request(req,first_body(true),true) {fail .Unavailable}
+        if !wood.req.StreamSink.head(wood.req.ResponseHead{status:200u16,headers:[wood.req.Field{name:"content-type",value:"text/event-stream"}]}) {fail .Cancelled}
+        let raw=std.text.into_bytes(fixture_sse(true))
+        for byte in raw.view_of() {
+            if !wood.req.StreamSink.chunk([byte]) {fail .Cancelled}
+        }
+    }
+}
+priv struct Capture {
+    pub decoder:wood.sse.Decoder
+    pub collector:wood.api.anthropic.messages.MessageCollector
+    pub head_seen:bool
+    pub frames_seen:u64
+    pub before_terminal:bool
+}
+priv fn state()->std.sync.Shared<std.sync.Mutex<Capture>> {
+    std.sync.Shared.new_mutex<Capture>(Capture{
+        decoder:wood.sse.Decoder.new(4096,4096),
+        collector:wood.api.anthropic.messages.MessageCollector.new(wood.api.anthropic.messages.MessageCollectorLimits{max_events:8,max_bytes:8192,max_blocks:2,max_fragment_bytes:64}),
+        head_seen:false,frames_seen:0,before_terminal:false,
+    })
+}
+priv service CapturedMessage {fn first()->Option<wood.api.anthropic.messages.Response>;}
+priv layer wood.req.StreamSink.FixedAnthropicCapture:wood.req.StreamSink,CapturedMessage {
+    let capture:std.sync.Shared<std.sync.Mutex<Capture>> = state()
+    fn head(head:wood.req.ResponseHead)->bool {
+        std.sync.Shared.with_mutex<Capture,bool>(capture,|mut st:Capture|->bool{
+            if st.head_seen || head.status!=200u16 || head.headers.len()!=1u64 || !wood.sse.is_event_stream_media_type(head.headers[0].value) {return false}
+            st.head_seen=true
+            true
+        })
+    }
+    fn chunk(bytes:Vec<u8>)->bool {
+        std.sync.Shared.with_mutex<Capture,bool>(capture,|mut st:Capture|->bool{
+            if !st.head_seen || bytes.len()!=1u64 {return false}
+            let decoder=st.decoder.clone()
+            let result:Option<wood.sse.Step> = try decoder.push_one(bytes.view_of())
+            let .Some(step)=result else {return false}
+            st.decoder=move decoder
+            if step.consumed!=1u64 {return false}
+            if step.frame is .Some(frame) {
+                let collector=st.collector.clone()
+                if (try collector.push_json(frame.data)).is_err(){return false}
+                st.collector=move collector
+                st.frames_seen=st.frames_seen+1u64
+                if st.frames_seen==3u64 {
+                    let report:Option<wood.api.anthropic.messages.MessageCollection> = try st.collector.finish()
+                    if report is .Some(value) {st.before_terminal=value.outcome is .Incomplete}
+                }
+            }
+            true
+        })
+    }
+    fn first()->Option<wood.api.anthropic.messages.Response> {
+        std.sync.Shared.with_mutex<Capture,Option<wood.api.anthropic.messages.Response>>(capture,|mut st:Capture|->Option<wood.api.anthropic.messages.Response>{
+            if !st.head_seen || !st.before_terminal || st.frames_seen!=7u64 || st.decoder.has_pending_input(){return .None}
+            let report:Option<wood.api.anthropic.messages.MessageCollection> = try st.collector.finish()
+            let .Some(value)=report else {return .None}
+            let .Completed{message}=value.outcome else {return .None}
+            .Some(message.clone())
+        })
+    }
+}
+test "external Anthropic StreamTransport receives frames before EOF and prepares exact typed replay" {
+    let prepared=wood.api.anthropic.operations.prepare_messages(client(),options(),request(true)?)?
+    let parsed=provide {wood.req.StreamSink.FixedAnthropicCapture,wood.req.StreamTransport.FixedAnthropicStream}{
+        wood.req.stream(prepared)?
+        CapturedMessage.first()
+    }
+    let .Some(first)=parsed else {assert false;return}
+    let .Some(next)=continuation(first)? else {assert false;return}
+    let second=wood.api.anthropic.operations.prepare_messages(client(),options(),next)?
+    let raw=provide {wood.req.Transport.FixedAnthropicSecond}{wood.req.execute(second)?}
+    let .Success{value:answer,..}=wood.api.anthropic.operations.decode_messages(raw) else {assert false;return}
+    assert is_final(answer)
+}

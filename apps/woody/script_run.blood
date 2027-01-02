@@ -109,7 +109,14 @@ priv struct ScriptOptions { workspace:str, blood_path:str, cache_path:str, scrip
 priv fn path_within(parent:str,child:str)->bool{child==parent||child.starts_with("$parent/")}
 priv fn script_cache(root:str,temp:str,explicit:str)->str needs {std.sys.Env,std.sys.Fs} fails {std.sys.IoError,ScriptRunError}{
     let configured=if explicit.is_empty(){std.sys.Env.var("BLOOD_CACHE_DIR").unwrap_or("")}else{explicit.clone()}
-    let path=if configured.is_empty(){std.path.join(temp,"cache")}else{std.path.resolve(configured)?}
+    let cache_root=if configured.is_empty(){
+        let xdg=std.sys.Env.var("XDG_CACHE_HOME").unwrap_or("")
+        let home=std.sys.Env.var("HOME").unwrap_or("")
+        if !xdg.is_empty(){std.path.join(xdg,"wood/woody-script")}
+        else if !home.is_empty(){std.path.join(home,".cache/wood/woody-script")}
+        else{fail .InvalidPath}
+    }else{configured.clone()}
+    let path=std.path.resolve(cache_root)?
     // Do not create a user-provided cache inside the source checkout.
     if path_within(root,path)||path_within(std.path.join(temp,"workspace"),path){fail .InvalidPath}
     std.sys.Fs.make_dir_all(path)?

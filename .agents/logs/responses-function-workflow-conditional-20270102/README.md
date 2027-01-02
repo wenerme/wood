@@ -30,3 +30,36 @@ with empty arguments is intentionally used. Provider-native response and
 GenMsg remain separate; no generalized tool execution, credential handling,
 server state, real remote continuation, or automatic retry. No new schema
 coverage claimed. Compiler validation and WASM execution pending.
+
+## Actual native and portable verification
+Exact main ada279e05ff2e1450bdbf283930fdb5c05a83184 tree
+0b7953254e89644b9f7b566bb7f313541a6d62ba verified before overlay.
+Blood 0.0.30 frozen 5; scoped check passed, lint 0 findings.
+Native test suite 4/4 without verdict cache (buffered service, streaming
+service, negative control and freestanding-compatible probe).
+Actual Wasmtime invocation 1 and imports 0; raw818140 gzip245664 SHA256
+647a8f7bcacad4fb4cadeaeaa3adcee8a9c572218ca4af7c942af56d54913fca.
+Source snapshot verified unchanged through native + WASM; corrections
+were only compiler-directed ownership/parentheses/try and unused effect.
+
+## Independent SDK behavior reference
+Existing locked development tooling, Node24.24.0 / ai7.1.23 /
+@ai-sdk/openai4.0.145 / Vitest5.1.2 / TypeScript7.0.2. No dependency
+changes. The provider adapter's actual source (responses/
+openai-responses-api.ts and convert-to-openai-responses-input.ts)
+was consulted. The test imports the actual SDK, injects a deterministic
+mock Fetch, blocks global Fetch, uses only an inert fixture endpoint/key,
+never registers execute functions, and explicitly supplies the fixed
+result in the second request. Both exact SDK body objects are asserted,
+the same call_id, function arguments fragments, input/output/total usage
+and final text as Native are asserted, with separate HTTP503 no-retry
+negative. SDK wire differences are expected: its first input is a user
+content array, parameters is a JSON Schema, strict=false, tool_choice=auto;
+its second request remains streamed rather than buffered. The SDK
+requires created_at/model on created events; fixture includes them.
+This is Vercel AI SDK behavioral reference, not byte-equality or a
+claim of official OpenAI TypeScript SDK execution. Official SDK source
+contracts are pinned and referenced above.
+
+Actual TypeScript reference typecheck passed; scoped Vitest 2/2 passed.
+No production system, credentials, real requests or arbitrary tool execution.

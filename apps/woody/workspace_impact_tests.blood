@@ -1,0 +1,49 @@
+namespace wood.app.woody
+
+priv fn impact_fixture()->WorkspaceGraph fails {ScriptRunError}{
+    decode_workspace_graph(r#"{"schema_version":1,"ok":true,"command":"graph","workspace":true,"root":"/fixture","toolchain":"0.0.30","members":[{"name":"wood.api","dir":"pkg/api","version":"0.1.0","deps":[],"test_deps":[]},{"name":"wood.api.openai","dir":"pkg/api/openai","version":"0.1.0","deps":[{"name":"wood.api","kind":"workspace","target":"wood.api"}],"test_deps":[]},{"name":"wood.api.openai.operations","dir":"pkg/api/openai/operations","version":"0.1.0","deps":[{"name":"wood.api.openai","kind":"workspace","target":"wood.api.openai"}],"test_deps":[]},{"name":"wood.api.openrouter","dir":"pkg/api/openrouter","version":"0.1.0","deps":[{"name":"wood.api.openai","kind":"blood"}],"test_deps":[]},{"name":"wood.req","dir":"pkg/req","version":"0.1.0","deps":[],"test_deps":[{"name":"wood.api.openai.operations","kind":"workspace","target":"wood.api.openai.operations"}]},{"name":"wood.app.woody","dir":"apps/woody","version":"0.1.0","deps":[{"name":"wood.req","kind":"workspace","target":"wood.req"}],"test_deps":[]}]}"#,"/fixture")?
+}
+
+test "workspace impact selects nested ownership and reverse runtime and test dependents"{
+    let graph=impact_fixture()?
+    let result=workspace_impact(graph,["pkg/api/openai/removed.blood","pkg/api/openai/quoted 文件.blood","pkg/api/openai/removed.blood"])?
+    assert result.schema_version==1u64 && result.mode=="packages"
+    assert result.direct==["wood.api.openai"]
+    assert result.affected==["wood.api.openai","wood.api.openai.operations","wood.req","wood.app.woody"]
+    assert result.global_paths.is_empty()
+    let nested=workspace_impact(graph,["pkg/api/openai/operations/request.blood"])?
+    assert nested.direct==["wood.api.openai.operations"]
+    assert nested.affected==["wood.api.openai.operations","wood.req","wood.app.woody"]
+    let parent=workspace_impact(graph,["pkg/api/wire.blood"])?
+    assert parent.affected==["wood.api","wood.api.openai","wood.api.openai.operations","wood.req","wood.app.woody"]
+}
+
+test "workspace impact widens manifest and unknown paths and validates relative input"{
+    let graph=impact_fixture()?
+    let result=workspace_impact(graph,["pkg/api/openai/removed.blood","pkg/api/obsolete/package.blood","package.lock",".github/workflows/ci.yml","scripts/wood","docs/architecture.md"])?
+    assert result.mode=="all"
+    assert result.direct==["wood.api.openai"]
+    assert result.affected.len()==graph.members.len()
+    assert result.global_paths==["pkg/api/obsolete/package.blood","package.lock",".github/workflows/ci.yml","scripts/wood","docs/architecture.md"]
+    let bad:Result<WorkspaceImpact,ScriptRunError> =try workspace_impact(graph,["pkg/api/../req/a.blood"])
+    assert bad is .Err(.InvalidPath)
+    let prefix=workspace_impact(graph,["pkg/apiXYZ/unknown.blood"])?
+    assert prefix.mode=="all" && prefix.direct.is_empty()
+    let empty=workspace_impact(graph,[])?
+    assert empty.mode=="packages" && empty.affected.is_empty()
+}
+
+test "workspace affected accepts explicit repeated paths"{
+    let options=parse_options(["workspace","affected","--path","pkg/api/removed.blood","--path","pkg/api/new.blood"])?
+    let .Workspace{command:.Affected{path,..}}=options.command else{assert false;return}
+    assert path==["pkg/api/removed.blood","pkg/api/new.blood"]
+}
+
+test "workspace impact handles cyclic selection and refuses dangling local edges"{
+    let graph=decode_workspace_graph(r#"{"schema_version":1,"ok":true,"command":"graph","workspace":true,"root":"/fixture","toolchain":"0.0.30","members":[{"name":"wood.a","dir":"pkg/a","version":"0.1.0","deps":[{"name":"wood.b","kind":"workspace","target":"wood.b"}],"test_deps":[]},{"name":"wood.b","dir":"pkg/b","version":"0.1.0","deps":[],"test_deps":[{"name":"wood.a","kind":"workspace","target":"wood.a"}]}]}"#,"/fixture")?
+    let result=workspace_impact(graph,["pkg/a/a.blood"])?
+    assert result.affected==["wood.a","wood.b"]
+    let malformed=decode_workspace_graph(r#"{"schema_version":1,"ok":true,"command":"graph","workspace":true,"root":"/fixture","toolchain":"0.0.30","members":[{"name":"wood.a","dir":"pkg/a","version":"0.1.0","deps":[{"name":"wood.missing","kind":"workspace","target":"wood.missing"}],"test_deps":[]}]}"#,"/fixture")?
+    let rejected:Result<WorkspaceImpact,ScriptRunError> =try workspace_impact(malformed,["pkg/a/a.blood"])
+    assert rejected is .Err(.Metadata)
+}

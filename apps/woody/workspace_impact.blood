@@ -1,0 +1,124 @@
+namespace wood.app.woody
+
+/// A conservative package selection, not a verification result. The caller
+/// supplies every changed repository-relative path, including old and new
+/// paths for renames and deleted files. Global or unowned changes widen the
+/// selection to the whole current workspace.
+@derive(std.Json)
+priv struct WorkspaceImpact {
+    pub schema_version:u64
+    pub mode:str
+    pub direct:Vec<str>
+    pub affected:Vec<str>
+    pub global_paths:Vec<str>
+}
+
+priv struct WorkspaceImpactEdge {
+    dependency:str
+    consumer:str
+}
+
+// Changed paths are lexical repository-relative names, not paths to read or
+// resolve against the current filesystem. Deleted paths must still select
+// packages. Allow Unicode and spaces while refusing ambiguous separators and
+// dot components. A directory path can identify a member as well.
+priv fn impact_relative_path(path:str)->bool {
+    if path.is_empty() || path.len()>4096u64 || path.starts_with("/") || path.ends_with("/"){return false}
+    for unit in std.utf16.utf8_to_utf16(path){
+        if unit<32u16 || unit==127u16 || unit==92u16{return false}
+    }
+    for segment in path.split("/"){
+        if segment.is_empty() || segment=="." || segment==".."{return false}
+    }
+    true
+}
+
+priv fn impact_edges(graph:WorkspaceGraph)->Vec<WorkspaceImpactEdge> fails {ScriptRunError}{
+    let names=std.Map.new<str,bool>()
+    for member in graph.members{
+        if !impact_relative_path(member.dir){fail .Metadata}
+        names.insert(member.name.clone(),true)
+    }
+    let edges=Vec.new<WorkspaceImpactEdge>()
+    for member in graph.members{
+        for edge in member.deps{
+            let target=impact_local_target(edge,names)?
+            match target{.Some(dependency)=>{
+                if edges.len()>=8192u64{fail .Limit}
+                edges.push(WorkspaceImpactEdge{dependency:move dependency,consumer:member.name.clone()})
+            },.None=>{},}
+        }
+        for edge in member.test_deps{
+            let target=impact_local_target(edge,names)?
+            match target{.Some(dependency)=>{
+                if edges.len()>=8192u64{fail .Limit}
+                edges.push(WorkspaceImpactEdge{dependency:move dependency,consumer:member.name.clone()})
+            },.None=>{},}
+        }
+    }
+    edges
+}
+
+priv fn impact_local_target(edge:WorkspaceEdge,names:Map<str,bool>)->Option<str> fails {ScriptRunError}{
+    // The pinned compiler reports local dependency identity via target.
+    // Do not confuse an external package's name with a local package name.
+    if edge.kind=="blood"{return .None}
+    if edge.kind!="workspace"{fail .Metadata}
+    let .Some(target)=edge.target else{fail .Metadata}
+    if !names.contains_str(target){fail .Metadata}
+    .Some(target.clone())
+}
+
+priv fn workspace_impact(graph:WorkspaceGraph,paths:Vec<str>)->WorkspaceImpact fails {ScriptRunError}{
+    if paths.len()>4096u64{fail .Limit}
+    let edges=impact_edges(graph)?
+    let direct=std.Set.new<str>()
+    let global_paths=Vec.new<str>()
+    let seen_paths=std.Set.new<str>()
+    for path in paths{
+        if !impact_relative_path(path){fail .InvalidPath}
+        if seen_paths.contains(path){continue}
+        seen_paths.insert(path.clone())
+        // Old graphs are unavailable here. Any package manifest edit may
+        // remove/change an edge or a member, so never prune in that case.
+        if path=="package.blood" || path.ends_with("/package.blood"){
+            global_paths.push(path.clone());continue
+        }
+        let owner=""
+        let best=0u64
+        for member in graph.members{
+            if (path==member.dir || path.starts_with("${member.dir}/")) && member.dir.len()>best{
+                owner=member.name.clone()
+                best=member.dir.len()
+            }
+        }
+        if owner.is_empty(){global_paths.push(path.clone())}
+        else{direct.insert(move owner)}
+    }
+    let selected=std.Set.new<str>()
+    let pending=Vec.new<str>()
+    for member in graph.members{
+        if direct.contains(member.name){selected.insert(member.name.clone());pending.push(member.name.clone())}
+    }
+    if global_paths.is_empty(){
+        while !pending.is_empty(){
+            let changed=pending.pop() catch {_=>fail .Metadata}
+            for edge in edges{
+                if edge.dependency==changed && !selected.contains(edge.consumer){
+                    selected.insert(edge.consumer.clone())
+                    pending.push(edge.consumer.clone())
+                }
+            }
+        }
+    }
+    // Stable native graph order; direct and affected lists have no duplicate
+    // names. Test-only edges propagate conservatively across all consumers.
+    let direct_names=Vec.new<str>()
+    let affected_names=Vec.new<str>()
+    for member in graph.members{
+        if direct.contains(member.name){direct_names.push(member.name.clone())}
+        if !global_paths.is_empty() || selected.contains(member.name){affected_names.push(member.name.clone())}
+    }
+    let mode=if global_paths.is_empty(){"packages"}else{"all"}
+    WorkspaceImpact{schema_version:1u64,mode:mode,direct:move direct_names,affected:move affected_names,global_paths:move global_paths}
+}
