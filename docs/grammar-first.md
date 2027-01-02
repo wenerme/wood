@@ -375,3 +375,11 @@ original Wode single-quote rule and its audited quote-doubling semantic
 action through an explicitly bound scoped Blood hook, without executing
 JavaScript. 822 independent Peggy cases include exact decoded UTF-16,
 malformed strings and resource refusal. This is a lexical value component.
+
+The [PostgreSQL trivia and newline continuation closure](../tools/peg-wode-pg-trivia/README.md)
+reuses five exact Wode rules, including recursive block comments and
+line-comment-only newline continuation. A narrowly proven sequence
+barrier admits the previously refused choice without broadening unknown
+Unicode semantics. 300 independent tagged capture cases, eight preserved
+unsafe guard refusals and byte-identical prior numeric generation are
+verified; the standalone Native/WASM parser is a lexical slice only.

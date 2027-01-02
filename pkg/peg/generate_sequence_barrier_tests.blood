@@ -1,0 +1,22 @@
+namespace wood.peg
+
+test "multi-element sequence remains a class optimizer barrier through real PG trivia aliases" {
+    let source="string_continuation = ([ \\t\\f\\v] / line_comment)* [\\r\\n] ([ \\t\\r\\n\\f\\v] / line_comment)*\n_ = ([ \\t\\r\\n\\f\\v] / line_comment / block_comment)*\nline_comment = \"--\" [^\\r\\n\\0]*\nblock_comment = \"/*\" (block_comment / !(\"/*\" / \"*/\") [^\\0])* \"*/\"\nEOF = !."
+    let grammar=parse(source)?
+    let starts:Vec<Vec<u16>>=[utf16_units("string_continuation"),utf16_units("_"),utf16_units("line_comment"),utf16_units("block_comment"),utf16_units("EOF")]
+    assert (try generate_recognizer_with(grammar,"wood.test.pg_trivia",starts)).is_ok()
+    assert (try generate_parser_with(grammar,"wood.test.pg_trivia",starts)).is_ok()
+    for control in ["Start=[a] / Alias\nAlias='b' 'c'", "Start=[a] / Alias\nAlias=$('b' 'c')", "Start=[a] / Alias\nAlias=[b] / ('c' 'd')"] {
+        let candidate=parse(control)?
+        assert (try generate_recognizer(candidate,"wood.test.sequence_barrier")).is_ok()
+        assert (try generate_parser(candidate,"wood.test.sequence_barrier")).is_ok()
+    }
+}
+
+test "single literal aliases and positive Unicode class merges are still refused" {
+    for source in ["Start=[a] / Alias\nAlias=[😀]u", "Start=[a] / Alias\nAlias=$[😀]u", "Start=[a] / Alias\nAlias=[😀]u / [😇]u", "Start=[a] / '😀'"] {
+        let grammar=parse(source)?
+        assert (try generate_recognizer(grammar,"wood.test.refuse")).is_err()
+        assert (try generate_parser(grammar,"wood.test.refuse")).is_err()
+    }
+}
