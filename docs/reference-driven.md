@@ -66,8 +66,8 @@ Grammar First, Service First, native and browser WASM, and woctl.
 
 ## Reproducible development reference workspace
 
-Pinned Node 24.24.0, Bun 1.4.5, pnpm 12.4.2, Vitest 5.1.2,
-TypeScript 7.0.2, Peggy 5.1.1 and Playwright 1.64.1.
+Pinned Node 26.15.1 (Lithium LTS), Bun 1.5.0, pnpm 12.31.0, Vitest 5.1.2,
+TypeScript 7.1.2, Peggy 5.1.1 and Playwright 1.66.1.
 Use the single root pnpm lock; keep all JS node_modules at the root,
 not inside Blood package source trees. Install Node, Bun and pnpm
 at these versions before the development-only recipes:

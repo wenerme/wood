@@ -20,7 +20,7 @@ test "pinned Google SDK fixture binds both native request bodies and decodes str
         let .Some(body)=prepared.body else {assert false;return}
         assert body.into_str()?==bodies[i]
         let reader=GenerateStreamReader.new(wood.req.ResponseHead{status:200u16,headers:[wood.req.Field{name:"content-type",value:"text/event-stream"}]},GenerateStreamLimits{max_line_bytes:4096,max_event_bytes:4096,max_stream_bytes:8192,max_frames:2})?
-        let wire=std.text.into_bytes(events[i])
+        let wire=std.text.into_bytes(events[i].clone())
         let seen=0u64
         for byte in wire.view_of(){
             let step=reader.push_one([byte])?
