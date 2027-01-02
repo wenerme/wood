@@ -1,0 +1,57 @@
+namespace wood.api.google.interactions
+
+test "native File Search step and delta have deliberately different fields" {
+    let call=Step.FileSearchCall{value:FileSearchCall.new("file-call")}
+    assert call.encode()?==r#"{"id":"file-call","type":"file_search_call"}"#
+    let raw=r#"{"call_id":"file-call","signature":"","type":"file_search_result","result":[{"future":1.00e99}]}"#
+    let parsed=Step.decode(raw)?
+    let .FileSearchResult{value:result}=parsed else {assert false;return}
+    assert result.call_id=="file-call" && result.signature==.Set{value:""}
+    assert parsed.encode()?==raw
+    let delta_raw=r#"{"result":[{"future":1.00e99,"future":false},{}],"signature":null,"type":"file_search_result"}"#
+    let delta=Delta.decode(delta_raw)?
+    let .FileSearchResult{value:fragment}=delta else {assert false;return}
+    assert fragment.result.len()==2u64 && fragment.result[0].extensions.wire().encode()==r#"{"future":1.00e99,"future":false}"#
+    assert fragment.signature is .Clear && delta.encode()?==delta_raw
+    assert FileSearchCallDelta.new().encode()?==r#"{"type":"file_search_call"}"#
+}
+test "native Maps optional arguments and ordered query fragments are distinct from Google Search" {
+    let call=Step.GoogleMapsCall{value:GoogleMapsCall.new("map-call")}
+    assert call.encode()?==r#"{"id":"map-call","type":"google_maps_call"}"#
+    let raw=r#"{"arguments":{"queries":["fixture",""],"vendor":false},"id":"map-call","signature":"opaque","type":"google_maps_call"}"#
+    let parsed=Step.decode(raw)?
+    let .GoogleMapsCall{value:typed}=parsed else {assert false;return}
+    let .Set{value:arguments}=typed.arguments else {assert false;return}
+    let .Set{value:queries}=arguments.queries else {assert false;return}
+    assert queries.len()==2u64 && queries[1]=="" && parsed.encode()?==raw
+    assert GoogleMapsCallDelta.decode(r#"{"arguments":null,"type":"google_maps_call"}"#)?.encode()?==r#"{"arguments":null,"type":"google_maps_call"}"#
+    assert GoogleMapsCallDelta.new().encode()?==r#"{"type":"google_maps_call"}"#
+}
+test "native Maps result preserves typed nested place review and opaque widget context metadata" {
+    let raw=r#"{"call_id":"map-call","result":[{"places":[{"name":"fixture","place_id":"place","review_snippets":[{"review_id":"review","title":"","url":null,"future":false}],"url":"fixture:place","vendor":1.00e99}],"widget_context_token":"opaque","future":false}],"signature":null,"type":"google_maps_result"}"#
+    let parsed=Step.decode(raw)?
+    let .GoogleMapsResult{value:result}=parsed else {assert false;return}
+    let .Set{value:places}=result.result[0].places else {assert false;return}
+    let .Set{value:reviews}=places[0].review_snippets else {assert false;return}
+    assert places[0].place_id==.Set{value:"place"} && reviews[0].review_id==.Set{value:"review"}
+    assert reviews[0].title==.Set{value:""} && reviews[0].url is .Clear
+    assert result.result[0].widget_context_token==.Set{value:"opaque"} && parsed.encode()?==raw
+    let delta=Delta.GoogleMapsResult{value:GoogleMapsResultDelta{result:.Set{value:[]}}}
+    assert delta.encode()?==r#"{"result":[],"type":"google_maps_result"}"#
+    assert GoogleMapsResultDelta.new().encode()?==r#"{"type":"google_maps_result"}"#
+    assert GoogleMapsResultDelta.decode(r#"{"result":null,"type":"google_maps_result"}"#)?.encode()?==r#"{"result":null,"type":"google_maps_result"}"#
+}
+test "known file and map wire structures reject invalid declared fields but retain extensions" {
+    for raw in [r#"{"type":"file_search_call"}"#,r#"{"type":"file_search_result","call_id":null}"#,r#"{"type":"google_maps_call","id":"x","arguments":false}"#,r#"{"type":"google_maps_result","call_id":"x","result":null}"#,r#"{"type":"google_maps_result","call_id":"x","result":[{"places":[false]}]}"#,r#"{"type":"google_maps_result","call_id":"x","result":[{"places":[{"review_snippets":[{"title":false}]}]}]}"#]{
+        let bad:Option<Step> = try Step.decode(raw)
+        assert bad is .None
+    }
+    for raw in [r#"{"type":"file_search_result"}"#,r#"{"type":"file_search_result","result":[false]}"#,r#"{"type":"google_maps_result","result":0}"#,r#"{"type":"google_maps_call","arguments":{"queries":[1]}}"#]{
+        let bad:Option<Delta> = try Delta.decode(raw)
+        assert bad is .None
+    }
+    let forged=Step.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"file_search_call"}"#)?}
+    assert (try forged.to_value()).is_err()
+    let fake=Delta.Opaque{wire:wood.api.wire.parse_object(r#"{"type":"google_maps_result"}"#)?}
+    assert (try fake.to_value()).is_err()
+}

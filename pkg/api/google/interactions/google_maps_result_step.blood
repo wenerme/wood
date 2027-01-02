@@ -1,0 +1,31 @@
+namespace wood.api.google.interactions
+
+/// Native full Maps result step has required ordered array.
+pub struct GoogleMapsResultStep {
+    pub call_id:str
+    /// Required ordered provider entries; empty allowed.
+    pub result:Vec<GoogleMapsResult>
+    pub signature:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn GoogleMapsResultStep.new(call_id:str,result:Vec<GoogleMapsResult>)->GoogleMapsResultStep{GoogleMapsResultStep{call_id:call_id.clone(),result:result.clone()}}
+priv fn google_maps_result_step_fields()->Vec<str>{["call_id","result","signature","type"]}
+pub fn GoogleMapsResultStep.from_value(v:std.json.Value)->GoogleMapsResultStep fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="google_maps_result"{fail .WrongProtocol{expected:"google_maps_result"}}
+    GoogleMapsResultStep{
+        call_id:wood.api.wire.required_string(v,"call_id")?,
+        result:read_google_maps_result_items(wood.api.wire.required_kind(v,"result",.Array)?)?,
+        signature:wood.api.wire.field_string(v,"signature")?,
+        extensions:wood.api.wire.Extensions.from_object(v,google_maps_result_step_fields())?
+    }
+}
+pub fn GoogleMapsResultStep.to_value(v:GoogleMapsResultStep)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("call_id",.Str{value:v.call_id.clone()})
+    emit_google_maps_result_items(mut b,"result",v.result)?
+    emit_string(mut b,"signature",v.signature)
+    b.push("type",.Str{value:"google_maps_result"})
+    v.extensions.merge(b.finish(),google_maps_result_step_fields())?
+}
+pub fn GoogleMapsResultStep.decode(text:str)->GoogleMapsResultStep fails {std.json.Bad,wood.api.wire.WireError}{GoogleMapsResultStep.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn GoogleMapsResultStep.encode(v:GoogleMapsResultStep)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

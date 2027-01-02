@@ -1,0 +1,23 @@
+namespace wood.examples.google_interactions_file_maps_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let file=wood.api.google.interactions.Step.FileSearchCall{value:wood.api.google.interactions.FileSearchCall.new("offline")}
+    if file.encode()?!=r#"{"id":"offline","type":"file_search_call"}"#{return false}
+    let review=wood.api.google.interactions.ReviewSnippet{review_id:.Set{value:"offline"}}
+    let place=wood.api.google.interactions.GoogleMapsPlace{place_id:.Set{value:"fixture"},review_snippets:.Set{value:[review]}}
+    let result=wood.api.google.interactions.GoogleMapsResult{places:.Set{value:[place]}}
+    let delta=wood.api.google.interactions.Delta.GoogleMapsResult{value:wood.api.google.interactions.GoogleMapsResultDelta{result:.Set{value:[result]}}}
+    let expected=r#"{"result":[{"places":[{"place_id":"fixture","review_snippets":[{"review_id":"offline"}]}]}],"type":"google_maps_result"}"#
+    if delta.encode()?!=expected{return false}
+    let parsed=wood.api.google.interactions.Delta.decode(expected)?
+    let .GoogleMapsResult{value:typed}=parsed else {return false}
+    let .Set{value:results}=typed.result else {return false}
+    let .Set{value:places}=results[0].places else {return false}
+    places[0].place_id==.Set{value:"fixture"}
+}
+@export("wood_google_interactions_file_maps_probe")
+pub fn wood_google_interactions_file_maps_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external file search and maps metadata schemas" {assert probe()?}
