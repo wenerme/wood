@@ -1,0 +1,123 @@
+namespace wood.api.google.operations
+
+priv fn fixture_bytes(s:str)->Vec<u8>{
+    let out=Vec.new<u8>()
+    for i in 0u64..s.len(){out.push(s.byte(i))}
+    move out
+}
+priv fn fixture_request()->wood.api.google.embed_content.Request{
+    wood.api.google.embed_content.Request.new("models/fixture",wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part.new_text("sample")]))
+}
+priv fn unary_body()->str {
+    r#"{"model":"models/fixture","content":{"parts":[{"text":"sample"}]},"embedContentConfig":{"outputDimensionality":2,"autoTruncate":false}}"#
+}
+priv fn batch_body()->str{
+    r#"{"requests":[{"model":"models/fixture","content":{"parts":[{"text":"sample"}]},"taskType":"RETRIEVAL_DOCUMENT","outputDimensionality":2}]}"#
+}
+priv fn unary_reply()->str{
+    r#"{"embedding":{"values":[1.00e-4,-0.0],"shape":[2],"future":null},"usageMetadata":{"promptTokenCount":0}}"#
+}
+priv fn batch_reply()->str{
+    r#"{"embeddings":[{"values":[-1.00e-4,0.0],"future":false}],"usageMetadata":{"promptTokenCount":0}}"#
+}
+
+priv layer wood.req.Transport.GoogleEmbeddingFixture:wood.req.Transport{
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        assert request.method=="POST" && request.replay==.NonIdempotent && request.response_format==.Json
+        assert request.timeout_ms==.Some(0u64)
+        assert request.metadata==[wood.req.Field{name:"trace",value:"fixture"}]
+        let key=false
+        let mime=false
+        for h in request.headers{
+            if h.name=="x-goog-api-key"{assert h.value=="fixture-key";key=true}
+            if h.name=="content-type"{assert h.value=="application/json";mime=true}
+        }
+        assert key && mime
+        let .Some(body)=request.body else {fail .Unavailable}
+        let text:Option<str> = try body.clone().into_str()
+        if request.operation_id=="embedContent"{
+            assert request.url=="https://offline.example.test/custom/models/fixture:embedContent?feature=a%20b"
+            assert text==.Some(unary_body())
+            return wood.req.Response{status:200u16,headers:[wood.req.Field{name:"x-fixture",value:"unary"}],body:fixture_bytes(unary_reply())}
+        }
+        if request.operation_id=="batchEmbedContents"{
+            assert request.url=="https://offline.example.test/custom/models/fixture:batchEmbedContents?feature=a%20b"
+            assert text==.Some(batch_body())
+            return wood.req.Response{status:200u16,headers:[wood.req.Field{name:"x-fixture",value:"batch"}],body:fixture_bytes(batch_reply())}
+        }
+        fail .Unavailable
+    }
+}
+test "typed Google embedding operations bind exact custom method URL and body through offline transport" {
+    let client=wood.req.Client.new("https://offline.example.test/v1beta")
+    client.defaults.headers=[.Set{name:"X-Goog-Api-Key",value:"inherited-fixture"}]
+    let options=wood.req.Options.new()
+    options.base_url=.Set{value:"https://offline.example.test/custom"}
+    options.method=.Set{value:"DELETE"}
+    options.body=.Clear
+    options.headers=[.Set{name:"x-goog-api-key",value:"fixture-key"}]
+    options.query=[.Set{name:"feature",value:"a b"}]
+    options.metadata=[.Set{name:"trace",value:"fixture"}]
+    options.timeout_ms=.Set{value:0}
+    let unary=fixture_request()
+    unary.embed_content_config=.Set{value:wood.api.google.embed_content.Config{output_dimensionality:.Set{value:2},auto_truncate:.Set{value:false}}}
+    let item=fixture_request()
+    item.task_type=.Set{value:.RetrievalDocument};item.output_dimensionality=.Set{value:2}
+    let batch=wood.api.google.embed_content.BatchRequest.new([move item])
+    let prepared=prepare_embed(client,options,unary)?
+    let prepared_batch=prepare_batch_embed(client,options,"models/fixture",batch)?
+    provide {wood.req.Transport.GoogleEmbeddingFixture}{
+        let .Success{raw,value}=decode_embed(wood.req.execute(prepared)?) else {assert false;return}
+        assert raw.body.clone().into_str()?==unary_reply() && raw.headers[0].value=="unary"
+        let .Set{value:embedding}=value.embedding else {assert false;return}
+        let .Set{value:values}=embedding.values else {assert false;return}
+        assert values[0].text=="1.00e-4" && values[1].text=="-0.0"
+        assert embedding.extensions.wire().encode()==r#"{"future":null}"#
+        let .Success{raw:batch_raw,value:result}=decode_batch_embed(wood.req.execute(prepared_batch)?) else {assert false;return}
+        assert batch_raw.body.clone().into_str()?==batch_reply() && batch_raw.headers[0].value=="batch"
+        let .Set{value:embeddings}=result.embeddings else {assert false;return}
+        let .Set{value:coordinates}=embeddings[0].values else {assert false;return}
+        assert coordinates[0].text=="-1.00e-4" && embeddings[0].extensions.wire().encode()==r#"{"future":false}"#
+    }
+}
+test "Google path binding encodes dynamic model exactly once and checks full resource identity" {
+    let options=wood.req.Options.new()
+    let request=fixture_request()
+    request.model="models/a:b%20"
+    let prepared=prepare_embed(default_client(),options,request)?
+    assert prepared.url=="https://generativelanguage.googleapis.com/v1beta/models/a%3Ab%2520:embedContent"
+    let .Some(data)=prepared.body else {assert false;return}
+    assert data.clone().into_str()?==r#"{"model":"models/a:b%20","content":{"parts":[{"text":"sample"}]}}"#
+    for model in ["","fixture","models/","models/..","models/.","models/one/two","projects/p/models/m"]{
+        request.model=model.clone()
+        let bad:Option<wood.req.Request> = try prepare_embed(default_client(),options,request)
+        assert bad is .None
+    }
+    let batch=wood.api.google.embed_content.BatchRequest.new([fixture_request()])
+    let mismatch:Option<wood.req.Request> = try prepare_batch_embed(default_client(),options,"models/other",batch)
+    assert mismatch is .None
+    let nested=fixture_request()
+    nested.embed_content_config=.Set{value:wood.api.google.embed_content.Config{document_ocr:.Set{value:false}}}
+    let modern=wood.api.google.embed_content.BatchRequest.new([move nested])
+    let resolved=prepare_batch_embed(default_client(),options,"models/fixture",modern)?
+    let .Some(body)=resolved.body else {assert false;return}
+    assert body.clone().into_str()?==r#"{"requests":[{"model":"models/fixture","content":{"parts":[{"text":"sample"}]},"embedContentConfig":{"documentOcr":false}}]}"#
+}
+test "embedding operation responses retain raw status metadata and distinguish body errors" {
+    let error_text=r#"{"error":{"code":429,"message":"fixture unavailable","status":"RESOURCE_EXHAUSTED","details":[{"future":1.00e99}]}}"#
+    let error=wood.req.Response{status:429u16,headers:[wood.req.Field{name:"retry-after",value:"1"}],body:fixture_bytes(error_text)}
+    let .HttpError{raw,native}=decode_embed(error) else {assert false;return}
+    let .Some(provider)=native else {assert false;return}
+    assert raw.status==429u16 && raw.headers[0].value=="1"
+    assert provider.code()?==429u64 && provider.message()?=="fixture unavailable"
+    assert raw.body.clone().into_str()?==error_text && provider.encode()==error_text
+    let proxy=wood.req.Response{status:502u16,headers:[],body:fixture_bytes("<html>fixture</html>")}
+    let .HttpError{raw:gateway,native:missing}=decode_batch_embed(proxy) else {assert false;return}
+    assert missing.is_none() && gateway.body.clone().into_str()?=="<html>fixture</html>"
+    let binary=wood.req.Response{status:200u16,headers:[],body:[255u8]}
+    let .InvalidBody{raw:invalid,reason}=decode_embed(binary) else {assert false;return}
+    assert reason==.InvalidUtf8 && invalid.body[0]==255u8
+    let malformed=wood.req.Response{status:200u16,headers:[],body:fixture_bytes(r#"{"embeddings":[false]}"#)}
+    let .InvalidBody{raw:bad,reason:shape}=decode_batch_embed(malformed) else {assert false;return}
+    assert shape==.InvalidNativeBody && bad.body.clone().into_str()?==r#"{"embeddings":[false]}"#
+}

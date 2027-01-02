@@ -15,6 +15,9 @@ pub enum Edit {
 pub enum PathSegment {
     Literal { value: str }
     Parameter { name: str }
+    // AIP-136 terminal resource method: encoded parameter, literal colon,
+    // then a declaration-owned lower camelCase verb. Not a raw URL path.
+    CustomVerb { name: str, verb: str }
 }
 
 @derive(Copy, std.Eq)
@@ -262,20 +265,32 @@ priv fn text_bytes(text: str) -> Vec<u8> {
     data
 }
 
+priv fn parameter_value(name: str, parameters: Vec<Field>) -> str fails { RequestError } {
+    let found: Option<str> = .None
+    for p in parameters {
+        if p.name == name {
+            if found.is_some() { fail .DuplicateParameter { name: name.clone() } }
+            found = .Some(p.value.clone())
+        }
+    }
+    let .Some(s) = found else { fail .MissingParameter { name: name.clone() } }
+    s
+}
+
+priv fn validate_custom_verb(verb: str) fails { RequestError } {
+    if verb.len() == 0 { fail .InvalidPathSegment }
+    let first = verb.byte(0)
+    if first < 97u8 || first > 122u8 { fail .InvalidPathSegment }
+    for i in 0u64..verb.len() {
+        if !is_alnum(verb.byte(i)) { fail .InvalidPathSegment }
+    }
+}
+
 priv fn path_value(segment: PathSegment, parameters: Vec<Field>) -> str fails { RequestError } {
     let value = match segment {
         .Literal { value } => value.clone(),
-        .Parameter { name } => {
-            let found: Option<str> = .None
-            for p in parameters {
-                if p.name == name {
-                    if found.is_some() { fail .DuplicateParameter { name: name.clone() } }
-                    found = .Some(p.value.clone())
-                }
-            }
-            let .Some(s) = found else { fail .MissingParameter { name: name.clone() } }
-            s
-        },
+        .Parameter { name } => parameter_value(name, parameters)?,
+        .CustomVerb { name, .. } => parameter_value(name, parameters)?,
     }
     if value.len() == 0 || value == "." || value == ".." { fail .InvalidPathSegment }
     for i in 0u64..value.len() {
@@ -299,12 +314,27 @@ pub fn resolve(client: Client, operation: Operation, options: Options, parameter
     if !is_token(method) { fail .InvalidMethod }
     for p in parameters {
         let used = false
-        for segment in operation.path { if segment is .Parameter { name } { if name == p.name { used = true } } }
+        for segment in operation.path {
+            match segment {
+                .Parameter { name } => { if name == p.name { used = true } },
+                .CustomVerb { name, .. } => { if name == p.name { used = true } },
+                .Literal { .. } => {},
+            }
+        }
         if !used { fail .UnexpectedParameter { name: p.name.clone() } }
     }
+    let path_len = operation.path.len()
+    let index = 0u64
     for segment in operation.path {
         url.push_byte(47u8)
         url.push_str(escape(path_value(segment, parameters)?, false))
+        if segment is .CustomVerb { verb, .. } {
+            if index + 1u64 != path_len { fail .InvalidPathSegment }
+            validate_custom_verb(verb)?
+            url.push_byte(58u8)
+            url.push_str(verb)
+        }
+        index = index + 1u64
     }
     let query = apply_edits(apply_edits([], defaults.query, false)?, options.query, false)?
     if query.len() > 0 { url.push_byte(63u8); url.push_str(encode_query(query)) }

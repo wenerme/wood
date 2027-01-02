@@ -115,3 +115,31 @@ test "JSON body rejects forged invalid number instead of silently encoding null"
     let result = try resolve(client, operation, options, [])
     assert result.is_err()
 }
+
+test "terminal resource custom verb retains literal suffix after encoded path parameter" {
+    let op=Operation{id:"fixture.embed",method:.Some("POST"),path:[
+        .Literal{value:"models"},.CustomVerb{name:"model",verb:"embedContent"}
+    ],response_format:.Json,replay:.NonIdempotent}
+    let c=Client.new("https://example.test/v1beta")
+    let options=Options.new()
+    options.query=[.Set{name:"q",value:"a b"}]
+    let request=resolve(c,op,options,[Field{name:"model",value:"model:variant"}])?
+    assert request.url=="https://example.test/v1beta/models/model%3Avariant:embedContent?q=a%20b"
+    assert request.replay==.NonIdempotent && request.method=="POST"
+    let regular=Operation{id:"fixture.literal",method:.Some("GET"),path:[.Literal{value:"model:variant"}],response_format:.Json,replay:.Unknown}
+    assert resolve(c,regular,Options.new(),[])?.url=="https://example.test/v1beta/model%3Avariant"
+    assert (try resolve(c,op,Options.new(),[])).is_err()
+    assert (try resolve(c,op,Options.new(),[Field{name:"model",value:"m"},Field{name:"model",value:"n"}])).is_err()
+    assert (try resolve(c,op,Options.new(),[Field{name:"other",value:"m"}])).is_err()
+    assert (try resolve(c,op,Options.new(),[Field{name:"model",value:".."}])).is_err()
+}
+test "resource custom verb is a validated terminal declaration not an arbitrary suffix" {
+    let c=Client.new("https://example.test")
+    let binding:Vec<Field>=[Field{name:"model",value:"m"}]
+    for verb in ["","UpperCase","1bad","embed-content","embed_Content","embed:content","embed/content","embed content"]{
+        let op=Operation{id:"fixture",method:.Some("POST"),path:[.CustomVerb{name:"model",verb:verb.clone()}],response_format:.Json,replay:.Unknown}
+        assert (try resolve(c,op,Options.new(),binding)).is_err()
+    }
+    let nonterminal=Operation{id:"fixture",method:.Some("POST"),path:[.CustomVerb{name:"model",verb:"embedContent"},.Literal{value:"more"}],response_format:.Json,replay:.Unknown}
+    assert (try resolve(c,nonterminal,Options.new(),binding)).is_err()
+}

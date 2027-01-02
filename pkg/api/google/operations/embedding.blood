@@ -1,0 +1,83 @@
+namespace wood.api.google.operations
+
+/// Public Gemini Developer API prefix; callers supply their own endpoint
+/// configuration and credentials. No default transport or SDK client.
+pub fn default_client()->wood.req.Client{wood.req.Client.new("https://generativelanguage.googleapis.com/v1beta")}
+pub fn embed_operation()->wood.req.Operation{
+    wood.req.Operation{
+        id:"embedContent",method:.Some("POST"),
+        path:[.Literal{value:"models"},.CustomVerb{name:"model",verb:"embedContent"}],
+        response_format:.Json,replay:.NonIdempotent
+    }
+}
+pub fn batch_embed_operation()->wood.req.Operation{
+    wood.req.Operation{
+        id:"batchEmbedContents",method:.Some("POST"),
+        path:[.Literal{value:"models"},.CustomVerb{name:"model",verb:"batchEmbedContents"}],
+        response_format:.Json,replay:.NonIdempotent
+    }
+}
+
+/// Native model resource identity is exactly models/{id}. Split the
+/// documented resource prefix, never normalize aliases or inject a
+/// pre-encoded URL. The request resolver escapes the ID as one segment.
+priv fn model_id(model:str)->str fails {wood.req.RequestError}{
+    let id:Option<str> = try std.text.strip_prefix(model,"models/")
+    let .Some(value)=id else {fail .InvalidPathSegment}
+    if value.len()==0 || value.contains("/"){fail .InvalidPathSegment}
+    value.clone()
+}
+priv fn prepare_body(client:wood.req.Client,options:wood.req.Options,op:wood.req.Operation,model:str,move body:std.json.Value)->wood.req.Request fails {wood.req.RequestError}{
+    let configured=options.clone()
+    configured.method=.Set{value:"POST"}
+    configured.body=.Set{value:.Json{value:move body}}
+    wood.req.resolve(client,op,configured,[wood.req.Field{name:"model",value:model_id(model)?}])?
+}
+/// Typed native REST request is the authoritative body. Flat and nested
+/// configuration fields remain untouched; no SDK coercion or hidden retry.
+pub fn prepare_embed(client:wood.req.Client,options:wood.req.Options,value:wood.api.google.embed_content.Request)->wood.req.Request fails {wood.req.RequestError,wood.api.wire.WireError}{
+    prepare_body(client,options,embed_operation(),value.model,value.to_value()?)?
+}
+/// The batch route model is caller-supplied because the root body model
+/// is optional in the SDK-observed form. Enforce native exact identity.
+pub fn prepare_batch_embed(client:wood.req.Client,options:wood.req.Options,model:str,value:wood.api.google.embed_content.BatchRequest)->wood.req.Request fails {wood.req.RequestError,wood.api.wire.WireError}{
+    value.validate_models(model)?
+    prepare_body(client,options,batch_embed_operation(),model,value.to_value()?)?
+}
+
+@derive(Copy,std.Eq)
+pub enum InvalidResponse {InvalidUtf8,InvalidNativeBody}
+
+/// HTTP metadata and exact response bytes survive every result. The
+/// existing Google error envelope is reused rather than duplicated.
+pub enum Outcome<T>{
+    Success{raw:wood.req.Response,value:T}
+    HttpError{raw:wood.req.Response,native:Option<wood.api.google.GenerateContentError>}
+    InvalidBody{raw:wood.req.Response,reason:InvalidResponse}
+}
+priv fn http_error<T>(raw:wood.req.Response)->Outcome<T>{
+    let text:Option<str> = try raw.body.clone().into_str()
+    let native:Option<wood.api.google.GenerateContentError> = match text{
+        .Some(s)=>try wood.api.google.decode_generate_content_error(s),
+        .None=>.None
+    }
+    .HttpError{raw:raw.clone(),native:move native}
+}
+/// HTTP success means structural native decoding, not a guarantee that
+/// an optional vector or all usage metadata was returned.
+pub fn decode_embed(raw:wood.req.Response)->Outcome<wood.api.google.embed_content.Response>{
+    if raw.status<200u16 || raw.status>299u16{return http_error(raw)}
+    let text:Option<str> = try raw.body.clone().into_str()
+    let .Some(s)=text else {return .InvalidBody{raw:raw.clone(),reason:.InvalidUtf8}}
+    let parsed:Option<wood.api.google.embed_content.Response> = try wood.api.google.embed_content.Response.decode(s)
+    let .Some(value)=parsed else {return .InvalidBody{raw:raw.clone(),reason:.InvalidNativeBody}}
+    .Success{raw:raw.clone(),value:move value}
+}
+pub fn decode_batch_embed(raw:wood.req.Response)->Outcome<wood.api.google.embed_content.BatchResponse>{
+    if raw.status<200u16 || raw.status>299u16{return http_error(raw)}
+    let text:Option<str> = try raw.body.clone().into_str()
+    let .Some(s)=text else {return .InvalidBody{raw:raw.clone(),reason:.InvalidUtf8}}
+    let parsed:Option<wood.api.google.embed_content.BatchResponse> = try wood.api.google.embed_content.BatchResponse.decode(s)
+    let .Some(value)=parsed else {return .InvalidBody{raw:raw.clone(),reason:.InvalidNativeBody}}
+    .Success{raw:raw.clone(),value:move value}
+}

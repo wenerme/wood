@@ -1,0 +1,45 @@
+namespace wood.examples.google_embedding_operations_probe
+
+priv fn bytes(s:str)->Vec<u8>{
+    let out=Vec.new<u8>()
+    for i in 0u64..s.len(){out.push(s.byte(i))}
+    move out
+}
+priv layer wood.req.Transport.ExternalGoogleEmbeddingFixture:wood.req.Transport{
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        assert request.method=="POST" && request.replay==.NonIdempotent && request.response_format==.Json
+        let .Some(body)=request.body else {fail .Unavailable}
+        let text:Option<str> = try body.clone().into_str()
+        if request.url=="https://offline.example.test/v1beta/models/fixture:embedContent"{
+            assert text==.Some(r#"{"model":"models/fixture","content":{"parts":[{"text":"offline"}]},"embedContentConfig":{"outputDimensionality":1}}"#)
+            return wood.req.Response{status:200u16,headers:[],body:bytes(r#"{"embedding":{"values":[1.00e-4]}}"#)}
+        }
+        if request.url=="https://offline.example.test/v1beta/models/fixture:batchEmbedContents"{
+            assert text==.Some(r#"{"requests":[{"model":"models/fixture","content":{"parts":[{"text":"offline"}]},"taskType":"RETRIEVAL_QUERY","outputDimensionality":1}]}"#)
+            return wood.req.Response{status:200u16,headers:[],body:bytes(r#"{"embeddings":[{"values":[-0.0]}]}"#)}
+        }
+        fail .Unavailable
+    }
+}
+pub fn probe()->bool fails {wood.req.RequestError,wood.req.TransportError,wood.api.wire.WireError}{
+    let client=wood.req.Client.new("https://offline.example.test/v1beta")
+    let options=wood.req.Options.new()
+    let item=wood.api.google.embed_content.Request.new("models/fixture",wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part.new_text("offline")]))
+    item.embed_content_config=.Set{value:wood.api.google.embed_content.Config{output_dimensionality:.Set{value:1}}}
+    let unary=wood.api.google.operations.prepare_embed(client,options,item)?
+    item.embed_content_config=.Unchanged;item.task_type=.Set{value:.RetrievalQuery};item.output_dimensionality=.Set{value:1}
+    let batch=wood.api.google.embed_content.BatchRequest.new([move item])
+    let grouped=wood.api.google.operations.prepare_batch_embed(client,options,"models/fixture",batch)?
+    provide {wood.req.Transport.ExternalGoogleEmbeddingFixture}{
+        let .Success{value:first,..}=wood.api.google.operations.decode_embed(wood.req.execute(unary)?) else {return false}
+        let .Set{value:single}=first.embedding else {return false}
+        let .Set{value:coordinates}=single.values else {return false}
+        let .Success{value:second,..}=wood.api.google.operations.decode_batch_embed(wood.req.execute(grouped)?) else {return false}
+        let .Set{value:items}=second.embeddings else {return false}
+        let .Set{value:vector}=items[0].values else {return false}
+        return coordinates[0].text=="1.00e-4" && vector[0].text=="-0.0"
+    }
+}
+@export("wood_google_embedding_operations_probe")
+pub fn wood_google_embedding_operations_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external Google typed declarative embedding operations use replaceable transport" {assert probe()?}
