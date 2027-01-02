@@ -49,6 +49,8 @@ function failure(error,stage){
   message.includes('requires a scalar value')?'nonscalar':
   message.includes('ordering requires')?'incomparable':
   message.includes('LIKE requires a string operand')?'like-operand':
+  message.includes('LENGTH requires exactly one argument')?'length-arity':
+  message.includes('LENGTH requires a string or array')?'length-operand':
   message.includes('Unsupported MiniQuery function')?'unsupported-function':null;
  assert(errorKind,'unclassified '+message);
  return {kind:'error',stage,errorKind};
@@ -147,10 +149,52 @@ const cases=[
  ['like-lazy-logic','TRUE OR ((1/0) LIKE "%")'],
  ['between-low-null-high-invalid','(a+1) BETWEEN NULL AND high',{a:2,high:[1]}],
  ['static-in-empty-validates-literal','(CASE WHEN FALSE THEN '+huge+' ELSE 1 END) IN ()'],
+ // The sole upstream built-in function is case-insensitive LENGTH.
+ ['length-ascii','LENGTH("Hello")'],
+ ['length-case-mixed','LeNgTh("Hello")'],
+ ['length-empty-string','LENGTH("")'],
+ ['length-code-point','LENGTH("🌱x")'],
+ ['length-combining-code-points','LENGTH("é")'],
+ ['length-zwj-code-points','LENGTH("👨‍👩‍👧‍👦")'],
+ ['length-regional-indicators','LENGTH("🇨🇳")'],
+ ['length-newline','LENGTH("a\n")'],
+ ['length-raw-string','LENGTH(a)',{a:'😀x'}],
+ ['length-empty-array','LENGTH(a)',{a:[]}],
+ ['length-nested-array','LENGTH(a)',{a:[1,null,[2],{x:1}]}],
+ ['length-dotted-ref','LENGTH(a.b)',{a:{b:['x','y']}}],
+ ['length-null','LENGTH(NULL)'],
+ ['length-missing','LENGTH(missing)'],
+ ['length-row-null','LENGTH(a)',{a:null}],
+ ['length-negative-boolean-coercion','LENGTH(TRUE)'],
+ ['length-negative-number-coercion','LENGTH(1)'],
+ ['length-negative-object-coercion','LENGTH(a)',{a:{length:42}}],
+ ['length-number-result-predicate','LENGTH("x") = 1'],
+ ['length-arithmetic','LENGTH("🌱x")+1'],
+ ['length-membership','LENGTH(a) IN (0,2)',{a:['x','y']}],
+ ['length-case-condition','CASE WHEN LENGTH(a)>0 THEN 1 ELSE 0 END',{a:['x']}],
+ ['length-lazy-case','CASE WHEN FALSE THEN LENGTH(1) ELSE 2 END'],
+ ['length-lazy-logic','TRUE OR LENGTH(1)=1'],
+ ['length-arity-empty','LENGTH()'],
+ ['length-arity-two','LENGTH(1,2)'],
+ ['length-arity-unreachable','CASE WHEN FALSE THEN LENGTH() ELSE 2 END'],
+ ['length-invalid-argument-before-arity','LENGTH('+huge+', 1)'],
+ ['length-unregistered-function','not_length("x")'],
+
 
 ];
 const rows=cases.map(([id,source,row={}])=>{const expr=parse(source);return {id,source,row,expression:evaluate(compileExpression,expr,row),predicate:evaluate(compilePredicate,expr,row)}});
-const result=JSON.stringify({revision:rev,blobs,rows},null,2)+'\n';
+// Native AST preserves lone UTF-16 units, while shared scalar lowering
+// intentionally refuses them. Verify Wode result separately without putting
+// invalid UTF-16 text into a Blood UTF-8 str literal.
+const utf16Boundary=[0xd800,0xdc00,[0xd800,65,0xdc00]].map(units=>{
+ const source='LENGTH("'+String.fromCharCode(...(Array.isArray(units)?units:[units]))+'")';
+ const expr=parse(source),row={};
+ return {units:Array.from({length:source.length},(_,i)=>source.charCodeAt(i)),expression:evaluate(compileExpression,expr,row),predicate:evaluate(compilePredicate,expr,row)};
+});
+assert.equal(utf16Boundary[0].expression.bits,'3ff0000000000000');
+assert.equal(utf16Boundary[1].expression.bits,'3ff0000000000000');
+assert.equal(utf16Boundary[2].expression.bits,'4008000000000000');
+const result=JSON.stringify({revision:rev,blobs,rows,utf16Boundary},null,2)+'\n';
 const file=fileURLToPath(new URL('cases.json',import.meta.url));
 if(mode==='--write')writeFileSync(file,result);else assert.equal(readFileSync(file,'utf8'),result);
 const expected=result=>{
@@ -161,15 +205,18 @@ const expected=result=>{
   case 'text':return `.Text{value:${JSON.stringify(result.value)}}`;
   case 'document':return '.Document';
   case 'error':{
-   if(result.stage==='compile')return result.errorKind==='nonscalar'?'.LowerNonFinite':'.LowerUnsupported';
-   const code={arithmetic:'Arithmetic',nonboolean:'NonBoolean',nonscalar:'NonScalar',incomparable:'Incomparable','like-operand':'LikeOperand'}[result.errorKind];
+   if(result.stage==='compile'){
+    const code={nonscalar:'.LowerNonFinite','unsupported-function':'.LowerUnsupported','length-arity':'.LowerArity'}[result.errorKind];
+    assert(code);return code;
+   }
+   const code={arithmetic:'Arithmetic',nonboolean:'NonBoolean',nonscalar:'NonScalar',incomparable:'Incomparable','like-operand':'LikeOperand','length-operand':'LengthOperand'}[result.errorKind];
    assert(code);return `.${code}`;
   }
   default:throw new Error('unhandled expected outcome');
  }
 };
 let blood='// Generated from pinned Wode actual parser/evaluator; do not hand edit.\nnamespace wood.lang.miniquery\n\n';
-blood+='priv enum SharedValueExpected{Null,Bool{value:bool},Number{bits:u64},Text{value:str},Document,LowerNonFinite,LowerUnsupported,Arithmetic,NonBoolean,NonScalar,Incomparable,LikeOperand}\n';
+blood+='priv enum SharedValueExpected{Null,Bool{value:bool},Number{bits:u64},Text{value:str},Document,LowerNonFinite,LowerUnsupported,LowerArity,Arithmetic,NonBoolean,NonScalar,Incomparable,LikeOperand,LengthOperand}\n';
 blood+='priv struct SharedValueCase{id:str,source:str,row:str,expression:SharedValueExpected,predicate:SharedValueExpected}\n';
 const groups=[];for(let i=0;i<rows.length;i+=16)groups.push(rows.slice(i,i+16));
 blood+='priv fn shared_value_groups()->u64{'+groups.length+'u64}\n';
@@ -177,6 +224,7 @@ blood+='priv fn shared_value_cases(group:u64)->Vec<SharedValueCase>{match group{
 groups.forEach((group,i)=>blood+='    '+i+'u64=>shared_value_group_'+i+'(),\n');
 blood+='    _=>[],\n}}\n';
 groups.forEach((group,i)=>blood+='priv fn shared_value_group_'+i+'()->Vec<SharedValueCase>{[\n'+group.map(r=>'    SharedValueCase{id:'+JSON.stringify(r.id)+',source:'+JSON.stringify(r.source)+',row:'+JSON.stringify(JSON.stringify(r.row))+',expression:'+expected(r.expression)+',predicate:'+expected(r.predicate)+'},').join('\n')+'\n]}\n');
+blood+='priv fn length_unsupported_utf16_cases()->Vec<Vec<u16>>{['+utf16Boundary.map(r=>'['+r.units.map(u=>u+'u16').join(',')+']').join(',')+']}\n';
 const bloodFile=fileURLToPath(new URL('../../pkg/lang/miniquery/shared_value_reference.blood',import.meta.url));
 if(mode==='--write')writeFileSync(bloodFile,blood);else assert.equal(readFileSync(bloodFile,'utf8'),blood);
-console.log(JSON.stringify({cases:rows.length,sha256:crypto.createHash('sha256').update(result).digest('hex'),bloodSha256:crypto.createHash('sha256').update(blood).digest('hex')}));
+console.log(JSON.stringify({cases:rows.length,utf16Boundary: utf16Boundary.length,sha256:crypto.createHash('sha256').update(result).digest('hex'),bloodSha256:crypto.createHash('sha256').update(blood).digest('hex')}));

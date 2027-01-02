@@ -23,6 +23,22 @@ priv fn comparison_smoke(input:std.json.Value)->bool{
     let result:Option<bool> =try pattern_program.matches(input)
     result==.Some(true)
 }
+priv fn length_smoke()->bool{
+    let row:Option<std.json.Value> =try std.json.Value.parse(r#"{"contents":[1,null,[2],{}]}"#)
+    let .Some(input)=row else{return false}
+    let value:wood.query.expr.Operand=.Length{operand:Box.new(.Field{path:wood.query.expr.Path.new(["contents"])})}
+    let program:Option<wood.query.eval.ValueProgram> =try wood.query.eval.compile_value(value)
+    let .Some(run)=program else{return false}
+    let result:Option<wood.query.expr.Scalar> =try run.evaluate(input)
+    let .Some(.Number{value:number})=result else{return false}
+    if number!=4.0{return false}
+    let text:wood.query.expr.Operand=.Length{operand:Box.new(.Literal{value:.Text{value:"a😀"}})}
+    let prepared:Option<wood.query.eval.ValueProgram> =try wood.query.eval.compile_value(text)
+    let .Some(length_program)=prepared else{return false}
+    let evaluated:Option<wood.query.expr.Scalar> =try length_program.evaluate(input)
+    let .Some(.Number{value:count})=evaluated else{return false}
+    count==2.0
+}
 priv fn smoke()->bool{
     let row:Option<std.json.Value> =try std.json.Value.parse(r#"{"n":4,"enabled":true}"#)
     let .Some(input)=row else{return false}
@@ -50,7 +66,7 @@ priv fn smoke()->bool{
     let .Some(rem_program)=compiled_rem else{return false}
     let rem:Option<wood.query.expr.Scalar> =try rem_program.evaluate(input)
     let .Some(.Number{value:rem_value})=rem else{return false}
-    rem_value.to_bits()==9223372036854775808u64&&comparison_smoke(input)
+    rem_value.to_bits()==9223372036854775808u64&&comparison_smoke(input)&&length_smoke()
 }
 pub fn main()->u8{if smoke(){0u8}else{1u8}}
 @export("wood_shared_value_smoke")

@@ -39,6 +39,21 @@ priv fn lower_case_value(condition:Option<Box<wood.lang.miniquery.ast.Expr>>,cla
     let fallback=lower_case_fallback(otherwise,depth,mut budget)?
     .SearchedCase{branches:move branches,otherwise:move fallback}
 }
+// A single supported built-in, not an implicit dynamic function registry.
+// Wode compiles arguments before resolving the function/arity; lower each
+// argument even for an unknown name or wrong number of arguments.
+priv fn lower_builtin(name:wood.lang.miniquery.ast.Name,args:Vec<wood.lang.miniquery.ast.Value>,depth:u64,mut budget:u64)->wood.query.expr.Operand fails {LowerError}{
+    let values=Vec.new<wood.query.expr.Operand>()
+    for arg in args{
+        value_lower_charge(depth,mut budget)?
+        values.push(lower_value(arg)?)
+    }
+    if std.text.ascii_lower_str(name.as_str())!="length"{fail .Unsupported{feature:"function call"}}
+    if values.len()!=1u64{fail .InvalidShape}
+    let result:Option<wood.query.expr.Operand> =try values.pop()
+    let .Some(operand)=result else{fail .InvalidShape}
+    .Length{operand:Box.new(move operand)}
+}
 priv fn lower_expression_value(expr:wood.lang.miniquery.ast.Expr,depth:u64,mut budget:u64)->wood.query.expr.Operand fails {LowerError}{
     value_lower_charge(depth,mut budget)?
     match expr{
@@ -46,7 +61,7 @@ priv fn lower_expression_value(expr:wood.lang.miniquery.ast.Expr,depth:u64,mut b
         .Binary{operator,left,right}=>.Arithmetic{op:lower_arithmetic_op(operator),left:Box.new(lower_expression_value(left.view(),depth+1u64,mut budget)?),right:Box.new(lower_expression_value(right.view(),depth+1u64,mut budget)?)},
         .Case{condition,clauses,otherwise}=>lower_case_value(condition,clauses,otherwise,depth+1u64,mut budget)?,
         .Compare{..}|.Logic{..}|.Unary{..}=>.Predicate{expression:Box.new(lower_expression_predicate(expr,depth,mut budget)?)},
-        .Function{..}=>fail .Unsupported{feature:"function call"},
+        .Function{name,args}=>lower_builtin(name,args,depth+1u64,mut budget)?,
         .List{..}=>fail .Unsupported{feature:"list-valued expression"},
     }
 }
@@ -122,7 +137,8 @@ priv fn lower_expression_predicate(expr:wood.lang.miniquery.ast.Expr,depth:u64,m
 /// No evaluator or parser dependency is introduced into wood.query.expr.
 /// Arithmetic, CASE, basic comparisons, IN, BETWEEN, LIKE and strict
 /// boolean logic are supported.
-/// Lists, functions and unimplemented computed comparisons are explicit
+/// LENGTH is the only built-in function; lists, unknown functions and
+/// unimplemented computed comparisons are explicit
 /// refusals. Use lower_predicate for the existing document/predicate subset.
 pub fn lower_expression(expr:wood.lang.miniquery.ast.Expr)->wood.query.expr.Operand fails {LowerError}{
     let budget=65536u64

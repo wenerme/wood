@@ -12,6 +12,7 @@ priv fn shared_value_result(actual:Result<wood.query.expr.Scalar,wood.query.eval
         .NonBoolean=>actual is .Err(.NonBoolean),
         .Incomparable=>actual is .Err(.Incomparable),
         .LikeOperand=>actual is .Err(.LikeOperand),
+        .LengthOperand=>actual is .Err(.LengthOperand),
         _=>false,
     }
 }
@@ -23,6 +24,7 @@ priv fn shared_predicate_result(actual:Result<bool,wood.query.eval.Error>,expect
         .NonScalar=>actual is .Err(.NonScalar),
         .Incomparable=>actual is .Err(.Incomparable),
         .LikeOperand=>actual is .Err(.LikeOperand),
+        .LengthOperand=>actual is .Err(.LengthOperand),
         _=>false,
     }
 }
@@ -33,6 +35,7 @@ test "actual pinned Wode computed scalar and predicate result contracts" {
             let lowered:Result<wood.query.expr.Operand,LowerError> =try lower_expression(native)
             match c.expression{
                 .LowerNonFinite=>assert lowered is .Err(.NonFiniteNumber),
+                .LowerArity=>assert lowered is .Err(.InvalidShape),
                 .LowerUnsupported=>assert lowered is .Err{error:.Unsupported{feature:"function call"}},
                 _=>{
                     let .Ok{value:operand}=lowered else{assert false;return}
@@ -61,4 +64,22 @@ test "legacy shared formatter refuses new dynamic membership and native bounds" 
     let first:Result<str,FormatError> =try format(membership)
     let second:Result<str,FormatError> =try format(bounds)
     assert first is .Err(.ComputedOperand)&&second is .Err(.ComputedOperand)
+}
+
+test "native LENGTH preserves lone UTF16 source but scalar lowering refuses it" {
+    for units in length_unsupported_utf16_cases(){
+        let native=parse_ast_units(units,AstLimits.defaults())?
+        let lowered:Result<wood.query.expr.Operand,LowerError> =try lower_expression(native)
+        assert lowered is .Err(.UnrepresentableText)
+    }
+}
+test "legacy predicate projection still refuses LENGTH and canonical formatter rejects computed value" {
+    let expr=parse_ast("LENGTH(a) = 1")?
+    let old:Result<wood.query.expr.Expr,LowerError> =try lower_predicate(expr)
+    // The older predicate slice refuses comparison operands beyond Value.
+    assert old is .Err{error:.Unsupported{feature:"non-value operand"}}
+    let new_operand=lower_expression(parse_ast("LENGTH(a)")?)?
+    let predicate:wood.query.expr.Expr=.TruthValue{operand:new_operand}
+    let result:Result<str,FormatError> =try format(predicate)
+    assert result is .Err(.ComputedOperand)
 }

@@ -93,6 +93,25 @@ priv fn read_like_text(v:ReadValue)->Option<str> fails {Error}{
         _=>fail .LikeOperand,
     }
 }
+// Wode LENGTH counts code points, not UTF-8 bytes, UTF-16 code units or
+// grapheme clusters. Raw row arrays return element count without coercing or
+// traversing their members. The existing UTF-8 scalar domain does not admit
+// unpaired UTF-16 surrogates; valid strings coincide with Wode code points.
+priv fn length_text(text:str)->u64{
+    let count=0u64
+    for _ in text.chars(){count=count+1u64}
+    count
+}
+priv fn read_length(v:ReadValue)->ReadValue fails {Error}{
+    if read_is_null(v){return .Scalar{value:.Null}}
+    let size:u64=match v{
+        .Scalar{value:.Text{value}}=>length_text(value),
+        .Raw{value:.Str{value}}=>length_text(value),
+        .Raw{value:.List{items}}=>items.len(),
+        _=>fail .LengthOperand,
+    }
+    .Scalar{value:.Number{value:size.to_f64()}}
+}
 priv fn operand_computed(value:wood.query.expr.Operand)->bool{
     !(value is .Field{..}||value is .Literal{..})
 }
@@ -108,6 +127,7 @@ priv fn read_value(operand:wood.query.expr.Operand,row:std.json.Value,patterns:M
             let b=read_value(right.view(),row,patterns)?
             arithmetic(op,a,b)?
         },
+        .Length{operand:value}=>read_length(read_value(value.view(),row,patterns)?)?,
         .Predicate{expression}=>truth_read(evaluate(expression.view(),row,patterns,true)?),
         .SearchedCase{branches,otherwise}=>{
             for branch in branches{

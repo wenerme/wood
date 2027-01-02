@@ -182,3 +182,51 @@ lazy dynamic membership and bounds (deliberate skipped division by zero),
 Unicode LIKE in addition to prior arithmetic, CASE and signed-zero remainder.
 No complete 104-case WASM or hosted browser evidence and no performance timing.
 Original 67 Wode rows remain unchanged.
+
+## LENGTH built-in extension
+
+Wode's only built-in function in the pinned evaluator is `LENGTH`; function
+names match ASCII case-insensitively. The shared expression model introduces
+a typed one-operand `Operand.Length`, not a dynamic function registry. The
+new native lowering maps LENGTH only, checks all arguments before name and
+arity recognition (as Wode compiles arguments first), and rejects zero or
+multiple arguments as InvalidShape. Unknown names remain Unsupported; the
+legacy predicate lowering and shared canonical formatter retain their existing
+restrictions. No parser changes or new capabilities are introduced.
+
+Actual pinned Wode semantics: NULL/missing propagates; text counts Unicode
+code points, not UTF-8 bytes, UTF-16 code units or grapheme clusters; arrays
+count elements without validating or traversing members (including nested
+objects/arrays and null). Other input domains fail explicitly, no coercion.
+A numeric LENGTH result is not a boolean predicate. Arity is a pre-execution
+error even in unreachable branches, while an operand type error is lazy.
+The private existing `ReadValue` keeps raw row arrays available without
+converting them into the public scalar output domain. Valid UTF-8 string
+iteration uses the standard Blood `chars()` iterator. Lone UTF-16 units
+remain an intentional incompatibility at typed scalar lowering (the native
+AST still preserves them); the oracle separately records Wode success on
+isolated high/low and mixed invalid UTF-16 inputs and generates a raw unit
+fixture for Wood's explicit `UnrepresentableText` refusal.
+
+The former 104 cases are byte-semantically unchanged. New independent Wode
+source cases: 29, for a total of 133 regular source expressions × value and
+predicate results (266 expectations), plus three explicit raw-UTF16
+compatibility-boundary cases. JSON SHA-256
+`32f08724ed7f507d66c291f226838dc597c0b3dab515669a607bda6752d85475`;
+generated Blood SHA-256
+`fd72da7c15a305a73c5db77e4ca33a737de628e514bb590f156673c599ed6795`.
+Oracle --check reproduces both. The parser-free shared-value importing example
+is extended with raw nested-array and Unicode-text length checks.
+Actual validation on pinned Blood 0.0.30 (#b47e811c), source base 423f1298:
+check accepted, lint zero findings, Native MiniQuery 25/25 (all 266 reference
+expectations and three raw UTF16 refusals, explicit legacy interface refusal),
+shared eval 14/14 (including direct typed LENGTH invalid operand
+compile validation), Document Query 5/5, parser-free importing example 1/1.
+No parser/resource limits or native formatter implementation changed.
+Final freestanding `wasm32-unknown-unknown` release importer: 167,425 bytes,
+SHA-256 `a8360d312a00f515b8cfd7e2ff8fd4f58059630814cb31af6b3dea85e616b998`;
+zero imports, Wasmtime 52.0.1 and Node WebAssembly both returned 1. Its
+parser-free raw array and Unicode-text checks execute LENGTH alongside prior
+arithmetic, CASE, membership, BETWEEN and LIKE examples. The 133-source
+reference matrix was exercised in actual native tests, not the complete
+matrix in WASM or a hosted browser. No performance timing performed.
