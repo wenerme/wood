@@ -1,0 +1,96 @@
+namespace wood.jsonschema
+
+priv fn conditional_coverage_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+test "pinned modern array conditional coverage vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/unevaluatedItems.json.
+    // MIT notice: fixtures/reference/jsonschema-test-suite.LICENSE.
+    conditional_coverage_case(r#"{"prefixItems":[{"const":"foo"}],"if":{"prefixItems":[true,{"const":"bar"}]},"then":{"prefixItems":[true,true,{"const":"then"}]},"else":{"prefixItems":[true,true,true,{"const":"else"}]},"unevaluatedItems":false}"#,r#"["foo","bar","then"]"#,true)?
+    conditional_coverage_case(r#"{"prefixItems":[{"const":"foo"}],"if":{"prefixItems":[true,{"const":"bar"}]},"then":{"prefixItems":[true,true,{"const":"then"}]},"else":{"prefixItems":[true,true,true,{"const":"else"}]},"unevaluatedItems":false}"#,r#"["foo","bar","then","else"]"#,false)?
+    conditional_coverage_case(r#"{"prefixItems":[{"const":"foo"}],"if":{"prefixItems":[true,{"const":"bar"}]},"then":{"prefixItems":[true,true,{"const":"then"}]},"else":{"prefixItems":[true,true,true,{"const":"else"}]},"unevaluatedItems":false}"#,r#"["foo",42,42,"else"]"#,true)?
+    conditional_coverage_case(r#"{"prefixItems":[{"const":"foo"}],"if":{"prefixItems":[true,{"const":"bar"}]},"then":{"prefixItems":[true,true,{"const":"then"}]},"else":{"prefixItems":[true,true,true,{"const":"else"}]},"unevaluatedItems":false}"#,r#"["foo",42,42,"else",42]"#,false)?
+    conditional_coverage_case(r#"{"if":{"minItems":2},"then":{"unevaluatedItems":true},"unevaluatedItems":false}"#,r#"[1,2]"#,true)?
+    conditional_coverage_case(r#"{"if":{"minItems":2},"then":{"unevaluatedItems":true},"unevaluatedItems":false}"#,r#"[1]"#,false)?
+    conditional_coverage_case(r#"{"if":{"minItems":2},"else":{"unevaluatedItems":true},"unevaluatedItems":false}"#,r#"[1]"#,true)?
+    conditional_coverage_case(r#"{"if":{"minItems":2},"else":{"unevaluatedItems":true},"unevaluatedItems":false}"#,r#"[1,2]"#,false)?
+    conditional_coverage_case(r#"{"if":{"contains":{"const":"a"}},"then":{"if":{"contains":{"const":"b"}},"then":{"if":{"contains":{"const":"c"}}}},"unevaluatedItems":false}"#,r#"[]"#,true)?
+    conditional_coverage_case(r#"{"if":{"contains":{"const":"a"}},"then":{"if":{"contains":{"const":"b"}},"then":{"if":{"contains":{"const":"c"}}}},"unevaluatedItems":false}"#,r#"["a","a"]"#,true)?
+    conditional_coverage_case(r#"{"if":{"contains":{"const":"a"}},"then":{"if":{"contains":{"const":"b"}},"then":{"if":{"contains":{"const":"c"}}}},"unevaluatedItems":false}"#,r#"["a","b","a","b","a"]"#,true)?
+    conditional_coverage_case(r#"{"if":{"contains":{"const":"a"}},"then":{"if":{"contains":{"const":"b"}},"then":{"if":{"contains":{"const":"c"}}}},"unevaluatedItems":false}"#,r#"["c","a","c","c","b","a"]"#,true)?
+    conditional_coverage_case(r#"{"if":{"contains":{"const":"a"}},"then":{"if":{"contains":{"const":"b"}},"then":{"if":{"contains":{"const":"c"}}}},"unevaluatedItems":false}"#,r#"["b","b"]"#,false)?
+    conditional_coverage_case(r#"{"if":{"contains":{"const":"a"}},"then":{"if":{"contains":{"const":"b"}},"then":{"if":{"contains":{"const":"c"}}}},"unevaluatedItems":false}"#,r#"["c","c"]"#,false)?
+    conditional_coverage_case(r#"{"if":{"contains":{"const":"a"}},"then":{"if":{"contains":{"const":"b"}},"then":{"if":{"contains":{"const":"c"}}}},"unevaluatedItems":false}"#,r#"["c","b","c","b","c"]"#,false)?
+    conditional_coverage_case(r#"{"if":{"contains":{"const":"a"}},"then":{"if":{"contains":{"const":"b"}},"then":{"if":{"contains":{"const":"c"}}}},"unevaluatedItems":false}"#,r#"["c","a","c","a","c"]"#,false)?
+    conditional_coverage_case(r#"{"if":{"prefixItems":[{"const":"a"}]},"unevaluatedItems":false}"#,r#"["a"]"#,true)?
+    conditional_coverage_case(r#"{"if":{"prefixItems":[{"const":"a"}]},"unevaluatedItems":false}"#,r#"["b"]"#,false)?
+}
+
+test "pinned modern property conditional coverage vectors" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/unevaluatedProperties.json.
+    conditional_coverage_case(r#"{"type":"object","if":{"properties":{"foo":{"const":"then"}},"required":["foo"]},"then":{"properties":{"bar":{"type":"string"}},"required":["bar"]},"else":{"properties":{"baz":{"type":"string"}},"required":["baz"]},"unevaluatedProperties":false}"#,r#"{"foo":"then","bar":"bar"}"#,true)?
+    conditional_coverage_case(r#"{"type":"object","if":{"properties":{"foo":{"const":"then"}},"required":["foo"]},"then":{"properties":{"bar":{"type":"string"}},"required":["bar"]},"else":{"properties":{"baz":{"type":"string"}},"required":["baz"]},"unevaluatedProperties":false}"#,r#"{"foo":"then","bar":"bar","baz":"baz"}"#,false)?
+    conditional_coverage_case(r#"{"type":"object","if":{"properties":{"foo":{"const":"then"}},"required":["foo"]},"then":{"properties":{"bar":{"type":"string"}},"required":["bar"]},"else":{"properties":{"baz":{"type":"string"}},"required":["baz"]},"unevaluatedProperties":false}"#,r#"{"baz":"baz"}"#,true)?
+    conditional_coverage_case(r#"{"type":"object","if":{"properties":{"foo":{"const":"then"}},"required":["foo"]},"then":{"properties":{"bar":{"type":"string"}},"required":["bar"]},"else":{"properties":{"baz":{"type":"string"}},"required":["baz"]},"unevaluatedProperties":false}"#,r#"{"foo":"else","baz":"baz"}"#,false)?
+    conditional_coverage_case(r#"{"type":"object","if":{"properties":{"foo":{"const":"then"}},"required":["foo"]},"else":{"properties":{"baz":{"type":"string"}},"required":["baz"]},"unevaluatedProperties":false}"#,r#"{"foo":"then"}"#,true)?
+    conditional_coverage_case(r#"{"type":"object","if":{"properties":{"foo":{"const":"then"}},"required":["foo"]},"else":{"properties":{"baz":{"type":"string"}},"required":["baz"]},"unevaluatedProperties":false}"#,r#"{"foo":"then","bar":"bar"}"#,false)?
+    conditional_coverage_case(r#"{"type":"object","if":{"properties":{"foo":{"const":"then"}},"required":["foo"]},"else":{"properties":{"baz":{"type":"string"}},"required":["baz"]},"unevaluatedProperties":false}"#,r#"{"baz":"baz"}"#,true)?
+    conditional_coverage_case(r#"{"type":"object","if":{"properties":{"foo":{"const":"then"}},"required":["foo"]},"else":{"properties":{"baz":{"type":"string"}},"required":["baz"]},"unevaluatedProperties":false}"#,r#"{"foo":"else","baz":"baz"}"#,false)?
+    conditional_coverage_case(r#"{"type":"object","if":{"properties":{"foo":{"const":"then"}},"required":["foo"]},"then":{"properties":{"bar":{"type":"string"}},"required":["bar"]},"unevaluatedProperties":false}"#,r#"{"foo":"then","bar":"bar"}"#,true)?
+    conditional_coverage_case(r#"{"type":"object","if":{"properties":{"foo":{"const":"then"}},"required":["foo"]},"then":{"properties":{"bar":{"type":"string"}},"required":["bar"]},"unevaluatedProperties":false}"#,r#"{"foo":"then","bar":"bar","baz":"baz"}"#,false)?
+    conditional_coverage_case(r#"{"type":"object","if":{"properties":{"foo":{"const":"then"}},"required":["foo"]},"then":{"properties":{"bar":{"type":"string"}},"required":["bar"]},"unevaluatedProperties":false}"#,r#"{"baz":"baz"}"#,false)?
+    conditional_coverage_case(r#"{"type":"object","if":{"properties":{"foo":{"const":"then"}},"required":["foo"]},"then":{"properties":{"bar":{"type":"string"}},"required":["bar"]},"unevaluatedProperties":false}"#,r#"{"foo":"else","baz":"baz"}"#,false)?
+}
+
+test "conditional coverage selects only successful predicate and active branches" {
+    conditional_coverage_case(r#"{"if":{"prefixItems":[true,{"const":1}]},"else":{"prefixItems":[true]},"unevaluatedItems":false}"#,r#"[0,2]"#,false)?
+    conditional_coverage_case(r#"{"if":{"prefixItems":[true,{"const":1}]},"else":{"prefixItems":[true]},"unevaluatedItems":false}"#,r#"[0,1]"#,true)?
+    conditional_coverage_case(r#"{"if":{"properties":{"a":true},"required":["missing"]},"else":{"properties":{"b":true}},"unevaluatedProperties":false}"#,r#"{"a":0,"b":1}"#,false)?
+    conditional_coverage_case(r#"{"if":{"properties":{"a":true},"required":["missing"]},"else":{"properties":{"b":true}},"unevaluatedProperties":false}"#,r#"{"b":1}"#,true)?
+    conditional_coverage_case(r#"{"if":{"properties":{"a":true}},"then":{"properties":{"b":true}},"else":{"properties":{"c":true}},"unevaluatedProperties":false}"#,r#"{"a":0,"c":1}"#,false)?
+    conditional_coverage_case(r#"{"if":{"properties":{"a":true}},"then":{"properties":{"b":true}},"else":{"properties":{"c":true}},"unevaluatedProperties":false}"#,r#"{"a":0,"b":1}"#,true)?
+    conditional_coverage_case(r#"{"then":{"items":true},"unevaluatedItems":false}"#,r#"[0]"#,false)?
+    conditional_coverage_case(r#"{"else":{"additionalProperties":true},"unevaluatedProperties":false}"#,r#"{"a":0}"#,false)?
+    conditional_coverage_case(r#"{"allOf":[{"if":{"properties":{"a":true}},"then":{"properties":{"b":true}}}],"anyOf":[{"properties":{"c":true}}],"unevaluatedProperties":false}"#,r#"{"a":0,"b":1,"c":2}"#,true)?
+    conditional_coverage_case(r#"{"allOf":[{"if":{"properties":{"a":true}},"then":{"properties":{"b":true}}}],"anyOf":[{"properties":{"c":true}}],"unevaluatedProperties":false}"#,r#"{"a":0,"b":1,"c":2,"d":3}"#,false)?
+    conditional_coverage_case(r#"{"if":{"anyOf":[{"prefixItems":[true]},{"contains":{"const":"b"}}]},"then":{"contains":{"const":"c"}},"unevaluatedItems":false}"#,r#"[0,"b","c"]"#,true)?
+    conditional_coverage_case(r#"{"if":{"anyOf":[{"prefixItems":[true]},{"contains":{"const":"b"}}]},"then":{"contains":{"const":"c"}},"unevaluatedItems":false}"#,r#"[0,"b","c",1]"#,false)?
+    conditional_coverage_case(r#"{"if":{"properties":{"a":{"properties":{"b":true}}}},"unevaluatedProperties":false}"#,r#"{"a":{"b":1},"b":1}"#,false)?
+    conditional_coverage_case(r#"{"if":{"not":{"not":{"prefixItems":[true]}}},"unevaluatedItems":false}"#,r#"[1]"#,false)?
+    conditional_coverage_case(r#"{"if":{"properties":{"a":true}},"then":{"unevaluatedProperties":true},"unevaluatedProperties":false}"#,r#"{"a":0,"x":1}"#,true)?
+    conditional_coverage_case(r#"{"if":{"required":["missing"]},"then":{"unevaluatedProperties":true},"unevaluatedProperties":false}"#,r#"{"x":1}"#,false)?
+}
+
+
+test "conditional coverage rejects unsupported same-instance annotations and propagates limits" {
+    for pair in [
+        (r#"{"if":{"$ref":"\u0023/$defs/x"},"$defs":{"x":true},"unevaluatedProperties":false}"#,"/if/$$ref"),
+        (r#"{"if":true,"then":{"dependentSchemas":{"x":true}},"unevaluatedItems":false}"#,"/then/dependentSchemas"),
+        (r#"{"allOf":[{"if":true,"else":{"dependentSchemas":{"x":true}}}],"unevaluatedProperties":false}"#,"/allOf/0/else/dependentSchemas"),
+    ] {
+        let (source,path)=pair
+        let unsupported=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {
+            ValidationError.Unsupported{schema_path}=>schema_path==path,_=>?,
+        }
+        assert unsupported
+    }
+    // A branchless if has no ordinary assertion effect. Its potential
+    // annotations require evaluating the predicate at the same instance.
+    let recursive=Schema.parse(r#"{"if":{"properties":{"x":{"$ref":"\u0023/$defs/loop"}}},"unevaluatedProperties":false,"$defs":{"loop":{"$ref":"\u0023/$defs/loop"}}}"#)?
+    let prepared=prepare_schema(recursive,100000u64)?
+    let exhausted=try {validate_prepared(prepared,wood.json.parse(r#"{"x":1}"#)?,1000000u64)?;false} catch {
+        ValidationError.Limit=>true,_=>?,
+    }
+    assert exhausted
+    let schema=Schema.parse(r#"{"if":{"properties":{"a":true}},"then":{"properties":{"b":true}},"unevaluatedProperties":false}"#)?
+    let invalid=try {validate(schema,wood.json.parse(r#"{"a":0,"b":1,"~/":2}"#)?,100000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/~0~1"&&schema_path=="/unevaluatedProperties"&&keyword=="false",_=>?,
+    }
+    assert invalid
+}

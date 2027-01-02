@@ -20,6 +20,25 @@ priv fn preflight_coverage_group(schema:std.json.Value,sp:str,keyword:str,depth:
     }
 }
 
+// A conditional's selected same-instance branches can contribute
+// annotations. Without an adjacent if, then/else are inert for coverage;
+// the ordinary preflight still validates their schema syntax.
+priv fn preflight_coverage_conditional(schema:std.json.Value,sp:str,depth:u64,mut budget:u64) fails {ValidationError} {
+    lookup_cost(schema,"if",mut budget)?
+    let condition=schema.get_view("if")
+    if condition is .Some(predicate) {
+        preflight_coverage_branch(predicate,coverage_path(sp,"if",mut budget)?,depth+1u64,mut budget)?
+    }
+    for keyword in ["then","else"] {
+        lookup_cost(schema,keyword,mut budget)?
+        if condition.is_some() {
+            if schema.get_view(keyword) is .Some(selected) {
+                preflight_coverage_branch(selected,coverage_path(sp,keyword,mut budget)?,depth+1u64,mut budget)?
+            }
+        }
+    }
+}
+
 // Called on adjacent branch groups at the same instance location. Stop
 // at child schemas (properties/items/contains) and not. Their annotations
 // do not contribute to the enclosing member/index's coverage.
@@ -30,7 +49,8 @@ priv fn preflight_coverage_branch(schema:std.json.Value,sp:str,depth:u64,mut bud
     for keyword in ["anyOf","oneOf"] {
         preflight_coverage_group(schema,sp,keyword,depth,mut budget)?
     }
-    for adjacent in ["if","then","else","$$ref","dependentSchemas"] {
+    preflight_coverage_conditional(schema,sp,depth,mut budget)?
+    for adjacent in ["$$ref","dependentSchemas"] {
         lookup_cost(schema,adjacent,mut budget)?
         if schema.get_view(adjacent).is_some(){
             fail .Unsupported{schema_path:coverage_path(sp,adjacent,mut budget)?}
@@ -72,7 +92,7 @@ priv fn branch_item_covered(root:std.json.Value,schema:std.json.Value,instance:s
         let contains_path=coverage_path(sp,"contains",mut budget)?
         if evaluate_at(root,candidate,item,contains_path,child_ip,depth+1u64,mut budget)?.is_none(){return true}
     }
-    adjacent_item_covered(root,schema,instance,item,index,sp,ip,child_ip,depth,true,true,mut budget)?
+    adjacent_item_covered(root,schema,instance,item,index,sp,ip,child_ip,depth,true,true,true,mut budget)?
 }
 
 priv fn item_group_covered(root:std.json.Value,schema:std.json.Value,keyword:str,instance:std.json.Value,item:std.json.Value,index:u64,
@@ -98,7 +118,7 @@ priv fn item_group_covered(root:std.json.Value,schema:std.json.Value,keyword:str
 }
 
 priv fn adjacent_item_covered(root:std.json.Value,schema:std.json.Value,instance:std.json.Value,item:std.json.Value,index:u64,
-    sp:str,ip:str,child_ip:str,depth:u64,has_all_of:bool,has_disjunction:bool,mut budget:u64,
+    sp:str,ip:str,child_ip:str,depth:u64,has_all_of:bool,has_disjunction:bool,has_if:bool,mut budget:u64,
 )->bool fails {ValidationError} {
     if has_all_of {
         if item_group_covered(root,schema,"allOf",instance,item,index,sp,ip,child_ip,depth,mut budget)?{return true}
@@ -106,6 +126,31 @@ priv fn adjacent_item_covered(root:std.json.Value,schema:std.json.Value,instance
     if has_disjunction {
         for keyword in ["anyOf","oneOf"] {
             if item_group_covered(root,schema,keyword,instance,item,index,sp,ip,child_ip,depth,mut budget)?{return true}
+        }
+    }
+    if has_if {
+        if conditional_item_covered(root,schema,instance,item,index,sp,ip,child_ip,depth,mut budget)?{return true}
+    }
+    false
+}
+
+priv fn conditional_item_covered(root:std.json.Value,schema:std.json.Value,instance:std.json.Value,item:std.json.Value,index:u64,
+    sp:str,ip:str,child_ip:str,depth:u64,mut budget:u64,
+)->bool fails {ValidationError} {
+    lookup_cost(schema,"if",mut budget)?
+    if schema.get_view("if") is .Some(predicate) {
+        let predicate_path=coverage_path(sp,"if",mut budget)?
+        let matched=evaluate_at(root,predicate,instance,predicate_path,ip,depth+1u64,mut budget)?.is_none()
+        if matched {
+            if branch_item_covered(root,predicate,instance,item,index,predicate_path,ip,child_ip,depth+1u64,mut budget)?{return true}
+        }
+        let keyword=if matched {"then"} else {"else"}
+        lookup_cost(schema,keyword,mut budget)?
+        if schema.get_view(keyword) is .Some(selected) {
+            let path=coverage_path(sp,keyword,mut budget)?
+            // A selected branch already passed the ordinary conditional
+            // assertion. No unselected branch is traversed for coverage.
+            return branch_item_covered(root,selected,instance,item,index,path,ip,child_ip,depth+1u64,mut budget)?
         }
     }
     false
@@ -126,7 +171,7 @@ priv fn branch_property_covered(root:std.json.Value,schema:std.json.Value,instan
         lookup_cost(known,name,mut budget)?
         if known.get_view(name).is_some(){return true}
     }
-    adjacent_property_covered(root,schema,instance,name,sp,ip,depth,true,true,mut budget)?
+    adjacent_property_covered(root,schema,instance,name,sp,ip,depth,true,true,true,mut budget)?
 }
 
 priv fn property_group_covered(root:std.json.Value,schema:std.json.Value,keyword:str,instance:std.json.Value,name:str,
@@ -149,7 +194,7 @@ priv fn property_group_covered(root:std.json.Value,schema:std.json.Value,keyword
 }
 
 priv fn adjacent_property_covered(root:std.json.Value,schema:std.json.Value,instance:std.json.Value,name:str,
-    sp:str,ip:str,depth:u64,has_all_of:bool,has_disjunction:bool,mut budget:u64,
+    sp:str,ip:str,depth:u64,has_all_of:bool,has_disjunction:bool,has_if:bool,mut budget:u64,
 )->bool fails {ValidationError} {
     if has_all_of {
         if property_group_covered(root,schema,"allOf",instance,name,sp,ip,depth,mut budget)?{return true}
@@ -157,6 +202,29 @@ priv fn adjacent_property_covered(root:std.json.Value,schema:std.json.Value,inst
     if has_disjunction {
         for keyword in ["anyOf","oneOf"] {
             if property_group_covered(root,schema,keyword,instance,name,sp,ip,depth,mut budget)?{return true}
+        }
+    }
+    if has_if {
+        if conditional_property_covered(root,schema,instance,name,sp,ip,depth,mut budget)?{return true}
+    }
+    false
+}
+
+priv fn conditional_property_covered(root:std.json.Value,schema:std.json.Value,instance:std.json.Value,name:str,
+    sp:str,ip:str,depth:u64,mut budget:u64,
+)->bool fails {ValidationError} {
+    lookup_cost(schema,"if",mut budget)?
+    if schema.get_view("if") is .Some(predicate) {
+        let predicate_path=coverage_path(sp,"if",mut budget)?
+        let matched=evaluate_at(root,predicate,instance,predicate_path,ip,depth+1u64,mut budget)?.is_none()
+        if matched {
+            if branch_property_covered(root,predicate,instance,name,predicate_path,ip,depth+1u64,mut budget)?{return true}
+        }
+        let keyword=if matched {"then"} else {"else"}
+        lookup_cost(schema,keyword,mut budget)?
+        if schema.get_view(keyword) is .Some(selected) {
+            let path=coverage_path(sp,keyword,mut budget)?
+            return branch_property_covered(root,selected,instance,name,path,ip,depth+1u64,mut budget)?
         }
     }
     false
