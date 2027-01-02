@@ -276,3 +276,10 @@ latest editor supports its documented nullable character limit, and future
 tags stay open. These are inert protocol declarations, not command or file
 execution. Sixty-one additional SDK sites have independently verified
 Native and WASM evidence.
+
+Native ToolUseBlock caller and cache-control metadata now reuse typed
+provider contracts. Opt-in input/output shape validation distinguishes
+replayed request blocks from returned blocks while retaining the tolerant
+legacy wire path for partial/provider-specific documents. Twenty-five
+additional SDK sites have independent typed consumer fixtures; tool input
+is data only and no tool execution is implied.

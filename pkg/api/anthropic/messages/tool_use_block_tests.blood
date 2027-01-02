@@ -1,0 +1,73 @@
+namespace wood.api.anthropic.messages
+
+test "client tool-use typed response and replay direction" {
+    for caller in [
+        InvocationCaller.direct(),
+        .CodeExecution20250825{tool_id:"parent1",extensions:wood.api.wire.Extensions.empty()},
+        .CodeExecution20260120{tool_id:"parent2",extensions:wood.api.wire.Extensions.empty()},
+    ] {
+        let call=ToolUseBlock{
+            id:"fixture",name:"lookup",input:wood.api.wire.parse_object(r#"{"n":9007199254740993}"#)?,
+            caller:.Set{value:caller.clone()},toolset_name:.Set{value:"fixture_family"}
+        }
+        call.validate_response_shape()?
+        let encoded_caller=match caller {
+            .Direct{..}=>r#"{"type":"direct"}"#,
+            .CodeExecution20250825{..}=>r#"{"type":"code_execution_20250825","tool_id":"parent1"}"#,
+            .CodeExecution20260120{..}=>r#"{"type":"code_execution_20260120","tool_id":"parent2"}"#,
+            .Opaque{..}=>"",
+        }
+        let golden="{\"type\":\"tool_use\",\"id\":\"fixture\",\"name\":\"lookup\",\"input\":{\"n\":9007199254740993},\"caller\":${encoded_caller},\"toolset_name\":\"fixture_family\"}"
+        assert call.encode()?==golden
+        let .ToolUse{value:returned}=Block.from_value(wood.api.wire.parse_object(golden)?)? else {assert false;return}
+        assert returned.id=="fixture"&&returned.name=="lookup"&&returned.input.encode()==r#"{"n":9007199254740993}"#
+        assert returned.toolset_name==.Set{value:"fixture_family"}
+        let .Set{value:decoded_caller}=returned.caller else {assert false;return}
+        match caller {
+            .Direct{..}=>{assert decoded_caller is .Direct{..}},
+            .CodeExecution20250825{..}=>{let .CodeExecution20250825{tool_id,..}=decoded_caller else {assert false;return};assert tool_id=="parent1"},
+            .CodeExecution20260120{..}=>{let .CodeExecution20260120{tool_id,..}=decoded_caller else {assert false;return};assert tool_id=="parent2"},
+            .Opaque{..}=>{assert false},
+        }
+        let replay=returned
+        replay.cache_control=.Set{value:CacheControl.ephemeral_ttl(.FiveMinutes)}
+        replay.validate_param_shape()?
+        let req=Request.new("fixture",16,[MessageParam.new(.Assistant,.Blocks{items:[.ToolUse{value:replay.clone()}]})])
+        let replay_golden="{\"type\":\"tool_use\",\"id\":\"fixture\",\"name\":\"lookup\",\"input\":{\"n\":9007199254740993},\"caller\":${encoded_caller},\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"5m\"},\"toolset_name\":\"fixture_family\"}"
+        assert replay.encode()?==replay_golden
+        let request_golden="{\"model\":\"fixture\",\"max_tokens\":16,\"messages\":[{\"role\":\"assistant\",\"content\":[${replay_golden}]}]}"
+        assert req.encode()?==request_golden
+        let read=Request.decode(request_golden)?
+        let .Blocks{items}=read.messages[0].content else {assert false;return}
+        let .ToolUse{value:replayed}=items[0] else {assert false;return}
+        let .Set{value:.Ephemeral{ttl,..}}=replayed.cache_control else {assert false;return}
+        assert ttl is .Set{value:.FiveMinutes}
+        assert replayed.encode()?==replay_golden
+        assert (try replayed.validate_response_shape()).is_err()
+    }
+}
+test "client tool-use unknown caller/cache metadata and sparse compatibility" {
+    for raw in [
+        r#"{"type":"tool_use","id":"fixture","name":"lookup","input":{},"caller":{"type":"direct","future":1.00e99},"toolset_name":null,"future":false}"#,
+        r#"{"type":"tool_use","id":"fixture","name":"lookup","input":{},"caller":{"type":"future","vendor":9007199254740993},"cache_control":{"type":"future","x":null}}"#,
+        r#"{"type":"tool_use","id":"fixture","name":"lookup","input":{},"caller":null,"cache_control":null}"#,
+        r#"{"type":"tool_use","id":"fixture","name":"lookup","input":null}"#,
+        r#"{"type":"tool_use","id":"fixture","name":"lookup","input":"legacy"}"#,
+    ] {assert ToolUseBlock.decode(raw)?.encode()?==raw}
+    let future=ToolUseBlock.decode(r#"{"type":"tool_use","id":"fixture","name":"lookup","input":{},"caller":{"type":"future","vendor":false},"cache_control":{"type":"future","x":0}}"#)?
+    let .Set{value:.Opaque{kind:caller_kind,..}}=future.caller else {assert false;return}
+    assert caller_kind=="future"
+    let .Set{value:.Opaque{kind:cache_kind,..}}=future.cache_control else {assert false;return}
+    assert cache_kind=="future"
+    let nullable=ToolUseBlock.decode(r#"{"type":"tool_use","id":"fixture","name":"lookup","input":{},"caller":null}"#)?
+    nullable.validate_response_shape()?
+    assert (try nullable.validate_param_shape()).is_err()
+    let sparse=ToolUseBlock.decode(r#"{"type":"tool_use","id":"fixture","name":"lookup","input":null}"#)?
+    assert (try sparse.validate_param_shape()).is_err()
+    for raw in [
+        r#"{"type":"tool_use","id":"fixture","name":"lookup"}"#,
+        r#"{"type":"tool_use","id":"fixture","name":"lookup","input":{},"caller":{"type":"code_execution_20260120"}}"#,
+        r#"{"type":"tool_use","id":"fixture","name":"lookup","input":{},"cache_control":{"type":"ephemeral","ttl":0}}"#,
+        r#"{"type":"tool_use","id":"fixture","name":"lookup","input":{},"toolset_name":false}"#,
+    ] {let rejected:Option<ToolUseBlock> = try ToolUseBlock.decode(raw);assert rejected.is_none()}
+}
