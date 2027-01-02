@@ -1,0 +1,133 @@
+namespace wood.api.anthropic.operations
+
+/// Transport frame and native event are distinct. A future explicitly named
+/// SSE frame is preserved as opaque without assuming its payload is JSON.
+pub enum MessageFrame {
+    Native{raw:wood.sse.Frame,value:wood.api.anthropic.messages.MessageStreamEvent}
+    Opaque{raw:wood.sse.Frame}
+}
+
+@derive(Copy,std.Eq)
+pub enum MessageStreamError {
+    HttpStatus{status:u16}
+    InvalidContentType
+    InvalidLimits
+    StreamByteLimit
+    FrameLimit
+    EventTypeMismatch
+    EventAfterTerminal
+    MissingTerminal
+    TruncatedFrame
+    InStreamFailure
+    Cancelled
+    Closed
+}
+
+@derive(Copy)
+pub struct MessageStreamLimits {
+    pub max_line_bytes:u64
+    pub max_event_bytes:u64
+    pub max_stream_bytes:u64
+    pub max_frames:u64
+}
+@derive(Copy)
+pub struct MessageStreamSummary {
+    pub bytes:u64
+    pub frames:u64
+    pub native_events:u64
+    pub opaque_frames:u64
+}
+pub struct MessageStreamReader {
+    priv decoder:wood.sse.Decoder
+    priv limits:MessageStreamLimits
+    priv summary:MessageStreamSummary
+    priv terminal:bool
+    priv errored:bool
+    priv cancelled:bool
+    priv closed:bool
+}
+pub struct MessageStreamStep {
+    pub consumed:u64
+    pub frame:Option<MessageFrame>
+}
+
+/// Named known Anthropic events must agree with their JSON type. Data-only
+/// frames (or explicit generic message) can carry a native type for tolerant
+/// forwarding. Never interpret unknown named events as executable behavior.
+pub fn decode_message_frame(frame:wood.sse.Frame)->MessageFrame fails {MessageStreamError,std.json.Bad,wood.api.wire.WireError} {
+    let named=frame.explicit_event && frame.event!="message"
+    if named && !wood.api.anthropic.messages.is_known_stream_tag(frame.event){
+        return .Opaque{raw:frame.clone()}
+    }
+    let document=wood.api.wire.parse_object(frame.data)?
+    let kind=wood.api.wire.required_string(document,"type")?
+    if named && kind!=frame.event{fail .EventTypeMismatch}
+    .Native{raw:frame.clone(),value:wood.api.anthropic.messages.MessageStreamEvent.from_value(document)?}
+}
+
+/// Does not retain events or reconstruct an assistant response. For optional
+/// semantic collection, compose with the separate native MessageCollector.
+pub fn MessageStreamReader.new(head:wood.req.ResponseHead,limits:MessageStreamLimits)->MessageStreamReader fails {MessageStreamError} {
+    if head.status<200u16 || head.status>299u16{fail .HttpStatus{status:head.status}}
+    if limits.max_line_bytes==0u64 || limits.max_event_bytes==0u64 || limits.max_stream_bytes==0u64 || limits.max_frames==0u64{fail .InvalidLimits}
+    let seen=false
+    for field in head.headers{
+        if std.text.ascii_lower_str(field.name)=="content-type"{
+            if seen || !wood.sse.is_event_stream_media_type(field.value){fail .InvalidContentType}
+            seen=true
+        }
+    }
+    if !seen{fail .InvalidContentType}
+    MessageStreamReader{
+        decoder:wood.sse.Decoder.new(limits.max_line_bytes,limits.max_event_bytes),limits,
+        summary:MessageStreamSummary{bytes:0,frames:0,native_events:0,opaque_frames:0},
+        terminal:false,errored:false,cancelled:false,closed:false,
+    }
+}
+
+/// Consume at most one complete SSE frame, never examining the remaining
+/// suffix before returning. Caller controls backpressure and cancellation.
+pub fn MessageStreamReader.push_one(mut reader:MessageStreamReader,bytes:[u8])->MessageStreamStep fails {MessageStreamError,wood.sse.DecodeError,std.json.Bad,wood.api.wire.WireError} {
+    if reader.errored{fail .InStreamFailure}
+    if reader.cancelled{fail .Cancelled}
+    if reader.closed{fail MessageStreamError.Closed}
+    let remaining=reader.limits.max_stream_bytes-reader.summary.bytes
+    if bytes.len()>0u64 && remaining==0u64{reader.decoder.finish();reader.closed=true;fail .StreamByteLimit}
+    let allowed=if bytes.len()>remaining{remaining}else{bytes.len()}
+    let step=reader.decoder.push_one(bytes[0u64..allowed]) catch{e=>{reader.decoder.finish();reader.closed=true;fail e}}
+    reader.summary.bytes=reader.summary.bytes+step.consumed
+    let .Some(frame)=step.frame else {return MessageStreamStep{consumed:step.consumed,frame:.None}}
+    // A trailing CRLF/comment after message_stop is permitted; another
+    // delivered data frame is not. The framer owns CRLF boundaries.
+    if reader.terminal{reader.decoder.finish();reader.closed=true;fail .EventAfterTerminal}
+    if reader.summary.frames>=reader.limits.max_frames{reader.decoder.finish();reader.closed=true;fail .FrameLimit}
+    let decoded=decode_message_frame(frame) catch{e=>{reader.decoder.finish();reader.closed=true;fail e}}
+    reader.summary.frames=reader.summary.frames+1u64
+    match decoded{
+        .Native{value,..}=>{
+            reader.summary.native_events=reader.summary.native_events+1u64
+            if value is .Stop{..}{reader.terminal=true}
+            if value is .Error{..}{reader.errored=true;reader.decoder.finish();reader.closed=true}
+        },
+        .Opaque{..}=>{reader.summary.opaque_frames=reader.summary.opaque_frames+1u64},
+    }
+    MessageStreamStep{consumed:step.consumed,frame:.Some(move decoded)}
+}
+/// Cooperatively cancel local reader. Socket ownership remains transport's.
+pub fn MessageStreamReader.cancel(mut reader:MessageStreamReader){
+    if reader.closed{return}
+    reader.cancelled=true;reader.decoder.finish();reader.closed=true
+}
+/// EOF confirms complete framing and the native message_stop marker, not
+/// successful semantic block collection. Error frames remain available to
+/// the consumer; no retry or automatic next operation.
+pub fn MessageStreamReader.finish(mut reader:MessageStreamReader)->MessageStreamSummary fails {MessageStreamError}{
+    if reader.errored{fail .InStreamFailure}
+    if reader.cancelled{fail .Cancelled}
+    if reader.closed{fail MessageStreamError.Closed}
+    let pending=reader.decoder.has_pending_input()
+    reader.decoder.finish();reader.closed=true
+    if pending{fail .TruncatedFrame}
+    if !reader.terminal{fail .MissingTerminal}
+    reader.summary
+}

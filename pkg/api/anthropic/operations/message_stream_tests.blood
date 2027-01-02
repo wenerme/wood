@@ -1,0 +1,82 @@
+namespace wood.api.anthropic.operations
+
+priv fn stream_head(status:u16)->wood.req.ResponseHead{
+    wood.req.ResponseHead{status,headers:[wood.req.Field{name:"Content-Type",value:" Text/Event-Stream ; charset=utf-8"}]}
+}
+priv fn stream_limits()->MessageStreamLimits{
+    MessageStreamLimits{max_line_bytes:4096,max_event_bytes:4096,max_stream_bytes:65536,max_frames:32}
+}
+test "Anthropic SSE named frames preserve opaque extensions and reject mismatched native tags" {
+    let reader=MessageStreamReader.new(stream_head(200),stream_limits())?
+    let wire=std.text.into_bytes("id: abc\r\nevent: ping\r\ndata: {\r\ndata: \"type\":\"ping\",\"vendor\":\"雪\"}\r\n\r\nevent: future_event\ndata: opaque future\n\ndata: {\"type\":\"future_data\",\"n\":9007199254740993}\n\nevent: message_stop\r\ndata: {\"type\":\"message_stop\"}\r\n\r\n")
+    let seen=0u64
+    for byte in wire.view_of(){
+        let step=reader.push_one([byte])?
+        assert step.consumed==1u64
+        if step.frame is .Some(frame){
+            seen=seen+1u64
+            match frame{
+                .Native{raw,value}=>{
+                    if seen==1u64{
+                        assert raw.explicit_event && raw.event=="ping" && raw.last_event_id=="abc"
+                        let .Ping{extensions}=value else{assert false;return}
+                        assert extensions.wire().encode()==r#"{"vendor":"雪"}"#
+                    }else if seen==3u64{
+                        let .Unknown{kind,extensions}=value else{assert false;return}
+                        assert kind=="future_data" && extensions.wire().encode()==r#"{"n":9007199254740993}"#
+                    }else{assert seen==4u64 && value is .Stop{..}}
+                },
+                .Opaque{raw}=>{assert seen==2u64 && raw.event=="future_event" && raw.data=="opaque future"},
+            }
+        }
+    }
+    assert seen==4u64
+    let summary=reader.finish()?
+    assert summary.frames==4u64 && summary.native_events==3u64 && summary.opaque_frames==1u64 && summary.bytes==wire.len()
+    let frame=wood.sse.Frame{event:"message_stop",explicit_event:true,data:r#"{"type":"ping"}"#,last_event_id:""}
+    let mismatch=try{let _=decode_message_frame(frame)?;false}catch{MessageStreamError.EventTypeMismatch=>true,_=>?}
+    assert mismatch
+}
+test "Anthropic SSE pull stops before unexamined suffix and reports native in-stream error" {
+    let reader=MessageStreamReader.new(stream_head(200),stream_limits())?
+    let data=std.text.into_bytes("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"offline fixture\"}}\n\n")
+    data.push_byte(255u8)
+    let step=reader.push_one(data.view_of())?
+    let .Some(.Native{raw,value:.Error{value:error}})=step.frame else{assert false;return}
+    assert raw.event=="error" && error.message=="offline fixture"
+    assert step.consumed<data.len()
+    let refused:Option<MessageStreamStep> = try reader.push_one(data.view_of()[step.consumed..data.len()])
+    assert refused.is_none()
+    assert (try reader.finish()) is .Err(.InStreamFailure)
+}
+test "Anthropic SSE admission terminal framing and budgets are explicit" {
+    assert (try MessageStreamReader.new(stream_head(429),stream_limits())) is .Err(.HttpStatus{status:429u16})
+    let invalid=wood.req.ResponseHead{status:200,headers:[]}
+    assert (try MessageStreamReader.new(invalid,stream_limits())) is .Err(.InvalidContentType)
+    let duplicated=wood.req.ResponseHead{status:200,headers:[wood.req.Field{name:"Content-Type",value:"text/event-stream"},wood.req.Field{name:"content-type",value:"text/event-stream"}]}
+    assert (try MessageStreamReader.new(duplicated,stream_limits())) is .Err(.InvalidContentType)
+    assert (try MessageStreamReader.new(stream_head(200),MessageStreamLimits{max_line_bytes:0,max_event_bytes:4,max_stream_bytes:8,max_frames:1})) is .Err(.InvalidLimits)
+    let empty=MessageStreamReader.new(stream_head(200),stream_limits())?
+    assert (try empty.finish()) is .Err(.MissingTerminal)
+    let partial=MessageStreamReader.new(stream_head(200),stream_limits())?
+    let data=std.text.into_bytes("data: {\"type\":\"message_stop\"}\n")
+    assert partial.push_one(data.view_of())?.frame.is_none()
+    assert (try partial.finish()) is .Err(.TruncatedFrame)
+    let terminal=MessageStreamReader.new(stream_head(200),stream_limits())?
+    let stop=std.text.into_bytes("data: {\"type\":\"message_stop\"}\n\n")
+    assert terminal.push_one(stop.view_of())?.frame is .Some(.Native{value:.Stop{..},..})
+    let after=try{let _=terminal.push_one(stop.view_of())?;false}catch{MessageStreamError.EventAfterTerminal=>true,_=>?}
+    assert after
+    let limited=MessageStreamReader.new(stream_head(200),MessageStreamLimits{max_line_bytes:64,max_event_bytes:64,max_stream_bytes:2,max_frames:1})?
+    assert limited.push_one(stop.view_of())?.consumed==2u64
+    let blocked=try{let _=limited.push_one(stop.view_of()[2u64..stop.len()])?;false}catch{MessageStreamError.StreamByteLimit=>true,_=>?}
+    assert blocked
+    let one=MessageStreamReader.new(stream_head(200),MessageStreamLimits{max_line_bytes:64,max_event_bytes:64,max_stream_bytes:128,max_frames:1})?
+    let ping=std.text.into_bytes("data: {\"type\":\"ping\"}\n\n")
+    assert one.push_one(ping.view_of())?.frame is .Some(.Native{value:.Ping{..},..})
+    let frame_limit=try{let _=one.push_one(stop.view_of())?;false}catch{MessageStreamError.FrameLimit=>true,_=>?}
+    assert frame_limit
+    let cancelled=MessageStreamReader.new(stream_head(200),stream_limits())?
+    cancelled.cancel()
+    assert (try cancelled.finish()) is .Err(.Cancelled)
+}

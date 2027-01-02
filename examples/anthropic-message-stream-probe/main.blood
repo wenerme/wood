@@ -1,0 +1,140 @@
+namespace wood.examples.anthropic_message_stream_probe
+
+/// Independent fixed protocol records, no model inference or execution.
+priv fn events()->Vec<str> {
+    [
+        r#"{"type":"message_start","message":{"type":"message","id":"m_fixture","model":"fixture","role":"assistant","content":[],"usage":{"input_tokens":10,"output_tokens":0},"stop_reason":null,"stop_sequence":null}}"#,
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"supplied fixture summary"}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"opaque-fixture"}}"#,
+        r#"{"type":"content_block_stop","index":0}"#,
+        r#"{"type":"content_block_start","index":1,"content_block":{"type":"text","text":"","citations":null}}"#,
+        r#"{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"雪"}}"#,
+        r#"{"type":"content_block_delta","index":1,"delta":{"type":"citations_delta","citation":{"type":"char_location","cited_text":"雪","document_index":0,"document_title":"fixture doc","start_char_index":0,"end_char_index":1,"vendor":1.00e50}}}"#,
+        r#"{"type":"content_block_stop","index":1}"#,
+        r#"{"type":"ping","vendor":false}"#,
+        r#"{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"tool_fixture","name":"fixture_color","input":{}}}"#,
+        r#"{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{"}}"#,
+        r#"{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"}"}}"#,
+        r#"{"type":"content_block_stop","index":2}"#,
+        r#"{"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":2}}"#,
+        r#"{"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":7,"input_tokens":12}}"#,
+        r#"{"type":"message_stop"}"#,
+    ]
+}
+priv fn names()->Vec<str>{
+    ["message_start","content_block_start","content_block_delta","content_block_delta","content_block_stop",
+        "content_block_start","content_block_delta","content_block_delta","content_block_stop","ping",
+        "content_block_start","content_block_delta","content_block_delta","content_block_stop","message_delta","message_delta","message_stop"]
+}
+priv fn wire()->str{
+    let data=events()
+    let labels=names()
+    let out=""
+    for i in 0u64..data.len(){
+        out.push("event: ");out.push(labels[i]);out.push("\r\ndata: ");out.push(data[i]);out.push("\r\n\r\n")
+    }
+    out
+}
+priv fn collect()->Option<wood.api.anthropic.messages.Response> fails {std.json.Bad,wood.api.wire.WireError,wood.sse.DecodeError,wood.api.anthropic.operations.MessageStreamError,wood.api.anthropic.messages.MessageCollectError} {
+    let reader=wood.api.anthropic.operations.MessageStreamReader.new(wood.req.ResponseHead{status:200,headers:[wood.req.Field{name:"content-type",value:"text/event-stream"}]},wood.api.anthropic.operations.MessageStreamLimits{max_line_bytes:4096,max_event_bytes:4096,max_stream_bytes:32768,max_frames:32})?
+    let collector=wood.api.anthropic.messages.MessageCollector.new(wood.api.anthropic.messages.MessageCollectorLimits{max_events:32,max_bytes:32768,max_blocks:4,max_fragment_bytes:1024})
+    let data=std.text.into_bytes(wire())
+    let deltas=0u64
+    let before_terminal=false
+    for byte in data.view_of(){
+        let step=reader.push_one([byte])?
+        if step.consumed!=1u64{return .None}
+        if step.frame is .Some(frame){
+            let .Native{value,..}=frame else{return .None}
+            if value is .BlockDelta{value:delta}{
+                match delta.delta{
+                    .Thinking{thinking,..}=>{if thinking!="supplied fixture summary"{return .None};deltas=deltas+1u64},
+                    .Signature{signature,..}=>{if signature!="opaque-fixture"{return .None};deltas=deltas+1u64},
+                    .Text{text,..}=>{if text!="雪"{return .None};deltas=deltas+1u64},
+                    .Citations{citation,..}=>{if !(citation is .Char{..}){return .None};deltas=deltas+1u64},
+                    .InputJson{partial_json,..}=>{if partial_json!="{" && partial_json!="}"{return .None};deltas=deltas+1u64},
+                    _=>{return .None},
+                }
+            }
+            collector.push(value)?
+            if deltas==4u64 && collector.finish()?.outcome is .Incomplete{before_terminal=true}
+        }
+    }
+    let report=reader.finish()?
+    if !before_terminal || report.native_events!=17u64 || report.opaque_frames!=0u64 || report.bytes!=data.len() || deltas!=6u64{return .None}
+    let final=collector.finish()?
+    let .Completed{message}=final.outcome else{return .None}
+    if message.content.len()!=3u64 || message.usage.input_tokens!=12u64 || message.usage.output_tokens!=7u64{return .None}
+    let .Thinking{value:thinking}=message.content[0] else{return .None}
+    let .Text{value:text}=message.content[1] else{return .None}
+    let .ToolUse{value:call}=message.content[2] else{return .None}
+    let .Set{value:citations}=text.citations else{return .None}
+    if citations.len()!=1u64{return .None}
+    let .Char{value:cited}=citations[0] else{return .None}
+    if thinking.thinking!="supplied fixture summary" || thinking.signature!="opaque-fixture" || text.text!="雪" || cited.cited_text!="雪" || cited.extensions.wire().encode()!=r#"{"vendor":1.00e50}"# || call.id!="tool_fixture" || call.name!="fixture_color" || call.input.encode()!="{}"{return .None}
+    .Some(message.clone())
+}
+
+priv fn supplied_user()->wood.api.anthropic.messages.MessageParam{
+    let document=wood.api.anthropic.messages.DocumentBlockParam.new(.Text{data:"雪",media_type:"text/plain",extensions:wood.api.wire.Extensions.empty()})
+    document.citations=.Set{value:wood.api.anthropic.messages.CitationsConfig{enabled:.Set{value:true}}}
+    document.title=.Set{value:"fixture doc"}
+    wood.api.anthropic.messages.MessageParam.user(.Blocks{items:[.Document{value:document},.Text{value:wood.api.anthropic.messages.TextBlock.new("Describe fixture.")}]})
+}
+priv fn expected()->str{
+    r#"{"model":"fixture","max_tokens":2048,"messages":[{"role":"user","content":[{"type":"document","source":{"type":"text","data":"雪","media_type":"text/plain"},"citations":{"enabled":true},"title":"fixture doc"},{"type":"text","text":"Describe fixture."}]},{"role":"assistant","content":[{"type":"thinking","thinking":"supplied fixture summary","signature":"opaque-fixture"},{"type":"text","text":"雪","citations":[{"type":"char_location","cited_text":"雪","document_index":0,"document_title":"fixture doc","start_char_index":0,"end_char_index":1,"vendor":1.00e50}]},{"type":"tool_use","id":"tool_fixture","name":"fixture_color","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_fixture","content":"blue"}]}],"stream":false,"thinking":{"type":"enabled","budget_tokens":1024,"display":"summarized"},"tools":[{"name":"fixture_color","input_schema":{"type":"object"}}]}"#
+}
+/// The fixture caller explicitly supplies one known fixed result. No tool
+/// is invoked, no arbitrary name dispatched, no automatic next turn.
+priv fn prepare(message:wood.api.anthropic.messages.Response)->Option<wood.req.Request> fails {wood.req.RequestError,wood.api.wire.WireError} {
+    if message.content.len()!=3u64{return .None}
+    let .ToolUse{value:call}=message.content[2] else{return .None}
+    if call.id!="tool_fixture" || call.name!="fixture_color" || call.input.encode()!="{}"{return .None}
+    let result=wood.api.anthropic.messages.ToolResultBlockParam.new(call.id)
+    result.content=.Set{value:.Text{value:"blue"}}
+    let request=wood.api.anthropic.messages.Request.new("fixture",2048,[supplied_user(),message.to_param()?,wood.api.anthropic.messages.MessageParam.user(.Blocks{items:[.ToolResult{value:result}]})])
+    request.stream=.Set{value:false}
+    request.thinking=.Set{value:.Enabled{budget_tokens:1024,display:.Set{value:.Summarized},extensions:wood.api.wire.Extensions.empty()}}
+    request.tools=.Set{value:[.Custom{tool:wood.api.anthropic.messages.CustomTool.new("fixture_color",wood.jsonschema.Schema.typed(.Object))}]}
+    let options=wood.req.Options.new();options.headers=[.Set{name:"anthropic-version",value:"2023-06-01"}]
+    .Some(wood.api.anthropic.operations.prepare_messages(wood.req.Client.new("https://fixture.invalid/v1"),options,request)?)
+}
+priv fn expected_request(request:wood.req.Request)->bool{
+    let .Some(body)=request.body else{return false}
+    let text:Option<str> = try body.clone().into_str()
+    request.url=="https://fixture.invalid/v1/messages" && request.method=="POST" && request.response_format==.Json && text==.Some(expected())
+}
+priv fn final_fixture()->wood.req.Response{
+    wood.req.Response{status:200u16,headers:[],body:std.text.into_bytes(r#"{"type":"message","id":"final_fixture","model":"fixture","role":"assistant","content":[{"type":"text","text":"Fixture answer."}],"usage":{"input_tokens":18,"output_tokens":3},"stop_reason":"end_turn","stop_sequence":null}"#).into_vec()}
+}
+priv fn expected_response(response:wood.req.Response)->bool{
+    let .Success{value,..}=wood.api.anthropic.operations.decode_messages(response) else{return false}
+    if value.content.len()!=1u64{return false}
+    let .Text{value:answer}=value.content[0] else{return false}
+    answer.text=="Fixture answer." && value.usage.input_tokens==18u64 && value.usage.output_tokens==3u64 && value.stop_reason is .Set{value:.EndTurn}
+}
+priv fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError,wood.sse.DecodeError,wood.api.anthropic.operations.MessageStreamError,wood.api.anthropic.messages.MessageCollectError,wood.req.RequestError}{
+    let .Some(message)=collect()? else{return false}
+    let .Some(request)=prepare(message)? else{return false}
+    expected_request(request) && expected_response(final_fixture())
+}
+@export("wood_anthropic_message_stream_probe")
+pub fn wood_anthropic_message_stream_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+priv layer wood.req.Transport.MixedAnthropicFixture:wood.req.Transport{
+    fn send(request:wood.req.Request)->wood.req.Response fails {wood.req.TransportError}{
+        if !expected_request(request){fail .Unavailable}
+        final_fixture()
+    }
+}
+test "external Anthropic mixed native stream collects typed thinking citation tool data and binds explicit offline history" {
+    let .Some(message)=collect()? else{assert false;return}
+    let .Some(request)=prepare(message)? else{assert false;return}
+    assert expected_request(request)
+    provide {wood.req.Transport.MixedAnthropicFixture}{
+        assert expected_response(wood.req.execute(request)?)
+    }
+}

@@ -1,0 +1,78 @@
+namespace wood.lang.sqlite.transaction
+
+priv fn append_token_signature(mut output:Vec<u16>,token:wood.lang.sqlite.lex.identifier.Token){
+    output.push(1u16)
+    output.push(match token.quote{.Bare=>0u16,.Double=>1u16,.Backtick=>2u16,.Bracket=>3u16,.Single=>4u16})
+    let units=token.utf16()
+    output.push(units.len().to_u16())
+    for unit in units{output.push(unit)}
+}
+priv fn append_optional_token_signature(mut output:Vec<u16>,name:Option<wood.lang.sqlite.lex.identifier.Token>){
+    match name{
+        .None=>output.push(0u16),
+        .Some(token)=>append_token_signature(mut output,token),
+    }
+}
+priv fn append_transaction_signature(mut output:Vec<u16>,name:Option<TransactionName>){
+    match name{
+        .None=>output.push(0u16),
+        .Some(.Unnamed)=>output.push(1u16),
+        .Some(.Named{token})=>{output.push(2u16);append_token_signature(mut output,token)},
+    }
+}
+priv fn signature(statement:Statement)->Vec<u16>{
+    let output=Vec.new<u16>()
+    match statement{
+        .Begin{mode,transaction}=>{
+            output.push(0u16)
+            output.push(match mode{.None=>0u16,.Some(.Deferred)=>1u16,.Some(.Immediate)=>2u16,.Some(.Exclusive)=>3u16})
+            append_transaction_signature(mut output,transaction)
+        },
+        .Commit{transaction}=>{output.push(1u16);append_transaction_signature(mut output,transaction)},
+        .Rollback{transaction,savepoint}=>{
+            output.push(2u16)
+            append_transaction_signature(mut output,transaction)
+            append_optional_token_signature(mut output,savepoint)
+        },
+        .Savepoint{name}=>{output.push(3u16);append_token_signature(mut output,name)},
+        .Release{name}=>{output.push(4u16);append_token_signature(mut output,name)},
+    }
+    output
+}
+
+test "pinned Wode transaction AST, canonical formatting and readback"{
+    let accepted=0u64
+    let rejected=0u64
+    for group in 0u64..case_groups(){
+        for c in cases(group){
+            let actual=parse_units(c.input,true)?
+            match actual{
+                .None=>{assert c.signature is .None;rejected=rejected+1u64},
+                .Some(parsed)=>{
+                    let .Some(expected)=c.signature else{assert false;return}
+                    let .Some(formatted)=c.formatted else{assert false;return}
+                    assert signature(parsed.statement)==expected
+                    let .Some(loc)=parsed.loc else{assert false;return}
+                    assert loc.start==0u64&&loc.end==c.input.len()
+                    let actual_format=format_units(parsed.statement)?
+                    assert actual_format==formatted
+                    let readback=parse_units(actual_format,false)?
+                    let .Some(reparsed)=readback else{assert false;return}
+                    assert reparsed.loc is .None
+                    assert signature(reparsed.statement)==expected
+                    accepted=accepted+1u64
+                },
+            }
+        }
+    }
+    assert accepted==440u64
+    assert rejected==360u64
+}
+test "resource refusal is distinct from syntax mismatch"{
+    let too_large=Vec.new<u16>()
+    for _ in 0u64..1048577u64{too_large.push(32u16)}
+    let actual:Result<Option<Parsed>,Error> =try parse_units(too_large,false)
+    assert actual is .Err(.InputLimit)
+    let invalid=parse("BEGIN;",false)?
+    assert invalid is .None
+}
