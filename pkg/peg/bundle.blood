@@ -1,0 +1,230 @@
+namespace wood.peg
+
+/// One explicitly provided source in compiler order. No filesystem or module
+/// loading is performed by the portable bundle API.
+pub struct BundleInput {
+    pub name:str
+    pub text:str
+}
+
+/// The source's range in the synthetic combined coordinate space. Initializer
+/// locations remain local to the original file; their text is never evaluated.
+pub struct BundleSource {
+    pub name:str
+    pub span:Span
+    pub rule_count:u64
+    pub expression_count:u64
+    pub top_level_initializer:Option<CodeBlock>
+    pub initializer:Option<CodeBlock>
+}
+
+pub struct BundleLocation {
+    pub source_index:u64
+    pub source_name:str
+    pub span:Span
+}
+
+pub enum BundleError {
+    Limit{message:str}
+    DuplicateSource{index:u64, name:str}
+    SourceParse{index:u64, error:ParseError}
+    Import{index:u64, span:Span}
+    InvalidAst{index:u64, span:Span}
+}
+
+/// Ordered independent grammar sources linked for the existing structural
+/// checker. The combined arena is private so callers cannot accidentally
+/// generate from a graph that omits the per-source opaque initializers.
+pub struct GrammarBundle {
+    priv grammar:Grammar
+    priv sources:Vec<BundleSource>
+}
+
+priv fn bundle_span(span:Span,offset:u64)->Span {
+    Span{start:span.start+offset,end:span.end+offset}
+}
+priv fn bundle_id(id:ExprId,offset:u64)->ExprId {
+    ExprId{index:id.index()+offset}
+}
+priv fn bundle_ids(ids:Vec<ExprId>,offset:u64)->Vec<ExprId> {
+    let result=Vec.new<ExprId>()
+    for id in ids{result.push(bundle_id(id,offset))}
+    move result
+}
+priv fn bundle_name(name:LocatedName,offset:u64)->LocatedName {
+    LocatedName{units:name.units.clone(),span:bundle_span(name.span,offset)}
+}
+priv fn bundle_code(code:CodeBlock,offset:u64)->CodeBlock {
+    CodeBlock{span:bundle_span(code.span,offset),body:bundle_span(code.body,offset)}
+}
+priv fn bundle_bound(bound:RepeatBound,offset:u64)->RepeatBound {
+    match bound{
+        .Constant{value,span}=>.Constant{value,span:bundle_span(span,offset)},
+        .Variable{name}=>.Variable{name:bundle_name(name,offset)},
+        .Function{code}=>.Function{code:bundle_code(code,offset)},
+        .ImplicitZero=>.ImplicitZero,
+        .Unbounded=>.Unbounded,
+    }
+}
+priv fn bundle_bounds(bounds:RepeatBounds,offset:u64)->RepeatBounds {
+    match bounds{
+        .Exact{bound}=>.Exact{bound:bundle_bound(bound,offset)},
+        .Range{min,max}=>.Range{min:bundle_bound(min,offset),max:bundle_bound(max,offset)},
+    }
+}
+priv fn bundle_class_parts(parts:Vec<ClassPart>,offset:u64)->Vec<ClassPart>{
+    let result=Vec.new<ClassPart>()
+    for part in parts{
+        result.push(match part{
+            .Single{units}=>.Single{units:units.clone()},
+            .Range{first,last}=>.Range{first:first.clone(),last:last.clone()},
+            .UnicodeProperty{value,span}=>.UnicodeProperty{value:value.clone(),span:bundle_span(span,offset)},
+        })
+    }
+    move result
+}
+/// Remap all arena references and nested source locations, without
+/// rendering or reparsing grammar text. Child-before-parent order is retained.
+priv fn bundle_kind(kind:ExprKind,expr_base:u64,byte_base:u64)->ExprKind {
+    match kind{
+        .Named{name,expression}=>.Named{name:name.clone(),expression:bundle_id(expression,expr_base)},
+        .Choice{alternatives}=>.Choice{alternatives:bundle_ids(alternatives,expr_base)},
+        .Action{expression,code}=>.Action{expression:bundle_id(expression,expr_base),code:bundle_code(code,byte_base)},
+        .Sequence{elements}=>.Sequence{elements:bundle_ids(elements,expr_base)},
+        .Labeled{label,pick,label_span,expression}=>.Labeled{
+            label:match label{.Some(value)=>.Some(bundle_name(value,byte_base)),.None=>.None},
+            pick,label_span:bundle_span(label_span,byte_base),expression:bundle_id(expression,expr_base)},
+        .Text{expression}=>.Text{expression:bundle_id(expression,expr_base)},
+        .And{expression}=>.And{expression:bundle_id(expression,expr_base)},
+        .Not{expression}=>.Not{expression:bundle_id(expression,expr_base)},
+        .Optional{expression}=>.Optional{expression:bundle_id(expression,expr_base)},
+        .ZeroOrMore{expression}=>.ZeroOrMore{expression:bundle_id(expression,expr_base)},
+        .OneOrMore{expression}=>.OneOrMore{expression:bundle_id(expression,expr_base)},
+        .Repeated{expression,bounds,delimiter}=>.Repeated{expression:bundle_id(expression,expr_base),
+            bounds:bundle_bounds(bounds,byte_base),
+            delimiter:match delimiter{.Some(id)=>.Some(bundle_id(id,expr_base)),.None=>.None}},
+        .Group{expression}=>.Group{expression:bundle_id(expression,expr_base)},
+        .SemanticAnd{code}=>.SemanticAnd{code:bundle_code(code,byte_base)},
+        .SemanticNot{code}=>.SemanticNot{code:bundle_code(code,byte_base)},
+        .RuleRef{name}=>.RuleRef{name:bundle_name(name,byte_base)},
+        .LibraryRef{library,name}=>.LibraryRef{library:bundle_name(library,byte_base),name:bundle_name(name,byte_base)},
+        .Literal{units,ignore_case}=>.Literal{units:units.clone(),ignore_case},
+        .Class{parts,inverted,ignore_case,unicode}=>.Class{
+            parts:bundle_class_parts(parts,byte_base),inverted,ignore_case,unicode},
+        .Any=>.Any,
+    }
+}
+priv fn bundle_rule(rule:Rule,expr_base:u64,byte_base:u64)->Rule {
+    Rule{name:bundle_name(rule.name,byte_base),expression:bundle_id(rule.expression,expr_base),
+        span:bundle_span(rule.span,byte_base),
+        layout:RuleLayout{before_equals:bundle_span(rule.layout.before_equals,byte_base),
+            equals:bundle_span(rule.layout.equals,byte_base),after_equals:bundle_span(rule.layout.after_equals,byte_base)}}
+}
+
+/// Parse each source independently, then combine its ordered rule arena.
+/// Combined coordinates are used internally by the existing checker; one
+/// synthetic LF separates original text slices, never participating in parse.
+/// Grammar import declarations are explicitly unsupported here. Opaque
+/// initializers are retained separately for source inspection/checking.
+pub fn parse_bundle(inputs:Vec<BundleInput>)->GrammarBundle fails {BundleError} {
+    if inputs.len()==0u64 || inputs.len()>32u64 {
+        fail .Limit{message:"grammar bundle requires 1 to 32 sources"}
+    }
+    let text=""
+    let sources=Vec.new<BundleSource>()
+    let arena=ExprArena.new()
+    let rules=Vec.new<Rule>()
+    let names=std.Set.new<str>()
+    for i in 0u64..inputs.len(){
+        let input=inputs[i]
+        if input.name.len()==0u64||input.name.len()>4096u64{
+            fail .Limit{message:"grammar source identity must be 1 to 4096 bytes"}
+        }
+        if names.contains(input.name){fail .DuplicateSource{index:i,name:input.name.clone()}}
+        names.insert(input.name.clone())
+        let separator=if i==0u64{0u64}else{1u64}
+        if separator>1048576u64-text.len()||input.text.len()>1048576u64-text.len()-separator{
+            fail .Limit{message:"grammar bundle source exceeds 1 MiB"}
+        }
+        if i>0u64{text.push("\n")}
+        let byte_base=text.len()
+        let expr_base=arena.len()
+        let parsed:Result<Grammar,ParseError> =try parse_named(input.text,.Some(input.name.clone()))
+        let g=match parsed{
+            .Ok{value}=>move value,
+            .Err{error}=>fail .SourceParse{index:i,error:move error},
+        }
+        if g.imports.len()>0u64{fail .Import{index:i,span:g.imports[0].span}}
+        if g.arena.len()>65536u64-arena.len()||g.rules.len()>4096u64-rules.len(){
+            fail .Limit{message:"grammar bundle arena exceeds checker size limit"}
+        }
+        for j in 0u64..g.arena.len(){
+            let .Some(node)=g.arena.get(ExprId{index:j}) else{fail .InvalidAst{index:i,span:g.span}}
+            let id=arena.add(bundle_span(node.span,byte_base),bundle_kind(node.kind,expr_base,byte_base)) catch {
+                _=>fail .InvalidAst{index:i,span:node.span}
+            }
+            if id.index()!=expr_base+j{fail .InvalidAst{index:i,span:node.span}}
+        }
+        for rule in g.rules{rules.push(bundle_rule(rule,expr_base,byte_base))}
+        text.push(input.text)
+        sources.push(BundleSource{name:input.name.clone(),span:Span{start:byte_base,end:text.len()},
+            rule_count:g.rules.len(),expression_count:g.arena.len(),top_level_initializer:g.top_level_initializer,
+            initializer:g.initializer})
+    }
+    let span=Span{start:0,end:text.len()}
+    let grammar=Grammar{source:move text,source_name:.None,span,imports:[],
+        top_level_initializer:.None,initializer:.None,rules:move rules,arena:move arena}
+    GrammarBundle{grammar:move grammar,sources:move sources}
+}
+
+pub fn GrammarBundle.source_count(b:GrammarBundle)->u64{b.sources.len()}
+pub fn GrammarBundle.source(b:GrammarBundle,index:u64)->Option<BundleSource>{
+    if index>=b.sources.len(){return .None}
+    .Some(b.sources[index].clone())
+}
+pub fn GrammarBundle.source_text(b:GrammarBundle,index:u64)->Option<str>{
+    if index>=b.sources.len(){return .None}
+    let span=b.sources[index].span
+    .Some(b.grammar.source[span.start..span.end].clone())
+}
+pub fn GrammarBundle.rule_count(b:GrammarBundle)->u64{b.grammar.rules.len()}
+pub fn GrammarBundle.expression_count(b:GrammarBundle)->u64{b.grammar.arena.len()}
+/// Translate a checker/generator span to its original UTF-8 byte coordinates.
+/// Cross-file aggregate diagnostics (e.g. an exhausted global analysis budget)
+/// return None rather than misrepresenting them as one file.
+pub fn GrammarBundle.locate(b:GrammarBundle,span:Span)->Option<BundleLocation>{
+    if span.start>span.end{return .None}
+    for i in 0u64..b.sources.len(){
+        let source=b.sources[i]
+        if span.start>=source.span.start&&span.end<=source.span.end{
+            return .Some(BundleLocation{source_index:i,source_name:source.name.clone(),
+                span:Span{start:span.start-source.span.start,end:span.end-source.span.start}})
+        }
+    }
+    .None
+}
+/// The same existing checker now sees cross-file rule references and recursive
+/// edges; it still never validates or executes host code.
+pub fn GrammarBundle.check(b:GrammarBundle)->Vec<CheckDiagnostic>{b.grammar.check()}
+
+priv fn bundle_generator_gate(b:GrammarBundle) fails {GenerateError}{
+    for source in b.sources{
+        if source.top_level_initializer is .Some(code){
+            generator_unsupported("host initializer in grammar bundle",bundle_span(code.span,source.span.start))?
+        }
+        if source.initializer is .Some(code){
+            generator_unsupported("host initializer in grammar bundle",bundle_span(code.span,source.span.start))?
+        }
+    }
+}
+/// Action-free standalone recognizer. Existing subset and resource limits
+/// apply unchanged; no initializer, action or semantic predicate is executed.
+pub fn GrammarBundle.generate_recognizer(b:GrammarBundle,namespace_name:str,allowed_starts:Vec<Vec<u16>>)->str fails {GenerateError}{
+    bundle_generator_gate(b)?
+    generate_recognizer_with(b.grammar,namespace_name,allowed_starts)?
+}
+/// Action-free capture backend using the combined ordered rule namespace.
+pub fn GrammarBundle.generate_parser(b:GrammarBundle,namespace_name:str,allowed_starts:Vec<Vec<u16>>)->str fails {GenerateError}{
+    bundle_generator_gate(b)?
+    generate_parser_with(b.grammar,namespace_name,allowed_starts)?
+}

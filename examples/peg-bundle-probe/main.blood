@@ -1,0 +1,78 @@
+namespace wood.examples.peg_bundle_probe
+
+@derive(std.Json)
+priv struct SourceInput { name:str, text:str }
+@derive(std.Json)
+priv struct Request {
+    mode:str
+    sources:Vec<SourceInput>
+    starts:Vec<str>
+}
+
+priv fn number(value:u64)->std.json.Value {
+    .Number{value:std.json.Number{text:std.text.show(value)}}
+}
+priv fn kind(value:wood.peg.CheckKind)->str {
+    match value{
+        .DuplicateRule=>"duplicate-rule",.UndefinedRule=>"undefined-rule",
+        .LeftRecursion=>"left-recursion",.InfiniteRepetition=>"infinite-repetition",
+        .FiniteRepetition=>"finite-repetition",.UnknownModule=>"unknown-module",
+        .UnsupportedImports=>"unsupported-imports",.InvalidAst=>"invalid-ast",
+        .AnalysisLimit=>"analysis-limit",.ReservedLabel=>"reserved-label",
+        .DuplicateLabel=>"duplicate-label",.InvalidPluck=>"invalid-pluck",
+        .DuplicateModule=>"duplicate-module",.ReservedBinding=>"reserved-binding",
+    }
+}
+priv fn location(bundle:wood.peg.GrammarBundle,span:wood.peg.Span)->std.json.Value{
+    let .Some(loc)=bundle.locate(span) else{return .Null}
+    let out=std.json.object()
+    out.push("source_index",number(loc.source_index))
+    out.push("source_name",.Str{value:loc.source_name})
+    out.push("start",number(loc.span.start))
+    out.push("end",number(loc.span.end))
+    out.finish()
+}
+priv fn check_output(bundle:wood.peg.GrammarBundle)->std.json.Value{
+    let out=std.json.object()
+    out.push("rules",number(bundle.rule_count()))
+    out.push("expressions",number(bundle.expression_count()))
+    out.push("sources",number(bundle.source_count()))
+    let failures=std.buf.new<std.json.Value>()
+    for finding in bundle.check(){
+        let row=std.json.object()
+        row.push("kind",.Str{value:kind(finding.kind)})
+        row.push("severity",.Str{value:if finding.severity==.Error{"error"}else{"warning"}})
+        row.push("span",location(bundle,finding.span))
+        row.push("related",match finding.related{.Some(span)=>location(bundle,span),.None=>.Null})
+        failures.push(row.finish())
+    }
+    out.push("diagnostics",.List{items:move failures})
+    out.finish()
+}
+/// Development-only stdin JSON adapter. No filesystem/network or code evaluation.
+pub fn main()->u8 needs {std.sys.Stdio} fails {std.sys.IoError}{
+    let raw=std.sys.Stdio.read_all_bytes(8388608u64)?
+    let text=raw.to_str() catch {_=>return 2u8}
+    let request=std.json.decode<Request>(text) catch {_=>return 2u8}
+    let sources=Vec.new<wood.peg.BundleInput>()
+    for source in request.sources{
+        sources.push(wood.peg.BundleInput{name:source.name.clone(),text:source.text.clone()})
+    }
+    let bundle=wood.peg.parse_bundle(sources) catch {_=>return 2u8}
+    if request.mode=="check"{
+        std.sys.Stdio.write_out(check_output(bundle).encode())?
+        return 0u8
+    }
+    if request.mode=="capture"||request.mode=="recognize"{
+        let starts=Vec.new<Vec<u16>>()
+        for start in request.starts{starts.push(wood.peg.utf16_units(start))}
+        let generated=if request.mode=="capture"{
+            bundle.generate_parser("wood.examples.peg_bundle_generated",starts) catch {_=>return 3u8}
+        }else{
+            bundle.generate_recognizer("wood.examples.peg_bundle_generated",starts) catch {_=>return 3u8}
+        }
+        std.sys.Stdio.write_out(generated)?
+        return 0u8
+    }
+    2u8
+}
