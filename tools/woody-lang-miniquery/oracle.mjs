@@ -44,14 +44,25 @@ function ast(v){switch(v.type){
  case 'case':return {kind:'case',condition:v.condition==null?null:ast(v.condition),clauses:v.cases.map(c=>({when:ast(c.when),then:ast(c.then)})),otherwise:v.else===undefined?null:ast(v.else)};
  default:throw Error('unexpected Wode node '+v.type)
 }}
-function run(args,input=''){
+let earlyStdinPipeClosures=0;
+function run(args,input='',expectedEarlyStage=null){
  const r=spawnSync(woody,['lang','miniquery',...args],{input,encoding:'utf8',maxBuffer:8*1024*1024});
- if(r.error)throw r.error;assert.equal(r.signal,null);
+ // Expected preflight/parse/lower/compile refusals intentionally do not
+ // consume the record stream. Node may report a pipe-write race even
+ // when the child has exited normally with its complete diagnostic.
+ // Never accept EPIPE as success or invent the missing child diagnostic.
+ const earlyPipe=expectedEarlyStage!==null&&r.error?.code==='EPIPE'&&r.status===2&&r.signal===null&&r.stdout==='';
+ if(r.error&&!earlyPipe)throw r.error;assert.equal(r.signal,null);
  if(r.status===0){assert.equal(r.stderr,'',JSON.stringify(args));return {ok:true,out:r.stdout}}
  assert.equal(r.status,2,JSON.stringify({args,status:r.status,stderr:r.stderr}));assert.equal(r.stdout,'');
- const error=JSON.parse(r.stderr);assert.equal(error.format,'wood.query.diagnostic/1');return {ok:false,stage:error.stage,message:error.message}
+ const error=JSON.parse(r.stderr);assert.equal(error.format,'wood.query.diagnostic/1');
+ if(earlyPipe){
+  assert.equal(error.stage,expectedEarlyStage,JSON.stringify({args,error}));
+  earlyStdinPipeClosures++;
+ }
+ return {ok:false,stage:error.stage,message:error.message}
 }
-const counters={mainTotal:0,mainTypedExact:0,mainSyntaxRejected:0,transportUnrepresentable:0,formatExact:0,formatSemanticEquivalent:0,formatRefused:0,formatArgNul:0,legacyFmtAccepted:0,legacyFmtRejected:0,valueCases:0,scalarPassed:0,predicatePassed:0};
+const counters={mainTotal:0,mainTypedExact:0,mainSyntaxRejected:0,transportUnrepresentable:0,formatExact:0,formatSemanticEquivalent:0,formatRefused:0,formatArgNul:0,stdinFormatExact:0,stdinFormatNul:0,stdinFormatArgParity:0,stdinInputControls:0,legacyStdinControls:0,legacyFmtAccepted:0,legacyFmtRejected:0,valueCases:0,scalarPassed:0,predicatePassed:0};
 const differences=[];
 for(const c of main.cases.filter(c=>c.start===0)){
  counters.mainTotal++;
@@ -63,8 +74,10 @@ for(const c of main.cases.filter(c=>c.start===0)){
  if(expected===null){assert.ok(!a.ok&&a.stage==='parse'&&a.message.includes('NoMatch'),JSON.stringify({s,a}));counters.mainSyntaxRejected++}
  else{
   assert.ok(a.ok,JSON.stringify({s,a}));assert.deepEqual(JSON.parse(a.out),{format:'wood.miniquery.ast/1',expr:ast(expected)},JSON.stringify(s));counters.mainTypedExact++;
-  if(s.includes('\0')){counters.formatArgNul++;continue}
-  const f=run(['fmt','--frontend','generated','--',s]);let expectedText;try{expectedText=formatQuery(expected)}catch{}
+  const hasNul=s.includes('\0');
+  if(hasNul)counters.formatArgNul++;
+  // NUL is valid Wode string input but cannot pass through OS argv.
+  const f=hasNul?run(['fmt','--frontend','generated','--stdin'],s):run(['fmt','--frontend','generated','--',s]);let expectedText;try{expectedText=formatQuery(expected)}catch{}
   if(expectedText===undefined){assert.ok(!f.ok&&f.stage==='format',JSON.stringify({s,f}));counters.formatRefused++}
   else{
    assert.ok(f.ok,JSON.stringify({s,f,expectedText}));
@@ -79,6 +92,52 @@ for(const c of main.cases.filter(c=>c.start===0)){
   if(old.ok!==(expected!==null))differences.push({kind:'legacy-format-admission',input:s,legacy:old,wodeParse:expected!==null});
  }
 }
+// Actual stdin transport closes a compatibility gap without changing the
+// grammar, formatter or legacy default. These are Wode expressions with
+// raw NUL/newline/backslash/Unicode literal contents or ordinary syntax.
+const stdinFormats=[
+ 'name="a\0b"','"x\0雪😀"','\'a"b\0c\'','name="a\'b\0c"',
+ "name='one\n two'",'name="one\r\ntwo"','name="e\u0301\u2028😀"','name="C:\\tmp"',
+ ' 1+2*3 ','CASE WHEN a > 0 THEN 1 ELSE 0 END','-0','a in [b,null,]',
+ 'NOT a=1','a=""',' a <> -0 ',
+];
+for(const source of stdinFormats){
+ const expected=parse(source),formatted=formatQuery(expected);
+ const actual=run(['fmt','--frontend','generated','--stdin'],source);
+ assert.deepEqual(actual,{ok:true,out:formatted+'\n'},JSON.stringify(source));
+ assert.deepEqual(ast(parse(actual.out.slice(0,-1))),ast(expected),JSON.stringify(source));
+ counters.stdinFormatExact++;
+ if(source.includes('\0'))counters.stdinFormatNul++;
+ else{
+  assert.deepEqual(actual,run(['fmt','--frontend','generated','--',source]),JSON.stringify(source));
+  counters.stdinFormatArgParity++;
+ }
+}
+const stdinInputControls=[
+ {args:['fmt','--frontend','generated','--stdin','a=1'],input:'ignored',stage:'input',message:'provide exactly one of positional query and --stdin'},
+ {args:['fmt','--frontend','generated'],input:'ignored',stage:'input',message:'provide a positional query or --stdin'},
+ {args:['fmt','--frontend','nope','--stdin'],input:'ignored',stage:'option',message:'frontend must be legacy or generated'},
+ {args:['fmt','--frontend','generated','--stdin'],input:Buffer.from([0xc0,0xaf]),stage:'input',message:'query input must be UTF-8'},
+ {args:['fmt','--frontend','generated','--stdin'],input:Buffer.alloc(1048577,0x61),stage:'input',message:'query input exceeds 1 MiB'},
+];
+for(const {args,input,stage,message} of stdinInputControls){
+ assert.deepEqual(run(args,input,stage),{ok:false,stage,message});
+ counters.stdinInputControls++;
+}
+for(const source of ['','a ILIKE "x"']){
+ assert.throws(()=>parse(source),e=>e.name==='SyntaxError');
+ const r=run(['fmt','--frontend','generated','--stdin'],source);
+ assert.ok(!r.ok&&r.stage==='parse'&&r.message.includes('NoMatch'),JSON.stringify(r));
+ counters.stdinInputControls++;
+}
+const legacyStdinSource=' age==+018.0 ';
+const legacyStdin=run(['fmt','--stdin'],legacyStdinSource);
+assert.deepEqual(legacyStdin,run(['fmt',legacyStdinSource]));
+assert.deepEqual(legacyStdin,run(['fmt','--frontend','legacy','--stdin'],legacyStdinSource));
+counters.legacyStdinControls+=2;
+const legacyArithmetic=run(['fmt','--stdin'],'1+2*3');
+assert.ok(!legacyArithmetic.ok&&legacyArithmetic.stage==='parse'&&legacyArithmetic.message.includes('arithmetic'));
+counters.legacyStdinControls++;
 // Preserve signed zero in record JSON; JSON.stringify alone folds it to zero.
 function json(v){if(typeof v==='number'&&Object.is(v,-0))return '-0';if(v===null||typeof v!=='object')return JSON.stringify(v);if(Array.isArray(v))return '['+v.map(json).join(',')+']';return '{'+Object.entries(v).map(([k,x])=>JSON.stringify(k)+':'+json(x)).join(',')+'}'}
 const errorNames={'arithmetic':'Arithmetic','nonscalar':'NonScalar','incomparable':'Incomparable','nonboolean':'NonBoolean','like-operand':'LikeOperand','length-operand':'LengthOperand','containment-operand':'ContainmentOperand'};
@@ -94,7 +153,7 @@ function expectError(actual,expected,id){
 }
 for(const c of values.rows){
  const input=json(c.row);let expected=c.expression;
- const scalar=run(['eval','--frontend','generated','--mode','scalar','--query',c.source,'--input','-'],input);
+ const scalar=run(['eval','--frontend','generated','--mode','scalar','--query',c.source,'--input','-'],input,expected.kind==='error'&&expected.stage==='compile'?'lower':null);
  if(expected.kind==='error')expectError(scalar,expected,c.id);
  else if(expected.kind==='document')expectError(scalar,{stage:'evaluate',errorKind:'nonscalar'},c.id);
  else{
@@ -103,7 +162,7 @@ for(const c of values.rows){
   else assert.deepEqual(actual,{kind:expected.kind,value:expected.kind==='null'?null:expected.value},c.id)
  }
  counters.scalarPassed++;
- const pred=run(['eval','--frontend','generated','--mode','predicate','--query',c.source,'--input','-'],input);
+ const pred=run(['eval','--frontend','generated','--mode','predicate','--query',c.source,'--input','-'],input,expected.kind==='error'&&expected.stage==='compile'?'lower':null);
  expected=c.predicate;
  if(expected.kind==='error')expectError(pred,expected,c.id);
  else{
@@ -126,9 +185,13 @@ for(const c of controls){
 }
 const legacyDefault=run(['fmt',' age==+018.0 ']),legacyExplicit=run(['fmt','--frontend','legacy',' age==+018.0 ']);assert.deepEqual(legacyDefault,legacyExplicit);
 assert.deepEqual(JSON.parse(run(['eval','--query','a=1','--input','-'],'{}').out),{matches:false,truth:'unknown'});
-for(const args of [['fmt','--frontend','nope','1'],['eval','--mode','scalar','--input','-','--query','1'],['eval','--mode','nope','--input','-','--query','1']]){
- const r=run(args,'{}');assert.ok(!r.ok&&r.stage==='option',JSON.stringify(r));
+for(const [args,message] of [
+ [['fmt','--frontend','nope','1'],'frontend must be legacy or generated'],
+ [['eval','--mode','scalar','--input','-','--query','1'],'scalar mode requires --frontend generated'],
+ [['eval','--mode','nope','--input','-','--query','1'],'mode must be predicate or scalar'],
+]){
+ assert.deepEqual(run(args,'{}','option'),{ok:false,stage:'option',message});
 }
-const receipt={revision,woodySha256:sha(readFileSync(woody)),mainCorpusSha256:sha(mainRaw),valueCorpusSha256:sha(valueRaw),counters,legacyCompatibilityControls:5,differences};
+const receipt={revision,woodySha256:sha(readFileSync(woody)),mainCorpusSha256:sha(mainRaw),valueCorpusSha256:sha(valueRaw),counters,legacyCompatibilityControls:5,earlyStdinPipeClosures,differences};
 if(receiptPath)writeFileSync(receiptPath,JSON.stringify(receipt,null,2)+'\n');
 console.log(JSON.stringify({counters,differences:differences.length}));

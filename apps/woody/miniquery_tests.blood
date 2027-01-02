@@ -82,3 +82,55 @@ test "Woody AST wire preserves isolated UTF16 and nonfinite numbers as data befo
     let encoded=miniquery_ast_json(overflow)?
     assert encoded.contains("\"bits\":\"9218868437227405312\",\"value\":null")
 }
+
+test "Woody MiniQuery formatter stdin preserves literal NUL bytes without an argv conversion"{
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        // name='a<NUL>b': a real Wode string literal, impossible as argv.
+        std.sys.Stdio.Capture.feed([110u8,97u8,109u8,101u8,61u8,39u8,97u8,0u8,98u8,39u8])
+        assert run(["lang","miniquery","fmt","--frontend","generated","--stdin"])?==0u8
+        assert std.sys.Stdio.Capture.stdout_bytes()==[110u8,97u8,109u8,101u8,32u8,61u8,32u8,34u8,97u8,0u8,98u8,34u8,10u8]
+        assert std.sys.Stdio.Capture.stderr_text()?==""
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("1+2*3")
+        assert run(["lang","miniquery","fmt","--frontend","generated","--stdin"])?==0u8
+        assert std.sys.Stdio.Capture.stdout_text()?=="(1 + (2 * 3))\n"
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("1+2*3")
+        assert run(["lang","miniquery","fmt","--stdin"])?==2u8
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("arithmetic")
+    }
+}
+
+test "Woody MiniQuery formatter refuses ambiguous or invalid input before consuming stdin"{
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("sentinel")
+        assert run(["lang","miniquery","fmt","--stdin","--frontend","generated","a=1"])?==2u8
+        assert std.sys.Stdio.Capture.stdin_left()==8u64
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        let error=std.sys.Stdio.Capture.stderr_text()?
+        assert error.contains("\"stage\":\"input\"")&&error.contains("provide exactly one")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("sentinel")
+        assert run(["lang","miniquery","fmt","--frontend","generated"])?==2u8
+        assert std.sys.Stdio.Capture.stdin_left()==8u64
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("provide a positional query or --stdin")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed_text("sentinel")
+        assert run(["lang","miniquery","fmt","--stdin","--frontend","nope"])?==2u8
+        assert std.sys.Stdio.Capture.stdin_left()==8u64
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("\"stage\":\"option\"")
+    }
+    provide {std.sys.MemFs,std.sys.Stdio.Capture} {
+        std.sys.Stdio.Capture.feed([192u8,175u8])
+        assert run(["lang","miniquery","fmt","--stdin","--frontend","generated"])?==2u8
+        assert std.sys.Stdio.Capture.stdout_text()?==""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("query input must be UTF-8")
+    }
+}

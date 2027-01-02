@@ -1,0 +1,29 @@
+namespace wood.api.openai.responses
+
+/// Labels supplied on assistant history. Keep future labels as opaque wire
+/// strings and preserve phase exactly when explicitly replaying a message.
+@derive(std.Eq)
+pub enum MessagePhase {
+    Commentary
+    FinalAnswer
+    Unknown{wire:str}
+}
+pub fn MessagePhase.from_wire(s:str)->MessagePhase {
+    if s=="commentary"{return .Commentary}
+    if s=="final_answer"{return .FinalAnswer}
+    .Unknown{wire:s.clone()}
+}
+pub fn MessagePhase.wire(v:MessagePhase)->str {
+    match v{.Commentary=>"commentary",.FinalAnswer=>"final_answer",.Unknown{wire}=>wire.clone()}
+}
+priv fn read_message_phase(v:std.json.Value)->std.FieldPatch<MessagePhase> fails {wood.api.wire.WireError} {
+    match wood.api.wire.field_string(v,"phase")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:MessagePhase.from_wire(value)},
+    }
+}
+priv fn emit_message_phase(mut b:std.json.ObjectBuilder,p:std.FieldPatch<MessagePhase>){
+    match p{
+        .Unchanged=>{},.Clear=>{b.push("phase",.Null)},
+        .Set{value}=>{b.push("phase",.Str{value:value.wire()})},
+    }
+}

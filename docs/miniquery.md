@@ -14,13 +14,15 @@ is not on PATH. See [Woody](woody.md) for the full command reference.
 | Command | Frontend and result |
 |---|---|
 | `lang miniquery parse QUERY` or `parse --stdin` | Always generated; typed AST JSON |
-| `lang miniquery fmt QUERY` | Legacy by default; `--frontend generated` selects native formatting |
+| `lang miniquery fmt QUERY` or `fmt --stdin` | Legacy by default; `--frontend generated` selects native formatting |
 | `lang miniquery eval --query QUERY --input FILE` | Legacy predicate by default; `--frontend generated` selects shared value evaluation |
 | `lang miniquery eval --frontend generated --mode scalar ...` | Generated only; typed scalar result |
 
-Parse accepts exactly one positional query or `--stdin`, strict
-UTF-8 bounded to 1 MiB. Format accepts a positional query, not stdin.
-Use `--` before a dash-prefixed positional query. Eval gets its
+Parse and format each accept exactly one positional query or `--stdin`,
+strict UTF-8 bounded to 1 MiB of input bytes (the legacy parser's
+smaller 64 KiB limit still applies when selected). Stdin allows literal
+NUL and line breaks that cannot reliably be passed through command-line
+arguments. Use `--` before a dash-prefixed positional query. Eval gets its
 expression from `--query`, and a record JSON file or `--input -`
 from stdin (bounded to 1 MiB). Use `--mode predicate` (default) or
 `--mode scalar` (generated only).
@@ -29,11 +31,12 @@ from stdin (bounded to 1 MiB). Use `--mode predicate` (default) or
 woody lang miniquery parse "CASE WHEN a > 0 THEN a*2 ELSE 0 END"
 printf '%s' '2+3*4' | woody lang miniquery parse --stdin
 woody lang miniquery fmt --frontend generated "1+2*3"
+printf '%s' '2+3*4' | woody lang miniquery fmt --frontend generated --stdin
 echo '{"a":4}' | woody lang miniquery eval --frontend generated --mode scalar --query "CASE WHEN a > 0 THEN a*2 ELSE 0 END" --input -
 echo '{}' | woody lang miniquery eval --frontend generated --query 'a+1>0' --input -
 ```
 
-The formatter prints `(1 + (2 * 3))`; scalar evaluation prints
+The first formatter prints `(1 + (2 * 3))`; scalar evaluation prints
 `{"kind":"number","bits":"4620693217682128896","value":8}`;
 the final predicate prints `{"matches":false,"truth":"unknown"}`.
 
@@ -41,7 +44,9 @@ the final predicate prints `{"matches":false,"truth":"unknown"}`.
 
 Parse emits `wood.miniquery.ast/1` JSON: semantic syntax, not original
 source spelling or a Wode JSON wire alias. Text is strict UTF-8
-or an explicit UTF-16 unit array. Number nodes retain decimal-string
+or an explicit UTF-16 unit array. Generated format returns strict UTF-8
+plus one final LF, preserving literal NUL and line breaks inside strings
+rather than inventing escape syntax. Number nodes retain decimal-string
 IEEE-754 binary64 bits and a JSON numeric value (null for overflow
 with exact bits retained). CASE without ELSE differs from CASE with
 literal NULL else.

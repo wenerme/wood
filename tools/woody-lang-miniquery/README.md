@@ -23,6 +23,20 @@ results are intentionally unsupported in scalar mode. Lowering-stage
 compile-type errors are explicitly mapped, never treated as successful
 evaluation.
 
+The stdin-format regression adds fifteen pinned-Wode exact formatting and
+readback cases, including four raw-NUL inputs that cannot travel through
+OS argv, multiline/Unicode strings, backslashes and ordinary expressions.
+Representable stdin/argv spellings must match; missing or ambiguous input,
+invalid UTF-8, excessive bytes, invalid mode and syntax are explicit
+diagnostics with empty stdout. Legacy stdin formatting retains the
+positional default and refuses generated-only arithmetic. Expected early
+early-refusal controls can close stdin before Node writes it. The oracle
+permits a host EPIPE only when the call is explicitly marked as an
+expected early refusal, the child actually exits 2 with no signal and
+empty stdout, and its complete structured diagnostic has the expected
+stage. Each assertion still verifies the expected diagnostic; ordinary
+calls and successful paths do not permit EPIPE.
+
 Legacy defaults remain unchanged. Deep controls distinguish generated frame
 limits from legacy parser/eval acceptance; no false claim of legacy
 formatter acceptance at 64 NOT. Exact raw CLI difference receipt records

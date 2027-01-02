@@ -3,8 +3,8 @@ namespace wood.api.openai.responses
 pub struct OutputMessage {
     pub id:std.FieldPatch<str>
     pub role:str
-    pub status:std.FieldPatch<str>
-    pub phase:std.FieldPatch<str>
+    pub status:std.FieldPatch<ItemStatus>
+    pub phase:std.FieldPatch<MessagePhase>
     pub content:Vec<OutputPart>
     pub extensions:wood.api.wire.Extensions
 }
@@ -21,7 +21,7 @@ pub fn decode_output_message_value(v:std.json.Value)->OutputMessage fails {wood.
         result.push(decode_output_part_value(part.to_owned())?)
     }
     OutputMessage{id:wood.api.wire.field_string(v,"id")?,role:wood.api.wire.required_string(v,"role")?,
-        status:wood.api.wire.field_string(v,"status")?,phase:wood.api.wire.field_string(v,"phase")?,
+        status:read_item_status(v)?,phase:read_message_phase(v)?,
         content:move result,extensions:wood.api.wire.Extensions.from_object(v,output_message_keys().view_of())?}
 }
 pub fn OutputMessage.wire(x:OutputMessage)->std.json.Value fails {wood.api.wire.WireError}{
@@ -29,10 +29,40 @@ pub fn OutputMessage.wire(x:OutputMessage)->std.json.Value fails {wood.api.wire.
     b.push("type",.Str{value:"message"})
     emit_str(mut b,"id",x.id)
     b.push("role",.Str{value:x.role.clone()})
-    emit_str(mut b,"status",x.status)
-    emit_str(mut b,"phase",x.phase)
+    emit_item_status(mut b,x.status)
+    emit_message_phase(mut b,x.phase)
     let items=std.buf.new<std.json.Value>()
     for part in x.content{items.push(part.wire()?)}
     b.push("content",.List{items:move items})
     x.extensions.merge(b.finish(),output_message_keys().view_of())?
+}
+
+/// Project a complete returned assistant message into its matching replay
+/// shape, without JSON serialization/parsing or synthesis of missing fields.
+/// Explicitly fails if required replay shape differs from supplied output.
+/// Future tags and extension values are preserved when representable.
+pub fn OutputMessage.to_input_message(v:OutputMessage)->InputMessage fails {wood.api.wire.WireError} {
+    if v.role!="assistant"{fail .WrongProtocol{expected:"assistant output message"}}
+    if v.id is .Unchanged{fail .Missing{field:"id"}}
+    if v.id is .Clear{fail .WrongType{field:"id",expected:"string"}}
+    if v.status is .Unchanged{fail .Missing{field:"status"}}
+    if v.status is .Clear{fail .WrongType{field:"status",expected:"string"}}
+    let parts=Vec.new<InputPart>()
+    for part in v.content{
+        match part{
+            .Text{value}=>{
+                value.validate_param_shape()?
+                parts.push(.OutputText{value:value.clone()})
+            },
+            .Refusal{value}=>{parts.push(.OutputRefusal{value:value.clone()})},
+            .Opaque{value}=>{
+                // A returned unknown tag must not masquerade as a known
+                // input-only alternative; fail rather than reinterpret it.
+                let checked=opaque_untyped(value,["input_text","input_image","input_file","output_text","refusal"])?
+                parts.push(.Opaque{value:move checked})
+            },
+        }
+    }
+    InputMessage{message_type:.Set{value:"message"},role:v.role.clone(),content:.Parts{parts:move parts},
+        phase:v.phase.clone(),id:v.id.clone(),status:v.status.clone(),extensions:v.extensions.clone()}
 }

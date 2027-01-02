@@ -9,9 +9,9 @@ pub struct InputMessage {
     pub message_type: std.FieldPatch<str>
     pub role: str
     pub content: MessageContent
-    pub phase: std.FieldPatch<str>
+    pub phase: std.FieldPatch<MessagePhase>
     pub id: std.FieldPatch<str>
-    pub status: std.FieldPatch<str>
+    pub status: std.FieldPatch<ItemStatus>
     pub extensions: wood.api.wire.Extensions
 }
 priv fn input_message_keys()->Vec<str>{["type","role","content","phase","id","status"]}
@@ -49,7 +49,7 @@ pub fn decode_input_message_value(v:std.json.Value)->InputMessage fails {wood.ap
     let tag=wood.api.wire.field_string(v,"type")?
     validate_message_type(tag)?
     InputMessage{message_type:tag,role:wood.api.wire.required_string(v,"role")?,content:decode_message_content(wood.api.wire.required(v,"content")?)?,
-        phase:wood.api.wire.field_string(v,"phase")?,id:wood.api.wire.field_string(v,"id")?,status:wood.api.wire.field_string(v,"status")?,
+        phase:read_message_phase(v)?,id:wood.api.wire.field_string(v,"id")?,status:read_item_status(v)?,
         extensions:wood.api.wire.Extensions.from_object(v,input_message_keys().view_of())?}
 }
 pub fn InputMessage.wire(x:InputMessage)->std.json.Value fails {wood.api.wire.WireError}{
@@ -58,8 +58,8 @@ pub fn InputMessage.wire(x:InputMessage)->std.json.Value fails {wood.api.wire.Wi
     emit_str(mut b,"type",x.message_type)
     b.push("role",.Str{value:x.role.clone()})
     b.push("content",x.content.wire_content()?)
-    emit_str(mut b,"phase",x.phase)
+    emit_message_phase(mut b,x.phase)
     emit_str(mut b,"id",x.id)
-    emit_str(mut b,"status",x.status)
+    emit_item_status(mut b,x.status)
     x.extensions.merge(b.finish(),input_message_keys().view_of())?
 }

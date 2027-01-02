@@ -16,7 +16,7 @@ does not establish application-level completeness.
   Peggy JavaScript semantics, broad optimization and self-hosting remain work.
 - `wood.lang.miniquery` exposes the generated typed syntax AST,
   format/lowering and shared value evaluation. Woody provides
-  `lang miniquery parse`, `fmt --frontend generated`, and
+  `lang miniquery parse`, `fmt --frontend generated` (including explicit `--stdin`), and
   `eval --frontend generated --mode scalar|predicate`. The legacy
   handwritten frontend remains the default for fmt/eval; generated
   admission and diagnostic limits are explicit, with no silent fallback.
@@ -79,6 +79,12 @@ declarations to an explicit endpoint and injects a bearer only at execution.
 Neither is required to consume the native schemas. Anthropic Messages and
 Count Tokens and Google versioned operation bindings remain directly usable.
 No live provider, implicit retry or redirect behavior is claimed.
+
+The initial `wood.api.grafana.dashboard` prototype classifies dashboard
+representation, reported storage and conversion evidence and supports
+explicit read selection. An ambiguous 404 does not cause an automatic
+classic downgrade. No HTTP client, server probing, write or full Grafana
+API coverage is implied. See the [offline evidence](../.agents/logs/credential-foundations-20270102/grafana-dashboard-detection.md).
 
 ## Well-known values and open credentials
 

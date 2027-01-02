@@ -1,0 +1,100 @@
+namespace wood.api.openai.responses
+
+test "Create references share ContextItemReference and preserve all discriminator states" {
+    for raw in [
+        r#"{"id":"ref_fixture"}"#,
+        r#"{"type":null,"id":"ref_fixture","vendor":1.00e99}"#,
+        r#"{"type":"item_reference","id":"ref_fixture","vendor":9007199254740993}"#,
+    ] {
+        let item=decode_input_item_value(wood.api.wire.parse_object(raw)?)?
+        let .Reference{value}=item else {assert false;return}
+        assert value.id=="ref_fixture"
+        assert item.wire()?.encode()==raw
+        let context=ContextItem.from_value(wood.api.wire.parse_object(raw)?)?
+        assert context is .Reference{..}
+        assert context.wire()?.encode()==raw
+    }
+    let reference=ContextItemReference.new("ref_fixture")
+    let absent:InputItem=.Reference{value:reference.clone()}
+    assert absent.wire()?.encode()==r#"{"id":"ref_fixture"}"#
+    reference.item_type=.Set{value:"item_reference"}
+    let tagged:InputItem=.Reference{value:reference.clone()}
+    assert tagged.wire()?.encode()==r#"{"type":"item_reference","id":"ref_fixture"}"#
+    reference.item_type=.Clear
+    let cleared:InputItem=.Reference{value:reference.clone()}
+    assert cleared.wire()?.encode()==r#"{"type":null,"id":"ref_fixture"}"#
+    for malformed in [
+        r#"{"type":"item_reference"}"#,
+        r#"{"id":null}"#,
+        r#"{"type":"item_reference","id":"one","id":"two"}"#,
+    ] {
+        let parsed=wood.api.wire.parse_object(malformed)?
+        let value:Option<InputItem> = try decode_input_item_value(parsed)
+        assert value.is_none()
+    }
+    let message=decode_input_item_value(wood.api.wire.parse_object(r#"{"role":"user","content":"x","id":"m"}"#)?)?
+    assert message is .Message{..}
+    let ambiguous=ContextItemReference.new("ref_fixture")
+    ambiguous.extensions=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"role":"user"}"#)?,[])?
+    let item:InputItem=.Reference{value:ambiguous}
+    let invalid:Option<std.json.Value> = try item.wire()
+    assert invalid.is_none()
+}
+test "assistant output replay retains typed phase status and content without synthesizing state" {
+    let raw=r#"{"type":"message","id":"m_1","role":"assistant","status":"completed","phase":"final_answer","content":[{"type":"output_text","text":"fixture","annotations":[],"vendor":1.00e99},{"type":"refusal","refusal":"fixture note"},{"type":"future_part","n":9007199254740993}],"vendor":false}"#
+    let .Message{value}=decode_output_item_value(wood.api.wire.parse_object(raw)?)? else {assert false;return}
+    assert value.phase==.Set{value:.FinalAnswer} && value.status is .Set{value:.Completed}
+    let projected=value.to_input_message()?
+    let expected=r#"{"type":"message","role":"assistant","content":[{"type":"output_text","text":"fixture","annotations":[],"vendor":1.00e99},{"type":"refusal","refusal":"fixture note"},{"type":"future_part","n":9007199254740993}],"phase":"final_answer","id":"m_1","status":"completed","vendor":false}"#
+    assert projected.wire()?.encode()==expected
+    let .Message{value:replay}=decode_input_item_value(wood.api.wire.parse_object(expected)?)? else {assert false;return}
+    let .Parts{parts}=replay.content else {assert false;return}
+    assert replay.phase==.Set{value:.FinalAnswer} && replay.status is .Set{value:.Completed}
+    assert parts[0] is .OutputText{..} && parts[1] is .OutputRefusal{..} && parts[2] is .Opaque{..}
+    assert replay.wire()?.encode()==expected
+    assert value.wire()?.encode()==raw
+}
+test "message phase and status have known typed and future variants on both directions" {
+    for phase in [MessagePhase.Commentary,MessagePhase.FinalAnswer,.Unknown{wire:"future_phase"}] {
+        for status in [ItemStatus.InProgress,ItemStatus.Completed,ItemStatus.Incomplete,.Unknown{wire:"future_status"}] {
+            let msg=OutputMessage.new("assistant",[])
+            msg.id=.Set{value:"m"}
+            msg.phase=.Set{value:phase.clone()}
+            msg.status=.Set{value:status.clone()}
+            let decoded=decode_output_message_value(msg.wire()?)?
+            let .Set{value:p}=decoded.phase else{assert false;return}
+            let .Set{value:s}=decoded.status else{assert false;return}
+            assert p==phase && s.wire()==status.wire()
+            match status{
+                .InProgress=>{assert s is .InProgress},
+                .Completed=>{assert s is .Completed},
+                .Incomplete=>{assert s is .Incomplete},
+                .Unknown{..}=>{assert s is .Unknown{..}},
+            }
+            let input=decoded.to_input_message()?
+            let parsed=decode_input_message_value(input.wire()?)?
+            let .Set{value:rp}=parsed.phase else{assert false;return}
+            let .Set{value:rs}=parsed.status else{assert false;return}
+            assert rp==phase && rs.wire()==status.wire()
+        }
+    }
+    let missing=OutputMessage.new("assistant",[])
+    assert (try missing.to_input_message()).is_err()
+    missing.id=.Set{value:"m"}
+    missing.status=.Set{value:.Completed}
+    missing.phase=.Clear
+    assert missing.to_input_message()?.phase is .Clear
+    missing.role="user"
+    assert (try missing.to_input_message()).is_err()
+}
+test "assistant replay reports unrepresentable content rather than silently dropping it" {
+    let msg=OutputMessage.new("assistant",[.Text{value:OutputText.new("fixture")}])
+    msg.id=.Set{value:"m"}
+    msg.status=.Set{value:.Completed}
+    assert (try msg.to_input_message()).is_err()
+    let text=OutputText.new("fixture");text.annotations=.Set{value:[]};text.logprobs=.Clear
+    msg.content=[.Text{value:text}]
+    assert (try msg.to_input_message()).is_err()
+    msg.content=[.Opaque{value:wood.api.wire.parse_object(r#"{"type":"input_text","text":"fixture"}"#)?}]
+    assert (try msg.to_input_message()).is_err()
+}

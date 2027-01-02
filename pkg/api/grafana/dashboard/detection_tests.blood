@@ -1,0 +1,87 @@
+namespace wood.api.grafana.dashboard
+
+priv fn fixture(status_json: str) -> std.json.Value fails { std.json.Bad, wood.api.wire.WireError } {
+    let text = "{\"kind\":\"Dashboard\",\"apiVersion\":\"dashboard.grafana.app/v2beta1\",\"metadata\":{\"name\":\"cpu\",\"namespace\":\"default\",\"uid\":\"opaque-storage-id\"},\"spec\":{\"elements\":{},\"future\":9007199254740993},\"status\":"
+    text.push(status_json)
+    text.push("}")
+    wood.api.wire.parse_object(text)?
+}
+
+priv fn inspect_fixture(status_json: str) -> Detection fails {std.json.Bad, wood.api.wire.WireError} {
+    detect(.V2Beta1, "default", "cpu", .Unknown, 200, fixture(status_json)?)
+}
+
+test "reported storage family is distinct from returned representation" {
+    let native = inspect_fixture("{\"conversion\":{\"failed\":false,\"storedVersion\":\"v2beta1\"}}")?
+    assert native == .Read { observation: Observation {
+        representation: .V2Beta1, storage: .Reported { version: .V2Beta1 }, conversion_failed: false,
+    } }
+    assert choose_read(.Auto, native) == .UseCurrent
+    let converted = inspect_fixture("{\"conversion\":{\"failed\":false,\"storedVersion\":\"v1\"}}")?
+    assert converted == .Read { observation: Observation {
+        representation: .V2Beta1, storage: .Reported { version: .V1 }, conversion_failed: false,
+    } }
+    assert choose_read(.Auto, converted) == .RequireExplicit
+    assert choose_read(.Explicit {target: .Legacy}, converted) == .ExplicitRead {target: .Legacy}
+    assert Version.V1.family() == .ClassicShape
+    assert Version.V2Beta1.family() == .V2Shape
+    assert choose_read(.Auto, inspect_fixture("{\"conversion\":{\"failed\":false,\"storedVersion\":\"v2\"}}")?) == .RequireExplicit
+}
+
+test "successful view without metadata is not storage proof" {
+    let result = inspect_fixture("{}")?
+    assert result == .Read { observation: Observation {
+        representation: .V2Beta1, storage: .Unreported, conversion_failed: false,
+    } }
+    assert choose_read(.Auto, result) == .UseCurrent
+    let future = inspect_fixture("{\"conversion\":{\"failed\":false,\"storedVersion\":\"v2future\"}}")?
+    assert future == .Read { observation: Observation {
+        representation: .V2Beta1, storage: .Unknown { token: "v2future" }, conversion_failed: false,
+    } }
+    assert choose_read(.Auto, future) == .RequireExplicit
+}
+
+test "failed conversion is not a valid dashboard regardless of spec placeholder" {
+    let result = inspect_fixture("{\"conversion\":{\"failed\":true,\"storedVersion\":\"v1\",\"error\":\"fixture error\"}}")?
+    assert result == .ConversionFailed { observation: Observation {
+        representation: .V2Beta1, storage: .Reported { version: .V1 }, conversion_failed: true,
+    } }
+    assert choose_read(.Auto, result) == .RequireExplicit
+    assert choose_read(.Explicit {target: .Resource {version: .V1}}, result) ==
+        .ExplicitRead {target: .Resource {version: .V1}}
+}
+
+test "status and conversion metadata reject malformed and ambiguous fields" {
+    for json in ["null", "[]", "{\"conversion\":null}", "{\"conversion\":{}}",
+        "{\"conversion\":{\"failed\":\"false\",\"storedVersion\":\"v1\"}}",
+        "{\"conversion\":{\"failed\":false,\"storedVersion\":\"\"}}",
+        "{\"conversion\":{\"failed\":false,\"storedVersion\":\"v1\",\"storedVersion\":\"v2\"}}",
+        "{\"conversion\":{\"failed\":false,\"failed\":true,\"storedVersion\":\"v2\"}}"] {
+        assert inspect_fixture(json)? == .Malformed
+    }
+}
+
+test "resource identity and exact representation must match" {
+    let body = fixture("{}")?
+    assert detect(.V2Beta1, "default", "opaque-storage-id", .Unknown, 200, body) == .WrongIdentity
+    assert detect(.V2Beta1, "other", "cpu", .Unknown, 200, body) == .WrongIdentity
+    assert detect(.V2, "default", "cpu", .Unknown, 200, body) == .WrongRepresentation
+    let classic = wood.api.wire.parse_object("{\"kind\":\"Dashboard\",\"apiVersion\":\"dashboard.grafana.app/v1\",\"metadata\":{\"name\":\"cpu\",\"namespace\":\"default\"},\"spec\":{\"panels\":[]}}")?
+    assert detect(.V1, "default", "cpu", .Unknown, 200, classic) == .Read {observation: Observation{
+        representation: .V1, storage: .Unreported, conversion_failed: false,
+    }}
+    assert Version.parse("v2future").is_none()
+}
+
+test "not found classification never implies classic is available" {
+    let empty = wood.api.wire.parse_object("{}")?
+    assert detect(.V2Beta1, "default", "cpu", .Unknown, 404, empty) == .AmbiguousNotFound
+    assert detect(.V2Beta1, "default", "cpu", .Supported, 404, empty) == .Missing
+    assert detect(.V2Beta1, "default", "cpu", .Unavailable, 404, empty) == .EndpointUnavailable
+    for code in [401u64, 403u64, 409u64, 500u64, 302u64] {
+        assert detect(.V2Beta1, "default", "cpu", .Unknown, code, empty) == .Rejected {status: code}
+    }
+    assert choose_read(.Auto, .AmbiguousNotFound) == .RequireExplicit
+    assert choose_read(.Auto, .Missing) == .RequireExplicit
+    assert choose_read(.Auto, .EndpointUnavailable) == .RequireExplicit
+}

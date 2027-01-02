@@ -2,6 +2,7 @@ namespace wood.api.openai.responses
 
 pub enum InputItem {
     Message {value:InputMessage}
+    Reference {value:ContextItemReference}
     CustomToolCall {value:CustomToolCall}
     CustomToolCallOutput {value:CustomToolCallOutput}
     FunctionCall {value:FunctionCall}
@@ -20,6 +21,7 @@ pub enum Input {
     Items {items:Vec<InputItem>}
 }
 pub fn decode_input_item_value(v:std.json.Value)->InputItem fails {wood.api.wire.WireError}{
+    if is_context_reference(v)?{return .Reference{value:ContextItemReference.from_value(v)?}}
     match wood.api.wire.field_string(v,"type")? {
         .Unchanged=>.Message{value:decode_input_message_value(v)?},
         .Clear=>fail .WrongType{field:"type",expected:"string"},
@@ -43,6 +45,11 @@ pub fn decode_input_item_value(v:std.json.Value)->InputItem fails {wood.api.wire
 pub fn InputItem.wire(x:InputItem)->std.json.Value fails {wood.api.wire.WireError}{
     match x{
         .Message{value}=>value.wire()?,
+        .Reference{value}=>{
+            let raw=value.wire()?
+            if !is_context_reference(raw)?{fail .WrongProtocol{expected:"unambiguous item reference"}}
+            raw
+        },
         .CustomToolCall{value}=>value.to_value()?,
         .CustomToolCallOutput{value}=>value.to_value()?,
         .FunctionCall{value}=>value.wire()?,
@@ -54,7 +61,7 @@ pub fn InputItem.wire(x:InputItem)->std.json.Value fails {wood.api.wire.WireErro
         .ImageGenerationCall{value}=>value.to_value()?,
         .Compaction{value}=>value.to_value()?,
         .CompactionTrigger{value}=>value.to_value()?,
-        .Opaque{value}=>opaque_untyped(value,["message","custom_tool_call","custom_tool_call_output","function_call","function_call_output","reasoning","file_search_call","web_search_call","code_interpreter_call","image_generation_call","compaction","compaction_trigger"])?,
+        .Opaque{value}=>opaque_untyped(value,["message","item_reference","custom_tool_call","custom_tool_call_output","function_call","function_call_output","reasoning","file_search_call","web_search_call","code_interpreter_call","image_generation_call","compaction","compaction_trigger"])?,
     }
 }
 pub fn decode_input_value(v:std.json.Value)->Input fails {wood.api.wire.WireError}{

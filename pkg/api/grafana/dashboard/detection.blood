@@ -1,0 +1,104 @@
+namespace wood.api.grafana.dashboard
+
+/// Independent capability evidence scoped to the endpoint, namespace and
+/// caller. A single resource GET 404 does not establish this evidence.
+@derive(Copy,std.Eq,std.Show)
+pub enum Availability { Unknown, Supported, Unavailable }
+
+/// What the server reported, not an independently verified storage claim.
+@derive(std.Eq,std.Show)
+pub enum Storage {
+    Unreported
+    Reported { version: Version }
+    Unknown { token: str }
+}
+
+@derive(std.Eq,std.Show)
+pub struct Observation {
+    pub representation: Version
+    pub storage: Storage
+    pub conversion_failed: bool
+}
+
+@derive(std.Eq,std.Show)
+pub enum Detection {
+    Read { observation: Observation }
+    ConversionFailed { observation: Observation }
+    Missing
+    AmbiguousNotFound
+    EndpointUnavailable
+    Rejected { status: u64 }
+    Malformed
+    WrongIdentity
+    WrongRepresentation
+}
+
+/// Inspect a GET response, not discover a server or perform any IO.
+// The original DOM remains caller-owned. Error messages deliberately omit
+// arbitrary remote body text. This is not full dashboard spec validation.
+pub fn detect(expected_version: Version, expected_namespace: str, expected_name: str,
+    availability: Availability, status: u64, body: std.json.Value) -> Detection {
+    if status == 404 {
+        return match availability {
+            .Supported => .Missing,
+            .Unavailable => .EndpointUnavailable,
+            .Unknown => .AmbiguousNotFound,
+        }
+    }
+    if status != 200 { return .Rejected { status } }
+    inspect(expected_version, expected_namespace, expected_name, body) catch {
+        wood.api.wire.WireError.ExpectedObject
+        | wood.api.wire.WireError.Duplicate { .. }
+        | wood.api.wire.WireError.Missing { .. }
+        | wood.api.wire.WireError.WrongType { .. }
+        | wood.api.wire.WireError.OutOfRange { .. }
+        | wood.api.wire.WireError.EmptyArray { .. }
+        | wood.api.wire.WireError.WrongProtocol { .. } => .Malformed,
+    }
+}
+
+priv fn inspect(expected_version: Version, expected_namespace: str, expected_name: str,
+    body: std.json.Value) -> Detection fails { wood.api.wire.WireError } {
+    if expected_namespace.len() == 0 || expected_name.len() == 0 { return .WrongIdentity }
+    if wood.api.wire.required_string(body, "kind")? != "Dashboard" { return .WrongRepresentation }
+    if wood.api.wire.required_string(body, "apiVersion")? != expected_version.api_version() {
+        return .WrongRepresentation
+    }
+    let metadata = wood.api.wire.required_kind(body, "metadata", .Object)?
+    if wood.api.wire.required_string(metadata, "name")? != expected_name ||
+        wood.api.wire.required_string(metadata, "namespace")? != expected_namespace {
+        return .WrongIdentity
+    }
+    let storage: Storage = .Unreported
+    let failed = false
+    match wood.api.wire.wire_field(body, "status")? {
+        .Unchanged => {},
+        .Clear => return .Malformed,
+        .Set { value: status } => {
+            match wood.api.wire.wire_field(status, "conversion")? {
+                .Unchanged => {},
+                .Clear => return .Malformed,
+                .Set { value: conversion } => {
+                    let .Set { value: converted_failed } = wood.api.wire.field_bool(conversion, "failed")? else {
+                        return .Malformed
+                    }
+                    failed = converted_failed
+                    let .Set { value: token } = wood.api.wire.field_string(conversion, "storedVersion")? else {
+                        return .Malformed
+                    }
+                    if token.len() == 0 { return .Malformed }
+                    storage = match Version.parse(token) {
+                        .Some(version) => .Reported { version },
+                        .None => .Unknown { token: move token },
+                    }
+                },
+            }
+        },
+    }
+    let observation = Observation {
+        representation: expected_version, storage: move storage, conversion_failed: failed,
+    }
+    if failed { return .ConversionFailed { observation: move observation } }
+    let _ = wood.api.wire.required_kind(body, "spec", .Object)?
+    .Read { observation: move observation }
+}
