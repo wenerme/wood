@@ -1,0 +1,41 @@
+namespace wood.api.google.embed_content
+
+/// Native ordered batch embeddings. Pinned SDK also observes usageMetadata;
+/// no count matching, normalization or synthesized metadata is performed.
+pub struct BatchResponse {
+    pub embeddings:std.FieldPatch<Vec<Embedding>> = .Unchanged
+    pub usage_metadata:std.FieldPatch<UsageMetadata> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn BatchResponse.new()->BatchResponse{BatchResponse{}}
+pub fn BatchResponse.from_value(v:std.json.Value)->BatchResponse fails {wood.api.wire.WireError}{
+    let list:std.FieldPatch<Vec<Embedding>> = match wood.api.wire.wire_field(v,"embeddings")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:"embeddings",expected:"array"}}
+            let items=Vec.new<Embedding>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"embeddings"}}
+                items.push(Embedding.from_value(entry.to_owned())?)
+            }
+            .Set{value:move items}
+        }
+    }
+    BatchResponse{
+        embeddings:move list,usage_metadata:read_usage_metadata(v)?,
+        extensions:wood.api.wire.Extensions.from_object(v,["embeddings","usageMetadata"])?
+    }
+}
+pub fn BatchResponse.to_value(v:BatchResponse)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.embeddings{
+        .Unchanged=>{},.Clear=>{b.push("embeddings",.Null)},.Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for entry in value{items.push(entry.to_value()?)}
+            b.push("embeddings",.List{items:move items})
+        }
+    }
+    emit_usage_metadata(mut b,v.usage_metadata)?
+    v.extensions.merge(b.finish(),["embeddings","usageMetadata"])?
+}
+pub fn BatchResponse.decode(text:str)->BatchResponse fails {std.json.Bad,wood.api.wire.WireError}{BatchResponse.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn BatchResponse.encode(v:BatchResponse)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

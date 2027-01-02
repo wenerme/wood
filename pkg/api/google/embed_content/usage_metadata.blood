@@ -1,0 +1,43 @@
+namespace wood.api.google.embed_content
+
+/// Current native REST EmbeddingUsageMetadata uses promptTokenDetails
+/// (singular Token). Do not alias or rewrite the SDK global usage model's
+/// plural spelling or other provider-specific metadata members.
+pub struct UsageMetadata {
+    pub prompt_token_count:std.FieldPatch<u64> = .Unchanged
+    pub prompt_token_details:std.FieldPatch<Vec<wood.api.google.generate_content.ModalityTokenCount>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn UsageMetadata.new()->UsageMetadata{UsageMetadata{}}
+pub fn UsageMetadata.from_value(v:std.json.Value)->UsageMetadata fails {wood.api.wire.WireError}{
+    let details:std.FieldPatch<Vec<wood.api.google.generate_content.ModalityTokenCount>> = match wood.api.wire.wire_field(v,"promptTokenDetails")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:"promptTokenDetails",expected:"array"}}
+            let items=Vec.new<wood.api.google.generate_content.ModalityTokenCount>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"promptTokenDetails"}}
+                items.push(wood.api.google.generate_content.ModalityTokenCount.from_value(entry.to_owned())?)
+            }
+            .Set{value:move items}
+        }
+    }
+    UsageMetadata{
+        prompt_token_count:wood.api.wire.field_u64(v,"promptTokenCount")?,
+        prompt_token_details:move details,
+        extensions:wood.api.wire.Extensions.from_object(v,["promptTokenCount","promptTokenDetails"])?
+    }
+}
+pub fn UsageMetadata.to_value(v:UsageMetadata)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_count(mut b,"promptTokenCount",v.prompt_token_count)
+    match v.prompt_token_details{
+        .Unchanged=>{},.Clear=>{b.push("promptTokenDetails",.Null)},.Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for detail in value{items.push(detail.to_value()?)}
+            b.push("promptTokenDetails",.List{items:move items})
+        }
+    }
+    v.extensions.merge(b.finish(),["promptTokenCount","promptTokenDetails"])?
+}
+pub fn UsageMetadata.decode(text:str)->UsageMetadata fails {std.json.Bad,wood.api.wire.WireError}{UsageMetadata.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn UsageMetadata.encode(v:UsageMetadata)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

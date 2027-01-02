@@ -1,0 +1,65 @@
+namespace wood.api.google.embed_content
+
+/// Native vector observation. JSON number lexemes stay exact, including
+/// signed zeros and decimal/exponent spellings. The newer REST shape
+/// field stays independent of values; no tensor or dimension inference.
+pub struct Embedding {
+    pub values:std.FieldPatch<Vec<std.json.Number>> = .Unchanged
+    pub shape:std.FieldPatch<Vec<i64>> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn Embedding.new()->Embedding{Embedding{}}
+priv fn read_values(v:std.json.Value)->std.FieldPatch<Vec<std.json.Number>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"values")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:"values",expected:"array of numbers"}}
+            let items=Vec.new<std.json.Number>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"values"}}
+                let .Number{value:n}=entry.to_owned() else {fail .WrongType{field:"values",expected:"array of numbers"}}
+                items.push(n.clone())
+            }
+            .Set{value:move items}
+        }
+    }
+}
+priv fn read_shape(v:std.json.Value)->std.FieldPatch<Vec<i64>> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"shape")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>{
+            if !value.is_array(){fail .WrongType{field:"shape",expected:"array of integers"}}
+            let items=Vec.new<i64>()
+            for i in 0u64..value.len(){
+                let .Some(entry)=value.at_view(i) else {fail .OutOfRange{field:"shape"}}
+                let .Some(n)=wood.json.exact_i64(entry.to_owned()) else {fail .WrongType{field:"shape",expected:"array of integers"}}
+                items.push(n)
+            }
+            .Set{value:move items}
+        }
+    }
+}
+pub fn Embedding.from_value(v:std.json.Value)->Embedding fails {wood.api.wire.WireError}{
+    Embedding{
+        values:read_values(v)?,shape:read_shape(v)?,
+        extensions:wood.api.wire.Extensions.from_object(v,["values","shape"])?
+    }
+}
+pub fn Embedding.to_value(v:Embedding)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.values{
+        .Unchanged=>{},.Clear=>{b.push("values",.Null)},.Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for n in value{items.push(.Number{value:n.clone()})}
+            b.push("values",.List{items:move items})
+        }
+    }
+    match v.shape{
+        .Unchanged=>{},.Clear=>{b.push("shape",.Null)},.Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for n in value{items.push(.Number{value:std.json.Number{text:std.text.show(n)}})}
+            b.push("shape",.List{items:move items})
+        }
+    }
+    v.extensions.merge(b.finish(),["values","shape"])?
+}
+pub fn Embedding.decode(text:str)->Embedding fails {std.json.Bad,wood.api.wire.WireError}{Embedding.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Embedding.encode(v:Embedding)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

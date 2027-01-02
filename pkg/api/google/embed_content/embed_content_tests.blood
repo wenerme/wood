@@ -1,0 +1,98 @@
+namespace wood.api.google.embed_content
+
+test "typed native batch uses flat SDK fields and matches exact model path resource" {
+    let first=Request.new("models/fixture",wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part.new_text("alpha")]))
+    first.task_type=.Set{value:.RetrievalDocument}
+    first.title=.Set{value:""}
+    first.output_dimensionality=.Set{value:0}
+    let second=Request.new("models/fixture",wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part.new_text("beta")]))
+    let batch=BatchRequest.new([move first,move second])
+    batch.validate_models("models/fixture")?
+    batch.validate_sdk_mldev_config_placement()?
+    let golden=r#"{"requests":[{"model":"models/fixture","content":{"parts":[{"text":"alpha"}]},"taskType":"RETRIEVAL_DOCUMENT","title":"","outputDimensionality":0},{"model":"models/fixture","content":{"parts":[{"text":"beta"}]}}]}"#
+    assert batch.encode()?==golden
+    let parsed=BatchRequest.decode(golden)?
+    assert parsed.model is .Unchanged && parsed.requests.len()==2u64
+    assert parsed.requests[0].task_type is .Set{value:.RetrievalDocument}
+    assert parsed.requests[0].output_dimensionality==.Set{value:0}
+    assert parsed.requests[1].task_type is .Unchanged
+    parsed.validate_models("models/fixture")?
+    assert (try parsed.validate_models("fixture")).is_err()
+    assert parsed.encode()?==golden
+    parsed.model=.Set{value:"models/other"}
+    assert (try parsed.validate_models("models/fixture")).is_err()
+}
+test "typed current nested embedding config is distinct from pinned flat batch placement" {
+    let config=Config{task_type:.Set{value:.CodeRetrievalQuery},title:.Clear,output_dimensionality:.Set{value:128},auto_truncate:.Set{value:false},document_ocr:.Set{value:false},audio_track_extraction:.Set{value:true}}
+    let request=Request.new("models/fixture",wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part.new_text("example")]))
+    request.embed_content_config=.Set{value:move config}
+    let golden=r#"{"model":"models/fixture","content":{"parts":[{"text":"example"}]},"embedContentConfig":{"taskType":"CODE_RETRIEVAL_QUERY","title":null,"outputDimensionality":128,"autoTruncate":false,"documentOcr":false,"audioTrackExtraction":true}}"#
+    assert request.encode()?==golden
+    assert (try request.validate_sdk_mldev_config_placement()).is_err()
+    let round=Request.decode(golden)?
+    let .Set{value:cfg}=round.embed_content_config else {assert false;return}
+    assert cfg.task_type is .Set{value:.CodeRetrievalQuery}
+    assert cfg.title is .Clear && cfg.auto_truncate==.Set{value:false}
+    assert round.task_type is .Unchanged && round.encode()?==golden
+    let mixed=Request.decode(r#"{"model":"models/fixture","content":{"parts":[]},"taskType":"future_flat","embedContentConfig":{"taskType":"future_nested","future":1.00e99,"future":false}}"#)?
+    let .Set{value:.Unknown{wire:f}}=mixed.task_type else {assert false;return}
+    let .Set{value:nested}=mixed.embed_content_config else {assert false;return}
+    let .Set{value:.Unknown{wire:n}}=nested.task_type else {assert false;return}
+    assert f=="future_flat" && n=="future_nested"
+    assert nested.extensions.wire().encode()==r#"{"future":1.00e99,"future":false}"#
+    assert mixed.encode()?==r#"{"model":"models/fixture","content":{"parts":[]},"taskType":"future_flat","embedContentConfig":{"taskType":"future_nested","future":1.00e99,"future":false}}"#
+}
+test "native unary embedding values and usage details preserve ordered exact observations" {
+    let raw=r#"{"embedding":{"values":[-0.00e0,1.234567890123456789,1.00e-50],"shape":[1,3],"future":null},"usageMetadata":{"promptTokenCount":0,"promptTokenDetails":[{"modality":"DOCUMENT","tokenCount":0,"future":false}],"promptTokensDetails":[{"future":1.00e99}]},"next":0}"#
+    let response=Response.decode(raw)?
+    let .Set{value:embedding}=response.embedding else {assert false;return}
+    let .Set{value:values}=embedding.values else {assert false;return}
+    let .Set{value:shape}=embedding.shape else {assert false;return}
+    assert values.len()==3u64 && values[0].text=="-0.00e0" && values[1].text=="1.234567890123456789"
+    assert shape.len()==2u64 && shape[1]==3i64
+    let .Set{value:usage}=response.usage_metadata else {assert false;return}
+    let .Set{value:details}=usage.prompt_token_details else {assert false;return}
+    assert usage.prompt_token_count==.Set{value:0} && details[0].modality==.Set{value:"DOCUMENT"}
+    assert usage.extensions.wire().encode()==r#"{"promptTokensDetails":[{"future":1.00e99}]}"#
+    assert response.encode()?==raw
+    let typed=Response{embedding:.Set{value:Embedding{values:.Set{value:[std.json.Number{text:"1.00e0"}]},shape:.Set{value:[1i64]}}}}
+    assert typed.encode()?==r#"{"embedding":{"values":[1.00e0],"shape":[1]}}"#
+}
+test "batch embedding observations preserve absent null empty and ordered arrays" {
+    let raw=r#"{"embeddings":[{"values":[],"shape":null},{"values":null,"statistics":{"opaque":1.00e99}},{"shape":[1,0],"future":0,"future":false}],"usageMetadata":null,"metadata":{"opaque":true}}"#
+    let response=BatchResponse.decode(raw)?
+    assert response.usage_metadata is .Clear
+    let .Set{value:items}=response.embeddings else {assert false;return}
+    assert items.len()==3u64
+    let .Set{value:empty}=items[0].values else {assert false;return}
+    assert empty.len()==0u64 && items[0].shape is .Clear
+    assert items[1].values is .Clear && items[2].values is .Unchanged
+    assert response.encode()?==raw
+    assert Response.new().encode()?=="{}" && BatchResponse.new().encode()?=="{}"
+    assert Response.decode(r#"{"embedding":null}"#)?.embedding is .Clear
+    assert BatchResponse.decode(r#"{"embeddings":[]}"#)?.encode()?==r#"{"embeddings":[]}"#
+    assert BatchResponse.decode(r#"{"embeddings":null}"#)?.embeddings is .Clear
+}
+test "embedding known field structure and task enum values" {
+    let known:Vec<TaskType>=[.Unspecified,.RetrievalQuery,.RetrievalDocument,.SemanticSimilarity,.Classification,.Clustering,.QuestionAnswering,.FactVerification,.CodeRetrievalQuery]
+    let names=["TASK_TYPE_UNSPECIFIED","RETRIEVAL_QUERY","RETRIEVAL_DOCUMENT","SEMANTIC_SIMILARITY","CLASSIFICATION","CLUSTERING","QUESTION_ANSWERING","FACT_VERIFICATION","CODE_RETRIEVAL_QUERY"]
+    for i in 0u64..known.len(){
+        let config=Config{task_type:.Set{value:known[i].clone()}}
+        let decoded=Config.decode(config.encode()?)?
+        let .Set{value:t}=decoded.task_type else {assert false;return}
+        assert t.wire()==names[i] && TaskType.from_wire(names[i]).wire()==names[i]
+    }
+    for raw in [r#"{"content":{}}"#,r#"{"model":"x","content":null}"#,r#"{"model":"x","content":{"parts":[]},"outputDimensionality":2147483648}"#,r#"{"model":"x","content":{"parts":[]},"embedContentConfig":{"autoTruncate":0}}"#,r#"{"model":"x","content":{"parts":[]},"taskType":null,"taskType":"CLUSTERING"}"#]{
+        let invalid:Option<Request> = try Request.decode(raw);assert invalid is .None
+    }
+    for raw in [r#"{"embedding":{"values":[null]}}"#,r#"{"embedding":{"shape":[1.5]}}"#,r#"{"usageMetadata":{"promptTokenCount":-1}}"#,r#"{"usageMetadata":{"promptTokenDetails":[null]}}"#]{
+        let invalid:Option<Response> = try Response.decode(raw);assert invalid is .None
+    }
+    let invalid:Option<BatchResponse> = try BatchResponse.decode(r#"{"embeddings":[null]}"#)
+    assert invalid is .None
+    let forged=Embedding{values:.Set{value:[std.json.Number{text:"NaN"}]}}
+    let bad:Option<str> = try forged.encode();assert bad is .None
+    let ext=wood.api.wire.Extensions.from_object(wood.api.wire.parse_object(r#"{"outputDimensionality":0}"#)?,[])?
+    let shadow=Config{extensions:move ext}
+    let collision:Option<str> = try shadow.encode();assert collision is .None
+}

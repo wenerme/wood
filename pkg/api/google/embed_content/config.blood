@@ -1,0 +1,90 @@
+namespace wood.api.google.embed_content
+
+/// Native TaskType values shared by the older Gemini proto and current REST.
+pub enum TaskType {
+    Unspecified,RetrievalQuery,RetrievalDocument,SemanticSimilarity,
+    Classification,Clustering,QuestionAnswering,FactVerification,CodeRetrievalQuery,
+    Unknown{wire:str}
+}
+pub fn TaskType.from_wire(s:str)->TaskType{
+    match s{
+        "TASK_TYPE_UNSPECIFIED"=>.Unspecified,"RETRIEVAL_QUERY"=>.RetrievalQuery,
+        "RETRIEVAL_DOCUMENT"=>.RetrievalDocument,"SEMANTIC_SIMILARITY"=>.SemanticSimilarity,
+        "CLASSIFICATION"=>.Classification,"CLUSTERING"=>.Clustering,
+        "QUESTION_ANSWERING"=>.QuestionAnswering,"FACT_VERIFICATION"=>.FactVerification,
+        "CODE_RETRIEVAL_QUERY"=>.CodeRetrievalQuery,_=>.Unknown{wire:s.clone()}
+    }
+}
+pub fn TaskType.wire(v:TaskType)->str{
+    match v{
+        .Unspecified=>"TASK_TYPE_UNSPECIFIED",.RetrievalQuery=>"RETRIEVAL_QUERY",
+        .RetrievalDocument=>"RETRIEVAL_DOCUMENT",.SemanticSimilarity=>"SEMANTIC_SIMILARITY",
+        .Classification=>"CLASSIFICATION",.Clustering=>"CLUSTERING",
+        .QuestionAnswering=>"QUESTION_ANSWERING",.FactVerification=>"FACT_VERIFICATION",
+        .CodeRetrievalQuery=>"CODE_RETRIEVAL_QUERY",.Unknown{wire}=>wire.clone()
+    }
+}
+priv fn read_task(v:std.json.Value,key:str)->std.FieldPatch<TaskType> fails {wood.api.wire.WireError}{
+    match wood.api.wire.field_string(v,key)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:TaskType.from_wire(value)}
+    }
+}
+priv fn emit_task(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<TaskType>){
+    match p{.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{b.push(key,.Str{value:value.wire()})}}
+}
+priv fn emit_str(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<str>){
+    match p{.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{b.push(key,.Str{value:value.clone()})}}
+}
+priv fn emit_bool(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<bool>){
+    match p{.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{b.push(key,.Bool{value:value})}}
+}
+priv fn emit_int(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<i64>){
+    match p{.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{b.push(key,.Number{value:std.json.Number{text:std.text.show(value)}})}}
+}
+priv fn emit_count(mut b:std.json.ObjectBuilder,key:str,p:std.FieldPatch<u64>){
+    match p{.Unchanged=>{},.Clear=>{b.push(key,.Null)},.Set{value}=>{b.push(key,.Number{value:std.json.Number{text:std.text.show(value)}})}}
+}
+priv fn validate_dimension(p:std.FieldPatch<i64>) fails {wood.api.wire.WireError}{
+    if p is .Set{value}{
+        if value < -2147483648i64 || value > 2147483647i64 {
+            fail .OutOfRange{field:"outputDimensionality"}
+        }
+    }
+}
+
+/// Current documented nested embedContentConfig. Also matches the mapped
+/// config fields in the pinned SDK Vertex EMBED_CONTENT/BATCH_EMBED_CONTENTS
+/// converters, not the older flattened Mldev SDK batch request.
+pub struct Config {
+    pub task_type:std.FieldPatch<TaskType> = .Unchanged
+    pub title:std.FieldPatch<str> = .Unchanged
+    pub output_dimensionality:std.FieldPatch<i64> = .Unchanged
+    pub auto_truncate:std.FieldPatch<bool> = .Unchanged
+    pub document_ocr:std.FieldPatch<bool> = .Unchanged
+    pub audio_track_extraction:std.FieldPatch<bool> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn Config.new()->Config{Config{}}
+priv fn config_keys()->Vec<str>{["taskType","title","outputDimensionality","autoTruncate","documentOcr","audioTrackExtraction"]}
+pub fn Config.from_value(v:std.json.Value)->Config fails {wood.api.wire.WireError}{
+    let dimension=wood.api.wire.field_i64(v,"outputDimensionality")?
+    validate_dimension(dimension)?
+    Config{
+        task_type:read_task(v,"taskType")?,title:wood.api.wire.field_string(v,"title")?,
+        output_dimensionality:dimension,auto_truncate:wood.api.wire.field_bool(v,"autoTruncate")?,
+        document_ocr:wood.api.wire.field_bool(v,"documentOcr")?,
+        audio_track_extraction:wood.api.wire.field_bool(v,"audioTrackExtraction")?,
+        extensions:wood.api.wire.Extensions.from_object(v,config_keys())?
+    }
+}
+pub fn Config.to_value(v:Config)->std.json.Value fails {wood.api.wire.WireError}{
+    validate_dimension(v.output_dimensionality)?
+    let b=std.json.object()
+    emit_task(mut b,"taskType",v.task_type);emit_str(mut b,"title",v.title)
+    emit_int(mut b,"outputDimensionality",v.output_dimensionality)
+    emit_bool(mut b,"autoTruncate",v.auto_truncate);emit_bool(mut b,"documentOcr",v.document_ocr)
+    emit_bool(mut b,"audioTrackExtraction",v.audio_track_extraction)
+    v.extensions.merge(b.finish(),config_keys())?
+}
+pub fn Config.decode(text:str)->Config fails {std.json.Bad,wood.api.wire.WireError}{Config.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Config.encode(v:Config)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

@@ -1,0 +1,57 @@
+namespace wood.api.google.embed_content
+
+/// Native EmbedContent request (also a nested batch item). The model
+/// resource string is required by the native wire contract; the transport
+/// path is separate and is not built here. Both the older flat parameters
+/// and currently documented nested config survive independently.
+pub struct Request {
+    pub model:str
+    pub content:wood.api.google.generate_content.Content
+    pub task_type:std.FieldPatch<TaskType> = .Unchanged
+    pub title:std.FieldPatch<str> = .Unchanged
+    pub output_dimensionality:std.FieldPatch<i64> = .Unchanged
+    pub embed_content_config:std.FieldPatch<Config> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn Request.new(model:str,content:wood.api.google.generate_content.Content)->Request{
+    Request{model:model.clone(),content:content.clone()}
+}
+priv fn request_keys()->Vec<str>{["model","content","taskType","title","outputDimensionality","embedContentConfig"]}
+pub fn Request.from_value(v:std.json.Value)->Request fails {wood.api.wire.WireError}{
+    let dimension=wood.api.wire.field_i64(v,"outputDimensionality")?
+    validate_dimension(dimension)?
+    Request{
+        model:wood.api.wire.required_string(v,"model")?,
+        content:wood.api.google.generate_content.Content.from_value(wood.api.wire.required(v,"content")?)?,
+        task_type:read_task(v,"taskType")?,title:wood.api.wire.field_string(v,"title")?,
+        output_dimensionality:dimension,
+        embed_content_config:match wood.api.wire.wire_field(v,"embedContentConfig")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:Config.from_value(value)?}
+        },
+        extensions:wood.api.wire.Extensions.from_object(v,request_keys())?
+    }
+}
+pub fn Request.to_value(v:Request)->std.json.Value fails {wood.api.wire.WireError}{
+    validate_dimension(v.output_dimensionality)?
+    let b=std.json.object()
+    b.push("model",.Str{value:v.model.clone()})
+    b.push("content",v.content.wire()?)
+    emit_task(mut b,"taskType",v.task_type);emit_str(mut b,"title",v.title)
+    emit_int(mut b,"outputDimensionality",v.output_dimensionality)
+    match v.embed_content_config{
+        .Unchanged=>{},.Clear=>{b.push("embedContentConfig",.Null)},
+        .Set{value}=>{b.push("embedContentConfig",value.to_value()?)}
+    }
+    v.extensions.merge(b.finish(),request_keys())?
+}
+pub fn Request.decode(text:str)->Request fails {std.json.Bad,wood.api.wire.WireError}{Request.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Request.encode(v:Request)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Only the observed pinned SDK Developer API batch converter placement.
+/// A nested config is not emitted by that converter; this does not say
+/// newer native REST rejects the nested configuration.
+pub fn Request.validate_sdk_mldev_config_placement(v:Request) fails {wood.api.wire.WireError}{
+    if v.embed_content_config is .Set{..}{
+        fail .WrongProtocol{expected:"pinned SDK Mldev flattened embedding configuration"}
+    }
+}

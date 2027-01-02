@@ -1,0 +1,37 @@
+namespace wood.api.google.embed_content
+
+/// Native unary response uses singular embedding, unlike the SDK convenience
+/// normalized embeddings array and the native batch response.
+pub struct Response {
+    pub embedding:std.FieldPatch<Embedding> = .Unchanged
+    pub usage_metadata:std.FieldPatch<UsageMetadata> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn Response.new()->Response{Response{}}
+pub fn Response.from_value(v:std.json.Value)->Response fails {wood.api.wire.WireError}{
+    Response{
+        embedding:match wood.api.wire.wire_field(v,"embedding")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:Embedding.from_value(value)?}
+        },
+        usage_metadata:read_usage_metadata(v)?,
+        extensions:wood.api.wire.Extensions.from_object(v,["embedding","usageMetadata"])?
+    }
+}
+priv fn read_usage_metadata(v:std.json.Value)->std.FieldPatch<UsageMetadata> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"usageMetadata")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:UsageMetadata.from_value(value)?}
+    }
+}
+priv fn emit_usage_metadata(mut b:std.json.ObjectBuilder,p:std.FieldPatch<UsageMetadata>) fails {wood.api.wire.WireError}{
+    match p{.Unchanged=>{},.Clear=>{b.push("usageMetadata",.Null)},.Set{value}=>{b.push("usageMetadata",value.to_value()?)}}
+}
+pub fn Response.to_value(v:Response)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.embedding{
+        .Unchanged=>{},.Clear=>{b.push("embedding",.Null)},.Set{value}=>{b.push("embedding",value.to_value()?)}
+    }
+    emit_usage_metadata(mut b,v.usage_metadata)?
+    v.extensions.merge(b.finish(),["embedding","usageMetadata"])?
+}
+pub fn Response.decode(text:str)->Response fails {std.json.Bad,wood.api.wire.WireError}{Response.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn Response.encode(v:Response)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

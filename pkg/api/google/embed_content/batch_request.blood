@@ -1,0 +1,47 @@
+namespace wood.api.google.embed_content
+
+/// Developer API batch body. Pinned SDK binds the model into the path and
+/// emits model in each item, not the root; the proto also defines a root
+/// model resource. Preserve either wire form without reordering items.
+pub struct BatchRequest {
+    pub model:std.FieldPatch<str> = .Unchanged
+    pub requests:Vec<Request>
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn BatchRequest.new(requests:Vec<Request>)->BatchRequest{BatchRequest{requests:requests.clone()}}
+pub fn BatchRequest.from_value(v:std.json.Value)->BatchRequest fails {wood.api.wire.WireError}{
+    let raw=wood.api.wire.required_kind(v,"requests",.Array)?
+    let items=Vec.new<Request>()
+    for i in 0u64..raw.len(){
+        let .Some(entry)=raw.at_view(i) else {fail .OutOfRange{field:"requests"}}
+        items.push(Request.from_value(entry.to_owned())?)
+    }
+    BatchRequest{
+        model:wood.api.wire.field_string(v,"model")?,requests:move items,
+        extensions:wood.api.wire.Extensions.from_object(v,["model","requests"])?
+    }
+}
+pub fn BatchRequest.to_value(v:BatchRequest)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_str(mut b,"model",v.model)
+    let items=std.buf.new<std.json.Value>()
+    for entry in v.requests{items.push(entry.to_value()?)}
+    b.push("requests",.List{items:move items})
+    v.extensions.merge(b.finish(),["model","requests"])?
+}
+pub fn BatchRequest.decode(text:str)->BatchRequest fails {std.json.Bad,wood.api.wire.WireError}{BatchRequest.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn BatchRequest.encode(v:BatchRequest)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Native documented equality check against the caller's exact model resource
+/// for the path. No alias normalization, model lookup or availability check.
+pub fn BatchRequest.validate_models(v:BatchRequest,model:str) fails {wood.api.wire.WireError}{
+    if v.model is .Set{value}{
+        if value!=model{fail .WrongProtocol{expected:"batch root model matches path model"}}
+    }
+    for item in v.requests{
+        if item.model!=model{fail .WrongProtocol{expected:"batch item model matches path model"}}
+    }
+}
+pub fn BatchRequest.validate_sdk_mldev_config_placement(v:BatchRequest) fails {wood.api.wire.WireError}{
+    for item in v.requests{item.validate_sdk_mldev_config_placement()?}
+}

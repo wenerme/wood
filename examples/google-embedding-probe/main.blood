@@ -1,0 +1,26 @@
+namespace wood.examples.google_embedding_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let input=wood.api.google.generate_content.Content.new([wood.api.google.generate_content.Part.new_text("sample")])
+    let request=wood.api.google.embed_content.Request.new("models/fixture",input)
+    request.task_type=.Set{value:.RetrievalQuery}
+    request.output_dimensionality=.Set{value:2}
+    let batch=wood.api.google.embed_content.BatchRequest.new([request.clone()])
+    batch.validate_models("models/fixture")?
+    batch.validate_sdk_mldev_config_placement()?
+    let expected=r#"{"requests":[{"model":"models/fixture","content":{"parts":[{"text":"sample"}]},"taskType":"RETRIEVAL_QUERY","outputDimensionality":2}]}"#
+    if batch.encode()?!=expected{return false}
+    request.task_type=.Unchanged
+    request.output_dimensionality=.Unchanged
+    request.embed_content_config=.Set{value:wood.api.google.embed_content.Config{output_dimensionality:.Set{value:2},auto_truncate:.Set{value:false}}}
+    if request.encode()?!=r#"{"model":"models/fixture","content":{"parts":[{"text":"sample"}]},"embedContentConfig":{"outputDimensionality":2,"autoTruncate":false}}"#{return false}
+    let raw=r#"{"embeddings":[{"values":[1.00e-4,-0.0],"shape":[2]}],"usageMetadata":{"promptTokenCount":0}}"#
+    let result=wood.api.google.embed_content.BatchResponse.decode(raw)?
+    let .Set{value:items}=result.embeddings else {return false}
+    let .Set{value:values}=items[0].values else {return false}
+    let .Set{value:usage}=result.usage_metadata else {return false}
+    values.len()==2u64&&values[0].text=="1.00e-4"&&values[1].text=="-0.0"&&usage.prompt_token_count==.Set{value:0}&&result.encode()?==raw
+}
+@export("wood_google_embedding_probe")
+pub fn wood_google_embedding_probe()->u32{let ok:Option<bool> = try probe();if ok==.Some(true){1u32}else{0u32}}
+test "external typed Google embedding request and exact response vectors" {assert probe()?}
