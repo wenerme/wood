@@ -109,23 +109,19 @@ priv fn reference_index(name:str,count:u64,path:str,mut budget:u64)->u64 fails {
     index
 }
 
-// At each recursive step current is a schema, not an arbitrary JSON node.
-// There is one resolver for both strict preflight and evaluation. Check-only
-// mode does not evaluate target graphs (which may legitimately be cyclic).
-// No ownership transfer or full subtree clone is needed.
-priv fn resolve_reference(
-    root:std.json.Value,current:std.json.Value,reference:LocalReference,index:u64,ref_path:str,
-    instance:std.json.Value,instance_path:str,depth:u64,check_only:bool,mut budget:u64,
-)->Option<Nonmatch> fails {ValidationError} {
-    // Each resolver frame contributes to the same bound as evaluation.
-    // Otherwise repeated deep pointers could stack tens of recursive
-    // resolver frames per evaluation edge, despite depth being bounded.
+// At each recursive step current is an admitted schema, not arbitrary
+// JSON. A single borrowed target resolver supports ordinary preflight,
+// assertion evaluation and annotation coverage. The logical depth and
+// every lookup charge are retained even after resolver frames unwind.
+priv fn resolve_reference_target(
+    current:std.json.Value,reference:LocalReference,index:u64,ref_path:str,
+    mut depth:u64,mut budget:u64,
+)->view std.json.Value from { current } fails {ValidationError} {
     if depth>128u64 {fail .Limit}
     spend(mut budget,1u64)?
     if index==reference.tokens.len() {
         if !(current.is_object()||current.is_bool()) {fail .InvalidSchema{schema_path:reference.target_path.clone()}}
-        if check_only {return .None}
-        return evaluate_at(root,current,instance,reference.target_path,instance_path,depth+1u64,mut budget)?
+        return current
     }
     if !current.is_object() {fail .InvalidSchema{schema_path:ref_path.clone()}}
     let keyword=reference.tokens[index]
@@ -140,7 +136,8 @@ priv fn resolve_reference(
             let member=reference.tokens[index+1u64]
             lookup_cost(container,member,mut budget)?
             let .Some(target)=container.get_view(member) else {fail .InvalidSchema{schema_path:ref_path.clone()}}
-            resolve_reference(root,target,reference,index+2u64,ref_path,instance,instance_path,depth+1u64,check_only,mut budget)?
+            depth=depth+1u64
+            resolve_reference_target(target,reference,index+2u64,ref_path,mut depth,mut budget)?
         },
         "allOf" | "anyOf" | "oneOf" | "prefixItems" => {
             if index+1u64>=reference.tokens.len() {fail .Unsupported{schema_path:ref_path.clone()}}
@@ -148,31 +145,41 @@ priv fn resolve_reference(
             let .Some(container)=current.get_view(keyword) else {fail .InvalidSchema{schema_path:ref_path.clone()}}
             let .List{items}=container else {fail .InvalidSchema{schema_path:ref_path.clone()}}
             let offset=reference_index(reference.tokens[index+1u64],items.len(),ref_path,mut budget)?
-            resolve_reference(root,items.get(offset),reference,index+2u64,ref_path,instance,instance_path,depth+1u64,check_only,mut budget)?
+            depth=depth+1u64
+            resolve_reference_target(items.get(offset),reference,index+2u64,ref_path,mut depth,mut budget)?
         },
         "items" | "contains" | "unevaluatedItems" | "additionalProperties" | "unevaluatedProperties" | "propertyNames" | "not" | "if" | "then" | "else" | "contentSchema" => {
             lookup_cost(current,keyword,mut budget)?
             let .Some(target)=current.get_view(keyword) else {fail .InvalidSchema{schema_path:ref_path.clone()}}
-            resolve_reference(root,target,reference,index+1u64,ref_path,instance,instance_path,depth+1u64,check_only,mut budget)?
+            depth=depth+1u64
+            resolve_reference_target(target,reference,index+1u64,ref_path,mut depth,mut budget)?
         },
         _ => fail .Unsupported{schema_path:ref_path.clone()},
     }
 }
-// Static named anchors are translated to the canonical root-relative
-// pointer after a bounded, non-evaluating schema-location search. Search
-// recursion unwinds before evaluating the target; pointer traversal and
-// evaluation still share the original combined depth limit.
-priv fn resolve_local_reference(root:std.json.Value,reference:LocalReference,ref_path:str,
-    instance:std.json.Value,instance_path:str,depth:u64,check_only:bool,mut budget:u64,
-)->Option<Nonmatch> fails {ValidationError} {
+// Static named anchors resolve to a canonical root-relative pointer.
+// No extra target cloning, resource loading or evaluation occurs here.
+priv fn canonical_local_reference(root:std.json.Value,move reference:LocalReference,ref_path:str,
+    depth:u64,mut budget:u64,
+)->LocalReference fails {ValidationError} {
     if reference.anchor is .Some(name) {
         let target=locate_anchor(root,name,ref_path,depth,mut budget)?
         spend(mut budget,target.len()+1u64)?
-        let pointer_ref=parse_pointer_fragment(target,ref_path,mut budget)?
-        return resolve_reference(root,root,pointer_ref,0u64,ref_path,instance,instance_path,depth,check_only,mut budget)?
+        return parse_pointer_fragment(target,ref_path,mut budget)?
     }
-    resolve_reference(root,root,reference,0u64,ref_path,instance,instance_path,depth,check_only,mut budget)?
+    move reference
 }
-priv fn check_target(root:std.json.Value,reference:LocalReference,path:str,mut budget:u64) fails {ValidationError} {
-    let _=resolve_local_reference(root,reference,path,.Null,"",0u64,true,mut budget)?
+
+priv fn resolve_local_reference(root:std.json.Value,move reference:LocalReference,ref_path:str,
+    instance:std.json.Value,instance_path:str,depth:u64,check_only:bool,mut budget:u64,
+)->Option<Nonmatch> fails {ValidationError} {
+    let canonical=canonical_local_reference(root,move reference,ref_path,depth,mut budget)?
+    let resolved_depth=depth
+    let target=resolve_reference_target(root,canonical,0u64,ref_path,mut resolved_depth,mut budget)?
+    if check_only{return .None}
+    evaluate_at(root,target,instance,canonical.target_path,instance_path,resolved_depth+1u64,mut budget)?
+}
+
+priv fn check_target(root:std.json.Value,move reference:LocalReference,path:str,mut budget:u64) fails {ValidationError} {
+    let _=resolve_local_reference(root,move reference,path,.Null,"",0u64,true,mut budget)?
 }

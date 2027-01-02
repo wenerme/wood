@@ -158,7 +158,7 @@ priv fn preflight(root: std.json.Value, v: std.json.Value, path: str, mut budget
             },
             "$$ref" => {
                 let reference=parse_reference(x,p,mut budget)?
-                check_target(root,reference,p,mut budget)?
+                check_target(root,move reference,p,mut budget)?
             },
             "contentEncoding" | "contentMediaType" => {
                 if !(x is .Str{..}) {fail .InvalidSchema{schema_path:p}}
@@ -259,6 +259,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
     let has_disjunction=false
     let has_if=false
     let has_dependencies=false
+    let has_reference=false
     let has_unevaluated_properties=false
     for i in 0u64..keys.len() {
         let k=keys.get(i)
@@ -479,8 +480,9 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
             "then" | "else" => {}, // Assertions apply only via adjacent if.
 
             "$$ref" => {
+                has_reference=true
                 let reference=parse_reference(x,p,mut budget)?
-                if resolve_local_reference(root,reference,p,value,ip,depth+1u64,false,mut budget)? is .Some(f) {return .Some(f)}
+                if resolve_local_reference(root,move reference,p,value,ip,depth+1u64,false,mut budget)? is .Some(f) {return .Some(f)}
             },
             // These are Draft 2020-12 annotations only. Do not decode or
             // parse annotated payloads, or apply contentSchema to the instance.
@@ -493,7 +495,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
     if has_unevaluated_items {
         lookup_cost(schema,"unevaluatedItems",mut budget)?
         if schema.get_view("unevaluatedItems") is .Some(nested) {
-            if evaluate_local_unevaluated(root,schema,nested,value,sp,ip,depth,has_all_of,has_disjunction,has_if,mut budget)? is .Some(f) {
+            if evaluate_local_unevaluated(root,schema,nested,value,sp,ip,depth,has_all_of,has_disjunction,has_if,has_reference,mut budget)? is .Some(f) {
                 return .Some(f)
             }
         }
@@ -501,7 +503,7 @@ priv fn evaluate_at(root:std.json.Value,schema:std.json.Value,value:std.json.Val
     if has_unevaluated_properties {
         lookup_cost(schema,"unevaluatedProperties",mut budget)?
         if schema.get_view("unevaluatedProperties") is .Some(nested) {
-            if evaluate_local_unevaluated_properties(root,schema,nested,value,sp,ip,depth,has_all_of,has_disjunction,has_if,has_dependencies,mut budget)? is .Some(f) {
+            if evaluate_local_unevaluated_properties(root,schema,nested,value,sp,ip,depth,has_all_of,has_disjunction,has_if,has_dependencies,has_reference,mut budget)? is .Some(f) {
                 return .Some(f)
             }
         }
