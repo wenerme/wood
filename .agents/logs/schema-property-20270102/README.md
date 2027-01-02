@@ -28,5 +28,6 @@ Actual restored environment Node26.15.1/Bun1.5.0/pnpm12.31.0,
 frozen install passed, TypeScript7.1.2 reference noEmit passed;
 Vitest5.1.2 scoped 3/3 under Node and 3/3 under Bun. Reproducible generated
 Blood source SHA256 04eeabc9d6cc788d2460543fd9887b430e2a81d46543ac2c56363772e6d620a6.
-Native test compilation pending authorized compiler slot. Coverage
-ledger unchanged.
+Integrated Blood check/lint0 and full uncached Native 1533/1533 passed. Coverage ledger unchanged.
+
+Root integrated pinned dependency install, TypeScript, both full Vitest suites 20/20 on Node26.15.1 and Bun1.5.0, Wode Search oracle 75 goldens and 309 cases also passed.

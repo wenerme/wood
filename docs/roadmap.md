@@ -32,6 +32,15 @@ files or commits. Record unresolved limits before migrating defaults.
 - Move WeCom optional client into its provider domain; validate typed and direct requests through shared token/error handling. Prove OpenAI direct and typed use, Anthropic Messages/Count Tokens, and Google GenerateContent/Interactions through offline consumer workflows.
 - Follow [ADR 0016](../.agents/adr/0016-declarative-first.md); demonstrate actual compiled before/after examples and keep Schema First/C0–C5 moving.
 
+## WKT and lightweight credentials (parallel priority)
+
+- A0: actual pinned Blood/Wode/OAuth/Grafana reference research and type ownership.
+- A1: portable owned Expiring<T>, explicit time domains; no cache, scheduler or host clock in well-known types.
+- A2: minimal redacted generic credential data, open native provider-specific representations, coherent snapshots.
+- A3: compare compiled static values and native explicit provider/service/layer mechanisms; no generic framework without evidence.
+- A4/A5: preserve ordinary WeCom usage and direct/typed client execution; support externally owned credential snapshots and tokens with offline isolation/expiry/error tests and portable consumer examples.
+- Provider adapters preserve actual upstream compatibility knowledge; defer full Grafana migration. See [ADR 0017](../.agents/adr/0017-well-known-types-and-credential-boundaries.md).
+
 ## Continue independent foundations
 
 - [Schema First (S0–S4)](schema-first.md) and [coverage](coverage/README.md):
