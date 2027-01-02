@@ -202,7 +202,7 @@ prior document operations; the complete 31×35 matrix was executed in Native,
 not full corpus WASM or hosted browser. No throughput measurement performed.
 
 
-## Ordered document condition extraction (source candidate)
+## Ordered document condition extraction
 
 `wood.query.doc.conditions(value)` exposes an ordered list of top-level
 shared `Expr` values for inspection/composition. Implicit nested field
@@ -214,7 +214,21 @@ list form is accepted by `conditions` only and retains the source list order;
 `lower` and `compile` keep their existing object-filter API and AST construction
 policy. All paths reuse the same sorted-key traversal and field/operator
 lowering, rather than formatting and reparsing or implementing a second
-runtime. A consumer may evaluate each condition via `wood.query.eval.compile`.
+runtime. For Wode value-mode error semantics, wrap an extracted condition in
+an existing `Operand.Predicate` and compile it through `compile_value`:
+
+```blood
+let clauses = wood.query.doc.conditions(query)?
+let program = wood.query.eval.compile_value(.Predicate{expression:Box.new(clauses[0].clone())})?
+```
+
+The natural shared `Expr` remains available for inspection. Calling the
+older `wood.query.eval.compile` is still supported, but preserves its
+legacy direct-field error domains. Actual verification initially exposed a
+raw array ordering comparison: Wode returns Incomparable, legacy direct
+predicate compilation returns NonScalar. The reference matrix uses the
+explicit value-mode path, not mapped/normalized errors. A separate test
+asserts both error contracts remain distinct.
 
 Pinned Wode also skips a disabled **root** `$text` object before checking its
 options/callback. Direct field operator `$text` remains unsupported even when
@@ -231,9 +245,18 @@ identical internal AST grouping. Both Wode paths agree. 32 query shapes yield
 55 conditions × 25 rows × two outcomes (2,750 truth and predicate checks),
 plus 13 invalid rejections. Fixture JSON SHA-256
 `719a2f1494c4eedd1ed5ce28f0c134125023ba595af06013ff9ce774e4f13208`,
-Blood SHA-256 `71041d935345b6fc80026dad0ecb036fbd79a9e32373c2340f5b658e96f1915e`.
+Blood SHA-256 `102e2898167547e618c9621664d42e85f8d91603a08b5ff4e221c576842af22c`.
 `node tools/query-compat/document-conditions.mjs /path/to/pinned/wode --check`
 regenerates both exactly. The previous document collection and baseline
 fixtures are unchanged. The separate query-doc consumer includes ordered
-condition inspection. Source-only validation for now; compiler, Native and
-WASM receipts required before integration.
+condition inspection. Actual validation with pinned Blood 0.0.30
+(#b47e811c), source base 3ae49f1: check accepted, lint zero findings;
+Document Query Native 12/12 (all 2,750 exact outcomes and 13 invalid
+rejections, legacy/direct distinction tests, prior matrices), shared eval
+16/16, independent query-doc consumer 3/3. Final freestanding release
+`wasm32-unknown-unknown` example 303,049 bytes, SHA-256
+`3ba1cb7ef9f9a363165bbd3c92e667c5a3240d5758b2375df6909cba9ed927ab`,
+zero imports, Wasmtime 52.0.1 and Node WebAssembly both returned 1. Representative
+condition extraction plus prior doc queries execute without the parser;
+the complete oracle matrix was Native-only, not full corpus WASM or hosted
+browser. No timing claimed.

@@ -1,0 +1,25 @@
+namespace wood.examples.responses_custom_tool_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let tool=wood.api.openai.responses.CustomTool.new("fixture")
+    tool.format=.Set{value:wood.api.openai.responses.CustomToolFormat.text()}
+    let prior=wood.api.openai.responses.Response.decode(r#"{"id":"resp","object":"response","output":[{"type":"custom_tool_call","call_id":"call","name":"fixture","input":"opaque fixture"}]}"#)?
+    let .CustomToolCall{value:call}=prior.output[0] else{return false}
+    let result=wood.api.openai.responses.CustomToolCallOutput.new(call.call_id,.Text{text:"fixture"})
+    let req=wood.api.openai.responses.CreateRequest.new()
+    req.input=.Set{value:.Items{items:[.CustomToolCall{value:call.clone()},.CustomToolCallOutput{value:result}]}}
+    req.tools=.Set{value:[.Custom{value:tool}]}
+    let expected=r#"{"input":[{"type":"custom_tool_call","call_id":"call","name":"fixture","input":"opaque fixture"},{"type":"custom_tool_call_output","call_id":"call","output":"fixture"}],"tools":[{"type":"custom","name":"fixture","format":{"type":"text"}}]}"#
+    if req.encode()?!=expected{return false}
+    let read=wood.api.openai.responses.CreateRequest.decode(expected)?
+    let .Set{value:.Items{items}}=read.input else{return false}
+    let .CustomToolCallOutput{value:observed}=items[1] else{return false}
+    let .Text{text}=observed.output else{return false}
+    observed.call_id=="call"&&text=="fixture"&&read.encode()?==expected
+}
+@export("wood_responses_custom_tool_probe")
+pub fn wood_responses_custom_tool_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external typed custom tool native wire workflow" {assert probe()?}

@@ -95,6 +95,17 @@ before stdin is read. This is structural validation under the supported
 JSON Schema subset, not a guarantee of typed decoding, invocation, access,
 or agreement with a live instance. No service route or request is created.
 
+A portable consumer can import the full static method snapshot with
+`ServiceType.from_method_descriptions(value)` or the standalone full
+descriptor with `Operation.from_description_value(value)`. Both reuse the
+same strict operation decoder as `Schema.from_operation_descriptions`.
+Static type IDs are not configured instance IDs; these formats are
+deliberately distinct. Imports retain object/boolean schemas, precise
+number tokens and unknown schema keywords, but reject ambiguous keys,
+compact summaries, unknown envelope fields and contradictory annotations.
+They restore contracts only, never provider metadata, configuration,
+identity, authorization or an implementation.
+
 
 The local source is `local-catalog`; a selected remote context is
 `remote-config`. Its list describes only explicitly configured

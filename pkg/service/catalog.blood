@@ -118,3 +118,18 @@ pub fn ServiceType.find_declared_operation(registered:ServiceType,name:str)->Opt
     }
     .None
 }
+
+/// Import a saved full registered-type method declaration, independently
+/// of a configured instance or an existing public metadata descriptor.
+/// Only the type ID and declared operation contracts are reconstructed;
+/// no configuration schema, title, credentials, aliases or route is inferred.
+/// An empty array declares no methods; an absent array is not this format.
+pub fn ServiceType.from_method_descriptions(value:std.json.Value)->ServiceType fails { Error } {
+    wood.json.validate_unique_dom(value) catch {_=>fail .InvalidDefinition}
+    description_keys(value,["id","operations"])?
+    let .Some(id)=description_string(value,"id")? else {fail .InvalidDefinition}
+    if id.is_empty(){fail .InvalidDefinition}
+    let operations=description_operations(description_required(value,"operations")?)?
+    validate_operations(operations)?
+    ServiceType{id:id.clone(),description:.None,public_config_schema:.None,declared_operations:.Some(move operations)}
+}

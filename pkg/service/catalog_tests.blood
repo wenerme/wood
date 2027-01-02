@@ -94,3 +94,49 @@ test "static method selection validates the full declaration and shares standalo
     let duplicate=ServiceType{id:"duplicate",description:.None,public_config_schema:.None,declared_operations:.Some([op.clone(),second.clone(),second.clone()])}
     assert (try {let _=duplicate.find_declared_operation("one")?;false} catch {Error.InvalidDefinition=>true,_=>?})
 }
+
+test "static method contract imports preserve declared type identity without synthesizing an instance" {
+    let wire=r#"{"id":"factory.example","operations":[{"name":"query","description":"","inputSchema":{"type":"object","x-extension":{"num":1.00e+2,"big":9007199254740993}},"outputSchema":false,"readOnly":false,"title":"","annotations":{"readOnlyHint":false,"supportsDryRun":false}},{"name":"legacy","inputSchema":true,"readOnly":true}]}"#
+    let imported=ServiceType.from_method_descriptions(std.json.Value.parse(wire)?)?
+    assert imported.id=="factory.example"
+    assert imported.to_value().encode()==r#"{"id":"factory.example"}"#
+    let .Some(exported)=imported.method_descriptions()? else {assert false;return}
+    assert exported.encode()==wire
+    let .Some(operation)=imported.find_declared_operation("query")? else {assert false;return}
+    let standalone=Operation.from_description_value(operation.description_value(.Full))?
+    assert standalone.description_value(.Full).encode()==operation.description_value(.Full).encode()
+    let .Some(legacy)=imported.find_declared_operation("legacy")? else {assert false;return}
+    assert legacy.output_schema.is_none()
+    let empty=ServiceType.from_method_descriptions(std.json.Value.parse(r#"{"id":"empty","operations":[]}"#)?)?
+    let .Some(none)=empty.method_descriptions()? else {assert false;return}
+    assert none.encode()==r#"{"id":"empty","operations":[]}"#
+    assert empty.find_declared_operation("query")?.is_none()
+}
+
+test "static contract importer rejects compact, ambiguous, malformed and instance envelopes" {
+    for wire in [
+        r#"{"id":"" ,"operations":[]}"#,
+        r#"{"id":"x"}"#,
+        r#"{"id":"x","operations":null}"#,
+        r#"{"name":"instance","operations":[]}"#,
+        r#"{"id":"x","operations":[],"service":"route"}"#,
+        r#"{"id":"x","id":"y","operations":[]}"#,
+        r#"{"id":"x","operations":[{"name":"one","required":[],"readOnly":true}]}"#,
+        r#"{"id":"x","operations":[{"name":"one","inputSchema":{"x":0,"x":1},"readOnly":true}]}"#,
+        r#"{"id":"x","operations":[{"name":"one","inputSchema":true,"readOnly":true,"annotations":{"readOnlyHint":false}}]}"#,
+        r#"{"id":"x","operations":[{"name":"one","inputSchema":true,"readOnly":true},{"name":"one","inputSchema":false,"readOnly":false}]}"#,
+    ] {
+        let value=std.json.Value.parse(wire)?
+        assert (try {let _=ServiceType.from_method_descriptions(value)?;false} catch {Error.InvalidDefinition=>true,_=>?})
+    }
+    for wire in [
+        r#"{"name":"","inputSchema":true,"readOnly":true}"#,
+        r#"{"name":"one","inputSchema":true,"readOnly":true,"outputSchema":null}"#,
+        r#"{"name":"one","inputSchema":true,"readOnly":false,"annotations":{"readOnlyHint":true}}"#,
+        r#"{"name":"one","readOnly":true}"#,
+        r#"{"name":"one","inputSchema":true,"readOnly":true,"id":"route"}"#,
+    ] {
+        let value=std.json.Value.parse(wire)?
+        assert (try {let _=Operation.from_description_value(value)?;false} catch {Error.InvalidDefinition=>true,_=>?})
+    }
+}

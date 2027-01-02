@@ -96,9 +96,9 @@ const raw=s=>'r#"'+s+'"#';
 const blood=`// Generated from actual pinned Wode public/evaluation condition extraction; do not edit.
 namespace wood.query.doc
 
-priv fn doc_condition_truth(result:Result<wood.query.expr.Truth,wood.query.eval.Error>)->u8{
+priv fn doc_condition_truth(result:Result<wood.query.expr.Scalar,wood.query.eval.Error>)->u8{
     match result{
-        .Ok{value:.True}=>84u8,.Ok{value:.False}=>70u8,.Ok{value:.Unknown}=>85u8,
+        .Ok{value:.Bool{value:true}}=>84u8,.Ok{value:.Bool{value:false}}=>70u8,.Ok{value:.Null}=>85u8,
         .Err(.LengthOperand)=>76u8,.Err(.ContainmentOperand)=>67u8,.Err(.NonScalar)=>83u8,
         .Err(.Incomparable)=>73u8,.Err(.LikeOperand)=>80u8,_=>0u8,
     }
@@ -120,10 +120,13 @@ ${expected.map(c=>`        DocumentConditionCase{input:${raw(c.input)},truth:[${
         let extracted=conditions(wood.json.parse(c.input)?)?
         assert extracted.len()==c.truth.len()&&extracted.len()==c.matches.len()
         for i in 0u64..extracted.len(){
-            let program=wood.query.eval.compile(extracted[i])?
+            // Explicit value-mode predicate wrapping preserves Wode raw
+            // operand error domains. Legacy eval.compile remains unchanged.
+            let operand:wood.query.expr.Operand=.Predicate{expression:Box.new(extracted[i].clone())}
+            let program=wood.query.eval.compile_value(operand)?
             for j in 0u64..rows.len(){
                 let .Some(row)=rows.at_view(j) else{assert false;return}
-                let result:Result<wood.query.expr.Truth,wood.query.eval.Error> =try program.evaluate(row.to_owned())
+                let result:Result<wood.query.expr.Scalar,wood.query.eval.Error> =try program.evaluate(row.to_owned())
                 let matched:Result<bool,wood.query.eval.Error> =try program.matches(row.to_owned())
                 assert doc_condition_truth(result)==c.truth[i].byte(j)
                 assert doc_condition_match(matched)==c.matches[i].byte(j)

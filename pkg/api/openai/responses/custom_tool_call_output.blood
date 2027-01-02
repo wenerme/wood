@@ -1,0 +1,35 @@
+namespace wood.api.openai.responses
+
+/// Caller-supplied result contract. The pinned input union has both a
+/// string/parts result and a parts-only item replay with optional status.
+/// Use the shared content model, keeping call_id required.
+pub struct CustomToolCallOutput {
+    pub call_id:str
+    pub output:FunctionOutput
+    pub id:std.FieldPatch<str> = .Unchanged
+    pub caller:std.FieldPatch<CallOrigin> = .Unchanged
+    pub status:std.FieldPatch<ItemStatus> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CustomToolCallOutput.new(call_id:str,output:FunctionOutput)->CustomToolCallOutput{
+    CustomToolCallOutput{call_id:call_id.clone(),output:output.clone()}
+}
+priv fn custom_tool_result_keys(output:FunctionOutput)->Vec<str>{
+    if output is .Parts{..}{["type","call_id","output","id","caller","status"]}else{["type","call_id","output","id","caller"]}
+}
+pub fn CustomToolCallOutput.from_value(v:std.json.Value)->CustomToolCallOutput fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="custom_tool_call_output"{fail .WrongProtocol{expected:"custom_tool_call_output"}}
+    let output=FunctionOutput.from_value(wood.api.wire.required(v,"output")?)?
+    let status:std.FieldPatch<ItemStatus> = if output is .Parts{..}{read_item_status(v)?}else{.Unchanged}
+    let extensions=wood.api.wire.Extensions.from_object(v,custom_tool_result_keys(output))?
+    CustomToolCallOutput{call_id:wood.api.wire.required_string(v,"call_id")?,output:move output,id:wood.api.wire.field_string(v,"id")?,caller:read_call_origin(v)?,status:move status,extensions:move extensions}
+}
+pub fn CustomToolCallOutput.to_value(v:CustomToolCallOutput)->std.json.Value fails {wood.api.wire.WireError}{
+    if v.output is .Text{..}&& ! (v.status is .Unchanged){fail .WrongType{field:"status",expected:"status only on parts replay"}}
+    let b=std.json.object()
+    b.push("type",.Str{value:"custom_tool_call_output"});b.push("call_id",.Str{value:v.call_id.clone()});b.push("output",v.output.to_value()?)
+    emit_str(mut b,"id",v.id);emit_call_origin(mut b,v.caller)?;emit_item_status(mut b,v.status)
+    v.extensions.merge(b.finish(),custom_tool_result_keys(v.output))?
+}
+pub fn CustomToolCallOutput.decode(v:str)->CustomToolCallOutput fails {std.json.Bad,wood.api.wire.WireError}{CustomToolCallOutput.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn CustomToolCallOutput.encode(v:CustomToolCallOutput)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

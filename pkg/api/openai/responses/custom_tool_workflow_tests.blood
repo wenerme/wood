@@ -1,0 +1,124 @@
+namespace wood.api.openai.responses
+
+test "custom tool declarations and native call replay support inert typed roundtrip" {
+    let tool=CustomTool.new("fixture")
+    tool.allowed_callers=.Set{value:[.Direct,.Programmatic]}
+    tool.async_=.Set{value:false};tool.defer_loading=.Set{value:false}
+    tool.description=.Set{value:""}
+    tool.format=.Set{value:CustomToolFormat.grammar("fixture",.Regex)}
+    let raw_tool=r#"{"type":"custom","name":"fixture","allowed_callers":["direct","programmatic"],"async":false,"defer_loading":false,"description":"","format":{"type":"grammar","definition":"fixture","syntax":"regex"}}"#
+    assert tool.encode()?==raw_tool
+    let observed=CustomTool.decode(raw_tool)?
+    let .Set{value:callers}=observed.allowed_callers else{assert false;return}
+    let .Set{value:.Grammar{definition,syntax,..}}=observed.format else{assert false;return}
+    assert callers[0] is .Direct&&callers[1] is .Programmatic&&definition=="fixture"&&syntax is .Regex
+    assert observed.name=="fixture"&&observed.async_==.Set{value:false}&&observed.defer_loading==.Set{value:false}&&observed.description==.Set{value:""}
+    let raw_call=r#"{"type":"custom_tool_call","call_id":"call","name":"fixture","input":"opaque fixture","id":"item","async":false,"caller":{"type":"direct"},"namespace":"fixture"}"#
+    let call=CustomToolCall.new("call","fixture","opaque fixture")
+    call.id=.Set{value:"item"};call.async_=.Set{value:false};call.caller=.Set{value:CallOrigin.direct()};call.namespace_=.Set{value:"fixture"}
+    assert call.encode()?==raw_call
+    let response=Response.new("resp",[.CustomToolCall{value:call}])
+    let raw_response=r#"{"id":"resp","object":"response","output":[{"type":"custom_tool_call","call_id":"call","name":"fixture","input":"opaque fixture","id":"item","async":false,"caller":{"type":"direct"},"namespace":"fixture"}]}"#
+    assert response.encode()?==raw_response
+    let decoded=Response.decode(raw_response)?
+    let .CustomToolCall{value:prior}=decoded.output[0] else{assert false;return}
+    assert prior.call_id=="call"&&prior.name=="fixture"&&prior.input=="opaque fixture"
+    assert prior.id==.Set{value:"item"}&&prior.async_==.Set{value:false}&&prior.namespace_==.Set{value:"fixture"}&&prior.caller is .Set{value:.Direct{..}}
+    let result=CustomToolCallOutput.new(prior.call_id,.Text{text:"synthetic result"})
+    result.caller=prior.caller.clone()
+    let req=CreateRequest.new()
+    req.input=.Set{value:.Items{items:[.CustomToolCall{value:prior.clone()},.CustomToolCallOutput{value:result}]}}
+    req.tools=.Set{value:[.Custom{value:tool}]}
+    let raw_req=r#"{"input":[{"type":"custom_tool_call","call_id":"call","name":"fixture","input":"opaque fixture","id":"item","async":false,"caller":{"type":"direct"},"namespace":"fixture"},{"type":"custom_tool_call_output","call_id":"call","output":"synthetic result","caller":{"type":"direct"}}],"tools":[{"type":"custom","name":"fixture","allowed_callers":["direct","programmatic"],"async":false,"defer_loading":false,"description":"","format":{"type":"grammar","definition":"fixture","syntax":"regex"}}]}"#
+    assert req.encode()?==raw_req
+    let replay=CreateRequest.decode(raw_req)?
+    let .Set{value:.Items{items}}=replay.input else{assert false;return}
+    let .CustomToolCallOutput{value:result_read}=items[1] else{assert false;return}
+    let .Text{text}=result_read.output else{assert false;return}
+    let .Set{value:tools}=replay.tools else{assert false;return}
+    assert text=="synthetic result"&&tools[0] is .Custom{..}&&replay.encode()?==raw_req
+}
+test "custom tool output supplied replay and returned result have distinct native contracts" {
+    let image=InputImage.new();image.file_id=.Set{value:"image"}
+    let file=InputFile.new();file.file_id=.Set{value:"file"}
+    let parts:Vec<FunctionOutputPart>=[.Text{value:InputText.new("")},.Image{value:image},.File{value:file},.Audio{value:ToolAudioPart.file("audio")}]
+    let replay=CustomToolCallOutput.new("call",.Parts{parts:parts.clone()})
+    replay.id=.Set{value:"item"};replay.status=.Set{value:.InProgress};replay.caller=.Set{value:CallOrigin.program("actor")}
+    let raw_replay=r#"{"type":"custom_tool_call_output","call_id":"call","output":[{"type":"input_text","text":""},{"type":"input_image","file_id":"image"},{"type":"input_file","file_id":"file"},{"type":"input_audio","file_id":"audio"}],"id":"item","caller":{"type":"program","caller_id":"actor"},"status":"in_progress"}"#
+    assert replay.encode()?==raw_replay
+    let replay_read=CustomToolCallOutput.decode(raw_replay)?
+    let .Parts{parts:content}=replay_read.output else{assert false;return}
+    let .Set{value:.Program{caller_id,..}}=replay_read.caller else{assert false;return}
+    assert caller_id=="actor"&&replay_read.call_id=="call"&&replay_read.id==.Set{value:"item"}&&replay_read.status is .Set{value:.InProgress}
+    assert content[0] is .Text{..}&&content[1] is .Image{..}&&content[2] is .File{..}&&content[3] is .Audio{..}
+    let result=CustomToolCallOutputItem.new("call","item",.Completed,.Parts{parts:parts})
+    result.caller=.Set{value:CallOrigin.program("actor")};result.created_by=.Set{value:"fixture"}
+    let raw_result=r#"{"type":"custom_tool_call_output","call_id":"call","output":[{"type":"input_text","text":""},{"type":"input_image","file_id":"image"},{"type":"input_file","file_id":"file"},{"type":"input_audio","file_id":"audio"}],"id":"item","status":"completed","caller":{"type":"program","caller_id":"actor"},"created_by":"fixture"}"#
+    assert result.encode()?==raw_result
+    let decoded=CustomToolCallOutputItem.decode(raw_result)?
+    assert decoded.call_id=="call"&&decoded.id=="item"&&decoded.status is .Completed&&decoded.created_by==.Set{value:"fixture"}
+    let .Parts{parts:returned}=decoded.output else{assert false;return}
+    assert returned[0] is .Text{..}&&returned[1] is .Image{..}&&returned[2] is .File{..}&&returned[3] is .Audio{..}
+    let raw_response=r#"{"id":"resp","object":"response","output":[{"type":"custom_tool_call_output","call_id":"call","output":"fixture","id":"item","status":"incomplete","caller":{"type":"direct"},"created_by":null}]}"#
+    let response=Response.decode(raw_response)?
+    let .CustomToolCallOutput{value:observed}=response.output[0] else{assert false;return}
+    let .Text{text}=observed.output else{assert false;return}
+    assert text=="fixture"&&observed.status is .Incomplete&&observed.created_by is .Clear&&response.encode()?==raw_response
+    let wr=Response.new("resp",[.CustomToolCallOutput{value:result}])
+    let parsed=Response.decode(wr.encode()?)?
+    assert parsed.output[0] is .CustomToolCallOutput{..}
+    let replay_req=CreateRequest.new();replay_req.input=.Set{value:.Items{items:[.CustomToolCallOutput{value:replay}]}}
+    let replay_parsed=CreateRequest.decode(replay_req.encode()?)?
+    let .Set{value:.Items{items}}=replay_parsed.input else{assert false;return}
+    assert items[0] is .CustomToolCallOutput{..}
+    let progress=CustomToolCallOutputItem.new("call","item",.InProgress,.Text{text:""})
+    let incomplete=CustomToolCallOutputItem.new("call","item",.Incomplete,.Text{text:""})
+    let progress_raw=r#"{"type":"custom_tool_call_output","call_id":"call","output":"","id":"item","status":"in_progress"}"#
+    let incomplete_raw=r#"{"type":"custom_tool_call_output","call_id":"call","output":"","id":"item","status":"incomplete"}"#
+    assert progress.encode()?==progress_raw&&incomplete.encode()?==incomplete_raw
+    assert CustomToolCallOutputItem.decode(progress_raw)?.status is .InProgress&&CustomToolCallOutputItem.decode(incomplete_raw)?.status is .Incomplete
+    let cp=CustomToolCallOutput.new("call",.Parts{parts:[]});cp.status=.Set{value:.Completed}
+    let ip=CustomToolCallOutput.new("call",.Parts{parts:[]});ip.status=.Set{value:.Incomplete}
+    let cp_raw=r#"{"type":"custom_tool_call_output","call_id":"call","output":[],"status":"completed"}"#
+    let ip_raw=r#"{"type":"custom_tool_call_output","call_id":"call","output":[],"status":"incomplete"}"#
+    assert cp.encode()?==cp_raw&&ip.encode()?==ip_raw
+    assert CustomToolCallOutput.decode(cp_raw)?.status is .Set{value:.Completed}&&CustomToolCallOutput.decode(ip_raw)?.status is .Set{value:.Incomplete}
+}
+test "custom tool format and result extensions retain future and null fields" {
+    let format=r#"{"type":"custom","name":"fixture","allowed_callers":["future"],"async":null,"defer_loading":null,"description":null,"format":{"type":"grammar","definition":"","syntax":"future","vendor":false},"vendor":{"n":1.00e50,"n":0}}"#
+    let t=CustomTool.decode(format)?
+    assert t.encode()?==format
+    let .Set{value:.Grammar{syntax,..}}=t.format else{assert false;return}
+    let .Unknown{wire}=syntax else{assert false;return}
+    assert wire=="future"
+    let text=CustomTool.new("fixture");text.format=.Set{value:CustomToolFormat.text()}
+    let text_raw=r#"{"type":"custom","name":"fixture","format":{"type":"text"}}"#
+    assert text.encode()?==text_raw
+    assert CustomTool.decode(text_raw)?.format is .Set{value:.Text{..}}
+    let lark=CustomTool.new("fixture");lark.format=.Set{value:CustomToolFormat.grammar("",.Lark)}
+    let read_lark=CustomTool.decode(lark.encode()?)?
+    assert read_lark.format is .Set{value:.Grammar{syntax:.Lark,..}}
+    let future=r#"{"type":"custom","name":"fixture","format":{"type":"future","vendor":null}}"#
+    assert CustomTool.decode(future)?.encode()?==future
+    let raw=r#"{"type":"custom_tool_call","call_id":"call","name":"fixture","input":"","id":null,"async":null,"caller":{"type":"program","caller_id":"actor","vendor":false},"namespace":null,"vendor":{"n":1.00e50,"n":0}}"#
+    assert CustomToolCall.decode(raw)?.encode()?==raw
+    let text_status=r#"{"type":"custom_tool_call_output","call_id":"call","output":"","id":null,"caller":null,"status":"future","vendor":false}"#
+    let result=CustomToolCallOutput.decode(text_status)?
+    assert result.status is .Unchanged&&result.encode()?==text_status
+    let unknown=r#"{"type":"custom_tool_call_output","call_id":"call","output":[{"type":"future_part","n":1.00e50}],"status":null}"#
+    let r=CustomToolCallOutput.decode(unknown)?
+    assert r.status is .Clear&&r.encode()?==unknown
+    for malformed in [
+        r#"{"type":"custom_tool_call_output","output":""}"#,
+        r#"{"type":"custom_tool_call_output","call_id":"call","output":null}"#,
+        r#"{"type":"custom_tool_call_output","call_id":"call","output":[],"caller":{"type":"program"}}"#,
+    ]{let bad:Option<CustomToolCallOutput> = try CustomToolCallOutput.decode(malformed);assert bad.is_none()}
+    let missing:Option<CustomToolCallOutputItem> = try CustomToolCallOutputItem.decode(r#"{"type":"custom_tool_call_output","call_id":"call","output":""}"#)
+    assert missing.is_none()
+    let invalid:Option<CustomToolCall> = try CustomToolCall.decode(r#"{"type":"custom_tool_call","call_id":"call","name":"fixture","input":{}}"#)
+    assert invalid.is_none()
+    let bad_format:Option<CustomTool> = try CustomTool.decode(r#"{"type":"custom","name":"fixture","format":{"type":"grammar","syntax":"regex"}}"#)
+    assert bad_format.is_none()
+    let forged:InputItem=.Opaque{value:wood.api.wire.parse_object(r#"{"type":"custom_tool_call"}"#)?}
+    assert (try forged.wire()).is_err()
+}

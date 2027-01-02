@@ -18,3 +18,14 @@ test "disabled root search is skipped but active or field operator search remain
     let field:Result<wood.query.expr.Expr,Error> =try lower(wood.json.parse(r#"{"a":{"$text":{"$$disable":true}}}"#)?)
     assert field is .Err{error:.UnsupportedOperator{operator:r#"$text"#,..}}
 }
+test "ordered conditions opt into Wode value error domains without changing legacy predicate errors" {
+    let clauses=conditions(wood.json.parse(r#"{"a":{"$gt":1}}"#)?)?
+    let row=wood.json.parse(r#"{"a":[]}"#)?
+    assert clauses.len()==1u64
+    let legacy=wood.query.eval.compile(clauses[0])?
+    let old:Result<wood.query.expr.Truth,wood.query.eval.Error> =try legacy.evaluate(row)
+    assert old is .Err(.NonScalar)
+    let strict=wood.query.eval.compile_value(.Predicate{expression:Box.new(clauses[0].clone())})?
+    let now:Result<wood.query.expr.Scalar,wood.query.eval.Error> =try strict.evaluate(row)
+    assert now is .Err(.Incomparable)
+}
