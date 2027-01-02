@@ -79,6 +79,20 @@ schema encoding or reparse encoded text. `Schema.keyword(schema, key)`
 returns an owned Option<Value>: `None` is absence, while `Some(Null)`,
 `Some(false)`, zero and empty values remain distinct.
 
+For typed child access, `Schema.property(schema, name)`,
+`Schema.definition(schema, name)` and `Schema.items(schema)` return
+`Option<Schema>`, cloning only the selected child. Missing members return
+None; malformed present keyword containers or non-schema children produce
+a typed error. Boolean children remain Boolean schemas. These methods do
+not resolve references or run validation.
+
+OpenAI strict Structured Outputs users can opt into the bounded, portable
+`wood.api.openai.schema.check_strict_object_shape(schema, work_limit)`
+check before attaching an admitted schema to a Chat or Responses request.
+It verifies the closed-object/required-property shape for its documented
+subset without rewriting the schema, and reports unsupported constructs
+explicitly. It is not a promise of full provider or model acceptance.
+
 ## Fidelity and admission policy
 
 - The authoritative representation is `std.json.Value`, not a typed,
