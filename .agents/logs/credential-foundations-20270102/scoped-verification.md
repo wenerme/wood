@@ -30,5 +30,4 @@ all synthetic credentials and injected offline transports.
   failure row remains limited; concrete named services and explicit caller
   ownership are preferred, not a mandatory generic ValueHolder framework.
 
-Each result is scoped compiled evidence; full merged root acceptance
-remains required. See provider-probes/design.md and auth-data.md.
+Integrated root current main39a87 plus coordinated A1–A4 source: check/lint0, Native1555/1555, registry155 builds/156 assertions with historical144/145 unchanged, all three selected actual Wasmtime exports return1. Independent A3 proof remains a development research probe, not a public framework. See provider-probes/design.md and auth-data.md.

@@ -98,7 +98,7 @@ class PublishDevelop(unittest.TestCase):
         self.bin.mkdir()
         mock = self.bin / "gh"
         mock.write_text("#!" + sys.executable + "\n" + """
-import json, os, pathlib, sys
+import hashlib, json, os, pathlib, sys
 p=pathlib.Path(os.environ["MOCK_STATE"])
 s=json.loads(p.read_text())
 a=sys.argv[1:]
@@ -113,8 +113,17 @@ elif a[:2]==["release","create"]:
     assert "--verify-tag" in a and "--prerelease" in a and "--latest=false" in a
     names=[pathlib.Path(x).name for x in a[3:7]]
     assert len(names)==4
+    uploaded=[]
+    for x in a[3:7]:
+        data=pathlib.Path(x).read_bytes()
+        uploaded.append({"name":pathlib.Path(x).name,"state":"uploaded","size":len(data),
+                         "digest":"sha256:"+hashlib.sha256(data).hexdigest()})
+    fault=s.get("post_create_fault")
+    if fault=="digest": uploaded[0]["digest"]="sha256:"+"0"*64
+    elif fault=="size": uploaded[0]["size"]+=1
+    elif fault=="state": uploaded[0]["state"]="starter"
     s["release"]={"tagName":a[2],"isDraft":False,"isPrerelease":True,
-                  "assets":[{"name":n} for n in names]}
+                  "assets":uploaded}
     p.write_text(json.dumps(s))
 elif a[:3]==["api","--method","POST"]:
     assert "ref=refs/tags/develop-"+os.environ["GITHUB_SHA"] in a
@@ -122,6 +131,12 @@ elif a[:3]==["api","--method","POST"]:
     assert s["tag"] is None
     s["tag"]=os.environ["GITHUB_SHA"]
     p.write_text(json.dumps(s))
+elif a[0]=="api" and "/releases/tags/" in a[1]:
+    if s["release"] is None:
+        sys.exit(1)
+    r=s["release"]
+    print(json.dumps({"tag_name":r["tagName"],"draft":r["isDraft"],
+                      "prerelease":r["isPrerelease"],"assets":r["assets"]}))
 elif a[0]=="api":
     if s["tag"] is None:
         print("gh: Not Found (HTTP 404)",file=sys.stderr)
@@ -159,6 +174,43 @@ else:
         self.assertEqual(self.run_publish().returncode, 0)
         state = json.loads(self.state.read_text())
         self.assertEqual(sum(c[:2] == ["release", "create"] for c in state["calls"]), 1)
+
+    def test_new_asset_readback_rejects_mismatched_digest_size_or_state(self):
+        for fault in ("digest", "size", "state"):
+            with self.subTest(fault=fault):
+                self.state.write_text(json.dumps({"tag": None, "release": None,
+                                                  "calls": [], "post_create_fault": fault}))
+                out=self.run_publish()
+                self.assertNotEqual(out.returncode, 0)
+                state=json.loads(self.state.read_text())
+                self.assertEqual(sum(c[:2] == ["release", "create"] for c in state["calls"]), 1)
+                self.assertFalse(any(c[:2] in (["release","delete"],["release","upload"],["release","edit"])
+                                     for c in state["calls"]))
+
+    def test_rerun_does_not_replace_assets_when_new_build_differs(self):
+        self.assertEqual(self.run_publish().returncode, 0)
+        state=json.loads(self.state.read_text())
+        original=state["release"]["assets"]
+        (self.out / assets.archive_name(SHA, "linux-x86_64")).write_text("different rebuild")
+        self.assertEqual(self.run_publish().returncode, 0)
+        state=json.loads(self.state.read_text())
+        self.assertEqual(state["release"]["assets"], original)
+        self.assertEqual(sum(c[:2] == ["release", "create"] for c in state["calls"]), 1)
+
+    def test_rerun_missing_upload_digest_or_failed_draft_refuses(self):
+        self.assertEqual(self.run_publish().returncode, 0)
+        original=self.state.read_text()
+        for fault in ("digest", "draft"):
+            with self.subTest(fault=fault):
+                state=json.loads(original)
+                if fault=="digest":
+                    state["release"]["assets"][0]["digest"]=None
+                else:
+                    state["release"]["isDraft"]=True
+                self.state.write_text(json.dumps(state))
+                self.assertNotEqual(self.run_publish().returncode, 0)
+                state=json.loads(self.state.read_text())
+                self.assertEqual(sum(c[:2] == ["release", "create"] for c in state["calls"]), 1)
 
     def test_pr_and_wrong_existing_tag_fail_closed(self):
         self.assertNotEqual(self.run_publish(GITHUB_EVENT_NAME="pull_request").returncode, 0)

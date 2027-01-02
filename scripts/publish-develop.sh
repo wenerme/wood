@@ -24,15 +24,40 @@ for f in "${files[@]}"; do
   [ -s "$f" ] || { echo "Verified asset missing" >&2; exit 2; }
 done
 
+# Read GitHub's stable REST asset metadata, not the version-dependent
+# export fields of the runner's gh release view command. A fresh upload
+# must match the verified local bytes. A rerun must not compare its new
+# build bytes against the existing immutable release (builds may differ).
 check_release() {
-  python3 - "$1" "$tag" "${files[@]}" <<'PY_RELEASE'
-import json, sys
+  local mode="$1"
+  gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$release_json"
+  python3 - "$release_json" "$tag" "$mode" "${files[@]}" <<'PY_RELEASE'
+import hashlib, json, re, sys
 from pathlib import Path
 r=json.loads(Path(sys.argv[1]).read_text())
-expected={Path(p).name for p in sys.argv[3:]}
-if r["isDraft"] or not r["isPrerelease"] or r["tagName"] != sys.argv[2] or {a["name"] for a in r["assets"]} != expected:
+files={Path(p).name:Path(p) for p in sys.argv[4:]}
+mode=sys.argv[3]
+assets=r["assets"]
+if (r["draft"] or not r["prerelease"] or r["tag_name"] != sys.argv[2]
+        or len(assets) != len(files) or {a["name"] for a in assets} != set(files)):
     raise SystemExit("Release is incomplete or unexpected; refusing overwrite")
-print(r.get("url") or r["tagName"])
+for a in assets:
+    name=a["name"]
+    digest=a.get("digest")
+    size=a.get("size")
+    if (a.get("state") != "uploaded" or type(size) is not int or size <= 0
+            or not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)):
+        raise SystemExit(f"Release asset upload metadata incomplete: {name}")
+    if mode == "created":
+        file=files[name]
+        local_hash=hashlib.sha256()
+        with file.open("rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                local_hash.update(chunk)
+        expected="sha256:"+local_hash.hexdigest()
+        if size != file.stat().st_size or digest != expected:
+            raise SystemExit(f"Release asset readback does not match verified file: {name}")
+print(r.get("html_url") or r["tag_name"])
 PY_RELEASE
 }
 
@@ -42,7 +67,7 @@ release_json="$RUNNER_TEMP/wood-existing-release.json"
 if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,tagName,url,assets > "$release_json" 2>/dev/null; then
   ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')
   [ "$ref" = "$GITHUB_SHA" ] || { echo "Existing release tag mismatch" >&2; exit 2; }
-  check_release "$release_json"
+  check_release retained
   echo "Existing immutable develop release retained: $tag"
   exit 0
 fi
@@ -69,5 +94,4 @@ fi
 gh release create "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
   --verify-tag --title "Develop $short" --notes "$notes" \
   --prerelease --latest=false
-gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName,url,isDraft,isPrerelease,assets > "$release_json"
-check_release "$release_json"
+check_release created
