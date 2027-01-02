@@ -1,0 +1,125 @@
+namespace wood.api.google.generate_content
+
+@derive(Copy,std.Eq)
+pub enum PartCollectError {
+    InvalidLimits
+    Closed
+    ChunkLimit
+    ChoiceLimit
+    PartLimit
+    PartByteLimit
+    AmbiguousIndex
+    DuplicateIndex
+    AfterFinish
+    InvalidPart
+    MissingFinish
+    EmptyChoices
+    Blocked
+}
+@derive(Copy)
+pub struct PartCollectLimits {
+    pub max_chunks:u64
+    pub max_choices:u64
+    pub max_parts:u64
+    pub max_part_bytes:u64
+}
+/// Original typed part, preserving all wire-level variants, extensions,
+/// role presence and provider-bound thought signatures. Never executes a tool.
+pub struct PartObservation {
+    pub index:Option<u64>
+    pub role:std.FieldPatch<wood.api.google.ContentRole>
+    pub part:Part
+}
+pub struct PartChoice {
+    pub index:Option<u64>
+    pub finish_reason:std.FieldPatch<str>
+}
+pub struct CollectedParts {
+    pub choices:Vec<PartChoice>
+    pub parts:Vec<PartObservation>
+    pub usage_metadata:std.FieldPatch<UsageMetadata>
+}
+/// Bounded observation of ordered native parts. Not a reconstructed native
+/// response: caller retains authoritative chunks and all envelope metadata.
+/// Partial function arguments remain separate observations, not assembled.
+pub struct PartCollector {
+    priv limits:PartCollectLimits
+    priv choices:Vec<PartChoice>
+    priv observations:Vec<PartObservation>
+    priv usage_metadata:std.FieldPatch<UsageMetadata>
+    priv chunks:u64
+    priv part_bytes:u64
+    priv closed:bool
+}
+pub fn PartCollector.new(limits:PartCollectLimits)->PartCollector fails {PartCollectError}{
+    if limits.max_chunks==0u64 || limits.max_choices==0u64 || limits.max_parts==0u64 || limits.max_part_bytes==0u64{fail .InvalidLimits}
+    PartCollector{limits:limits,choices:[],observations:[],usage_metadata:.Unchanged,chunks:0u64,part_bytes:0u64,closed:false}
+}
+priv fn observed_index(v:Candidate)->Option<u64> fails {PartCollectError}{
+    match v.index{.Set{value}=>.Some(value),.Unchanged=>.None,.Clear=>fail .AmbiguousIndex}
+}
+priv fn observed_position(choices:Vec<PartChoice>,index:Option<u64>)->Option<u64>{
+    for i in 0u64..choices.len(){if choices[i].index==index{return .Some(i)}}
+    .None
+}
+priv fn append_observations(candidate:Candidate,mut choice:PartChoice,mut observations:Vec<PartObservation>,mut bytes:u64,limits:PartCollectLimits) fails {PartCollectError}{
+    if choice.finish_reason is .Set{..}{fail .AfterFinish}
+    if candidate.content is .Set{value:content}{
+        if content.parts is .Set{value:parts}{
+            for part in parts{
+                if observations.len()>=limits.max_parts{fail .PartLimit}
+                // Charge canonical encoded wire size; caller still bounds
+                // raw source chunks independently (e.g. GenerateStreamReader).
+                let wire=part.wire() catch { _=>fail .InvalidPart }
+                let size=wire.encode().len()
+                if size>limits.max_part_bytes-bytes{fail .PartByteLimit}
+                bytes=bytes+size
+                observations.push(PartObservation{index:choice.index,role:content.role.clone(),part:part.clone()})
+            }
+        }
+    }
+    if candidate.finish_reason is .Set{value:reason}{
+        if reason!="" && reason!="FINISH_REASON_UNSPECIFIED"{choice.finish_reason=candidate.finish_reason.clone()}
+    }
+}
+pub fn PartCollector.push(mut c:PartCollector,chunk:Response) fails {PartCollectError}{
+    if c.closed{fail .Closed}
+    c.closed=true
+    if c.chunks>=c.limits.max_chunks{fail .ChunkLimit}
+    c.chunks=c.chunks+1u64
+    if chunk.prompt_feedback is .Set{value:feedback}{
+        if feedback.block_reason is .Set{value:reason}{if reason!="" && reason!="BLOCK_REASON_UNSPECIFIED"{fail .Blocked}}
+    }
+    if chunk.candidates is .Set{value:candidates}{
+        let seen=Vec.new<Option<u64>>()
+        for candidate in candidates{
+            let index=observed_index(candidate)?
+            if index is .None && candidates.len()!=1u64{fail .AmbiguousIndex}
+            for known in c.choices{
+                if known.index.is_some()!=index.is_some(){fail .AmbiguousIndex}
+            }
+            for current in seen{if current==index{fail .DuplicateIndex}}
+            seen.push(index)
+            let position=observed_position(c.choices,index)
+            if position is .Some(i){
+                let choice=c.choices[i].clone()
+                append_observations(candidate,mut choice,mut c.observations,mut c.part_bytes,c.limits)?
+                c.choices[i]=move choice
+            }else{
+                if c.choices.len()>=c.limits.max_choices{fail .ChoiceLimit}
+                let choice=PartChoice{index:index,finish_reason:.Unchanged}
+                append_observations(candidate,mut choice,mut c.observations,mut c.part_bytes,c.limits)?
+                c.choices.push(move choice)
+            }
+        }
+    }
+    if !(chunk.usage_metadata is .Unchanged){c.usage_metadata=chunk.usage_metadata.clone()}
+    c.closed=false
+}
+pub fn PartCollector.finish(mut c:PartCollector)->CollectedParts fails {PartCollectError}{
+    if c.closed{fail .Closed}
+    c.closed=true
+    if c.choices.len()==0u64{fail .EmptyChoices}
+    for choice in c.choices{if !(choice.finish_reason is .Set{..}){fail .MissingFinish}}
+    CollectedParts{choices:c.choices.clone(),parts:c.observations.clone(),usage_metadata:c.usage_metadata.clone()}
+}

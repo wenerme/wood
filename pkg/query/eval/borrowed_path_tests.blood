@@ -1,0 +1,15 @@
+namespace wood.query.eval
+
+test "borrowed traversal returns owned final subtree with exact lexical values and unchanged source" {
+    let raw=r#"{"outer":{"ignored":0,"ignored":1,"nested":{"leaf":{"n":184467440737095516160.00,"e":1.00e+2}}},"other":false}"#
+    let source=wood.json.parse(raw)?
+    let .Value{value}=resolve(source,wood.query.expr.Path.new(["outer","nested","leaf"]))? else {assert false;return}
+    assert value.encode()==r#"{"n":184467440737095516160.00,"e":1.00e+2}"#
+    assert source.encode()==raw
+    assert resolve(source,wood.query.expr.Path.new(["outer","missing"]))? is .Missing
+    assert resolve(wood.json.parse(r#"{"outer":null}"#)?,wood.query.expr.Path.new(["outer"]))? is .Null
+    assert resolve(wood.json.parse(r#"{"outer":null}"#)?,wood.query.expr.Path.new(["outer","missing"]))? is .Missing
+    let nested=wood.json.parse(r#"{"outer":{"nested":{"leaf":null,"leaf":false}}}"#)?
+    let result:Result<Presence,Error>=try resolve(nested,wood.query.expr.Path.new(["outer","nested","leaf"]))
+    assert result is .Err{error:.DuplicateField{name:"leaf"}}
+}

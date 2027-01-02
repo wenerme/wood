@@ -1,0 +1,314 @@
+namespace wood.lang.sqlite.column
+
+@derive(Copy,Eq,Show)
+pub enum Direction { Asc, Desc }
+@derive(Copy,Eq,Show)
+pub enum Keyword { Null, True, False, CurrentDate, CurrentTime, CurrentTimestamp }
+pub enum LiteralKind {
+    String{value:wood.lang.sqlite.lex.StringValue},
+    Blob{hex:str},
+}
+pub struct Literal {
+    pub kind:LiteralKind,
+    pub loc:Option<wood.lang.sqlite.lex.literal.Span>,
+}
+pub enum DefaultValue {
+    Literal{literal:Literal},
+    Number{token:wood.lang.sqlite.lex.number.SignedToken},
+    Keyword{keyword:Keyword},
+    Name{token:wood.lang.sqlite.lex.identifier.Token},
+}
+pub enum ConstraintKind {
+    PrimaryKey{direction:Option<Direction>,conflict:Option<wood.lang.sqlite.ddl.Conflict>,auto_increment:bool},
+    Nullability{not_null:bool,conflict:Option<wood.lang.sqlite.ddl.Conflict>},
+    Unique{conflict:Option<wood.lang.sqlite.ddl.Conflict>},
+    Default{value:DefaultValue},
+    Collate{name:wood.lang.sqlite.lex.identifier.Token},
+    References{clause:wood.lang.sqlite.references.Clause},
+}
+pub struct Constraint {
+    pub name:Option<wood.lang.sqlite.lex.identifier.Token>,
+    pub kind:ConstraintKind,
+    pub loc:Option<wood.lang.sqlite.lex.literal.Span>,
+}
+/// Bounded column definition: CHECK, generated values and parenthesized
+/// default expressions require the future full expression grammar.
+pub struct Definition {
+    pub name:wood.lang.sqlite.lex.identifier.Token,
+    pub data_type:Option<wood.lang.sqlite.lex.identifier.TypeName>,
+    pub constraints:Vec<Constraint>,
+    pub loc:Option<wood.lang.sqlite.lex.literal.Span>,
+}
+@derive(Copy,Eq,Show)
+pub enum Error { InvalidLiteral, StepLimit, DepthLimit, InputLimit, Invariant, InvalidIdentifier }
+
+priv fn source_text(input:Vec<u16>,start:u64,end:u64)->Option<Capture>{
+    if start>end||end>input.len(){return .None}
+    let units=Vec.new<u16>()
+    for i in start..end{units.push(input[i])}
+    .Some(.Text{units:move units})
+}
+// Carry exact identifier source spelling through these reviewed actions.
+// Later actions do not inspect it; decode once through the canonical lexer.
+priv fn hook_name_raw(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{source_text(input,start,end)}
+priv fn hook_name_double(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{source_text(input,start,end)}
+priv fn hook_name_backtick(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{source_text(input,start,end)}
+priv fn hook_name_bracket(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{source_text(input,start,end)}
+priv fn hook_name_single(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{source_text(input,start,end)}
+priv fn hook_string(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{source_text(input,start,end)}
+priv fn hook_text(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{source_text(input,start,end)}
+priv fn hook_allowed(input:Vec<u16>,position:u64,labels:Vec<NamedCapture>)->bool{
+    if labels.len()!=1u64||labels[0].name!=[110u16,97u16,109u16,101u16]{return false}
+    let .Text{units}=labels[0].value else{return false}
+    wood.lang.sqlite.lex.identifier.is_bare_units(units)
+}
+// The original number action rejects over-width hexadecimal tokens, including
+// before later punctuation. Do not turn a semantic failure into a mismatch.
+priv fn hook_number(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=1u64{return .Some(.Null)}
+    let popped:Option<NamedCapture> =try labels.pop()
+    let .Some(label)=popped else{return .Some(.Null)}
+    let .Text{units}=label.value else{return .Some(.Null)}
+    if units.len()>=2u64&&units[0]==48u16&&(units[1]==120u16||units[1]==88u16){
+        let .Some(width)=wood.lang.sqlite.lex.number.hex_significant_digits(units) else{return .Some(.Null)}
+        if width>16u64{return .None}
+    }
+    .Some(.Text{units:move units})
+}
+// SignedNumber's actual value excludes intervening trivia. The underscore
+// predicate below must inspect this value, not the unprocessed source span.
+priv fn hook_signed(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=2u64{return .Some(.Null)}
+    let units=Vec.new<u16>()
+    match labels[0].value{
+        .Null=>{},
+        .Text{units:sign}=>{if sign!=[43u16]&&sign!=[45u16]{return .Some(.Null)};units.push(sign[0])},
+        _=>return .Some(.Null),
+    }
+    let popped:Option<NamedCapture> =try labels.pop()
+    let .Some(label)=popped else{return .Some(.Null)}
+    let .Text{units:digits}=label.value else{return .Some(.Null)}
+    for unit in digits{units.push(unit)}
+    .Some(.Text{units:move units})
+}
+// Raw projection for subtrees whose typed semantic value is decoded by the
+// corresponding already-verified library (TypeName and REFERENCES).
+priv fn hook_raw(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{source_text(input,start,end)}
+priv fn hook_span(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    let .Some(raw)=source_text(input,start,end) else{return .Some(.Undefined)}
+    .Some(.List{items:[.Integer{value:start.to_i64()},.Integer{value:end.to_i64()},move raw]})
+}
+priv fn hook_keyword(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=1u64{return .Some(.Undefined)}
+    let popped:Option<NamedCapture> =try labels.pop()
+    let .Some(label)=popped else{return .Some(.Undefined)}
+    .Some(move label.value)
+}
+priv fn hook_true(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{.Some(.Integer{value:1i64})}
+priv fn hook_false(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{.Some(.Integer{value:0i64})}
+priv fn tagged(tag:i64,move labels:Vec<NamedCapture>,count:u64)->Option<Capture>{
+    if labels.len()!=count{return .Some(.Undefined)}
+    let items:Vec<Capture> = [.Integer{value:tag}]
+    for label in move labels{items.push(move label.value)}
+    .Some(.List{items:move items})
+}
+priv fn hook_primary(input:Vec<u16>,start:u64,end:u64,inherited:Vec<NamedCapture>,move labels:Vec<NamedCapture>)->Option<Capture>{tagged(0i64,move labels,3u64)}
+priv fn hook_nullability(input:Vec<u16>,start:u64,end:u64,inherited:Vec<NamedCapture>,move labels:Vec<NamedCapture>)->Option<Capture>{tagged(1i64,move labels,2u64)}
+priv fn hook_unique(input:Vec<u16>,start:u64,end:u64,inherited:Vec<NamedCapture>,move labels:Vec<NamedCapture>)->Option<Capture>{tagged(2i64,move labels,1u64)}
+priv fn hook_default(input:Vec<u16>,start:u64,end:u64,inherited:Vec<NamedCapture>,move labels:Vec<NamedCapture>)->Option<Capture>{tagged(3i64,move labels,1u64)}
+priv fn hook_collate(input:Vec<u16>,start:u64,end:u64,inherited:Vec<NamedCapture>,move labels:Vec<NamedCapture>)->Option<Capture>{tagged(4i64,move labels,1u64)}
+priv fn hook_references(input:Vec<u16>,start:u64,end:u64,inherited:Vec<NamedCapture>,move labels:Vec<NamedCapture>)->Option<Capture>{tagged(5i64,move labels,1u64)}
+priv fn hook_default_literal(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{tagged(0i64,move labels,1u64)}
+priv fn hook_default_number(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{tagged(1i64,move labels,1u64)}
+priv fn hook_default_keyword(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{tagged(2i64,move labels,1u64)}
+priv fn hook_default_name(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{tagged(3i64,move labels,1u64)}
+priv fn hook_constraint(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=2u64{return .Some(.Undefined)}
+    let items:Vec<Capture> = [.Integer{value:start.to_i64()},.Integer{value:end.to_i64()}]
+    for label in move labels{items.push(move label.value)}
+    .Some(.List{items:move items})
+}
+priv fn hook_column(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=3u64{return .Some(.Undefined)}
+    let items=Vec.new<Capture>()
+    for label in move labels{items.push(move label.value)}
+    .Some(.List{items:move items})
+}
+
+priv fn identifier(units:Vec<u16>)->wood.lang.sqlite.lex.identifier.Token fails {Error}{
+    let value=wood.lang.sqlite.lex.identifier.parse_object_units(units) catch{
+        wood.lang.sqlite.lex.identifier.Error.StepLimit=>fail .StepLimit,
+        wood.lang.sqlite.lex.identifier.Error.DepthLimit=>fail .DepthLimit,
+        wood.lang.sqlite.lex.identifier.Error.InputLimit=>fail .InputLimit,
+        _=>fail .Invariant,
+    }
+    let .Some(token)=value else{fail .Invariant}
+    token
+}
+priv fn signed(units:Vec<u16>)->wood.lang.sqlite.lex.number.SignedToken fails {Error}{
+    let value=wood.lang.sqlite.lex.number.parse_signed_units(units) catch{
+        wood.lang.sqlite.lex.number.Error.InvalidLiteral=>fail .InvalidLiteral,
+        wood.lang.sqlite.lex.number.Error.StepLimit=>fail .StepLimit,
+        wood.lang.sqlite.lex.number.Error.DepthLimit=>fail .DepthLimit,
+        wood.lang.sqlite.lex.number.Error.InputLimit=>fail .InputLimit,
+        _=>fail .Invariant,
+    }
+    let .Some(token)=value else{fail .Invariant}
+    token
+}
+priv fn name(capture:Capture)->wood.lang.sqlite.lex.identifier.Token fails {Error}{
+    let .Text{units}=capture else{fail .Invariant}
+    identifier(units)?
+}
+priv fn optional_name(capture:Capture)->Option<wood.lang.sqlite.lex.identifier.Token> fails {Error}{
+    if capture is .Null{return .None}
+    .Some(name(capture)?)
+}
+priv fn type_name(capture:Capture)->Option<wood.lang.sqlite.lex.identifier.TypeName> fails {Error}{
+    if capture is .Null{return .None}
+    let .Text{units}=capture else{fail .Invariant}
+    let result=wood.lang.sqlite.lex.identifier.parse_type_name_units(units) catch{
+        wood.lang.sqlite.lex.number.Error.InvalidLiteral=>fail .InvalidLiteral,
+        wood.lang.sqlite.lex.number.Error.StepLimit=>fail .StepLimit,
+        wood.lang.sqlite.lex.number.Error.DepthLimit=>fail .DepthLimit,
+        wood.lang.sqlite.lex.number.Error.InputLimit=>fail .InputLimit,
+        _=>fail .Invariant,
+    }
+    let .Some(value)=result else{fail .Invariant}
+    .Some(move value)
+}
+priv fn upper_units(units:Vec<u16>)->str fails {Error}{
+    let upper=Vec.new<u16>()
+    for unit in units{upper.push(if unit>=97u16&&unit<=122u16{unit-32u16}else{unit})}
+    std.utf16.utf16_to_utf8_strict(upper) catch{std.Malformed{..}=>fail .Invariant}
+}
+priv fn uppercase(capture:Capture)->str fails {Error}{
+    let .Text{units}=capture else{fail .Invariant}
+    upper_units(units)?
+}
+priv fn direction(capture:Capture)->Option<Direction> fails {Error}{
+    if capture is .Null{return .None}
+    match uppercase(capture)?{"ASC"=>.Some(.Asc),"DESC"=>.Some(.Desc),_=>fail .Invariant}
+}
+priv fn conflict(capture:Capture)->Option<wood.lang.sqlite.ddl.Conflict> fails {Error}{
+    if capture is .Null{return .None}
+    match uppercase(capture)?{
+        "ROLLBACK"=>.Some(.Rollback),"ABORT"=>.Some(.Abort),"FAIL"=>.Some(.Fail),"IGNORE"=>.Some(.Ignore),"REPLACE"=>.Some(.Replace),_=>fail .Invariant,
+    }
+}
+priv fn keyword(capture:Capture)->Keyword fails {Error}{
+    match uppercase(capture)?{
+        "NULL"=>.Null,"TRUE"=>.True,"FALSE"=>.False,
+        "CURRENT_DATE"=>.CurrentDate,"CURRENT_TIME"=>.CurrentTime,"CURRENT_TIMESTAMP"=>.CurrentTimestamp,
+        _=>fail .Invariant,
+    }
+}
+priv fn boolean(capture:Capture,optional:bool)->bool fails {Error}{
+    match capture{
+        .Null=>{if !optional{fail .Invariant};false},
+        .Integer{value}=>{if value!=0i64&&value!=1i64{fail .Invariant};value==1i64},
+        _=>fail .Invariant,
+    }
+}
+priv fn location(start:Capture,end:Capture,locations:bool)->Option<wood.lang.sqlite.lex.literal.Span> fails {Error}{
+    let .Integer{value:a}=start else{fail .Invariant}
+    let .Integer{value:b}=end else{fail .Invariant}
+    if a<0i64||b<a{fail .Invariant}
+    if locations{.Some(wood.lang.sqlite.lex.literal.Span{start:a.to_u64(),end:b.to_u64()})}else{.None}
+}
+priv fn shift(loc:Option<wood.lang.sqlite.lex.literal.Span>,offset:u64)->Option<wood.lang.sqlite.lex.literal.Span>{
+    match loc{.None=>.None,.Some(span)=>.Some(wood.lang.sqlite.lex.literal.Span{start:span.start+offset,end:span.end+offset})}
+}
+priv fn literal(capture:Capture,locations:bool)->Literal fails {Error}{
+    let .List{items}=capture else{fail .Invariant}
+    if items.len()!=3u64{fail .Invariant}
+    let loc=location(items[0],items[1],locations)?
+    let .Text{units}=items[2] else{fail .Invariant}
+    let result=wood.lang.sqlite.lex.scalar.parse_units(units,false) catch{
+        wood.lang.sqlite.lex.scalar.Error.InvalidLiteral=>fail .InvalidLiteral,
+        wood.lang.sqlite.lex.scalar.Error.StepLimit=>fail .StepLimit,
+        wood.lang.sqlite.lex.scalar.Error.DepthLimit=>fail .DepthLimit,
+        wood.lang.sqlite.lex.scalar.Error.InputLimit=>fail .InputLimit,
+        _=>fail .Invariant,
+    }
+    let .Some(value)=result else{fail .Invariant}
+    let kind:LiteralKind=match move value.value{
+        .String{value:text}=>.String{value:move text},
+        .Blob{hex}=>.Blob{hex:move hex},
+        _=>fail .Invariant,
+    }
+    Literal{kind:move kind,loc}
+}
+priv fn default_value(capture:Capture,locations:bool)->DefaultValue fails {Error}{
+    let .List{items}=capture else{fail .Invariant}
+    if items.len()!=2u64{fail .Invariant}
+    let .Integer{value:tag}=items[0] else{fail .Invariant}
+    match tag{
+        0i64=>.Literal{literal:literal(items[1],locations)?},
+        1i64=>{let .Text{units}=items[1] else{fail .Invariant};.Number{token:signed(units)?}},
+        2i64=>.Keyword{keyword:keyword(items[1])?},
+        3i64=>.Name{token:name(items[1])?},
+        _=>fail .Invariant,
+    }
+}
+priv fn references(capture:Capture,locations:bool)->wood.lang.sqlite.references.Clause fails {Error}{
+    let .List{items}=capture else{fail .Invariant}
+    if items.len()!=3u64{fail .Invariant}
+    let .Integer{value:start}=items[0] else{fail .Invariant}
+    if start<0i64{fail .Invariant}
+    let .Text{units}=items[2] else{fail .Invariant}
+    let result=wood.lang.sqlite.references.parse_units(units,locations) catch{
+        wood.lang.sqlite.references.Error.StepLimit=>fail .StepLimit,
+        wood.lang.sqlite.references.Error.DepthLimit=>fail .DepthLimit,
+        wood.lang.sqlite.references.Error.InputLimit=>fail .InputLimit,
+        _=>fail .Invariant,
+    }
+    let .Some(clause)=result else{fail .Invariant}
+    let offset=start.to_u64()
+    let options=Vec.new<wood.lang.sqlite.references.ReferenceOption>()
+    for option in move clause.clauses{
+        options.push(wood.lang.sqlite.references.ReferenceOption{kind:move option.kind,loc:shift(option.loc,offset)})
+    }
+    wood.lang.sqlite.references.Clause{table:move clause.table,columns:move clause.columns,clauses:move options,deferral:clause.deferral,loc:shift(clause.loc,offset)}
+}
+priv fn constraint_kind(capture:Capture,locations:bool)->ConstraintKind fails {Error}{
+    let .List{items}=capture else{fail .Invariant}
+    if items.len()<2u64{fail .Invariant}
+    let .Integer{value:tag}=items[0] else{fail .Invariant}
+    match tag{
+        0i64=>{if items.len()!=4u64{fail .Invariant};.PrimaryKey{direction:direction(items[1])?,conflict:conflict(items[2])?,auto_increment:boolean(items[3],true)?}},
+        1i64=>{if items.len()!=3u64{fail .Invariant};.Nullability{not_null:boolean(items[1],false)?,conflict:conflict(items[2])?}},
+        2i64=>{if items.len()!=2u64{fail .Invariant};.Unique{conflict:conflict(items[1])?}},
+        3i64=>{if items.len()!=2u64{fail .Invariant};.Default{value:default_value(items[1],locations)?}},
+        4i64=>{if items.len()!=2u64{fail .Invariant};.Collate{name:name(items[1])?}},
+        5i64=>{if items.len()!=2u64{fail .Invariant};.References{clause:references(items[1],locations)?}},
+        _=>fail .Invariant,
+    }
+}
+priv fn constraint(capture:Capture,locations:bool)->Constraint fails {Error}{
+    let .List{items}=capture else{fail .Invariant}
+    if items.len()!=4u64{fail .Invariant}
+    Constraint{name:optional_name(items[2])?,kind:constraint_kind(items[3],locations)?,loc:location(items[0],items[1],locations)?}
+}
+priv fn constraints(capture:Capture,locations:bool)->Vec<Constraint> fails {Error}{
+    let .List{items}=capture else{fail .Invariant}
+    let result=Vec.new<Constraint>()
+    for item in items{result.push(constraint(item,locations)?)}
+    result
+}
+/// The explicitly bounded non-expression DdlColumnDefinition syntax.
+pub fn parse_units(input:Vec<u16>,locations:bool)->Option<Definition> fails {Error}{
+    let result=parse_capture_with(input,.None,peg_limits_defaults()) catch{
+        RecognitionError.SemanticHookFailed=>fail .InvalidLiteral,
+        RecognitionError.StepLimit=>fail .StepLimit,
+        RecognitionError.DepthLimit=>fail .DepthLimit,
+        RecognitionError.InputLimit=>fail .InputLimit,
+        _=>fail .Invariant,
+    }
+    let .Some(capture)=result else{return .None}
+    let .List{items}=capture else{fail .Invariant}
+    if items.len()!=3u64{fail .Invariant}
+    let loc:Option<wood.lang.sqlite.lex.literal.Span> =if locations{.Some(wood.lang.sqlite.lex.literal.Span{start:0u64,end:input.len()})}else{.None}
+    .Some(Definition{name:name(items[0])?,data_type:type_name(items[1])?,constraints:constraints(items[2],locations)?,loc})
+}
+pub fn parse(input:str,locations:bool)->Option<Definition> fails {Error}{parse_units(std.utf16.utf8_to_utf16(input),locations)?}

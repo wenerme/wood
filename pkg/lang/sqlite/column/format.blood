@@ -1,0 +1,92 @@
+namespace wood.lang.sqlite.column
+
+priv fn append_units(mut output:Vec<u16>,units:Vec<u16>){for unit in units{output.push(unit)}}
+priv fn append_text(mut output:Vec<u16>,text:str){append_units(mut output,std.utf16.utf8_to_utf16(text))}
+priv fn append_name(mut output:Vec<u16>,token:wood.lang.sqlite.lex.identifier.Token) fails {Error}{
+    let units=wood.lang.sqlite.lex.identifier.format_units(token) catch{_=>fail .InvalidIdentifier}
+    append_units(mut output,units)
+}
+priv fn append_conflict(mut output:Vec<u16>,conflict:Option<wood.lang.sqlite.ddl.Conflict>){
+    if conflict is .Some(value){
+        append_text(mut output," ON CONFLICT ")
+        append_text(mut output,match value{.Rollback=>"ROLLBACK",.Abort=>"ABORT",.Fail=>"FAIL",.Ignore=>"IGNORE",.Replace=>"REPLACE"})
+    }
+}
+priv fn append_literal(mut output:Vec<u16>,literal:Literal) fails {Error}{
+    match literal.kind{
+        .String{value}=>{
+            output.push(39u16)
+            for unit in value.utf16(){if unit==0u16{fail .InvalidLiteral};output.push(unit);if unit==39u16{output.push(unit)}}
+            output.push(39u16)
+        },
+        .Blob{hex}=>{
+            let units=std.utf16.utf8_to_utf16(hex)
+            if units.len()%2u64!=0u64{fail .InvalidLiteral}
+            for unit in units{
+                if !((unit>=48u16&&unit<=57u16)||(unit>=65u16&&unit<=70u16)||(unit>=97u16&&unit<=102u16)){fail .InvalidLiteral}
+            }
+            append_text(mut output,"X'")
+            append_units(mut output,units)
+            output.push(39u16)
+        },
+    }
+}
+priv fn append_default(mut output:Vec<u16>,value:DefaultValue) fails {Error}{
+    match value{
+        .Literal{literal}=>append_literal(mut output,literal)?,
+        .Number{token}=>{
+            let raw=token.raw()
+            let checked=signed(std.utf16.utf8_to_utf16(raw))?
+            if checked.raw()!=raw||checked.number.kind!=token.number.kind{fail .InvalidLiteral}
+            append_text(mut output,raw)
+        },
+        .Keyword{keyword}=>append_text(mut output,match keyword{.Null=>"NULL",.True=>"TRUE",.False=>"FALSE",.CurrentDate=>"CURRENT_DATE",.CurrentTime=>"CURRENT_TIME",.CurrentTimestamp=>"CURRENT_TIMESTAMP"}),
+        .Name{token}=>{
+            if token.quote==.Bare{
+                let units=token.utf16()
+                let ascii=true
+                for unit in units{if unit>127u16{ascii=false}}
+                if ascii{
+                    let upper=upper_units(units)?
+                    if upper=="CURRENT_DATE"||upper=="CURRENT_TIME"||upper=="CURRENT_TIMESTAMP"||upper=="TRUE"||upper=="FALSE"{fail .InvalidIdentifier}
+                }
+            }
+            append_name(mut output,token)?
+        },
+    }
+}
+priv fn append_constraint(mut output:Vec<u16>,constraint:Constraint) fails {Error}{
+    if constraint.name is .Some(token){append_text(mut output,"CONSTRAINT ");append_name(mut output,token)?;output.push(32u16)}
+    match constraint.kind{
+        .PrimaryKey{direction,conflict,auto_increment}=>{
+            append_text(mut output,"PRIMARY KEY")
+            match direction{.None=>{},.Some(.Asc)=>append_text(mut output," ASC"),.Some(.Desc)=>append_text(mut output," DESC")}
+            append_conflict(mut output,conflict)
+            if auto_increment{append_text(mut output," AUTOINCREMENT")}
+        },
+        .Nullability{not_null,conflict}=>{append_text(mut output,if not_null{"NOT NULL"}else{"NULL"});append_conflict(mut output,conflict)},
+        .Unique{conflict}=>{append_text(mut output,"UNIQUE");append_conflict(mut output,conflict)},
+        .Default{value}=>{append_text(mut output,"DEFAULT ");append_default(mut output,value)?},
+        .Collate{name}=>{append_text(mut output,"COLLATE ");append_name(mut output,name)?},
+        .References{clause}=>{
+            let units=wood.lang.sqlite.references.format_units(clause) catch{
+                wood.lang.sqlite.references.Error.InvalidIdentifier=>fail .InvalidIdentifier,
+                wood.lang.sqlite.references.Error.StepLimit=>fail .StepLimit,
+                wood.lang.sqlite.references.Error.DepthLimit=>fail .DepthLimit,
+                wood.lang.sqlite.references.Error.InputLimit=>fail .InputLimit,
+                _=>fail .Invariant,
+            }
+            append_units(mut output,units)
+        },
+    }
+}
+pub fn format_units(definition:Definition)->Vec<u16> fails {Error}{
+    let output=Vec.new<u16>()
+    append_name(mut output,definition.name)?
+    if definition.data_type is .Some(value){output.push(32u16);append_units(mut output,value.format_utf16())}
+    for constraint in definition.constraints{output.push(32u16);append_constraint(mut output,constraint)?}
+    output
+}
+pub fn format_utf8(definition:Definition)->str fails {Error,std.Malformed}{
+    std.utf16.utf16_to_utf8_strict(format_units(definition)?)?
+}

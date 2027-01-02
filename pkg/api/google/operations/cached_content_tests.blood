@@ -1,0 +1,15 @@
+namespace wood.api.google.operations
+
+test "cached-content collection declaration clears inherited body, page and alt" {
+    let client=wood.req.Client.new("https://fixture.invalid")
+    client.defaults.query=[.Set{name:"pageSize",value:"42"},.Set{name:"pageToken",value:"old"},.Set{name:"alt",value:"sse"}]
+    let opts=wood.req.Options.new()
+    opts.body=.Set{value:.Json{value:std.json.object().finish()}}
+    let list=prepare_list_cached_contents(client,opts,"v1beta",wood.api.google.cached_content.ListQuery{page_size:.Some(0),page_token:.Some("a b/+?")})?
+    assert list.url=="https://fixture.invalid/v1beta/cachedContents?pageSize=0&pageToken=a%20b%2F%2B%3F" && list.body is .None
+    let get=prepare_get_cached_content(client,opts,"v1beta","cachedContents/a:b%20")?
+    assert get.url=="https://fixture.invalid/v1beta/cachedContents/a%3Ab%2520" && get.body is .None
+    for name in ["","cachedContents/","cachedContents/a/b","https://fixture.invalid/cachedContents/a","..","."]{
+        assert (try prepare_get_cached_content(client,opts,"v1beta",name)).is_err()
+    }
+}

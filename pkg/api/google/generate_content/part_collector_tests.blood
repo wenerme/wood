@@ -1,0 +1,47 @@
+namespace wood.api.google.generate_content
+
+priv fn part_limits()->PartCollectLimits{PartCollectLimits{max_chunks:8,max_choices:2,max_parts:8,max_part_bytes:4096}}
+
+test "native part collector keeps interleaved choices, opaque parts, signatures and latest usage" {
+    let c=PartCollector.new(part_limits())?
+    c.push(Response.decode(r#"{"candidates":[{"index":1,"content":{"role":"model","parts":[{"text":"hidden","thought":true,"thoughtSignature":"opaque"}]}},{"index":0,"content":{"parts":[{"future":{"data":1.00e99}}]}}],"usageMetadata":{"totalTokenCount":2}}"#)?)?
+    c.push(Response.decode(r#"{"candidates":[{"index":0,"content":{"parts":[{"functionCall":{"name":"fixture","partialArgs":[{"jsonPath":"$.a","stringValue":"part"}],"willContinue":true}}]},"finishReason":"STOP"},{"index":1,"finishReason":"MAX_TOKENS"}]}"#)?)?
+    c.push(Response.decode(r#"{"usageMetadata":{"totalTokenCount":4}}"#)?)?
+    let got=c.finish()?
+    assert got.choices.len()==2u64 && got.choices[0].index==.Some(1u64) && got.choices[1].index==.Some(0u64)
+    assert got.parts.len()==3u64 && got.parts[0].index==.Some(1u64) && got.parts[1].index==.Some(0u64)
+    assert got.parts[0].role is .Set{value:.Model} && got.parts[0].part.thought_signature==.Set{value:"opaque"}
+    assert got.parts[1].part.wire()?.encode()==r#"{"future":{"data":1.00e99}}"#
+    assert got.parts[2].part.function_observation() is .Unresolved{reason:.PartialArguments,..}
+    let .Set{value:usage}=got.usage_metadata else {assert false;return}
+    assert usage.total_token_count==.Set{value:4}
+}
+test "function observation does not synthesize IDs, missing arguments or fragmented calls" {
+    let a=Part.from_value(wood.api.wire.parse_object(r#"{"functionCall":{"name":"fixture","args":{}}}"#)?)?
+    let .Complete{call}=a.function_observation() else {assert false;return}
+    assert call.id is .Unchanged
+    let b=Part.from_value(wood.api.wire.parse_object(r#"{"functionCall":{"name":"fixture","id":null,"args":{}}}"#)?)?
+    let .Complete{call:explicit}=b.function_observation() else {assert false;return}
+    assert explicit.id is .Clear
+    let partial=Part.from_value(wood.api.wire.parse_object(r#"{"functionCall":{"name":"fixture","partialArgs":[],"args":{}}}"#)?)?
+    assert partial.function_observation() is .Unresolved{reason:.PartialArguments,..}
+    let more=Part.from_value(wood.api.wire.parse_object(r#"{"functionCall":{"name":"fixture","args":{},"willContinue":true}}"#)?)?
+    assert more.function_observation() is .Unresolved{reason:.Continuation,..}
+    let missing=Part.from_value(wood.api.wire.parse_object(r#"{"functionCall":{"name":"fixture","args":null}}"#)?)?
+    assert missing.function_observation() is .Unresolved{reason:.MissingArguments,..}
+}
+test "part collector refuses duplicate, missing terminal and resource overrun" {
+    let duplicate=PartCollector.new(part_limits())?
+    let twice=Response.decode(r#"{"candidates":[{"index":0},{"index":0}]}"#)?
+    assert (try duplicate.push(twice)) is .Err(.DuplicateIndex)
+    assert (try duplicate.finish()) is .Err(.Closed)
+    let absent=PartCollector.new(part_limits())?
+    absent.push(Response.decode(r#"{"candidates":[{"content":{"parts":[{"text":"partial"}]}}]}"#)?)?
+    assert (try absent.finish()) is .Err(.MissingFinish)
+    let max=PartCollector.new(PartCollectLimits{max_chunks:1,max_choices:1,max_parts:1,max_part_bytes:4096})?
+    let too_many=Response.decode(r#"{"candidates":[{"content":{"parts":[{"text":"a"},{"text":"b"}]}}]}"#)?
+    assert (try max.push(too_many)) is .Err(.PartLimit)
+    let bytes=PartCollector.new(PartCollectLimits{max_chunks:1,max_choices:1,max_parts:1,max_part_bytes:2})?
+    let too_large=Response.decode(r#"{"candidates":[{"content":{"parts":[{"text":"雪"}]}}]}"#)?
+    assert (try bytes.push(too_large)) is .Err(.PartByteLimit)
+}

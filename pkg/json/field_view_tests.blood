@@ -1,0 +1,41 @@
+namespace wood.json
+
+test "strict borrowed member view preserves absence null exact lexical DOM and owned field parity" {
+    let raw=r#"{"selected":{"n":184467440737095516160.00,"e":1.00e+2},"nil":null,"zero":0,"false":false,"empty":"","a/b~":true,"vendor":0,"vendor":1}"#
+    let value=parse(raw)?
+    assert field_view(value,"absent")?.is_none()
+    let .Some(nil)=field_view(value,"nil")? else {assert false;return}
+    assert nil.is_null()
+    assert field(value,"nil")?==.Clear
+    let .Some(selected)=field_view(value,"selected")? else {assert false;return}
+    assert selected.encode()==r#"{"n":184467440737095516160.00,"e":1.00e+2}"#
+    for name in ["selected","zero","false","empty","a/b~"]{
+        let .Some(borrowed)=field_view(value,name)? else {assert false;return}
+        assert field(value,name)?==.Set{value:borrowed.to_owned()}
+    }
+    let owned=selected.to_owned()
+    assert value.encode()==raw
+    assert owned.encode()==r#"{"n":184467440737095516160.00,"e":1.00e+2}"#
+    assert patch(value,"selected",.Unchanged)?.encode()==raw
+}
+
+test "borrowed lookup rejects selected duplicate keys even if the first value is null" {
+    let value=parse(r#"{"x":null,"other":false,"x":{"n":1.00e+2}}"#)?
+    assert (try {let _=field_view(value,"x")?;false} catch {FieldError.Duplicate{field}=>field=="x",_=>?})
+    assert (try {let _=field(value,"x")?;false} catch {FieldError.Duplicate{field}=>field=="x",_=>?})
+    assert (try {let _=patch(value,"x",.Unchanged)?;false} catch {FieldError.Duplicate{field}=>field=="x",_=>?})
+    let .Some(other)=field_view(value,"other")? else {assert false;return}
+    assert other.as_bool()==.Some(false)
+}
+
+test "borrowed lookup validates container shape even for a missing name" {
+    for raw in ["null","false","[]","1"]{
+        let value=parse(raw)?
+        assert (try {let _=field_view(value,"z")?;false} catch {FieldError.ExpectedObject=>true,_=>?})
+    }
+    let keys=std.buf.new<str>()
+    keys.push("orphan")
+    let values=std.buf.new<std.json.Value>()
+    let skewed:std.json.Value=.Object{keys:move keys,values:move values}
+    assert (try {let _=field_view(skewed,"absent")?;false} catch {FieldError.MalformedObject=>true,_=>?})
+}
