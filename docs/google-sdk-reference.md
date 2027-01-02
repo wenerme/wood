@@ -54,3 +54,24 @@ live provider traffic, credential access, or tool execution.
 - `pnpm exec vitest run --config vitest.config.ts tests/reference/google-interactions-stream.test.ts`
 - `node tests/reference/google-interactions-stream-replay.ts` (regenerate native replay)
 - `blood test wood.api.google.operations --engine native --offline`
+
+## Normalized GenerateContent usage boundary
+
+The GenMsg projection now accounts for prompt + tool-use prompt tokens and
+candidate + thought tokens, matching the pinned Vercel adapter when the
+exact provider total corroborates the decomposition. Cache is a subset of
+prompt and is not added again. Absent optional components are only treated
+as zero for corroborated complete accounting, unlike the SDK's unconditional
+nullish-to-zero convention. Explicit null, inconsistent/absent totals,
+missing core counts and arithmetic overflow do not yield a synthesized
+output count; the original wire remains authoritative. The existing
+normalized fixture reports 3/2/5 and 8/1/9 across two independent turns.
+A separate accounting fixture independently exercises the pinned Vercel
+adapter: prompt 10, cached subset 5, tool prompt 2, candidate 3 and thought 4
+produce 12/7/19, also asserted by the generated native replay.
+The native STOP and absent call ID are retained; the specific part-path
+diagnostic explains why a call with no ID is opaque rather than fabricating
+the SDK's generated ID. This does not add cross-protocol tool execution or
+conversion. Regenerate the normalized comparison with
+`node tests/reference/google-genmsg-replay.ts` and validate the
+`wood.api.genmsg.adapter.google` package.

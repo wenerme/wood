@@ -1,0 +1,84 @@
+namespace wood.jsonschema
+
+// Exact pinned reference fixture subsets; unique cases not already present as
+// raw independent golden triples in pkg/jsonschema/*_tests.blood.
+priv fn official_member_case(schema:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let s=Schema.parse(schema)?
+    let v=wood.json.parse(input)?
+    let actual=try {validate(s,v,1000000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    assert actual==expected
+}
+
+test "pinned official required missing member vectors" {
+    official_member_case(r#"{"properties":{"bar":{},"foo":{}},"required":["foo"]}"#,r#"{"foo":1}"#,true)?
+    official_member_case(r#"{"properties":{"bar":{},"foo":{}},"required":["foo"]}"#,r#"{"bar":1}"#,false)?
+    official_member_case(r#"{"properties":{"bar":{},"foo":{}},"required":["foo"]}"#,r#"[]"#,true)?
+    official_member_case(r#"{"properties":{"bar":{},"foo":{}},"required":["foo"]}"#,r#""""#,true)?
+    official_member_case(r#"{"properties":{"bar":{},"foo":{}},"required":["foo"]}"#,r#"12"#,true)?
+    official_member_case(r#"{"properties":{"bar":{},"foo":{}},"required":["foo"]}"#,r#"null"#,true)?
+    official_member_case(r#"{"properties":{"bar":{},"foo":{}},"required":["foo"]}"#,r#"true"#,true)?
+    official_member_case(r#"{"properties":{"foo":{}},"required":[]}"#,r#"{}"#,true)?
+    official_member_case(r#"{"required":["foo\nbar","foo\"bar","foo\\bar","foo\rbar","foo\tbar","foo\fbar"]}"#,r#"{"foo\tbar":1,"foo\nbar":1,"foo\fbar":1,"foo\rbar":1,"foo\"bar":1,"foo\\bar":1}"#,true)?
+    official_member_case(r#"{"required":["foo\nbar","foo\"bar","foo\\bar","foo\rbar","foo\tbar","foo\fbar"]}"#,r#"{"foo\nbar":"1","foo\"bar":"1"}"#,false)?
+    official_member_case(r#"{"required":["__proto__","toString","constructor"]}"#,r#"[]"#,true)?
+    official_member_case(r#"{"required":["__proto__","toString","constructor"]}"#,r#"12"#,true)?
+    official_member_case(r#"{"required":["__proto__","toString","constructor"]}"#,r#"{}"#,false)?
+    official_member_case(r#"{"required":["__proto__","toString","constructor"]}"#,r#"{"__proto__":"foo"}"#,false)?
+    official_member_case(r#"{"required":["__proto__","toString","constructor"]}"#,r#"{"toString":{"length":37}}"#,false)?
+    official_member_case(r#"{"required":["__proto__","toString","constructor"]}"#,r#"{"constructor":{"length":37}}"#,false)?
+    official_member_case(r#"{"required":["__proto__","toString","constructor"]}"#,r#"{"__proto__":12,"constructor":37,"toString":{"length":"foo"}}"#,true)?
+    official_member_case(r#"{"required":[""]}"#,r#"{"":1}"#,true)?
+    official_member_case(r#"{"required":[""]}"#,r#"{"foo":1}"#,false)?
+}
+
+test "pinned official properties missing member vectors" {
+    official_member_case(r#"{"properties":{"bar":{"type":"string"},"foo":{"type":"integer"}}}"#,r#"{"bar":"baz","foo":1}"#,true)?
+    official_member_case(r#"{"properties":{"bar":{"type":"string"},"foo":{"type":"integer"}}}"#,r#"{"bar":{},"foo":1}"#,false)?
+    official_member_case(r#"{"properties":{"bar":{"type":"string"},"foo":{"type":"integer"}}}"#,r#"{"bar":{},"foo":[]}"#,false)?
+    official_member_case(r#"{"properties":{"bar":{"type":"string"},"foo":{"type":"integer"}}}"#,r#"{"quux":[]}"#,true)?
+    official_member_case(r#"{"properties":{"bar":{"type":"string"},"foo":{"type":"integer"}}}"#,r#"[]"#,true)?
+    official_member_case(r#"{"properties":{"bar":{"type":"string"},"foo":{"type":"integer"}}}"#,r#"12"#,true)?
+    official_member_case(r#"{"additionalProperties":{"type":"integer"},"patternProperties":{"f.o":{"minItems":2}},"properties":{"bar":{"type":"array"},"foo":{"maxItems":3,"type":"array"}}}"#,r#"{"foo":[1,2]}"#,true)?
+    official_member_case(r#"{"additionalProperties":{"type":"integer"},"patternProperties":{"f.o":{"minItems":2}},"properties":{"bar":{"type":"array"},"foo":{"maxItems":3,"type":"array"}}}"#,r#"{"foo":[1,2,3,4]}"#,false)?
+    official_member_case(r#"{"additionalProperties":{"type":"integer"},"patternProperties":{"f.o":{"minItems":2}},"properties":{"bar":{"type":"array"},"foo":{"maxItems":3,"type":"array"}}}"#,r#"{"foo":[]}"#,false)?
+    official_member_case(r#"{"additionalProperties":{"type":"integer"},"patternProperties":{"f.o":{"minItems":2}},"properties":{"bar":{"type":"array"},"foo":{"maxItems":3,"type":"array"}}}"#,r#"{"fxo":[1,2]}"#,true)?
+    official_member_case(r#"{"additionalProperties":{"type":"integer"},"patternProperties":{"f.o":{"minItems":2}},"properties":{"bar":{"type":"array"},"foo":{"maxItems":3,"type":"array"}}}"#,r#"{"fxo":[]}"#,false)?
+    official_member_case(r#"{"additionalProperties":{"type":"integer"},"patternProperties":{"f.o":{"minItems":2}},"properties":{"bar":{"type":"array"},"foo":{"maxItems":3,"type":"array"}}}"#,r#"{"bar":[]}"#,true)?
+    official_member_case(r#"{"additionalProperties":{"type":"integer"},"patternProperties":{"f.o":{"minItems":2}},"properties":{"bar":{"type":"array"},"foo":{"maxItems":3,"type":"array"}}}"#,r#"{"quux":3}"#,true)?
+    official_member_case(r#"{"additionalProperties":{"type":"integer"},"patternProperties":{"f.o":{"minItems":2}},"properties":{"bar":{"type":"array"},"foo":{"maxItems":3,"type":"array"}}}"#,r#"{"quux":"foo"}"#,false)?
+    official_member_case(r#"{"properties":{"bar":false,"foo":true}}"#,r#"{}"#,true)?
+    official_member_case(r#"{"properties":{"bar":false,"foo":true}}"#,r#"{"foo":1}"#,true)?
+    official_member_case(r#"{"properties":{"bar":false,"foo":true}}"#,r#"{"bar":2}"#,false)?
+    official_member_case(r#"{"properties":{"bar":false,"foo":true}}"#,r#"{"bar":2,"foo":1}"#,false)?
+    official_member_case(r#"{"properties":{"foo\tbar":{"type":"number"},"foo\nbar":{"type":"number"},"foo\fbar":{"type":"number"},"foo\rbar":{"type":"number"},"foo\"bar":{"type":"number"},"foo\\bar":{"type":"number"}}}"#,r#"{"foo\tbar":1,"foo\nbar":1,"foo\fbar":1,"foo\rbar":1,"foo\"bar":1,"foo\\bar":1}"#,true)?
+    official_member_case(r#"{"properties":{"foo\tbar":{"type":"number"},"foo\nbar":{"type":"number"},"foo\fbar":{"type":"number"},"foo\rbar":{"type":"number"},"foo\"bar":{"type":"number"},"foo\\bar":{"type":"number"}}}"#,r#"{"foo\tbar":"1","foo\nbar":"1","foo\fbar":"1","foo\rbar":"1","foo\"bar":"1","foo\\bar":"1"}"#,false)?
+    official_member_case(r#"{"properties":{"foo":{"type":"null"}}}"#,r#"{"foo":null}"#,true)?
+    official_member_case(r#"{"properties":{"__proto__":{"type":"number"},"constructor":{"type":"number"},"toString":{"properties":{"length":{"type":"string"}}}}}"#,r#"[]"#,true)?
+    official_member_case(r#"{"properties":{"__proto__":{"type":"number"},"constructor":{"type":"number"},"toString":{"properties":{"length":{"type":"string"}}}}}"#,r#"12"#,true)?
+    official_member_case(r#"{"properties":{"__proto__":{"type":"number"},"constructor":{"type":"number"},"toString":{"properties":{"length":{"type":"string"}}}}}"#,r#"{}"#,true)?
+    official_member_case(r#"{"properties":{"__proto__":{"type":"number"},"constructor":{"type":"number"},"toString":{"properties":{"length":{"type":"string"}}}}}"#,r#"{"__proto__":"foo"}"#,false)?
+    official_member_case(r#"{"properties":{"__proto__":{"type":"number"},"constructor":{"type":"number"},"toString":{"properties":{"length":{"type":"string"}}}}}"#,r#"{"toString":{"length":37}}"#,false)?
+    official_member_case(r#"{"properties":{"__proto__":{"type":"number"},"constructor":{"type":"number"},"toString":{"properties":{"length":{"type":"string"}}}}}"#,r#"{"constructor":{"length":37}}"#,false)?
+    official_member_case(r#"{"properties":{"__proto__":{"type":"number"},"constructor":{"type":"number"},"toString":{"properties":{"length":{"type":"string"}}}}}"#,r#"{"__proto__":12,"constructor":37,"toString":{"length":"foo"}}"#,true)?
+    official_member_case(r#"{"properties":{"":{"type":"integer"}}}"#,r#"{"":1}"#,true)?
+    official_member_case(r#"{"properties":{"":{"type":"integer"}}}"#,r#"{"":"foo"}"#,false)?
+}
+
+test "pinned official additionalProperties missing member vectors" {
+    official_member_case(r#"{"additionalProperties":{"type":"boolean"},"properties":{"bar":{},"foo":{}}}"#,r#"{"foo":1}"#,true)?
+    official_member_case(r#"{"additionalProperties":{"type":"boolean"},"properties":{"bar":{},"foo":{}}}"#,r#"{"bar":2,"foo":1,"quux":true}"#,true)?
+    official_member_case(r#"{"additionalProperties":{"type":"boolean"},"properties":{"bar":{},"foo":{}}}"#,r#"{"bar":2,"foo":1,"quux":12}"#,false)?
+    official_member_case(r#"{"additionalProperties":{"type":"boolean"}}"#,r#"{"foo":true}"#,true)?
+    official_member_case(r#"{"additionalProperties":{"type":"boolean"}}"#,r#"{"foo":1}"#,false)?
+    official_member_case(r#"{"properties":{"bar":{},"foo":{}}}"#,r#"{"bar":2,"foo":1,"quux":true}"#,true)?
+    official_member_case(r#"{"additionalProperties":{"type":"boolean"},"allOf":[{"properties":{"foo":{}}}]}"#,r#"{"bar":true,"foo":1}"#,false)?
+    official_member_case(r#"{"additionalProperties":{"type":"null"}}"#,r#"{"foo":null}"#,true)?
+    official_member_case(r#"{"additionalProperties":{"type":"number"},"propertyNames":{"maxLength":5}}"#,r#"{"apple":4}"#,true)?
+    official_member_case(r#"{"additionalProperties":{"type":"number"},"propertyNames":{"maxLength":5}}"#,r#"{"fig":2,"pear":"available"}"#,false)?
+    official_member_case(r#"{"additionalProperties":false,"dependentSchemas":{"foo":{},"foo2":{"properties":{"bar":{}}}},"properties":{"foo2":{}}}"#,r#"{"foo":""}"#,false)?
+    official_member_case(r#"{"additionalProperties":false,"dependentSchemas":{"foo":{},"foo2":{"properties":{"bar":{}}}},"properties":{"foo2":{}}}"#,r#"{"bar":""}"#,false)?
+    official_member_case(r#"{"additionalProperties":false,"dependentSchemas":{"foo":{},"foo2":{"properties":{"bar":{}}}},"properties":{"foo2":{}}}"#,r#"{"bar":"","foo2":""}"#,false)?
+    official_member_case(r#"{"additionalProperties":false,"properties":{"":{}}}"#,r#"{"":1}"#,true)?
+    official_member_case(r#"{"additionalProperties":{"type":"integer"},"properties":{"foo":{}}}"#,r#"{"":1,"foo":"bar"}"#,true)?
+    official_member_case(r#"{"additionalProperties":{"type":"integer"},"properties":{"foo":{}}}"#,r#"{"":"baz","foo":"bar"}"#,false)?
+}

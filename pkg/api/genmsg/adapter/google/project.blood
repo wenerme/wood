@@ -7,7 +7,7 @@ priv fn note(path: str, reason: str) -> wood.api.genmsg.ProjectionNote {
     wood.api.genmsg.ProjectionNote { path: path.clone(), reason: reason.clone() }
 }
 priv fn initial_notes() -> Vec<wood.api.genmsg.ProjectionNote> {
-    [note("/", "Text-only semantic projection; unprojected native fields remain in source and must not be silently discarded by target encoders.")]
+    [note("/", "Conservative semantic projection; unprojected native fields remain in source and must not be silently discarded by target encoders.")]
 }
 priv fn at(v: std.json.Value, index: u64) -> std.json.Value fails { wood.api.wire.WireError } {
     let .Some(item) = v.at_view(index) else { fail .OutOfRange { field: "array" } }
@@ -47,7 +47,19 @@ priv fn content(v: std.json.Value, mut notes: Vec<wood.api.genmsg.ProjectionNote
                         continue
                     }
                 }
-                notes.push(note(path, "Non-text or thought-bearing Part retained as opaque; no provider-specific translation."))
+                let part_path = path.clone()
+                part_path.push("/parts/")
+                part_path.push(std.text.show(i))
+                if wood.api.wire.wire_field(raw, "functionCall")? is .Set { value: call } {
+                    let id = wood.api.wire.field_string(call, "id")?
+                    if id is .Unchanged || id is .Clear || id == (.Set { value: "" }) {
+                        notes.push(note(part_path, "Native function call has no usable ID; retained as opaque rather than inventing a normalized call ID."))
+                    } else {
+                        notes.push(note(part_path, "Native function call retained as opaque; no verified cross-protocol tool conversion."))
+                    }
+                } else {
+                    notes.push(note(part_path, "Non-text or thought-bearing Part retained as opaque; no provider-specific translation."))
+                }
                 result.push(.Opaque { kind: "google_part", raw: move raw })
             }
             .Set { value: move result }
@@ -86,7 +98,11 @@ pub fn generate_content_request(v: wood.api.google.GenerateContentRequest) -> wo
     let notes = initial_notes()
     let contents = wood.api.wire.required_kind(raw, "contents", .Array)?
     let items = Vec.new<wood.api.genmsg.Item>()
-    for i in 0u64..contents.len() { items.push(content(at(contents, i)?, mut notes, "/contents")?) }
+    for i in 0u64..contents.len() {
+        let path = "/contents/"
+        path.push(std.text.show(i))
+        items.push(content(at(contents, i)?, mut notes, path)?)
+    }
     let max_output: std.FieldPatch<u64> = match v.generation_config()? {
         .Set { value } => wood.api.wire.field_u64(value, "maxOutputTokens")?,
         _ => .Unchanged,
@@ -110,7 +126,10 @@ pub fn generate_content_response(v: wood.api.google.GenerateContentResponse) -> 
             let candidate = at(value, i)?
             let items = Vec.new<wood.api.genmsg.Item>()
             if wood.api.wire.wire_field(candidate, "content")? is .Set { value: c } {
-                items.push(content(c, mut notes, "/candidates/content")?)
+                let path = "/candidates/"
+                path.push(std.text.show(i))
+                path.push("/content")
+                items.push(content(c, mut notes, path)?)
             }
             let index: Option<u64> = match wood.api.wire.field_u64(candidate, "index")? {
                 .Set { value: n } => .Some(n),
@@ -129,11 +148,7 @@ pub fn generate_content_response(v: wood.api.google.GenerateContentResponse) -> 
         .Unchanged => .Unchanged,
         .Clear => .Clear,
         .Set { value } => {
-            notes.push(note("/usageMetadata", "Candidate tokens are not assumed equal to all output tokens; thought/cache/tool counts and candidate counts retained in raw usage."))
-            .Set { value: wood.api.genmsg.Usage {
-                input_tokens: value.prompt_tokens()?, output_tokens: .Unchanged,
-                total_tokens: value.total_tokens()?, raw: value.wire()
-            } }
+            .Set { value: project_usage(value, mut notes)? }
         },
     }
     wood.api.genmsg.Response {

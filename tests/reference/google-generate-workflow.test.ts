@@ -43,6 +43,21 @@ describe('Google pinned executable reference, offline tool history', () => {
     expect(last[0].usageMetadata).toEqual(fixture.events[1].usageMetadata);
     expect(fetch).toHaveBeenCalledTimes(2);
   });
+  it('Vercel normalizes corroborated candidate, thought, prompt and tool counts', async () => {
+    const fetch = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
+      const request = new Request(input, init);
+      expect(request.url).toBe(fixture.endpoint);
+      expect(request.method).toBe('POST');
+      return reply(fixture.accounting.raw);
+    });
+    const model = createGoogleGenerativeAI({apiKey:'offline-test-key',baseURL:'https://fixture.invalid/v1beta',fetch}).chat('fixture');
+    const stream = streamText({model,prompt:'Color?',maxRetries:0});
+    const parts = [];
+    for await (const part of stream.fullStream) parts.push(part);
+    expect(parts.filter(p=>p.type==='error')).toEqual([]);
+    expect(await stream.totalUsage).toMatchObject(fixture.accounting.expected);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
   it('Vercel normalized tool call differs deliberately from raw STOP, same usage', async () => {
     const fetch = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
       const request = new Request(input, init);
@@ -69,4 +84,9 @@ describe('Google pinned executable reference, offline tool history', () => {
 import { renderGoogleReplay, replayUrl } from './google-replay.ts';
 it('native Blood replay source is current with shared independent fixture', () => {
   expect(readFileSync(replayUrl,'utf8')).toBe(renderGoogleReplay());
+});
+
+import {renderGoogleGenmsgReplay,genmsgReplayUrl} from './google-genmsg-replay.ts';
+it('native GenMsg usage replay matches the independent SDK fixture',()=>{
+  expect(readFileSync(genmsgReplayUrl,'utf8')).toBe(renderGoogleGenmsgReplay());
 });
