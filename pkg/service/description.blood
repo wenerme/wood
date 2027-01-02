@@ -8,27 +8,33 @@ pub enum DescriptionMode { Full, Compact }
 priv fn operation_description_values(declared:Vec<Operation>,mode:DescriptionMode)->std.json.Value {
     let operations=std.buf.new<std.json.Value>()
     for operation in declared {
-        let object = std.json.object()
-        object.push("name", .Str { value: operation.name.clone() })
-        if operation.description is .Some(description) { object.push("description", .Str { value: description.clone() }) }
-        if mode==.Full {
-            object.push("inputSchema", operation.input_schema.as_value().clone())
-            if operation.output_schema is .Some(output) { object.push("outputSchema", output.as_value().clone()) }
-        } else if declared_required(operation.input_schema) is .Some(required) {
-            object.push("required",required)
-        }
-        object.push("readOnly", .Bool { value: operation.read_only })
-        if operation.title is .Some(title) { object.push("title", .Str { value: title.clone() }) }
-        if operation.annotations is .Some(hints) {
-            let annotations = std.json.object()
-            if hints.read_only_hint is .Some(value) { annotations.push("readOnlyHint",.Bool{value}) }
-            if hints.destructive_hint is .Some(value) { annotations.push("destructiveHint",.Bool{value}) }
-            if hints.supports_dry_run is .Some(value) { annotations.push("supportsDryRun",.Bool{value}) }
-            object.push("annotations",annotations.finish())
-        }
-        operations.push(object.finish())
+        operations.push(operation.description_value(mode))
     }
     .List{items:move operations}
+}
+
+/// Project one admitted operation descriptor, independent of its service
+/// or registered type. Full and compact match the collection serializer.
+pub fn Operation.description_value(operation:Operation,mode:DescriptionMode)->std.json.Value {
+    let object = std.json.object()
+    object.push("name", .Str { value: operation.name.clone() })
+    if operation.description is .Some(description) { object.push("description", .Str { value: description.clone() }) }
+    if mode==.Full {
+        object.push("inputSchema", operation.input_schema.as_value().clone())
+        if operation.output_schema is .Some(output) { object.push("outputSchema", output.as_value().clone()) }
+    } else if declared_required(operation.input_schema) is .Some(required) {
+        object.push("required",required)
+    }
+    object.push("readOnly", .Bool { value: operation.read_only })
+    if operation.title is .Some(title) { object.push("title", .Str { value: title.clone() }) }
+    if operation.annotations is .Some(hints) {
+        let annotations = std.json.object()
+        if hints.read_only_hint is .Some(value) { annotations.push("readOnlyHint",.Bool{value}) }
+        if hints.destructive_hint is .Some(value) { annotations.push("destructiveHint",.Bool{value}) }
+        if hints.supports_dry_run is .Some(value) { annotations.push("supportsDryRun",.Bool{value}) }
+        object.push("annotations",annotations.finish())
+    }
+    object.finish()
 }
 
 /// Project the stable portable operation description used by woctl.

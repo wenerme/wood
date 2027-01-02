@@ -51,6 +51,15 @@ priv enum ServiceTypeCommand {
         @cli.Command(help: "Emit explicitly declared static method contracts (never discover an instance)", default:"false")
         methods: bool
     }
+    @cli.Command(help: "Inspect one explicitly declared static method contract")
+    Method {
+        @cli.Command(positional: true)
+        id: str
+        @cli.Command(positional: true)
+        method: str
+        @cli.Command(help: "Emit only the selected input or output JSON Schema")
+        schema: Option<str>
+    }
 }
 
 @derive(cli.Command)
@@ -226,7 +235,17 @@ priv fn run_service(command: ServiceCommand, catalog: wood.service.Catalog, sele
     match command {
         .List { details,type_id } => list_configured_services(catalog,selected,environment,backend,details,type_id)?,
         .Type {action}=>match action {
-            .Info{id,schema,methods}=>show_service_type(catalog,selected,environment,backend,id,schema,methods)?,
+            .Info{id,schema,methods}=>{
+                if schema && methods{return usage_error("invalid service type selection")?}
+                let view:ServiceTypeView=if schema{.ConfigurationSchema}else if methods{.Methods}else{.Metadata}
+                show_service_type(catalog,selected,environment,backend,id,view)?
+            },
+            .Method{id,method,schema}=>{
+                let .Some(.Method{name,part})=description_view(.Some(method),schema) else {
+                    return usage_error("invalid service type method selection")?
+                }
+                show_service_type(catalog,selected,environment,backend,id,.Method{name,part})?
+            },
         },
         .Describe { name,method,schema,operations,metadata,wode_tools } => {
             let .Some(presentation)=description_view_with_options(method,schema,operations,metadata,wode_tools) else {return usage_error("invalid service description selection")?}

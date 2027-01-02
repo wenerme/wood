@@ -122,6 +122,14 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.Temporar
         methods=json.loads(run('service','type','info','builtin.retry','--methods'))
         local=json.loads(run('service','describe','retry'))
         assert methods=={'id':'builtin.retry','operations':local['operations']}
+        method_args=('service','type','method','builtin.retry','delay')
+        assert json.loads(run(*method_args))==local['operations'][0]
+        assert json.loads(run(*method_args,'--schema','input'))==local['operations'][0]['inputSchema']
+        assert json.loads(run(*method_args,'--schema','output'))==local['operations'][0]['outputSchema']
+        run(*method_args,'--schema','unknown',code=2)
+        run('service','type','method','builtin.retry','missing',code=2)
+        run('--context','invalid-http','service','type','method','remote','anything',code=2,auth=False)
+        assert not requests
         run('service','type','info','builtin.retry','--schema','--methods',code=2)
         assert json.loads(run('--context','loopback','service','type','info','remote'))=={'id':'remote'}
         run('--context','loopback','service','type','info','remote','--methods',code=2)

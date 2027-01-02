@@ -21,6 +21,11 @@ test('native and freestanding WebAssembly execute the same Blood command definit
     ['service','type','info','builtin.retry'],
     ['service','type','info','builtin.retry','--schema'],
     ['service','type','info','builtin.retry','--methods'],
+    ['service','type','method','builtin.retry','delay'],
+    ['service','type','method','builtin.retry','delay','--schema','input'],
+    ['service','type','method','builtin.retry','delay','--schema','output'],
+    ['service','type','method','builtin.retry','missing'],
+    ['service','type','method','builtin.retry','delay','--schema','unknown'],
     ['service','type','info','builtin.retry','--methods','--schema'],
     ['service','type','info','unknown'],
     ['service','describe','retry'], ['service','describe','retry','--method','delay'],
@@ -66,6 +71,14 @@ test('native and freestanding WebAssembly execute the same Blood command definit
   assert.equal(methods.exitCode,0);assert.equal(text(methods.stderr),'');
   const live=JSON.parse(text(cli.run(['service','describe','retry'],{env}).stdout));
   assert.deepEqual(JSON.parse(text(methods.stdout)),{id:'builtin.retry',operations:live.operations});
+  const methodArgs=['service','type','method','builtin.retry','delay'];
+  const method=cli.run(methodArgs,{env});
+  assert.equal(method.exitCode,0);assert.deepEqual(JSON.parse(text(method.stdout)),live.operations[0]);
+  for(const [part,field] of [['input','inputSchema'],['output','outputSchema']]){
+    const result=cli.run([...methodArgs,'--schema',part],{env});
+    assert.equal(result.exitCode,0);assert.deepEqual(JSON.parse(text(result.stdout)),live.operations[0][field]);
+    assert.equal(text(result.stderr),'');
+  }
   const absentConfig=cli.run(['service','type','info','builtin.retry','--schema'],{env});
   assert.equal(absentConfig.exitCode,2);assert.equal(text(absentConfig.stdout),'');
   assert.equal(text(absentConfig.stderr),'service type has no public configuration schema\n');
@@ -252,7 +265,11 @@ test('buffered catalog lists configured remote IDs without opening a remote requ
   const undeclared=cli.run(['service','type','info','remote','--methods'],{config:invalidInstance});
   assert.equal(undeclared.exitCode,2);assert.equal(text(undeclared.stdout),'');
   assert.equal(text(undeclared.stderr),'service type has no declared method contracts\n');
+  const missingMethod=cli.run(['service','type','method','remote','anything'],{config:invalidInstance});
+  assert.equal(missingMethod.exitCode,2);assert.equal(text(missingMethod.stdout),'');
+  assert.equal(text(missingMethod.stderr),'service type has no declared method contracts\n');
 });
+
 
 
 test('native and browser context lifecycle uses the same snapshots, metadata-only storage and refusal semantics',async()=>{
