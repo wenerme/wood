@@ -377,3 +377,9 @@ mode admits auto/enabled/disabled while effective results have enabled or
 disabled known modes; unknown future modes and extension fields are
 preserved. Existing compact-only source names have moved to the canonical
 domain. This represents metadata and never reads, edits or generates media.
+
+Responses hosted-tool accounting uses a separate native ToolUsage contract.
+Image token totals, cached input detail and optional output detail, plus web
+search request counts, preserve typed integer zero values, optionality and
+vendor extensions. Base model Usage remains independent. No tool invocation
+or billing computation is performed by these schemas.

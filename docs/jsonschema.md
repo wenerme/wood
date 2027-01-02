@@ -162,7 +162,7 @@ All schema positions are preflighted **before** instance evaluation; even an
 unsupported keyword inside an absent property fails with `Unsupported`. This
 is deliberately stricter than a general dialect implementation that can treat
 unknown vocabulary as annotations. External and non-schema-location references,
-relative resource IDs without an admitted hierarchical base, dynamic anchors/references,
+relative resource IDs without an admitted hierarchical base, dynamic-reference overrides (see bounded static fallback below),
 legacy dependencies, format assertions, general regex beyond the bounded
 sequence pattern subset (including patternProperties keys), legacy
 array-form items, additionalItems, and unknown keywords are currently
@@ -1744,3 +1744,51 @@ static schema/instance goldens and 18 invalid-pattern syntax vectors,
 including astral pairing, literal delimiters, Unicode ranges, class
 backspace, NUL, and object selectors. These are additional Wood
 goldens, not new claims of official test-suite coverage.
+
+
+### Bounded local dynamic-reference static fallback
+
+Draft 2020-12 [Core §8.2.3.2](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.3.2)
+defines dynamic references in terms of an initial static resolution and a
+potential dynamic-scope override. Wood now admits only the cases whose
+result is independent of the runtime resource evaluation path:
+
+- `$dynamicAnchor` declares a named anchor in the same static resource
+  namespace as `$anchor`. Both share name validation and duplicate
+  detection. Ordinary `$ref` always stays static.
+- `$dynamicRef` without a plain-name fragment (including JSON Pointers),
+  or initially resolving to a plain `$anchor`, is the corresponding static
+  reference, even if other dynamic anchors have the same name.
+- A dynamic reference initially resolving to a `$dynamicAnchor` is
+  admitted only when its name occurs exactly once among dynamic anchors
+  throughout the admitted document's schema locations. A dynamic override
+  is then impossible. Ordinary static anchors and literal instance data do
+  not participate in this proof.
+
+If another dynamic anchor has that name, admission fails at the
+dynamic-reference keyword with Unsupported, even when the competing
+resource is unreachable for the particular instance. This is deliberately
+conservative: both true override cases and paths that would not enter the
+competing resource are refused. No dynamic scope stack, external resource
+retrieval, dynamic recursion override or general dynamic-reference
+compliance is claimed. Missing static targets still fail InvalidSchema.
+All traversals share the existing depth, pointer and work limits,
+including annotation coverage for adjacent `unevaluatedProperties` and
+`unevaluatedItems`. Both reference keywords can coexist and contribute
+annotations only after their assertions succeed.
+
+Evidence: pinned JSON Schema Test Suite 8f7e745
+[dynamicRef.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/dynamicRef.json)
+(blob 0e7c0ebd3a28b313f269a64dd24403340cd44812) contains 23 modern
+Draft 2020-12 groups / 48 cases. Of 18 local groups / 35 cases, this
+subset admits 11 groups / 18 cases, rejects the seven remaining groups
+requiring dynamic scope or an ambiguity proof, and intentionally excludes
+all five external-schema groups. The independent jsonschema 4.26.0
+oracle checks the 18 admitted official cases plus seven Wood cases
+covering sibling annotation union, recursion and opaque literal data.
+It agrees directly on 23/25 cases; the reference library incorrectly
+uses dynamic resolution for the two official ordinary-$ref-to-dynamic-anchor
+cases. Both divergences are asserted explicitly, and the equivalent
+static-`$anchor` schema is independently checked against the official
+goldens (25/25).
+The full suite remains a future target, not a compliance claim.

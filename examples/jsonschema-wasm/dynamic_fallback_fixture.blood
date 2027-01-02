@@ -1,0 +1,17 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn dynamic_fallback_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let schema=wood.jsonschema.Schema.parse(r#"{"$defs":{"a":{"properties":{"a":true}},"b":{"$dynamicAnchor":"b","properties":{"b":true}}},"$ref":"\u0023/$defs/a","$dynamicRef":"\u0023b","unevaluatedProperties":false}"#)?
+    let prepared=wood.jsonschema.prepare_schema(move schema,100000u64)?
+    wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"{"a":1,"b":2}"#)?,100000u64)?
+    let invalid=try {wood.jsonschema.validate_prepared(prepared,std.json.Value.parse(r#"{"a":1,"b":2,"c":3}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,..}=>instance_path=="/c"&&schema_path=="/unevaluatedProperties",_=>?,
+    }
+    let ambiguous=wood.jsonschema.Schema.parse(r#"{"$id":"https://example.invalid/base","$dynamicAnchor":"node","$ref":"child","$defs":{"child":{"$id":"child","$dynamicAnchor":"node","$dynamicRef":"\u0023node"}}}"#)?
+    let refused=try {wood.jsonschema.check_schema(ambiguous,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Unsupported{schema_path}=>schema_path=="/$$defs/child/$$dynamicRef",_=>?,
+    }
+    invalid&&refused
+}
+
+test "portable static dynamic-reference fallback and refusal" {assert dynamic_fallback_fixture()?}

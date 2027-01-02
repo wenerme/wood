@@ -1,0 +1,100 @@
+namespace wood.jsonschema
+
+priv fn dynamic_case(source:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let schema=Schema.parse(source)?
+    let value=wood.json.parse(input)?
+    let actual=try {validate(schema,value,1000000u64)?;true} catch {
+        ValidationError.Mismatch{..}=>false,_=>?,
+    }
+    assert actual==expected
+}
+
+test "pinned dynamic reference static fallback and unique dynamic anchor cases" {
+    // JSON Schema Test Suite 8f7e745 validation/tests/dynamicRef.json,
+    // 11 admitted local groups (18 cases), MIT notice in fixtures/reference.
+    // A $dynamicRef to a $dynamicAnchor in the same schema resource behaves like a normal $ref to an $anchor (2020)
+    dynamic_case(r#"{"type":"array","items":{"$dynamicRef":"\u0023items"},"$defs":{"foo":{"$dynamicAnchor":"items","type":"string"}}}"#,r#"["foo","bar"]"#,true)?
+    dynamic_case(r#"{"type":"array","items":{"$dynamicRef":"\u0023items"},"$defs":{"foo":{"$dynamicAnchor":"items","type":"string"}}}"#,r#"["foo",42]"#,false)?
+    // An $anchor with the same name as a $dynamicAnchor is not used for dynamic scope resolution (2020)
+    dynamic_case(r#"{"$id":"https://test.json-schema.org/dynamic-resolution-ignores-anchors/root","$ref":"list","$defs":{"foo":{"$anchor":"items","type":"string"},"list":{"$id":"list","type":"array","items":{"$dynamicRef":"\u0023items"},"$defs":{"items":{"$comment":"This is only needed to satisfy the bookending requirement","$dynamicAnchor":"items"}}}}}"#,r#"["foo",42]"#,true)?
+    // A $dynamicRef to an $anchor in the same schema resource behaves like a normal $ref to an $anchor
+    dynamic_case(r#"{"type":"array","items":{"$dynamicRef":"\u0023items"},"$defs":{"foo":{"$anchor":"items","type":"string"}}}"#,r#"["foo","bar"]"#,true)?
+    dynamic_case(r#"{"type":"array","items":{"$dynamicRef":"\u0023items"},"$defs":{"foo":{"$anchor":"items","type":"string"}}}"#,r#"["foo",42]"#,false)?
+    // A $ref to a $dynamicAnchor in the same schema resource behaves like a normal $ref to an $anchor
+    dynamic_case(r#"{"type":"array","items":{"$ref":"\u0023items"},"$defs":{"foo":{"$dynamicAnchor":"items","type":"string"}}}"#,r#"["foo","bar"]"#,true)?
+    dynamic_case(r#"{"type":"array","items":{"$ref":"\u0023items"},"$defs":{"foo":{"$dynamicAnchor":"items","type":"string"}}}"#,r#"["foo",42]"#,false)?
+    // A $ref to a $dynamicAnchor ignores a $dynamicAnchor of the same name in the dynamic scope
+    dynamic_case(r#"{"$id":"https://test.json-schema.org/ref-to-dynamic-anchor-is-static/root","$ref":"inner\u0023item","$defs":{"outer":{"$dynamicAnchor":"item","type":"null"},"inner":{"$id":"inner","$dynamicAnchor":"item","type":"string"}}}"#,r#""a string""#,true)?
+    dynamic_case(r#"{"$id":"https://test.json-schema.org/ref-to-dynamic-anchor-is-static/root","$ref":"inner\u0023item","$defs":{"outer":{"$dynamicAnchor":"item","type":"null"},"inner":{"$id":"inner","$dynamicAnchor":"item","type":"string"}}}"#,r#"null"#,false)?
+    // A $dynamicRef without anchor in fragment behaves identical to $ref
+    dynamic_case(r#"{"$id":"https://test.json-schema.org/dynamicRef-without-anchor/root","$ref":"list","$defs":{"foo":{"$dynamicAnchor":"items","type":"string"},"list":{"$id":"list","type":"array","items":{"$dynamicRef":"\u0023/$defs/items"},"$defs":{"items":{"$comment":"This is only needed to satisfy the bookending requirement","$dynamicAnchor":"items","type":"number"}}}}}"#,r#"["foo","bar"]"#,false)?
+    dynamic_case(r#"{"$id":"https://test.json-schema.org/dynamicRef-without-anchor/root","$ref":"list","$defs":{"foo":{"$dynamicAnchor":"items","type":"string"},"list":{"$id":"list","type":"array","items":{"$dynamicRef":"\u0023/$defs/items"},"$defs":{"items":{"$comment":"This is only needed to satisfy the bookending requirement","$dynamicAnchor":"items","type":"number"}}}}}"#,r#"[24,42]"#,true)?
+    // A $dynamicRef without a matching $dynamicAnchor in the same schema resource behaves like a normal $ref to $anchor
+    dynamic_case(r#"{"$id":"https://test.json-schema.org/dynamic-resolution-without-bookend/root","$ref":"list","$defs":{"foo":{"$dynamicAnchor":"items","type":"string"},"list":{"$id":"list","type":"array","items":{"$dynamicRef":"\u0023items"},"$defs":{"items":{"$comment":"This is only needed to give the reference somewhere to resolve to when it behaves like $ref","$anchor":"items"}}}}}"#,r#"["foo",42]"#,true)?
+    // A $dynamicRef with a non-matching $dynamicAnchor in the same schema resource behaves like a normal $ref to $anchor
+    dynamic_case(r#"{"$id":"https://test.json-schema.org/unmatched-dynamic-anchor/root","$ref":"list","$defs":{"foo":{"$dynamicAnchor":"items","type":"string"},"list":{"$id":"list","type":"array","items":{"$dynamicRef":"\u0023items"},"$defs":{"items":{"$comment":"This is only needed to give the reference somewhere to resolve to when it behaves like $ref","$anchor":"items","$dynamicAnchor":"foo"}}}}}"#,r#"["foo",42]"#,true)?
+    // A $dynamicRef that initially resolves to a schema without a matching $dynamicAnchor behaves like a normal $ref to $anchor
+    dynamic_case(r#"{"$id":"https://test.json-schema.org/relative-dynamic-reference-without-bookend/root","$dynamicAnchor":"meta","type":"object","properties":{"foo":{"const":"pass"}},"$ref":"extended","$defs":{"extended":{"$id":"extended","$anchor":"meta","type":"object","properties":{"bar":{"$ref":"bar"}}},"bar":{"$id":"bar","type":"object","properties":{"baz":{"$dynamicRef":"extended\u0023meta"}}}}}"#,r#"{"foo":"pass","bar":{"baz":{"foo":"fail"}}}"#,true)?
+    // $dynamicRef points to a boolean schema
+    dynamic_case(r#"{"$defs":{"true":true,"false":false},"properties":{"true":{"$dynamicRef":"\u0023/$defs/true"},"false":{"$dynamicRef":"\u0023/$defs/false"}}}"#,r#"{"true":1}"#,true)?
+    dynamic_case(r#"{"$defs":{"true":true,"false":false},"properties":{"true":{"$dynamicRef":"\u0023/$defs/true"},"false":{"$dynamicRef":"\u0023/$defs/false"}}}"#,r#"{"false":1}"#,false)?
+    // $dynamicRef alongside $ref (2020)
+    dynamic_case(r#"{"$ref":"\u0023/$defs/integer","$dynamicRef":"\u0023atLeastFive","$defs":{"integer":{"type":"integer"},"atLeastFive":{"$dynamicAnchor":"atLeastFive","minimum":5}}}"#,r#"6"#,true)?
+    dynamic_case(r#"{"$ref":"\u0023/$defs/integer","$dynamicRef":"\u0023atLeastFive","$defs":{"integer":{"type":"integer"},"atLeastFive":{"$dynamicAnchor":"atLeastFive","minimum":5}}}"#,r#"1"#,false)?
+}
+
+test "dynamic override paths explicitly refuse even before instance evaluation" {
+    // All seven remaining local modern groups require dynamic scope tracking.
+    for source in [
+        r#"{"$id":"https://test.json-schema.org/typical-dynamic-resolution/root","$ref":"list","$defs":{"foo":{"$dynamicAnchor":"items","type":"string"},"list":{"$id":"list","type":"array","items":{"$dynamicRef":"\u0023items"},"$defs":{"items":{"$comment":"This is only needed to satisfy the bookending requirement","$dynamicAnchor":"items"}}}}}"#,
+        r#"{"$id":"https://test.json-schema.org/dynamic-resolution-with-intermediate-scopes/root","$ref":"intermediate-scope","$defs":{"foo":{"$dynamicAnchor":"items","type":"string"},"intermediate-scope":{"$id":"intermediate-scope","$ref":"list"},"list":{"$id":"list","type":"array","items":{"$dynamicRef":"\u0023items"},"$defs":{"items":{"$comment":"This is only needed to satisfy the bookending requirement","$dynamicAnchor":"items"}}}}}"#,
+        r#"{"$id":"https://test.json-schema.org/dynamic-ref-leaving-dynamic-scope/main","if":{"$id":"first_scope","$defs":{"thingy":{"$comment":"this is first_scope\u0023thingy","$dynamicAnchor":"thingy","type":"number"}}},"then":{"$id":"second_scope","$ref":"start","$defs":{"thingy":{"$comment":"this is second_scope\u0023thingy, the final destination of the $dynamicRef","$dynamicAnchor":"thingy","type":"null"}}},"$defs":{"start":{"$comment":"this is the landing spot from $ref","$id":"start","$dynamicRef":"inner_scope\u0023thingy"},"thingy":{"$comment":"this is the first stop for the $dynamicRef","$id":"inner_scope","$dynamicAnchor":"thingy","type":"string"}}}"#,
+        r#"{"$id":"https://test.json-schema.org/dynamic-ref-skips-intermediate-resource/main","type":"object","properties":{"bar-item":{"$ref":"item"}},"$defs":{"bar":{"$id":"bar","type":"array","items":{"$ref":"item"},"$defs":{"item":{"$id":"item","type":"object","properties":{"content":{"$dynamicRef":"\u0023content"}},"$defs":{"defaultContent":{"$dynamicAnchor":"content","type":"integer"}}},"content":{"$dynamicAnchor":"content","type":"string"}}}}}"#,
+        r#"{"$id":"https://test.json-schema.org/dynamic-ref-avoids-root-of-each-schema/base","$ref":"first\u0023/$defs/stuff","$defs":{"first":{"$id":"first","$defs":{"stuff":{"$ref":"second\u0023/$defs/stuff"},"length":{"$comment":"unused, because there is no $dynamicAnchor here","maxLength":1}}},"second":{"$id":"second","$defs":{"stuff":{"$ref":"third\u0023/$defs/stuff"},"length":{"$dynamicAnchor":"length","maxLength":2}}},"third":{"$id":"third","$defs":{"stuff":{"$dynamicRef":"\u0023length"},"length":{"$dynamicAnchor":"length","maxLength":3}}}}}"#,
+        r#"{"$id":"https://test.json-schema.org/relative-dynamic-reference/root","$dynamicAnchor":"meta","type":"object","properties":{"foo":{"const":"pass"}},"$ref":"extended","$defs":{"extended":{"$id":"extended","$dynamicAnchor":"meta","type":"object","properties":{"bar":{"$ref":"bar"}}},"bar":{"$id":"bar","type":"object","properties":{"baz":{"$dynamicRef":"extended\u0023meta"}}}}}"#,
+        r#"{"$id":"https://test.json-schema.org/dynamic-ref-with-multiple-paths/main","if":{"properties":{"kindOfList":{"const":"numbers"}},"required":["kindOfList"]},"then":{"$ref":"numberList"},"else":{"$ref":"stringList"},"$defs":{"genericList":{"$id":"genericList","properties":{"list":{"items":{"$dynamicRef":"\u0023itemType"}}},"$defs":{"defaultItemType":{"$comment":"Only needed to satisfy bookending requirement","$dynamicAnchor":"itemType"}}},"numberList":{"$id":"numberList","$defs":{"itemType":{"$dynamicAnchor":"itemType","type":"number"}},"$ref":"genericList"},"stringList":{"$id":"stringList","$defs":{"itemType":{"$dynamicAnchor":"itemType","type":"string"}},"$ref":"genericList"}}}"#,
+    ] {
+        let refused=try {check_schema(Schema.parse(source)?,1000000u64)?;false} catch {
+            ValidationError.Unsupported{schema_path}=>schema_path.ends_with("/$$dynamicRef"),_=>?,
+        }
+        assert refused
+    }
+}
+
+test "static fallback annotations union both reference keywords and retain unknown member diagnostics" {
+    dynamic_case(r#"{"$defs":{"a":{"properties":{"a":true}},"b":{"$dynamicAnchor":"b","properties":{"b":true}}},"$ref":"\u0023/$defs/a","$dynamicRef":"\u0023b","unevaluatedProperties":false}"#,r#"{"a":1,"b":2}"#,true)?
+    dynamic_case(r#"{"$defs":{"a":{"properties":{"a":true}},"b":{"$dynamicAnchor":"b","properties":{"b":true}}},"$ref":"\u0023/$defs/a","$dynamicRef":"\u0023b","unevaluatedProperties":false}"#,r#"{"a":1,"b":2,"c":3}"#,false)?
+    dynamic_case(r#"{"$defs":{"a":{"prefixItems":[true]},"b":{"$dynamicAnchor":"b","contains":{"const":2}}},"$ref":"\u0023/$defs/a","$dynamicRef":"\u0023b","unevaluatedItems":false}"#,r#"[1,2]"#,true)?
+    dynamic_case(r#"{"$defs":{"a":{"prefixItems":[true]},"b":{"$dynamicAnchor":"b","contains":{"const":2}}},"$ref":"\u0023/$defs/a","$dynamicRef":"\u0023b","unevaluatedItems":false}"#,r#"[1,2,3]"#,false)?
+    dynamic_case(r#"{"$defs":{"child":{"$dynamicAnchor":"node","type":"object","properties":{"next":{"$dynamicRef":"\u0023node"}}}},"$dynamicRef":"\u0023node"}"#,r#"{"next":{"next":{}}}"#,true)?
+    dynamic_case(r#"{"$defs":{"child":{"$dynamicAnchor":"node","type":"object","properties":{"next":{"$dynamicRef":"\u0023node"}}}},"$dynamicRef":"\u0023node"}"#,r#"{"next":false}"#,false)?
+    dynamic_case(r#"{"$dynamicRef":"\u0023node","$defs":{"node":{"$dynamicAnchor":"node","type":"string"}},"default":{"$dynamicAnchor":"node"}}"#,r#""text""#,true)?
+}
+
+test "dynamic anchor malformed and missing targets and static namespace collisions fail preflight" {
+    for pair in [
+        (r#"{"$dynamicAnchor":"1x"}"#,"/$$dynamicAnchor"),
+        (r#"{"$dynamicAnchor":true}"#,"/$$dynamicAnchor"),
+        (r#"{"$dynamicRef":"\u0023missing"}"#,"/$$dynamicRef"),
+        (r#"{"$dynamicRef":true}"#,"/$$dynamicRef"),
+        (r#"{"$anchor":"a","$defs":{"b":{"$dynamicAnchor":"a"}}}"#,"/$$defs/b/$$dynamicAnchor"),
+    ] {
+        let (source,path)=pair
+        let invalid=try {check_schema(Schema.parse(source)?,100000u64)?;false} catch {
+            ValidationError.InvalidSchema{schema_path}=>schema_path==path,_=>?,
+        }
+        assert invalid
+    }
+    let hidden=Schema.parse(r#"{"$id":"https://example.invalid/base","$defs":{"a":{"$dynamicAnchor":"node"},"b":{"$id":"b","$dynamicAnchor":"node","$dynamicRef":"\u0023node"}},"anyOf":[true,false]}"#)?
+    let refused=try {check_schema(hidden,100000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/$$defs/b/$$dynamicRef",_=>?,
+    }
+    assert refused
+    let external=Schema.parse(r#"{"$dynamicRef":"https://example.invalid/other\u0023node"}"#)?
+    let no_retrieval=try {check_schema(external,100000u64)?;false} catch {ValidationError.Unsupported{..}=>true,_=>?}
+    assert no_retrieval
+    let cyclic=Schema.parse(r#"{"$dynamicAnchor":"node","$dynamicRef":"\u0023node"}"#)?
+    check_schema(cyclic,100000u64)?
+    let limit=try {validate(cyclic,.Null,1000000u64)?;false} catch {ValidationError.Limit=>true,_=>?}
+    assert limit
+}

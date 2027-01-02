@@ -1,0 +1,516 @@
+{
+  "revision": "52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d",
+  "peggyVersion": "5.1.1",
+  "path": "packages/wener-miniquery/src/postgres/grammar/tokens.peggy",
+  "blob": "cb292113a3fb94991001fd63cabdfeae28ee1fcb",
+  "starts": [
+    "identifier",
+    "target_alias",
+    "relation_name",
+    "column_name",
+    "function_name"
+  ],
+  "rules": [
+    {
+      "name": "ident_start",
+      "start": 3012,
+      "end": 3052,
+      "unit": "utf16",
+      "source": "ident_start = [A-Za-z_] / [^\\x00-\\x7f]u\n",
+      "sha256": "d550c95dc0e953ea0366fdeec48705508bcd4066b9e5049833705a339536f773"
+    },
+    {
+      "name": "ident_tag_part",
+      "start": 3052,
+      "end": 3089,
+      "unit": "utf16",
+      "source": "ident_tag_part = ident_start / [0-9]\n",
+      "sha256": "ac7183ddec5a2bce1de59b1377575d8643759dab2de9a70f78b77230b94bf0a6"
+    },
+    {
+      "name": "ident_part",
+      "start": 3089,
+      "end": 3123,
+      "unit": "utf16",
+      "source": "ident_part = ident_tag_part / \"$\"\n",
+      "sha256": "29e8dd3ca6d564e32873295c0151e577b00f93f9e898bd99c0602e3a114e27c9"
+    },
+    {
+      "name": "bare_identifier",
+      "start": 3124,
+      "end": 3231,
+      "unit": "utf16",
+      "source": "bare_identifier = raw:$(ident_start ident_part*) { return raw.replace(/[A-Z]/g, (c) => c.toLowerCase()); }\n",
+      "sha256": "419a035cefeb517144096f04c73d25a701a1f4838ef9b163c5ba9249f279a0a2"
+    },
+    {
+      "name": "quoted_identifier",
+      "start": 3231,
+      "end": 3325,
+      "unit": "utf16",
+      "source": "quoted_identifier = '\"' value:('\"\"' { return '\"'; } / [^\"\\0])+ '\"' { return value.join(\"\"); }\n",
+      "sha256": "9fbc65c38ddb78fb1442ef3d9075acc8fe6ac48eeeaebaba29f1ca3cc84579ef"
+    },
+    {
+      "name": "identifier",
+      "start": 3326,
+      "end": 3457,
+      "unit": "utf16",
+      "source": "identifier\n  = quoted_identifier\n  / n:bare_identifier &{ return !reserved.has(n) && !typeFunctionKeywords.has(n); } { return n; }\n",
+      "sha256": "28042f45230a57ef450a3d33c01cf79b0eceb00999abf0b4bcc56c723d256134"
+    },
+    {
+      "name": "label",
+      "start": 3458,
+      "end": 3502,
+      "unit": "utf16",
+      "source": "label = quoted_identifier / bare_identifier\n",
+      "sha256": "585c4692e6edecb8d00aa4ee42f44bb6de424a7b1868fc9e5b91f84578798331"
+    },
+    {
+      "name": "target_alias",
+      "start": 3503,
+      "end": 3629,
+      "unit": "utf16",
+      "source": "target_alias\n  = AS _ @label\n  / quoted_identifier\n  / n:bare_identifier &{ return !explicitAliasOnly.has(n); } { return n; }\n",
+      "sha256": "929f9b5af98416f532f1213d2d91b7a77db8ec0d4be0ec68e18510e67ba5504a"
+    },
+    {
+      "name": "relation_name",
+      "start": 3630,
+      "end": 3719,
+      "unit": "utf16",
+      "source": "relation_name = first:identifier rest:(_ \".\" _ @label)|..2| { return [first, ...rest]; }\n",
+      "sha256": "554df0ce53073fa01fcb46894b52e418b20d495fc2d7fc789ac4f314ddc8aa25"
+    },
+    {
+      "name": "column_name",
+      "start": 3719,
+      "end": 3806,
+      "unit": "utf16",
+      "source": "column_name = first:identifier rest:(_ \".\" _ @label)|..3| { return [first, ...rest]; }\n",
+      "sha256": "c1a18b2f5502b94c4f2466fc8f22761419b9382e3b62b19ebeebb6b9b306b6c4"
+    },
+    {
+      "name": "function_name",
+      "start": 3807,
+      "end": 4031,
+      "unit": "utf16",
+      "source": "function_name\n  = first:identifier rest:(_ \".\" _ @label)|1..2| { return [first, ...rest]; }\n  / n:(quoted_identifier / v:bare_identifier &{ return !reserved.has(v) && !columnKeywords.has(v); } { return v; }) { return [n]; }\n",
+      "sha256": "6600ef35ef8740519ef808da05dbb03d7a06757c5aafa8e7072050b245681744"
+    },
+    {
+      "name": "AS",
+      "start": 6446,
+      "end": 6469,
+      "unit": "utf16",
+      "source": "AS = \"AS\"i !ident_part\n",
+      "sha256": "261a2a3254405ba83585436e4e2a217f67f89974da5eb67c5cea9d0cf3d4b52d"
+    },
+    {
+      "name": "_",
+      "start": 7611,
+      "end": 7663,
+      "unit": "utf16",
+      "source": "_ = ([ \\t\\r\\n\\f\\v] / line_comment / block_comment)*\n",
+      "sha256": "d81155da631eb3e45766867f48c2f1f1fb49442566dcdbd62b6c5b35e4d13c07"
+    },
+    {
+      "name": "line_comment",
+      "start": 7663,
+      "end": 7694,
+      "unit": "utf16",
+      "source": "line_comment = \"--\" [^\\r\\n\\0]*\n",
+      "sha256": "cb58ec6f30d6a185421919da58fbae4cfd957aa1212e2f717bf4e0f811445aa0"
+    },
+    {
+      "name": "block_comment",
+      "start": 7694,
+      "end": 7760,
+      "unit": "utf16",
+      "source": "block_comment = \"/*\" (block_comment / !(\"/*\" / \"*/\") [^\\0])* \"*/\"\n",
+      "sha256": "102c85d4887c6ff43959ca5c53dead136918276b719955d1025124e65c633f8d"
+    }
+  ],
+  "closureSha256": "05fddf8daeb95dbb9cedbef3ccefc562d531c077732dcb51bbd995532e90299f",
+  "referenceOnlyConstants": [
+    {
+      "name": "reserved",
+      "source": "  const reserved = new Set(`all analyse analyze and any array as asc asymmetric both case cast check collate\n    column constraint create current_catalog current_date current_role current_time current_timestamp current_user\n    default deferrable desc distinct do else end except false fetch for foreign from grant group having in initially\n    intersect into lateral leading limit localtime localtimestamp not null offset on only or order placing primary\n    references returning select session_user some symmetric system_user table then to trailing true union unique\n    user using variadic when where window with`.split(/\\s+/));",
+      "start": 249,
+      "end": 880,
+      "sha256": "e19f9155cc9eff21e258c34d02f41faae6c26cee1e095396091193368d87c73c",
+      "words": [
+        "all",
+        "analyse",
+        "analyze",
+        "and",
+        "any",
+        "array",
+        "as",
+        "asc",
+        "asymmetric",
+        "both",
+        "case",
+        "cast",
+        "check",
+        "collate",
+        "column",
+        "constraint",
+        "create",
+        "current_catalog",
+        "current_date",
+        "current_role",
+        "current_time",
+        "current_timestamp",
+        "current_user",
+        "default",
+        "deferrable",
+        "desc",
+        "distinct",
+        "do",
+        "else",
+        "end",
+        "except",
+        "false",
+        "fetch",
+        "for",
+        "foreign",
+        "from",
+        "grant",
+        "group",
+        "having",
+        "in",
+        "initially",
+        "intersect",
+        "into",
+        "lateral",
+        "leading",
+        "limit",
+        "localtime",
+        "localtimestamp",
+        "not",
+        "null",
+        "offset",
+        "on",
+        "only",
+        "or",
+        "order",
+        "placing",
+        "primary",
+        "references",
+        "returning",
+        "select",
+        "session_user",
+        "some",
+        "symmetric",
+        "system_user",
+        "table",
+        "then",
+        "to",
+        "trailing",
+        "true",
+        "union",
+        "unique",
+        "user",
+        "using",
+        "variadic",
+        "when",
+        "where",
+        "window",
+        "with"
+      ]
+    },
+    {
+      "name": "typeFunctionKeywords",
+      "source": "  const typeFunctionKeywords = new Set(`authorization binary collation concurrently cross current_schema freeze full\n    ilike inner is isnull join left like natural notnull outer overlaps right similar tablesample verbose`.split(/\\s+/));",
+      "start": 881,
+      "end": 1119,
+      "sha256": "02ded24223157d231d4bf1572df400664dfa5ab9c37f568360febda862fe36bc",
+      "words": [
+        "authorization",
+        "binary",
+        "collation",
+        "concurrently",
+        "cross",
+        "current_schema",
+        "freeze",
+        "full",
+        "ilike",
+        "inner",
+        "is",
+        "isnull",
+        "join",
+        "left",
+        "like",
+        "natural",
+        "notnull",
+        "outer",
+        "overlaps",
+        "right",
+        "similar",
+        "tablesample",
+        "verbose"
+      ]
+    },
+    {
+      "name": "columnKeywords",
+      "source": "  const columnKeywords = new Set(`between bigint bit boolean char character coalesce dec decimal exists extract float\n    greatest grouping inout int integer interval json json_array json_arrayagg json_exists json_object json_objectagg\n    json_query json_scalar json_serialize json_table json_value least merge_action national nchar none normalize nullif\n    numeric out overlay position precision real row setof smallint substring time timestamp treat trim values varchar\n    xmlattributes xmlconcat xmlelement xmlexists xmlforest xmlnamespaces xmlparse xmlpi xmlroot xmlserialize xmltable`.split(/\\s+/));",
+      "start": 1120,
+      "end": 1727,
+      "sha256": "30a6e716047fcb6c0a255e3b60be058a43e5e2a12bc2403ffb0c97f92ffe8fd3",
+      "words": [
+        "between",
+        "bigint",
+        "bit",
+        "boolean",
+        "char",
+        "character",
+        "coalesce",
+        "dec",
+        "decimal",
+        "exists",
+        "extract",
+        "float",
+        "greatest",
+        "grouping",
+        "inout",
+        "int",
+        "integer",
+        "interval",
+        "json",
+        "json_array",
+        "json_arrayagg",
+        "json_exists",
+        "json_object",
+        "json_objectagg",
+        "json_query",
+        "json_scalar",
+        "json_serialize",
+        "json_table",
+        "json_value",
+        "least",
+        "merge_action",
+        "national",
+        "nchar",
+        "none",
+        "normalize",
+        "nullif",
+        "numeric",
+        "out",
+        "overlay",
+        "position",
+        "precision",
+        "real",
+        "row",
+        "setof",
+        "smallint",
+        "substring",
+        "time",
+        "timestamp",
+        "treat",
+        "trim",
+        "values",
+        "varchar",
+        "xmlattributes",
+        "xmlconcat",
+        "xmlelement",
+        "xmlexists",
+        "xmlforest",
+        "xmlnamespaces",
+        "xmlparse",
+        "xmlpi",
+        "xmlroot",
+        "xmlserialize",
+        "xmltable"
+      ]
+    },
+    {
+      "name": "explicitAliasOnly",
+      "source": "  const explicitAliasOnly = new Set(`array as char character create day except fetch filter for from grant group having\n    hour ignore intersect into isnull limit minute month notnull offset on order over overlaps precision respect returning\n    second to union varying where window with within without year`.split(/\\s+/));",
+      "start": 1728,
+      "end": 2052,
+      "sha256": "c9af2c406f46ae701812afb97332e38b173f42912cb57007f9d2ee396457b4f8",
+      "words": [
+        "array",
+        "as",
+        "char",
+        "character",
+        "create",
+        "day",
+        "except",
+        "fetch",
+        "filter",
+        "for",
+        "from",
+        "grant",
+        "group",
+        "having",
+        "hour",
+        "ignore",
+        "intersect",
+        "into",
+        "isnull",
+        "limit",
+        "minute",
+        "month",
+        "notnull",
+        "offset",
+        "on",
+        "order",
+        "over",
+        "overlaps",
+        "precision",
+        "respect",
+        "returning",
+        "second",
+        "to",
+        "union",
+        "varying",
+        "where",
+        "window",
+        "with",
+        "within",
+        "without",
+        "year"
+      ]
+    }
+  ],
+  "referenceInitializerSha256": "754e6d4f759d66d6455495c8c1aec5722d4f9f8514be09ec7898fa55833e5356",
+  "reviewedBindings": [
+    {
+      "kind": "action",
+      "start": 163,
+      "end": 220,
+      "expected_body": " return raw.replace(/[A-Z]/g, (c) => c.toLowerCase()); ",
+      "function_name": "hook_pg_bare",
+      "labels": [
+        "raw"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 258,
+      "end": 273,
+      "expected_body": " return '\"'; ",
+      "function_name": "hook_pg_double_quote",
+      "labels": []
+    },
+    {
+      "kind": "action",
+      "start": 289,
+      "end": 315,
+      "expected_body": " return value.join(\"\"); ",
+      "function_name": "hook_pg_quoted",
+      "labels": [
+        "value"
+      ]
+    },
+    {
+      "kind": "checked_positive_predicate",
+      "start": 373,
+      "end": 433,
+      "expected_body": " return !reserved.has(n) && !typeFunctionKeywords.has(n); ",
+      "function_name": "hook_identifier",
+      "labels": [
+        "n"
+      ],
+      "cost_label": "n"
+    },
+    {
+      "kind": "action",
+      "start": 434,
+      "end": 447,
+      "expected_body": " return n; ",
+      "function_name": "hook_return_n",
+      "labels": [
+        "n"
+      ]
+    },
+    {
+      "kind": "checked_positive_predicate",
+      "start": 568,
+      "end": 605,
+      "expected_body": " return !explicitAliasOnly.has(n); ",
+      "function_name": "hook_alias",
+      "labels": [
+        "n"
+      ],
+      "cost_label": "n"
+    },
+    {
+      "kind": "action",
+      "start": 606,
+      "end": 619,
+      "expected_body": " return n; ",
+      "function_name": "hook_return_n",
+      "labels": [
+        "n"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 681,
+      "end": 709,
+      "expected_body": " return [first, ...rest]; ",
+      "function_name": "hook_parts",
+      "labels": [
+        "first",
+        "rest"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 769,
+      "end": 797,
+      "expected_body": " return [first, ...rest]; ",
+      "function_name": "hook_parts",
+      "labels": [
+        "first",
+        "rest"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 862,
+      "end": 890,
+      "expected_body": " return [first, ...rest]; ",
+      "function_name": "hook_parts",
+      "labels": [
+        "first",
+        "rest"
+      ]
+    },
+    {
+      "kind": "checked_positive_predicate",
+      "start": 937,
+      "end": 991,
+      "expected_body": " return !reserved.has(v) && !columnKeywords.has(v); ",
+      "function_name": "hook_function",
+      "labels": [
+        "v"
+      ],
+      "cost_label": "v"
+    },
+    {
+      "kind": "action",
+      "start": 992,
+      "end": 1005,
+      "expected_body": " return v; ",
+      "function_name": "hook_return_v",
+      "labels": [
+        "v"
+      ]
+    },
+    {
+      "kind": "action",
+      "start": 1007,
+      "end": 1022,
+      "expected_body": " return [n]; ",
+      "function_name": "hook_single",
+      "labels": [
+        "n"
+      ]
+    }
+  ]
+}

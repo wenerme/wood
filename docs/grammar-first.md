@@ -502,3 +502,11 @@ capture/error/limit controls agree, all five consumer WASMs run, and
 45 existing no-flag generated outputs remain byte-identical. These
 measurements concern binary size, not runtime throughput or universal
 dead-code elimination.
+
+[PostgreSQL qualified-name lexical components](../tools/peg-wode-pg-qualified/README.md)
+add the five exact upstream starts using fifteen original rules and explicit
+keyword-class and action bindings. 4,660 independent Peggy cases verify
+acceptance, refusal, quoting, comments and ordered decoded UTF-16 parts;
+all previous lexical references and default no-flag generated source
+remain exact. Independent Native/WASM consumers execute without a PEG
+runtime dependency. This does not implement SQL statement parsing.

@@ -1,0 +1,22 @@
+namespace wood.examples.responses_tool_usage_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let image=wood.api.openai.responses.ImageToolUsage{
+        input_tokens:9007199254740993,
+        input_tokens_details:wood.api.openai.responses.ImageTokenDetails.new(9007199254740993,0),
+        output_tokens:0,total_tokens:9007199254740993,cached_tokens:.Clear,
+    }
+    let reply=wood.api.openai.responses.Response.new("fixture",[])
+    reply.tool_usage=.Set{value:wood.api.openai.responses.ToolUsage{image_gen:image,web_search:wood.api.openai.responses.WebSearchToolUsage.new(0)}}
+    let golden=r#"{"id":"fixture","object":"response","output":[],"tool_usage":{"image_gen":{"input_tokens":9007199254740993,"input_tokens_details":{"image_tokens":9007199254740993,"text_tokens":0},"output_tokens":0,"total_tokens":9007199254740993,"cached_tokens":null},"web_search":{"num_requests":0}}}"#
+    if reply.encode()?!=golden{return false}
+    let read=wood.api.openai.responses.Response.decode(golden)?
+    let .Set{value:reported}=read.tool_usage else{return false}
+    reported.image_gen.input_tokens==9007199254740993u64&&reported.image_gen.cached_tokens is .Clear&&reported.web_search.num_requests==0u64&&read.encode()?==golden
+}
+@export("wood_responses_tool_usage_probe")
+pub fn wood_responses_tool_usage_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Responses tool usage metadata probe" {assert probe()?}

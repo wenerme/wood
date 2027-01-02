@@ -71,6 +71,7 @@ priv fn preflight_coverage_branch(schema:std.json.Value,sp:str,depth:u64,mut bud
     // admitted root. Do not recursively walk reference graphs here:
     // even valid child-instance recursive schemas can contain cycles.
     lookup_cost(schema,"$$ref",mut budget)?
+    lookup_cost(schema,"$$dynamicRef",mut budget)?
     preflight_coverage_dependencies(schema,sp,depth,mut budget)?
     preflight_coverage_group(schema,sp,"allOf",depth,mut budget)?
 }
@@ -288,14 +289,16 @@ priv fn dependent_property_covered(root:std.json.Value,schema:std.json.Value,ins
 priv fn referenced_item_covered(root:std.json.Value,schema:std.json.Value,instance:std.json.Value,item:std.json.Value,index:u64,
     sp:str,ip:str,child_ip:str,depth:u64,mut budget:u64,
 )->bool fails {ValidationError} {
-    lookup_cost(schema,"$$ref",mut budget)?
-    if schema.get_view("$$ref") is .Some(raw) {
-        let path=coverage_path(sp,"$$ref",mut budget)?
-        let reference=parse_schema_reference(root,raw,path,depth+1u64,mut budget)?
-        let canonical=canonical_local_reference(root,move reference,path,depth+1u64,mut budget)?
-        let resolved_depth=depth+1u64
-        let target=resolve_reference_target(root,canonical,0u64,path,mut resolved_depth,mut budget)?
-        return branch_item_covered(root,target,instance,item,index,canonical.target_path,ip,child_ip,resolved_depth+1u64,mut budget)?
+    for keyword in ["$$ref","$$dynamicRef"] {
+        lookup_cost(schema,keyword,mut budget)?
+        if schema.get_view(keyword) is .Some(raw) {
+            let path=coverage_path(sp,keyword,mut budget)?
+            let reference=parse_reference_keyword(root,raw,path,keyword,depth+1u64,mut budget)?
+            let canonical=canonical_local_reference(root,move reference,path,depth+1u64,mut budget)?
+            let resolved_depth=depth+1u64
+            let target=resolve_reference_target(root,canonical,0u64,path,mut resolved_depth,mut budget)?
+            if branch_item_covered(root,target,instance,item,index,canonical.target_path,ip,child_ip,resolved_depth+1u64,mut budget)?{return true}
+        }
     }
     false
 }
@@ -303,14 +306,16 @@ priv fn referenced_item_covered(root:std.json.Value,schema:std.json.Value,instan
 priv fn referenced_property_covered(root:std.json.Value,schema:std.json.Value,instance:std.json.Value,name:str,
     sp:str,ip:str,depth:u64,mut budget:u64,
 )->bool fails {ValidationError} {
-    lookup_cost(schema,"$$ref",mut budget)?
-    if schema.get_view("$$ref") is .Some(raw) {
-        let path=coverage_path(sp,"$$ref",mut budget)?
-        let reference=parse_schema_reference(root,raw,path,depth+1u64,mut budget)?
-        let canonical=canonical_local_reference(root,move reference,path,depth+1u64,mut budget)?
-        let resolved_depth=depth+1u64
-        let target=resolve_reference_target(root,canonical,0u64,path,mut resolved_depth,mut budget)?
-        return branch_property_covered(root,target,instance,name,canonical.target_path,ip,resolved_depth+1u64,mut budget)?
+    for keyword in ["$$ref","$$dynamicRef"] {
+        lookup_cost(schema,keyword,mut budget)?
+        if schema.get_view(keyword) is .Some(raw) {
+            let path=coverage_path(sp,keyword,mut budget)?
+            let reference=parse_reference_keyword(root,raw,path,keyword,depth+1u64,mut budget)?
+            let canonical=canonical_local_reference(root,move reference,path,depth+1u64,mut budget)?
+            let resolved_depth=depth+1u64
+            let target=resolve_reference_target(root,canonical,0u64,path,mut resolved_depth,mut budget)?
+            if branch_property_covered(root,target,instance,name,canonical.target_path,ip,resolved_depth+1u64,mut budget)?{return true}
+        }
     }
     false
 }

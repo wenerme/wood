@@ -1,0 +1,53 @@
+namespace wood.api.openai.responses
+
+/// Returned aggregate tool usage as reported by the provider, independent of
+/// any per-call accounting. Cache/output breakdowns may be missing or null.
+/// No inference of unknown cache counts, summation, billing or media work.
+pub struct ImageToolUsage {
+    pub input_tokens:u64
+    pub input_tokens_details:ImageTokenDetails
+    pub output_tokens:u64
+    pub total_tokens:u64
+    pub cached_tokens:std.FieldPatch<u64> = .Unchanged
+    pub cached_tokens_details:std.FieldPatch<ImageCachedTokenDetails> = .Unchanged
+    pub output_tokens_details:std.FieldPatch<ImageTokenDetails> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+priv fn image_tool_usage_keys()->Vec<str>{
+    ["input_tokens","input_tokens_details","output_tokens","total_tokens","cached_tokens","cached_tokens_details","output_tokens_details"]
+}
+pub fn ImageToolUsage.from_value(v:std.json.Value)->ImageToolUsage fails {wood.api.wire.WireError}{
+    ImageToolUsage{
+        input_tokens:wood.api.wire.required_u64(v,"input_tokens")?,
+        input_tokens_details:ImageTokenDetails.from_value(wood.api.wire.required_kind(v,"input_tokens_details",.Object)?)?,
+        output_tokens:wood.api.wire.required_u64(v,"output_tokens")?,
+        total_tokens:wood.api.wire.required_u64(v,"total_tokens")?,
+        cached_tokens:wood.api.wire.field_u64(v,"cached_tokens")?,
+        cached_tokens_details:match read_shape(v,"cached_tokens_details",.Object)?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ImageCachedTokenDetails.from_value(value)?},
+        },
+        output_tokens_details:match read_shape(v,"output_tokens_details",.Object)?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ImageTokenDetails.from_value(value)?},
+        },
+        extensions:wood.api.wire.Extensions.from_object(v,image_tool_usage_keys())?,
+    }
+}
+pub fn ImageToolUsage.to_value(v:ImageToolUsage)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("input_tokens",count_json(v.input_tokens))
+    b.push("input_tokens_details",v.input_tokens_details.to_value()?)
+    b.push("output_tokens",count_json(v.output_tokens))
+    b.push("total_tokens",count_json(v.total_tokens))
+    emit_count(mut b,"cached_tokens",v.cached_tokens)
+    match v.cached_tokens_details{
+        .Unchanged=>{},.Clear=>{b.push("cached_tokens_details",.Null)},.Set{value}=>{b.push("cached_tokens_details",value.to_value()?)},
+    }
+    match v.output_tokens_details{
+        .Unchanged=>{},.Clear=>{b.push("output_tokens_details",.Null)},.Set{value}=>{b.push("output_tokens_details",value.to_value()?)},
+    }
+    v.extensions.merge(b.finish(),image_tool_usage_keys())?
+}
+pub fn ImageToolUsage.decode(v:str)->ImageToolUsage fails {std.json.Bad,wood.api.wire.WireError}{
+    ImageToolUsage.from_value(wood.api.wire.parse_object(v)?)?
+}
+pub fn ImageToolUsage.encode(v:ImageToolUsage)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

@@ -1,0 +1,20 @@
+namespace wood.examples.postgres_qualified
+
+priv fn smoke()->bool fails {wood.lang.postgres.lex.Error}{
+    if wood.lang.postgres.lex.parse_qualified("SELECT",.Identifier)?.is_some(){return false}
+    if wood.lang.postgres.lex.parse_qualified("BINARY",.Function)?.is_none(){return false}
+    if wood.lang.postgres.lex.parse_qualified("BINARY.fn",.Function)?.is_some(){return false}
+    let .Some(alias)=wood.lang.postgres.lex.parse_qualified("AS/* c */FROM",.TargetAlias)? else{return false}
+    if alias.utf16()!=[[102u16,114u16,111u16,109u16]]{return false}
+    let .Some(path)=wood.lang.postgres.lex.parse_qualified("A. /* c */ SELECT.\"X.Y\"",.Relation)? else{return false}
+    if path.utf16()!=[[97u16],[115u16,101u16,108u16,101u16,99u16,116u16],[88u16,46u16,89u16]]{return false}
+    if wood.lang.postgres.lex.parse_qualified("a.b.c.d",.Relation)?.is_some(){return false}
+    if wood.lang.postgres.lex.parse_qualified("a.b.c.d",.Column)?.is_none(){return false}
+    let low=wood.lang.postgres.lex.Limits{max_steps:0,max_depth:256,max_input_units:1048576}
+    let refused:Result<Option<wood.lang.postgres.lex.QualifiedName>,wood.lang.postgres.lex.Error> =try wood.lang.postgres.lex.parse_qualified_units_with([65u16],.Identifier,low)
+    refused is .Err(.StepLimit)
+}
+@export("wood_postgres_qualified_smoke")
+pub fn wood_postgres_qualified_smoke()->u32{let result:Option<bool> =try smoke();if result==.Some(true){1u32}else{0u32}}
+pub fn main()->u8{let result:Option<bool> =try smoke();if result==.Some(true){0u8}else{1u8}}
+test "independent PostgreSQL semantic name path consumer"{assert smoke()?}
