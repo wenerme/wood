@@ -7,7 +7,7 @@ assert(!preflightOnly||mode==="js"||mode==="wasm");
 const hash=x=>require("node:crypto").createHash("sha256").update(x).digest("hex");
 const corpus=JSON.parse(fs.readFileSync(corpusFile,"utf8"));
 assert.equal(corpus.peggy,"5.1.1");
-const suite=corpusFile.match(/(string|logic|boundary|search-full|search-grammar|miniquery-value)-corpus\.json$/)?.[1];
+const suite=corpusFile.match(/(string|logic|boundary|search-full|search-grammar|miniquery-value|miniquery-main)-corpus\.json$/)?.[1];
 const specs={
  string:{base:475,accepted:283,sha:"27797e169534a9511aa553f87102ead964ca17b509ca70aaa35adcef21e61463"},
  logic:{base:184,accepted:57,sha:"bd61138a7032b998a6e1c08709b7f63c1f0ef37fae4ea696326c583730234060"},
@@ -20,18 +20,22 @@ const specs={
    corpus:"aea817a131e2f0238ad82abd78f9b1002123f6e2867410bf310e7f8c023130a2"},
  "miniquery-value":{base:481,accepted:227,sha:"5b29e1753b89afcb4d3c17ce30bf07068aab7bc336801d22a88ef2492f52b465",
    init:"63f49161face8e438689cb0166cd8787271b1d0245f50ccd2845cd93ff21d843",
-   corpus:"8d3fb32b0a426767cdd585e4cbb3d21f10482a40e9cdaa0402eeeb2fdbfc86b3"}
+   corpus:"8d3fb32b0a426767cdd585e4cbb3d21f10482a40e9cdaa0402eeeb2fdbfc86b3"},
+ "miniquery-main":{base:283,accepted:242,sha:"278babe271262218ab43b8af98f89db77285fe09179163b75de6e6774e4e37ff",
+   init:"4d5aa863c6f5251d9b1b9ab14fb2867b665efe8169083ce8dc286b1b609c822d",
+   corpus:"6fa80e4a863950882d18c3ec2b8d2ff0d34cdef559a5e71e54d2d4b103aaed36",
+   normalizer:"8e654fe04ed688409cc228975209f45a6e904133bbe49d676c2c92bda02f7a83"}
 };
 const spec=specs[suite];assert(spec);
 if(spec.corpus)assert.equal(hash(fs.readFileSync(corpusFile)),spec.corpus);
-const all=corpus.cases.map(c=>({...c,text:String.fromCharCode(...c.units),startRule:suite==="miniquery-value"&&c.start===0?undefined:corpus.allowedStarts[c.start]}));
+const all=corpus.cases.map(c=>({...c,text:String.fromCharCode(...c.units),startRule:(suite==="miniquery-value"||suite==="miniquery-main")&&c.start===0?undefined:corpus.allowedStarts[c.start]}));
 const base=all.slice(0,spec.base),extended=all.slice(spec.base);
 assert.equal(base.length,spec.base);assert.equal(base.filter(c=>c.accepted).length,spec.accepted);
-assert.equal(extended.length,suite==="string"||suite==="search-grammar"?18:0);
+assert.equal(extended.length,suite==="string"||suite==="search-grammar"||suite==="miniquery-main"?18:0);
 const threshold=suite==="string"?3:8;
 const groups=[base,base.filter(c=>c.accepted),base.filter(c=>!c.accepted),
   base.filter(c=>c.units.length<=threshold),base.filter(c=>c.units.length>threshold)];
-if(extended.length&&suite!=="search-grammar")groups.push(extended.filter(c=>c.accepted),extended.filter(c=>!c.accepted));
+if(extended.length&&suite!=="search-grammar"&&suite!=="miniquery-main")groups.push(extended.filter(c=>c.accepted),extended.filter(c=>!c.accepted));
 if(suite==="search-full"||suite==="search-grammar"){
   const main=base.filter(c=>c.start===0), goldens=corpus.upstreamGoldens.indices;
   const expectedGoldens=suite==="search-grammar"?75:30;
@@ -53,7 +57,27 @@ if(suite==="miniquery-value"){
   assert.deepEqual(corpus.allowedStarts,["Value","ref","name"]);
   groups.push(...[0,1,2].map(start=>base.filter(c=>c.start===start)));
 }
+let mainNormalize;
+if(suite==="miniquery-main"){
+  assert.deepEqual(corpus.allowedStarts,["Main"]);
+  assert(all.every(c=>c.start===0));
+  const goldens=corpus.upstreamGoldens.indices;
+  assert.equal(goldens.length,48);
+  assert.equal(new Set(goldens).size,48);
+  assert(goldens.every(i=>base[i]&&base[i].accepted));
+  groups.push([...goldens].sort((a,b)=>a-b).map(i=>base[i]));
+  for(const category of ["realistic_main","long_accepted","late_rejected"]){
+    const group=extended.filter(c=>c.benchmarkGroup===category);
+    assert.equal(group.length,6);
+    assert(group.every(c=>c.accepted===(category!=="late_rejected")));
+    groups.push(group);
+  }
+  const helper=require("node:path").join(__dirname,"miniquery-main-normalize.cjs");
+  assert.equal(hash(fs.readFileSync(helper)),spec.normalizer);
+  mainNormalize=require(helper).normalize;
+}
 function normalize(v,validate=true){
+  if(suite==="miniquery-main")return mainNormalize(v,validate);
   if(suite==="miniquery-value"){
     // Same normalized values as the reviewed exact original/closure oracle.
     // Preserve binary64 bits even for -0 and overflow; no JSON float coercion.
@@ -185,11 +209,12 @@ if(mode==="js"){
     assert.equal(hash(grammar),spec.sha);
     if(spec.init){
       const init=fs.readFileSync(require("node:path").join(require("node:path").dirname(grammarFile),"reference_init.peggy"),"utf8");
-      assert.equal(hash(init),spec.init);grammar=init+(suite==="miniquery-value"?"\n":"")+grammar;
+      assert.equal(hash(init),spec.init);grammar=init+((suite==="miniquery-value"||suite==="miniquery-main")?"\n":"")+grammar;
     }
     const ast=peggy.parser.parse(grammar);
     const permitted=new Set(["named","action","semantic_and","semantic_not","choice","sequence","literal","class","rule_ref","group","labeled","text","any","simple_and","simple_not","optional","zero_or_more","one_or_more","repeated"]);
-    if(suite==="miniquery-value"){assert.equal(ast.initializer,null);assert(ast.topLevelInitializer);}
+    if(suite==="miniquery-main"){assert(ast.initializer&&ast.topLevelInitializer);assert.equal(ast.rules.length,45);}
+    else if(suite==="miniquery-value"){assert.equal(ast.initializer,null);assert(ast.topLevelInitializer);}
     else{assert.equal(Boolean(ast.initializer),Boolean(spec.init));assert.equal(ast.topLevelInitializer,null);}
     assert.equal(ast.imports.length,0);
     function check(expr){

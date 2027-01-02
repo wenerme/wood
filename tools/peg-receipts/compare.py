@@ -21,6 +21,7 @@ SCOPES = {
     "exact normalized Wode Search boolean/keyword subset capture; same structural checksum; rejected JS exceptions vs Blood None; ComparisonExpr reduced to KeywordExpr; no full MiniQuery parity": "kernel-wode",
     "exact normalized Wode Search full rule closure capture; same structural checksum incl IEEE f64 words; rejected JS exceptions vs Blood None; no parseSearch wrapper or wider MiniQuery dialect parity": "kernel-wode",
     "exact normalized Wode MiniQuery Value 14-rule closure capture; same structural checksum incl IEEE f64 words and bool tags; rejected JS exceptions vs Blood None; no full MiniQuery parity": "kernel-wode",
+    "exact normalized Wode MiniQuery Main 45-rule closure capture; same structural checksum incl IEEE f64 words and missing CASE else; rejected JS exceptions vs Blood None; no full 53-rule grammar or production typed AST timing": "kernel-wode",
     "action-free same-result capture subset, exact recursive preflight; parse + value traversal checksum; negative cases still JS SyntaxError vs Blood None": "kernel-capture-legacy",
     "recognition-only action-free subset; Peggy returns values/throws SyntaxError; Blood native/WASM bounded bool recognition": "kernel-recognition-legacy",
     "one-query Blood capture + deterministic tagged JSON via explicit wasm ABI; allocation/copy/free and JS decode/checksum included": "host-fresh",
@@ -136,7 +137,7 @@ def corpus_groups(corpus, scope, receipt):
         threshold = 3 if receipt["suite"] == "wode-string" else 8
         groups["short_base"] = [c for c in base if len(c["units"]) <= threshold]
         groups["long_base"] = [c for c in base if len(c["units"]) > threshold]
-        if extended and receipt["suite"] != "wode-search-grammar":
+        if extended and receipt["suite"] not in ("wode-search-grammar","wode-miniquery-main"):
             groups["extended_accepted"] = partition(extended, True)
             groups["extended_rejected"] = partition(extended, False)
         if receipt["suite"] in ("wode-search-full", "wode-search-grammar"):
@@ -165,6 +166,28 @@ def corpus_groups(corpus, scope, receipt):
                     require(all(c["accepted"] == (category != "late_rejected") for c in group), f"{category} acceptance")
                     require(all(c["start"] == 0 if category == "realistic_main" else c["start"] in (17,29) for c in group), f"{category} start rules")
                     groups[category] = group
+        if receipt["suite"]=="wode-miniquery-main":
+            equal(len(base),283,"MiniQuery Main corpus count")
+            equal(len(groups["accepted_only"]),242,"MiniQuery Main accepted count")
+            equal(starts,["Main"],"MiniQuery Main start rules")
+            require(all(c["start"]==0 for c in cases),"MiniQuery Main default start")
+            equal(len(extended),18,"MiniQuery Main extensions")
+            equal(receipt["benchmark_only_extension_count"],18,"MiniQuery Main receipt extension count")
+            equal(receipt["admitted_corpus_sha256"],corpus["admittedCorpusSha256"],"MiniQuery Main admitted corpus digest")
+            equal(receipt["upstream_goldens"],corpus["upstreamGoldens"],"MiniQuery Main upstream goldens")
+            goldens=corpus["upstreamGoldens"]
+            indices=goldens["indices"]
+            equal(goldens["count"],48,"MiniQuery Main golden count")
+            require(len(indices)==len(set(indices))==48 and all(type(i) is int and 0<=i<len(base) for i in indices),"MiniQuery Main golden indices")
+            require(all(base[i]["accepted"] for i in indices),"MiniQuery Main golden acceptance")
+            equal(goldens["sourceCommit"],"52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d","MiniQuery Main source commit")
+            groups["upstream_goldens"]=[base[i] for i in sorted(indices)]
+            for category in ("realistic_main","long_accepted","late_rejected"):
+                group=[c for c in extended if c["benchmarkGroup"]==category]
+                equal(len(group),6,"MiniQuery Main "+category+" count")
+                require(all(c["accepted"]==(category!="late_rejected") for c in group),"MiniQuery Main "+category+" acceptance")
+                groups[category]=group
+            equal(receipt["start_rule_counts"],[{"start":"Main","accepted":242,"rejected":41}],"MiniQuery Main start rule inventory")
         if receipt["suite"]=="wode-miniquery-value":
             equal(len(base),481,"MiniQuery Value corpus count")
             equal(len(groups["accepted_only"]),227,"MiniQuery Value accepted count")
@@ -274,7 +297,12 @@ def kernel_rows(receipt, scope, counts, sums):
                 equal({s["rounds"] for s in selected}, {summary["rounds"]}, "summary rounds")
                 check_summary(value, summary, style="kernel")
                 rows.append({"pass": i, "engine": label, "group": group, "order": run.get("order"), **value})
-    if receipt.get("suite") in ("wode-search-grammar","wode-miniquery-value"):
+    if receipt.get("suite")=="wode-miniquery-main":
+        equal(len(passes),2,"MiniQuery Main counterbalanced pass count")
+        order=["native","node/js","node/wasm"]+(["bun/js","bun/wasm"] if receipt.get("bun_requested") else [])
+        equal(passes[0]["order"],order,"MiniQuery Main forward order")
+        equal(passes[1]["order"],list(reversed(order)),"MiniQuery Main reverse order")
+    if receipt.get("suite") in ("wode-search-grammar","wode-miniquery-value","wode-miniquery-main"):
         ready=receipt["before_timing_preflight"]
         expected={"native","node/js","node/wasm"} | ({"bun/js","bun/wasm"} if receipt.get("bun_requested") else set())
         equal(set(ready),expected,"Wode exact pre-timing engine coverage")
@@ -383,12 +411,14 @@ def inspect(receipt_path, corpus_path, grammar_path=None, bindings_path=None):
         required |= {"wasm_sha256", "fresh_source_sha256", "workspace_source_sha256"}
     if scope == "kernel-wode":
         required |= {"bindings_sha256", "expected_source_sha256", "oracle_source_sha256"}
-        if receipt.get("suite")=="wode-miniquery-value":
+        if receipt.get("suite") in ("wode-miniquery-value","wode-miniquery-main"):
             required |= {"reference_init_sha256","hooks_sha256","oracle_test_source_sha256",
                          "generated_kernel_sha256","generated_native_sha256"}
             equal(receipt["generator_benchmark"],"not executed; exact previously admitted generated source hash","MiniQuery Value generator scope")
             equal(receipt["blood_generation_process_wall_ns"],[],"MiniQuery Value generator timings")
             equal(receipt["build_wall_ns"]["generator_release"],None,"MiniQuery Value generator compile timing")
+        if receipt.get("suite")=="wode-miniquery-main":
+            required |= {"admitted_corpus_sha256","admitted_oracle_source_sha256","main_normalizer_sha256"}
     require(required <= hashes.keys(), f"missing hashes: {sorted(required - hashes.keys())}")
     for supplied, field in [(grammar_path, "grammar_sha256"), (bindings_path, "bindings_sha256")]:
         if supplied is not None:

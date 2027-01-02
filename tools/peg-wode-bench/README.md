@@ -457,3 +457,78 @@ host transfer, startup and end-to-end UI operations. No full MiniQuery
 or universal PEG speedup is asserted. The actual measured source was
 base `f6bd165` with the exact reviewed benchmark harness overlay;
 receipt provenance records the dirty base and individual source hashes.
+
+## MiniQuery default Main closure benchmark (opt-in)
+
+The `wode-miniquery-main` suite measures the exact 45-rule default Main
+closure of the pinned Wode MiniQuery grammar. The base is all 283 Main
+rows from the independently verified Main/QueryExpr fixture: 242 accepted
+and 41 rejected, including 48 original Wode test inputs. QueryExpr is not
+separately timed because both wrappers have identical expected captures;
+the actual Blood preflight continues to verify both. The benchmark
+adds 18 independent original-vs-exact-closure extension inputs only:
+six realistic composite expressions, six long accepted expressions,
+and six corresponding late-rejected expressions. These extensions are
+not included in the base/mixed group or the 48 upstream goldens.
+
+For each base and extension input, the original upstream Peggy parser
+and extracted closure produce exactly equal raw ASTs (or both reject),
+then the normalized representation is compared against the independent
+previously admitted fixture for every base input. Every timed artifact
+must pass exact capture/resource preflight and per-group checksums before
+an external quiet timing window opens. Source admission pins all inputs,
+including the original/reference provenance, expected Blood fixture,
+trusted hooks, generated parser, benchmark oracle and normalizer.
+
+The exact benchmark corpus SHA256 is
+`6fa80e4a863950882d18c3ec2b8d2ff0d34cdef559a5e71e54d2d4b103aaed36`.
+
+| Group | Cases | Structural checksum per round |
+|---|---:|---:|
+| mixed | 283 | 5563966 |
+| accepted_only | 242 | 5562695 |
+| rejected_only | 41 | 1271 |
+| short_base (≤8 UTF-16 units) | 94 | 1623249 |
+| long_base (>8 UTF-16 units) | 189 | 3940717 |
+| upstream_goldens | 48 | 1093082 |
+| realistic_main | 6 | 318186 |
+| long_accepted | 6 | 3690214 |
+| late_rejected | 6 | 186 |
+
+This measures parser execution and equivalent semantic captures plus
+structural checksums. JS materializes the normalized tagged result before
+checksum traversal; the Blood hooks directly return that representation.
+It is not an isolated bare-recognition or unmodified JS AST latency test.
+WASM measures internal guest-kernel throughput, not per-query host bridge
+or JSON transfer, startup, browser end-to-end latency, or the future public
+typed AST. Rejected JS exceptions and Blood None are different mechanisms;
+report accepted-only separately. Do not extrapolate to all 53 rules,
+evaluation or parsing other languages. The prior Value/Search receipts
+and the default historical `--suite all` remain unchanged.
+
+Using a checkout containing the pinned Wode revision and the optional
+Peggy 5.1.1 reference dependency:
+
+```sh
+python tools/peg-wode-bench/bench.py --suite wode-miniquery-main \
+  --wode "$WODE" --verify-inputs --bun bun
+python tools/peg-wode-bench/bench.py --suite wode-miniquery-main \
+  --wode "$WODE" --prepare-sources-only --scratch /tmp/main-sources
+```
+
+Provide `PEGGY_MODULE` as the absolute path to the pinned Peggy module.
+These commands have been verified with Node 24.24.0 and Bun 1.4.5,
+and produce no timed samples or Blood builds. To measure, prepare fresh
+scratch/output directories and an initially absent pause marker:
+
+```sh
+python tools/peg-wode-bench/bench.py --suite wode-miniquery-main \
+  --wode "$WODE" --scratch /tmp/main-bench --output /tmp/main-receipts \
+  --pause-file /tmp/main-release --blood blood --bun bun
+```
+
+Release the marker only after exact preflights complete and competing
+compiler jobs have stopped. Two counterbalanced passes retain seven
+raw samples per engine/group; the strict comparator rejects missing
+or incorrectly ordered passes. There is no Main performance claim until
+both passes complete and the receipt has been independently checked.

@@ -133,6 +133,27 @@ class ReceiptTests(unittest.TestCase):
         with self.assertRaisesRegex(tool.Invalid,"start rule inventory"):
             tool.corpus_groups(corpus,"kernel-wode",receipt)
 
+    def test_miniquery_main_exact_corpus_contract(self):
+        corpus,digest=tool.read(path("peg-wode-bench","miniquery-main-corpus.json"))
+        self.assertEqual(digest,"6fa80e4a863950882d18c3ec2b8d2ff0d34cdef559a5e71e54d2d4b103aaed36")
+        receipt={"suite":"wode-miniquery-main","start_rule_counts":[{"start":"Main","accepted":242,"rejected":41}],
+                 "benchmark_only_extension_count":18,"upstream_goldens":corpus["upstreamGoldens"],
+                 "admitted_corpus_sha256":corpus["admittedCorpusSha256"]}
+        _,counts,sums=tool.corpus_groups(corpus,"kernel-wode",receipt)
+        self.assertEqual(list(counts),["mixed","accepted_only","rejected_only","short_base","long_base","upstream_goldens",
+                                      "realistic_main","long_accepted","late_rejected"])
+        self.assertEqual(list(counts.values()),[283,242,41,94,189,48,6,6,6])
+        self.assertEqual(list(sums.values()),[5563966,5562695,1271,1623249,3940717,1093082,318186,3690214,186])
+        bad=copy.deepcopy(receipt);bad["benchmark_only_extension_count"]=17
+        with self.assertRaisesRegex(tool.Invalid,"extension count"):
+            tool.corpus_groups(corpus,"kernel-wode",bad)
+        bad=copy.deepcopy(receipt);bad["admitted_corpus_sha256"]="f"*64
+        with self.assertRaisesRegex(tool.Invalid,"admitted corpus digest"):
+            tool.corpus_groups(corpus,"kernel-wode",bad)
+        bad=copy.deepcopy(corpus);bad["cases"][-1]["benchmarkGroup"]="long_accepted"
+        with self.assertRaisesRegex(tool.Invalid,"long_accepted count"):
+            tool.corpus_groups(bad,"kernel-wode",receipt)
+
     def test_wode_origin_and_bindings(self):
         for suite in ("string", "logic", "boundary", "search-grammar"):
             d = "peg-wode-" + suite
