@@ -1,0 +1,259 @@
+namespace wood.examples.miniquery_public_profile
+// Separate domains and timing denominators; no evaluator work in lower-only
+// or parser timing. Prepared ASTs and strict formatter classification are
+// established before any measurement.
+priv struct PreparedPredicate{
+    ast:wood.lang.miniquery.ast.Expr
+    expected:u64
+    supported:bool
+}
+priv struct PreparedFormat{
+    ast:wood.lang.miniquery.ast.Expr
+    expected:u64
+    status:u8
+}
+priv struct PreparedParse{
+    row:wood.lang.miniquery.PublicProfileInput
+    source:Option<str>
+}
+priv fn text_sum(units:Vec<u16>)->u64{
+    let sum=11u64+units.len()
+    for x in units{sum=sum+x.to_u64()}
+    sum
+}
+priv fn prepare_predicates()->Option<Vec<PreparedPredicate>>{
+    let results=Vec.new<PreparedPredicate>()
+    let rows=pp_rows()
+    for i in 0u64..pp_predicates_groups(){for c in pp_predicates(i){
+        let ast:Result<wood.lang.miniquery.ast.Expr,wood.lang.miniquery.AstParseError> =try wood.lang.miniquery.parse_ast(c.source)
+        let .Ok{value:a}=ast else{return .None}
+        let lowered:Result<wood.query.expr.Expr,wood.lang.miniquery.LowerError> =try wood.lang.miniquery.lower_predicate(a)
+        let .Ok{value:p}=lowered else{return .None}
+        // Existing independent pinned Wode canonical predicate semantics,
+        // including intentional BETWEEN and <> normalization, before timing.
+        let canonical:Option<str> =try wood.lang.miniquery.format(p)
+        if canonical!=.Some(c.canonical.clone()){return .None}
+        let compiled:Option<wood.query.eval.Predicate> =try wood.query.eval.compile(p)
+        let .Some(predicate)=compiled else{return .None}
+        let actual=""
+        for text in rows{
+            let row:Option<std.json.Value> =try std.json.Value.parse(text)
+            let .Some(value)=row else{return .None}
+            let outcome=try predicate.evaluate(value)
+            actual.push(match outcome{.Ok(v)=>match v{.True=>"T",.False=>"F",.Unknown=>"U"},.Err(_)=>"E"})
+        }
+        if actual!=c.outcomes{return .None}
+        let expected=wood.lang.miniquery.public_profile_lowered_checksum(p)
+        results.push(PreparedPredicate{ast:move a,expected,supported:true})
+    }}
+    for c in pp_unsupported(){
+        let ast:Result<wood.lang.miniquery.ast.Expr,wood.lang.miniquery.AstParseError> =try wood.lang.miniquery.parse_ast(c)
+        let .Ok{value:a}=ast else{return .None}
+        let r:Result<wood.query.expr.Expr,wood.lang.miniquery.LowerError> =try wood.lang.miniquery.lower_predicate(a)
+        if !(r is .Err{error:.Unsupported{..}}){return .None}
+        results.push(PreparedPredicate{ast:move a,expected:31u64,supported:false})
+    }
+    for c in pp_invalid(){
+        let r:Result<wood.lang.miniquery.ast.Expr,wood.lang.miniquery.AstParseError> =try wood.lang.miniquery.parse_ast(c)
+        if !(r is .Err{error:.NoMatch}){return .None}
+    }
+    .Some(move results)
+}
+priv fn prepare_format()->Option<Vec<PreparedFormat>>{
+    let results=Vec.new<PreparedFormat>()
+    for i in 0u64..pp_formatter_groups(){for c in pp_formatter(i){
+        let ast:Result<wood.lang.miniquery.ast.Expr,wood.lang.miniquery.AstParseError> =try wood.lang.miniquery.parse_ast_units(c.units,wood.lang.miniquery.AstLimits.defaults())
+        let .Ok{value:a}=ast else{return .None}
+        let out:Result<wood.lang.miniquery.ast.Text,wood.lang.miniquery.AstFormatError> =try wood.lang.miniquery.format_ast_units(a)
+        if c.status==1u8{
+            if !(out is .Err{error:.NonFiniteNumber}){return .None}
+            results.push(PreparedFormat{ast:move a,expected:31u64,status:1u8})
+        }else{
+            match out{
+                .Ok{value}=>{
+                    if value.utf16()!=c.expected{return .None}
+                    results.push(PreparedFormat{ast:move a,expected:text_sum(c.expected),status:0u8})
+                },
+                .Err{error:.VerificationLimit}=>{
+                    if !wood.lang.miniquery.public_profile_formatter_verification_refusal(a,c.expected){return .None}
+                    results.push(PreparedFormat{ast:move a,expected:31u64,status:2u8})
+                },
+                _=>return .None,
+            }
+        }
+    }}
+    .Some(move results)
+}
+priv fn prepare_parse(group:u32)->Vec<PreparedParse>{
+    let results=Vec.new<PreparedParse>()
+    for c in wood.lang.miniquery.public_profile_inputs(group){
+        let source:Option<str> =try std.utf16.utf16_to_utf8_strict(c.units)
+        results.push(PreparedParse{row:c.clone(),source:move source})
+    }
+    move results
+}
+priv fn parse_expected(rows:Vec<PreparedParse>,mode:u32)->u64{
+    let sum=0u64
+    for c in rows{
+        sum=sum+if mode<3u32{if c.row.accepted{1u64}else{0u64}}else{c.row.checksum}
+    }
+    sum
+}
+priv fn parse_once(c:PreparedParse,mode:u32)->Option<u64>{
+    if mode==0u32||mode==1u32{
+        let r:Result<bool,wood.lang.miniquery.AstParseError> =if mode==0u32{try wood.lang.miniquery.public_profile_recognize(c.row.units)}else{try wood.lang.miniquery.public_profile_capture_presence(c.row.units)}
+        let .Ok{value}=r else{return .None}
+        if value!=c.row.accepted{return .None}
+        return .Some(if value{1u64}else{0u64})
+    }
+    if mode==3u32{
+        let r:Result<u64,wood.lang.miniquery.AstParseError> =try wood.lang.miniquery.public_profile_capture_checksum(c.row.units)
+        let .Ok{value}=r else{return .None}
+        if value!=c.row.checksum{return .None}
+        return .Some(value)
+    }
+    let r:Result<wood.lang.miniquery.ast.Expr,wood.lang.miniquery.AstParseError> =if mode==5u32{
+        let .Some(source)=c.source else{return .None}
+        try wood.lang.miniquery.parse_ast(source)
+    }else{try wood.lang.miniquery.parse_ast_units(c.row.units,wood.lang.miniquery.AstLimits.defaults())}
+    if !c.row.accepted{
+        if !(r is .Err{error:.NoMatch}){return .None}
+        return .Some(if mode==2u32{0u64}else{31u64})
+    }
+    let .Ok{value}=r else{return .None}
+    if mode==2u32{return .Some(1u64)}
+    let sum=wood.lang.miniquery.public_profile_typed_checksum(value)
+    if sum!=c.row.checksum{return .None}
+    .Some(sum)
+}
+priv fn parse_run(rounds:u32,rows:Vec<PreparedParse>,mode:u32)->u64{
+    let sum=0u64
+    for _ in 0u32..rounds{for c in rows{
+        let .Some(n)=parse_once(c,mode) else{return 18446744073709551615u64}
+        sum=sum+n
+    }}
+    sum
+}
+priv fn lower_run(rounds:u32,rows:Vec<PreparedPredicate>)->u64{
+    let sum=0u64
+    for _ in 0u32..rounds{for c in rows{
+        let r:Result<wood.query.expr.Expr,wood.lang.miniquery.LowerError> =try wood.lang.miniquery.lower_predicate(c.ast)
+        if c.supported{
+            let .Ok{value}=r else{return 18446744073709551615u64}
+            let n=wood.lang.miniquery.public_profile_lowered_checksum(value)
+            if n!=c.expected{return 18446744073709551615u64};sum=sum+n
+        }else{
+            if !(r is .Err{error:.Unsupported{..}}){return 18446744073709551615u64}
+            sum=sum+31u64
+        }
+    }}
+    sum
+}
+priv fn format_run(rounds:u32,rows:Vec<PreparedFormat>)->u64{
+    let sum=0u64
+    for _ in 0u32..rounds{for c in rows{
+        let r:Result<u64,wood.lang.miniquery.AstFormatError> =try wood.lang.miniquery.public_profile_format_checksum(c.ast)
+        if c.status==0u8{
+            let .Ok{value}=r else{return 18446744073709551615u64}
+            if value!=c.expected{return 18446744073709551615u64};sum=sum+value
+        }else{
+            if c.status==1u8&&!(r is .Err{error:.NonFiniteNumber}){return 18446744073709551615u64}
+            if c.status==2u8&&!(r is .Err{error:.VerificationLimit}){return 18446744073709551615u64}
+            sum=sum+31u64
+        }
+    }}
+    sum
+}
+priv fn emit(kind:str,group:u32,mode:u32,count:u64,rounds:u32,ns:u64,sample:u32) needs {std.sys.Stdio} fails {std.sys.IoError}{
+    let g=std.text.show(group);let m=std.text.show(mode);let c=std.text.show(count);let r=std.text.show(rounds);let n=std.text.show(ns);let i=std.text.show(sample)
+    std.sys.Stdio.write_out("{\"kind\":\"$kind\",\"group\":$g,\"mode\":$m,\"cases\":$c,\"rounds\":$r,\"elapsed_ns\":$n,\"sample\":$i}\n")?
+}
+priv fn parse_samples(group:u32,mode:u32,rows:Vec<PreparedParse>)->bool needs {std.sys.Clock,std.sys.Stdio} fails {std.sys.IoError}{
+    if rows.len()==0u64{return false}
+    let expected=parse_expected(rows,mode)
+    let rounds=1u32
+    while true{
+        let start=std.sys.Clock.now();let v=parse_run(rounds,rows,mode);let t=std.sys.Clock.now()-start
+        let start2=std.sys.Clock.now();let v2=parse_run(rounds,rows,mode);let t2=std.sys.Clock.now()-start2
+        if v!=expected*rounds.to_u64()||v2!=v{return false}
+        if (t>=100000000u64&&t2>=100000000u64)||rounds>=65536u32{break}
+        rounds=rounds*2u32
+    }
+    for i in 0u32..9u32{
+        let start=std.sys.Clock.now();let v=parse_run(rounds,rows,mode);let t=std.sys.Clock.now()-start
+        if v!=expected*rounds.to_u64(){return false}
+        if i>=2u32{emit("parse",group,mode,rows.len(),rounds,t,i-2u32)?}
+    }
+    true
+}
+priv fn lower_samples(rows:Vec<PreparedPredicate>,group:u32)->bool needs {std.sys.Clock,std.sys.Stdio} fails {std.sys.IoError}{
+    if rows.len()==0u64{return false}
+    let expected=0u64;for c in rows{expected=expected+c.expected}
+    let rounds=1u32
+    while true{
+        let start=std.sys.Clock.now();let v=lower_run(rounds,rows);let t=std.sys.Clock.now()-start
+        let start2=std.sys.Clock.now();let v2=lower_run(rounds,rows);let t2=std.sys.Clock.now()-start2
+        if v!=expected*rounds.to_u64()||v2!=v{return false}
+        if (t>=100000000u64&&t2>=100000000u64)||rounds>=65536u32{break}
+        rounds=rounds*2u32
+    }
+    for i in 0u32..9u32{
+        let start=std.sys.Clock.now();let v=lower_run(rounds,rows);let t=std.sys.Clock.now()-start
+        if v!=expected*rounds.to_u64(){return false}
+        if i>=2u32{emit("lower",group,0u32,rows.len(),rounds,t,i-2u32)?}
+    }
+    true
+}
+priv fn format_samples(rows:Vec<PreparedFormat>,group:u32)->bool needs {std.sys.Clock,std.sys.Stdio} fails {std.sys.IoError}{
+    if rows.len()==0u64{return true}
+    let expected=0u64;for c in rows{expected=expected+c.expected}
+    let rounds=1u32
+    while true{
+        let start=std.sys.Clock.now();let v=format_run(rounds,rows);let t=std.sys.Clock.now()-start
+        let start2=std.sys.Clock.now();let v2=format_run(rounds,rows);let t2=std.sys.Clock.now()-start2
+        if v!=expected*rounds.to_u64()||v2!=v{return false}
+        if (t>=100000000u64&&t2>=100000000u64)||rounds>=65536u32{break}
+        rounds=rounds*2u32
+    }
+    for i in 0u32..9u32{
+        let start=std.sys.Clock.now();let v=format_run(rounds,rows);let t=std.sys.Clock.now()-start
+        if v!=expected*rounds.to_u64(){return false}
+        if i>=2u32{emit("format",group,0u32,rows.len(),rounds,t,i-2u32)?}
+    }
+    true
+}
+pub fn main()->u8 needs {std.sys.Clock,std.sys.Stdio,std.sys.Env} fails {std.sys.IoError}{
+    let args=std.os.args()
+    // No timing without explicit flag. Build/preflight separate from quiet timing.
+    let reverse=args.len()==1u64&&args[0]=="--time-reverse"
+    let timed=reverse||(args.len()==1u64&&args[0]=="--time")
+    if args.len()!=0u64&&!timed{return 3u8}
+    if !wood.lang.miniquery.public_profile_verify_main(){return 2u8}
+    let .Some(predicates)=prepare_predicates() else{return 2u8}
+    let .Some(formatters)=prepare_format() else{return 2u8}
+    let supported=0u64;let unsupported=0u64;for p in predicates{if p.supported{supported=supported+1u64}else{unsupported=unsupported+1u64}}
+    let counts=Vec.filled<u64>(3u64,0u64);for f in formatters{counts[f.status.to_u64()]=counts[f.status.to_u64()]+1u64}
+    let s=std.text.show(supported);let u=std.text.show(unsupported);let f0=std.text.show(counts[0]);let f1=std.text.show(counts[1]);let f2=std.text.show(counts[2])
+    std.sys.Stdio.write_out("{\"preflight\":true,\"lower_supported\":$s,\"lower_unsupported\":$u,\"formatter_exact\":$f0,\"formatter_nonfinite\":$f1,\"formatter_verification_limit\":$f2}\n")?
+    if !timed{return 0u8}
+    // Same group across parser phases; UTF8 convenience is measured only
+    // on the strict representable group, side-by-side with units.
+    let parse_groups:Vec<u32>=if reverse{[7u32,6u32,5u32,4u32,3u32,2u32,1u32,0u32]}else{[0u32,1u32,2u32,3u32,4u32,5u32,6u32,7u32]}
+    for group in parse_groups{
+        let rows=prepare_parse(group)
+        let modes:Vec<u32>=if group==6u32{if reverse{[5u32,4u32]}else{[4u32,5u32]}}else{if reverse{[4u32,3u32,2u32,1u32,0u32]}else{[0u32,1u32,2u32,3u32,4u32]}}
+        for mode in modes{if !parse_samples(group,mode,rows)?{return 1u8}}
+    }
+    let lower_groups:Vec<u32>=if reverse{[1u32,0u32]}else{[0u32,1u32]}
+    for group in lower_groups{
+        let rows=Vec.new<PreparedPredicate>()
+        for c in predicates{if c.supported==(group==0u32){rows.push(c.clone())}}
+        if !lower_samples(rows,group)?{return 1u8}
+    }
+    let format_groups:Vec<u32>=if reverse{[2u32,1u32,0u32]}else{[0u32,1u32,2u32]}
+    for group in format_groups{
+        let rows=Vec.new<PreparedFormat>();for c in formatters{if c.status.to_u32()==group{rows.push(c.clone())}}
+        if !format_samples(rows,group)?{return 1u8}
+    }
+    0u8
+}

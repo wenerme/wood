@@ -1,0 +1,164 @@
+// Scratch-only helper appended in an isolated copy of wood.lang.miniquery.
+// No private Capture becomes public and no production source is modified.
+namespace wood.lang.miniquery
+
+priv fn pp_text(units:Vec<u16>)->u64{
+    let sum=11u64+units.len()
+    for unit in units{sum=sum+unit.to_u64()}
+    sum
+}
+priv fn pp_string(value:str)->u64{pp_text(std.utf16.utf8_to_utf16(value))}
+priv fn pp_capture(c:Capture)->u64{
+    match c{
+        .Text{units}=>pp_text(units),
+        .List{items}=>{let sum=17u64+items.len();for item in items{sum=sum+pp_capture(item)};sum},
+        .Integer{value}=>37u64+value.to_u64(),
+        .Null=>23u64,
+        .Undefined=>29u64,
+    }
+}
+priv fn pp_same_capture(a:Capture,b:Capture)->bool{
+    match a{
+        .Text{units}=>{if b is .Text{units:other}{units==other}else{false}},
+        .List{items}=>{
+            let .List{items:other}=b else{return false}
+            if items.len()!=other.len(){return false}
+            for i in 0u64..items.len(){if !pp_same_capture(items[i],other[i]){return false}}
+            true
+        },
+        .Integer{value}=>{if b is .Integer{value:other}{value==other}else{false}},
+        .Null=>b is .Null,
+        .Undefined=>b is .Undefined,
+    }
+}
+priv fn pp_raw(units:Vec<u16>)->Option<Capture> fails {AstParseError}{
+    let limits=peg_limits_defaults()
+    parse_capture_with(units,.None,limits) catch{
+        RecognitionError.StepLimit=>fail .StepLimit,
+        RecognitionError.DepthLimit=>fail .DepthLimit,
+        RecognitionError.InputLimit=>fail .InputLimit,
+        RecognitionError.InvalidLimits=>fail .InvalidLimits,
+        RecognitionError.InvalidStartRule|RecognitionError.NonProgress|RecognitionError.SemanticHookFailed=>fail .CaptureInvariant,
+    }
+}
+pub fn public_profile_recognize(units:Vec<u16>)->bool fails {AstParseError}{
+    recognize_with(units,.None,peg_limits_defaults()) catch{
+        RecognitionError.StepLimit=>fail .StepLimit,
+        RecognitionError.DepthLimit=>fail .DepthLimit,
+        RecognitionError.InputLimit=>fail .InputLimit,
+        RecognitionError.InvalidLimits=>fail .InvalidLimits,
+        RecognitionError.InvalidStartRule|RecognitionError.NonProgress|RecognitionError.SemanticHookFailed=>fail .CaptureInvariant,
+    }
+}
+pub fn public_profile_capture_presence(units:Vec<u16>)->bool fails {AstParseError}{
+    pp_raw(units)?.is_some()
+}
+pub fn public_profile_capture_checksum(units:Vec<u16>)->u64 fails {AstParseError}{
+    match pp_raw(units)?{.None=>31u64,.Some(value)=>pp_capture(value)}
+}
+
+// This direct typed traversal computes the exact same structural checksum
+// as Capture without building a second tagged tree or encoding JSON.
+priv fn pp_literal(input:wood.lang.miniquery.ast.Literal)->u64{
+    match input{
+        .Null=>23u64,
+        .Bool{value}=>19u64+pp_string("bool")+37u64+(if value{1u64}else{0u64}),
+        .Number{value}=>{
+            let bits=value.bits()
+            22u64+pp_string("f64")+148u64+((bits>>48u64)&65535u64)+((bits>>32u64)&65535u64)+((bits>>16u64)&65535u64)+(bits&65535u64)
+        },
+        .Text{value}=>pp_text(value.utf16()),
+    }
+}
+priv fn pp_value(input:wood.lang.miniquery.ast.Value)->u64{
+    match input{
+        .Literal{value}=>19u64+pp_string("literal")+pp_literal(value),
+        .Ref{segments}=>{
+            let sum=19u64+pp_string("ref")+17u64+segments.len()
+            for segment in segments{sum=sum+pp_string(segment.as_str())}
+            sum
+        },
+    }
+}
+priv fn pp_values(values:Vec<wood.lang.miniquery.ast.Value>)->u64{
+    let sum=17u64+values.len()
+    for value in values{sum=sum+pp_value(value)}
+    sum
+}
+priv fn pp_binary(op:wood.lang.miniquery.ast.BinaryOp)->str{
+    match op{.Add=>"+",.Subtract=>"-",.Multiply=>"*",.Divide=>"/",.Remainder=>"%"}
+}
+priv fn pp_compare(op:wood.lang.miniquery.ast.CompareOp)->str{
+    match op{.Eq=>"=",.Ne=>"!=",.NeAngle=>"<>",.Gt=>">",.Ge=>">=",.Lt=>"<",.Le=>"<=",
+        .In=>"IN",.NotIn=>"NOT IN",.Between=>"BETWEEN",.NotBetween=>"NOT BETWEEN",.Like=>"LIKE",.NotLike=>"NOT LIKE",
+        .Is=>"IS",.IsNot=>"IS NOT",.Contains=>"@>",.ContainedBy=>"<@",.Regex=>"~"}
+}
+pub fn public_profile_typed_checksum(expr:wood.lang.miniquery.ast.Expr)->u64{
+    match expr{
+        .Value{value}=>pp_value(value),
+        .List{items}=>19u64+pp_string("list")+pp_values(items),
+        .Function{name,args}=>20u64+pp_string("func")+pp_string(name.as_str())+pp_values(args),
+        .Binary{operator,left,right}=>21u64+pp_string("binary")+pp_string(pp_binary(operator))+public_profile_typed_checksum(left.view())+public_profile_typed_checksum(right.view()),
+        .Compare{operator,left,right}=>21u64+pp_string("compare")+pp_string(pp_compare(operator))+public_profile_typed_checksum(left.view())+public_profile_typed_checksum(right.view()),
+        .Logic{operator,items}=>{
+            let sum=20u64+pp_string("logic")+pp_string(if operator==.And{"AND"}else{"OR"})+17u64+items.len()
+            for item in items{sum=sum+public_profile_typed_checksum(item)}
+            sum
+        },
+        .Unary{operator:.Not,operand}=>20u64+pp_string("unary")+pp_string("NOT")+public_profile_typed_checksum(operand.view()),
+        .Case{condition,clauses,otherwise}=>{
+            let sum=21u64+pp_string("case")+17u64+clauses.len()
+            sum=sum+match condition{.None=>23u64,.Some(v)=>public_profile_typed_checksum(v.view())}
+            sum=sum+match otherwise{.None=>29u64,.Some(v)=>public_profile_typed_checksum(v.view())}
+            for clause in clauses{sum=sum+20u64+pp_string("when")+public_profile_typed_checksum(clause.when_expr.view())+public_profile_typed_checksum(clause.then_expr.view())}
+            sum
+        },
+    }
+}
+// Shared predicate IR has different semantics and checksum domain. Its
+// checksum is an observed result, not equivalent to the native AST hash.
+priv fn pp_scalar(input:wood.query.expr.Scalar)->u64{
+    match input{
+        .Null=>23u64,
+        .Bool{value}=>if value{101u64}else{103u64},
+        .Number{value}=>{let bits=value.to_bits();109u64+((bits>>48u64)&65535u64)+((bits>>32u64)&65535u64)+((bits>>16u64)&65535u64)+(bits&65535u64)},
+        .Text{value}=>113u64+pp_string(value),
+    }
+}
+priv fn pp_operand(input:wood.query.expr.Operand)->u64{
+    match input{
+        .Literal{value}=>127u64+pp_scalar(value),
+        .Field{path}=>{let sum=131u64+path.segments.len();for x in path.segments{sum=sum+pp_string(x)};sum},
+    }
+}
+pub fn public_profile_lowered_checksum(expr:wood.query.expr.Expr)->u64{
+    match expr{
+        .Constant{value}=>if value{137u64}else{139u64},
+        .Compare{op,left,right}=>{
+            let tag=match op{.Eq=>149u64,.Ne=>151u64,.Lt=>157u64,.Le=>163u64,.Gt=>167u64,.Ge=>173u64}
+            tag+pp_operand(left)+pp_operand(right)
+        },
+        .IsNull{operand,negate}=>179u64+(if negate{1u64}else{0u64})+pp_operand(operand),
+        .IsBoolean{operand,value,negate}=>181u64+(if value{1u64}else{0u64})+(if negate{2u64}else{0u64})+pp_operand(operand),
+        .TruthValue{operand}=>191u64+pp_operand(operand),
+        .In{operand,values,negate}=>{let sum=193u64+(if negate{1u64}else{0u64})+pp_operand(operand)+values.len();for v in values{sum=sum+pp_scalar(v)};sum},
+        .Like{operand,pattern,negate}=>197u64+(if negate{1u64}else{0u64})+pp_operand(operand)+pp_string(pattern),
+        .All{items}=>{let sum=199u64+items.len();for x in items{sum=sum+public_profile_lowered_checksum(x)};sum},
+        .Any{items}=>{let sum=211u64+items.len();for x in items{sum=sum+public_profile_lowered_checksum(x)};sum},
+        .Not{operand}=>223u64+public_profile_lowered_checksum(operand.view()),
+    }
+}
+/// Output checksum observes every UTF-16 unit after the real strict
+/// formatter has generated, reparsed and compared the typed AST.
+pub fn public_profile_format_checksum(expr:wood.lang.miniquery.ast.Expr)->u64 fails {AstFormatError}{
+    pp_text(format_ast_units(expr)?.utf16())
+}
+/// Classify strict Wood readback limit separately from an independently
+/// valid Wode candidate spelling. Never silently drop a formatter case.
+pub fn public_profile_formatter_verification_refusal(expr:wood.lang.miniquery.ast.Expr,expected:Vec<u16>)->bool{
+    let candidate:Result<Vec<u16>,AstFormatError> =try ast_format_candidate(expr)
+    let .Ok{value}=candidate else{return false}
+    if value!=expected{return false}
+    let reread:Result<wood.lang.miniquery.ast.Expr,AstParseError> =try parse_ast_units(expected,AstLimits.defaults())
+    reread is .Err(.StepLimit)||reread is .Err(.DepthLimit)||reread is .Err(.InputLimit)
+}
