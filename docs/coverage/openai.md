@@ -283,3 +283,10 @@ does not fabricate summary content. The native dispatcher now routes 44 of
 59 pinned tags; the remaining 15 stay opaque. Twenty-nine independently
 tested SDK sites were added, without implying audio decoding, provider
 execution or aggregate collector support.
+
+Native custom-tool input delta and done are separate typed notifications:
+the delta retains a fragment string while done retains the final input snapshot.
+Both preserve exact item and output coordinates, sequence and extension fields.
+The aggregate dispatcher now routes 46 of 59 pinned tags; 13 stay opaque.
+Sixteen new reviewed SDK sites have independent typed codec witnesses. This
+does not execute tools, interpret their input, or extend the focused collector.

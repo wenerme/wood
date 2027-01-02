@@ -1,0 +1,46 @@
+namespace wood.api.openai.responses
+
+test "typed custom tool input event distinguishes fragments and complete snapshots" {
+    let delta=CustomToolInputEvent.new("fixture",9007199254740993,0,.Delta{delta:""})
+    let done=CustomToolInputEvent.new("fixture",9007199254740993,1,.Done{input:"opaque fixture not JSON"})
+    let d=r#"{"type":"response.custom_tool_call_input.delta","item_id":"fixture","output_index":9007199254740993,"sequence_number":0,"delta":""}"#
+    let f=r#"{"type":"response.custom_tool_call_input.done","item_id":"fixture","output_index":9007199254740993,"sequence_number":1,"input":"opaque fixture not JSON"}"#
+    assert delta.encode()?==d&&done.encode()?==f
+    let d2=CustomToolInputEvent.decode(d)?
+    let f2=CustomToolInputEvent.decode(f)?
+    let .Delta{delta:fragment}=d2.payload else{assert false;return}
+    let .Done{input:snapshot}=f2.payload else{assert false;return}
+    assert fragment==""&&snapshot=="opaque fixture not JSON"
+    assert d2.item_id=="fixture"&&d2.output_index==9007199254740993u64&&d2.sequence_number==0u64
+    assert f2.item_id=="fixture"&&f2.output_index==9007199254740993u64&&f2.sequence_number==1u64
+    let de:ResponseStreamEvent=.CustomToolInput{value:delta}
+    let fe:ResponseStreamEvent=.CustomToolInput{value:done}
+    assert de.encode()?==d&&fe.encode()?==f
+    let read_d=ResponseStreamEvent.decode(d)?
+    let read_f=ResponseStreamEvent.decode(f)?
+    assert read_d is .CustomToolInput{..}&&read_d.sequence()?==.Some(0u64)&&read_d.encode()?==d
+    assert read_f is .CustomToolInput{..}&&read_f.sequence()?==.Some(1u64)&&read_f.encode()?==f
+    assert FunctionStreamEvent.decode(d)? is .Opaque{..}
+    assert FunctionStreamEvent.decode(f)? is .Opaque{..}
+}
+test "custom tool input event preserves directional unknown fields and rejects malformed known fields" {
+    let d=r#"{"type":"response.custom_tool_call_input.delta","item_id":"fixture","output_index":0,"sequence_number":0,"delta":"fragment","input":null,"vendor":{"n":1.00e50,"n":0}}"#
+    let f=r#"{"type":"response.custom_tool_call_input.done","item_id":"fixture","output_index":0,"sequence_number":1,"input":"final fixture","delta":false,"vendor":null}"#
+    assert CustomToolInputEvent.decode(d)?.encode()?==d
+    assert CustomToolInputEvent.decode(f)?.encode()?==f
+    for raw in [
+        r#"{"type":"response.custom_tool_call_input.delta","item_id":"fixture","output_index":0,"sequence_number":0,"input":"wrong field"}"#,
+        r#"{"type":"response.custom_tool_call_input.done","item_id":"fixture","output_index":0,"sequence_number":0,"delta":"wrong field"}"#,
+        r#"{"type":"response.custom_tool_call_input.done","item_id":"fixture","output_index":0,"sequence_number":0,"input":null}"#,
+        r#"{"type":"response.custom_tool_call_input.delta","item_id":"fixture","output_index":0,"sequence_number":0,"delta":0}"#,
+        r#"{"type":"response.custom_tool_call_input.done","item_id":null,"output_index":0,"sequence_number":0,"input":"fixture"}"#,
+        r#"{"type":"response.custom_tool_call_input.done","item_id":"fixture","output_index":-1,"sequence_number":0,"input":"fixture"}"#,
+        r#"{"type":"response.custom_tool_call_input.delta","item_id":"fixture","output_index":0,"sequence_number":1.5,"delta":"fixture"}"#,
+        r#"{"type":"response.custom_tool_call_input.delta","item_id":"fixture","output_index":0,"sequence_number":0,"delta":"x","delta":"y"}"#,
+    ]{
+        let rejected:Option<ResponseStreamEvent> = try ResponseStreamEvent.decode(raw)
+        assert rejected.is_none()
+    }
+    let forged:ResponseStreamEvent=.Opaque{value:wood.api.wire.parse_object(r#"{"type":"response.custom_tool_call_input.done","sequence_number":0}"#)?}
+    assert (try forged.encode()).is_err()
+}

@@ -1,0 +1,57 @@
+namespace wood.api.openai.responses
+
+/// Native custom-tool input notifications are inert protocol strings. The
+/// done input is a complete snapshot, not an additional fragment. Neither
+/// variant is a JSON argument contract or permission to execute a tool.
+pub enum CustomToolInputPayload {
+    Delta{delta:str}
+    Done{input:str}
+}
+pub fn CustomToolInputPayload.wire(v:CustomToolInputPayload)->str{
+    match v{
+        .Delta{..}=>"response.custom_tool_call_input.delta",
+        .Done{..}=>"response.custom_tool_call_input.done",
+    }
+}
+pub struct CustomToolInputEvent {
+    pub item_id:str
+    pub output_index:u64
+    pub sequence_number:u64
+    pub payload:CustomToolInputPayload
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn CustomToolInputEvent.new(item_id:str,output_index:u64,sequence_number:u64,payload:CustomToolInputPayload)->CustomToolInputEvent{
+    CustomToolInputEvent{item_id:item_id.clone(),output_index,sequence_number,payload:payload.clone()}
+}
+priv fn custom_tool_input_event_fields(v:CustomToolInputPayload)->Vec<str>{
+    let key=match v{.Delta{..}=>"delta",.Done{..}=>"input"}
+    ["type","item_id","output_index","sequence_number",key]
+}
+pub fn CustomToolInputEvent.from_value(v:std.json.Value)->CustomToolInputEvent fails {wood.api.wire.WireError}{
+    let payload:CustomToolInputPayload=match wood.api.wire.required_string(v,"type")?{
+        "response.custom_tool_call_input.delta"=>.Delta{delta:wood.api.wire.required_string(v,"delta")?},
+        "response.custom_tool_call_input.done"=>.Done{input:wood.api.wire.required_string(v,"input")?},
+        _=>fail .WrongProtocol{expected:"custom tool input event"},
+    }
+    let extensions=wood.api.wire.Extensions.from_object(v,custom_tool_input_event_fields(payload))?
+    CustomToolInputEvent{
+        item_id:wood.api.wire.required_string(v,"item_id")?,
+        output_index:wood.api.wire.required_u64(v,"output_index")?,
+        sequence_number:wood.api.wire.required_u64(v,"sequence_number")?,
+        payload:move payload,extensions:move extensions,
+    }
+}
+pub fn CustomToolInputEvent.to_value(v:CustomToolInputEvent)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    b.push("type",.Str{value:v.payload.wire()})
+    b.push("item_id",.Str{value:v.item_id.clone()})
+    b.push("output_index",count_json(v.output_index))
+    b.push("sequence_number",count_json(v.sequence_number))
+    match v.payload{
+        .Delta{delta}=>b.push("delta",.Str{value:delta.clone()}),
+        .Done{input}=>b.push("input",.Str{value:input.clone()}),
+    }
+    v.extensions.merge(b.finish(),custom_tool_input_event_fields(v.payload))?
+}
+pub fn CustomToolInputEvent.decode(v:str)->CustomToolInputEvent fails {std.json.Bad,wood.api.wire.WireError}{CustomToolInputEvent.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn CustomToolInputEvent.encode(v:CustomToolInputEvent)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
