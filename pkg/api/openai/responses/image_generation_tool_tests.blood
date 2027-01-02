@@ -1,0 +1,209 @@
+namespace wood.api.openai.responses
+
+test "image tool typed declarations roundtrip native request and returned tool metadata" {
+    let gif=ImageGenerationTool.new()
+    gif.action=.Set{value:.Generate}
+    gif.background=.Set{value:.Opaque}
+    gif.complexity=.Set{value:.Medium}
+    gif.frame_count=.Set{value:9}
+    gif.frame_duration_ms=.Set{value:200}
+    gif.input_fidelity=.Clear
+    gif.model=.Set{value:"fixture_model"}
+    gif.moderation=.Set{value:.Auto}
+    gif.output_format=.Set{value:.Gif}
+    gif.quality=.Set{value:.High}
+    gif.size=.Set{value:"auto"}
+    gif.validate_param_shape()?
+    let gif_gold="{\"type\":\"image_generation\",\"action\":\"generate\",\"background\":\"opaque\",\"complexity\":\"medium\",\"frame_count\":9,\"frame_duration_ms\":200,\"input_fidelity\":null,\"model\":\"fixture_model\",\"moderation\":\"auto\",\"output_format\":\"gif\",\"quality\":\"high\",\"size\":\"auto\"}"
+    assert gif.encode()?==gif_gold
+    let png=ImageGenerationTool.new()
+    png.action=.Set{value:.Edit}
+    png.input_fidelity=.Set{value:.High}
+    png.input_image_mask=.Set{value:ImageGenerationInputImageMask{file_id:.Set{value:"fixture_file"},image_url:.Set{value:"opaque fixture string"}}}
+    png.output_compression=.Set{value:0}
+    png.output_format=.Set{value:.Png}
+    png.partial_images=.Set{value:0}
+    png.validate_param_shape()?
+    let png_gold="{\"type\":\"image_generation\",\"action\":\"edit\",\"input_fidelity\":\"high\",\"input_image_mask\":{\"file_id\":\"fixture_file\",\"image_url\":\"opaque fixture string\"},\"output_compression\":0,\"output_format\":\"png\",\"partial_images\":0}"
+    assert png.encode()?==png_gold
+    let svg=ImageGenerationTool.new()
+    svg.output_format=.Set{value:.Svg}
+    svg.svg=.Set{value:ImageGenerationSvg{model:.Set{value:"fixture_author"},reasoning:.Set{value:ImageGenerationSvgReasoning{effort:.Set{value:.XHigh}}}}}
+    svg.validate_param_shape()?
+    let svg_gold="{\"type\":\"image_generation\",\"output_format\":\"svg\",\"svg\":{\"model\":\"fixture_author\",\"reasoning\":{\"effort\":\"xhigh\"}}}"
+    assert svg.encode()?==svg_gold
+    let request=CreateRequest.new()
+    request.tools=.Set{value:[.ImageGeneration{value:gif},.ImageGeneration{value:png},.ImageGeneration{value:svg}]}
+    let decoded=CreateRequest.decode(request.encode()?)?
+    let .Set{value:tools}=decoded.tools else {assert false;return}
+    let .ImageGeneration{value:g}=tools[0] else {assert false;return}
+    assert g.action is .Set{value:.Generate}&&g.background is .Set{value:.Opaque}&&g.complexity is .Set{value:.Medium}
+    assert g.frame_count==.Set{value:9u64}&&g.frame_duration_ms==.Set{value:200u64}
+    assert g.input_fidelity is .Clear&&g.model==.Set{value:"fixture_model"}&&g.moderation is .Set{value:.Auto}
+    assert g.output_format is .Set{value:.Gif}&&g.quality is .Set{value:.High}&&g.size==.Set{value:"auto"}
+    assert g.encode()?==gif_gold
+    let .ImageGeneration{value:mask_tool}=tools[1] else {assert false;return}
+    let .Set{value:mask}=mask_tool.input_image_mask else {assert false;return}
+    assert mask_tool.action is .Set{value:.Edit}&&mask_tool.input_fidelity is .Set{value:.High}
+    assert mask.file_id==.Set{value:"fixture_file"}&&mask.image_url==.Set{value:"opaque fixture string"}
+    assert mask_tool.output_compression==.Set{value:0u64}&&mask_tool.partial_images==.Set{value:0u64}&&mask_tool.output_format is .Set{value:.Png}
+    assert mask_tool.encode()?==png_gold
+    let .ImageGeneration{value:s}=tools[2] else {assert false;return}
+    let .Set{value:settings}=s.svg else {assert false;return}
+    let .Set{value:reason}=settings.reasoning else {assert false;return}
+    assert s.output_format is .Set{value:.Svg}&&settings.model==.Set{value:"fixture_author"}&&reason.effort is .Set{value:.XHigh}
+    assert s.encode()?==svg_gold
+    let response=Response.decode("{\"id\":\"r\",\"object\":\"response\",\"output\":[],\"tools\":[${gif_gold},${png_gold},${svg_gold}]}")?
+    let .Set{value:returned}=response.tools else {assert false;return}
+    assert returned[0].wire()?.encode()==gif_gold&&returned[1].wire()?.encode()==png_gold&&returned[2].wire()?.encode()==svg_gold
+    let context=ContextTool.from_value(wood.api.wire.parse_object(svg_gold)?)?
+    assert context.tool() is .ImageGeneration{..}&&context.wire()?.encode()==svg_gold
+}
+
+test "image tool preserves missing null unknown and exact numeric metadata" {
+    let empty=ImageGenerationTool.new()
+    assert empty.encode()?=="{\"type\":\"image_generation\"}"
+    empty.validate_param_shape()?
+    let raw="{\"type\":\"image_generation\",\"action\":\"future_action\",\"background\":\"future_background\",\"complexity\":\"future_complexity\",\"frame_count\":9007199254740993,\"input_fidelity\":\"future_fidelity\",\"input_image_mask\":{\"file_id\":\"\",\"vendor\":{\"n\":1.00e50,\"n\":0}},\"model\":\"future_model\",\"moderation\":\"future_moderation\",\"output_format\":\"future_format\",\"quality\":\"future_quality\",\"size\":\"future_size\",\"svg\":{\"model\":\"\",\"reasoning\":{\"effort\":\"future_effort\",\"opaque\":false},\"vendor\":null},\"vendor\":9007199254740993}"
+    let future=ImageGenerationTool.decode(raw)?
+    assert future.encode()?==raw
+    assert future.action is .Set{value:.Unknown{..}}&&future.background is .Set{value:.Unknown{..}}&&future.complexity is .Set{value:.Unknown{..}}
+    assert future.input_fidelity is .Set{value:.Unknown{..}}&&future.moderation is .Set{value:.Unknown{..}}
+    assert future.output_format is .Set{value:.Unknown{..}}&&future.quality is .Set{value:.Unknown{..}}&&future.frame_count==.Set{value:9007199254740993u64}
+    future.partial_images=.Set{value:0}
+    let changed=ImageGenerationTool.decode(future.encode()?)?
+    assert changed.partial_images==.Set{value:0u64}
+    changed.partial_images=.Unchanged
+    assert changed.encode()?==raw
+    for raw_null in ["{\"type\":\"image_generation\",\"action\":null}","{\"type\":\"image_generation\",\"background\":null}","{\"type\":\"image_generation\",\"complexity\":null}","{\"type\":\"image_generation\",\"frame_count\":null}","{\"type\":\"image_generation\",\"frame_duration_ms\":null}","{\"type\":\"image_generation\",\"input_image_mask\":null}","{\"type\":\"image_generation\",\"model\":null}","{\"type\":\"image_generation\",\"moderation\":null}","{\"type\":\"image_generation\",\"output_compression\":null}","{\"type\":\"image_generation\",\"output_format\":null}","{\"type\":\"image_generation\",\"partial_images\":null}","{\"type\":\"image_generation\",\"quality\":null}","{\"type\":\"image_generation\",\"size\":null}","{\"type\":\"image_generation\",\"svg\":null}","{\"type\":\"image_generation\",\"input_image_mask\":{\"file_id\":null}}","{\"type\":\"image_generation\",\"input_image_mask\":{\"image_url\":null}}","{\"type\":\"image_generation\",\"svg\":{\"model\":null}}","{\"type\":\"image_generation\",\"svg\":{\"reasoning\":{\"effort\":null}}}"] {
+        let dto=ImageGenerationTool.decode(raw_null)?
+        assert dto.encode()?==raw_null
+        assert (try dto.validate_param_shape()).is_err()
+    }
+    let nullable=ImageGenerationTool.decode("{\"type\":\"image_generation\",\"input_fidelity\":null,\"svg\":{\"reasoning\":null}}")?
+    nullable.validate_param_shape()?
+    assert nullable.input_fidelity is .Clear
+    let .Set{value:settings}=nullable.svg else {assert false;return}
+    assert settings.reasoning is .Clear
+}
+
+test "image tool invalid known fields and opaque typed lookalikes reject" {
+    for raw in ["{}","{\"type\":\"other\"}","{\"type\":\"image_generation\",\"action\":0}","{\"type\":\"image_generation\",\"frame_count\":-1}","{\"type\":\"image_generation\",\"frame_duration_ms\":1.5}","{\"type\":\"image_generation\",\"output_compression\":false}","{\"type\":\"image_generation\",\"partial_images\":18446744073709551616}","{\"type\":\"image_generation\",\"input_image_mask\":[]}","{\"type\":\"image_generation\",\"input_image_mask\":{\"file_id\":0}}","{\"type\":\"image_generation\",\"svg\":{\"reasoning\":false}}","{\"type\":\"image_generation\",\"svg\":{\"reasoning\":{\"effort\":0}}}","{\"type\":\"image_generation\",\"quality\":\"auto\",\"quality\":\"high\"}"] {
+        let invalid:Option<ImageGenerationTool> = try ImageGenerationTool.decode(raw)
+        assert invalid.is_none()
+    }
+    let opaque:Tool=.Opaque{value:wood.api.wire.parse_object("{\"type\":\"image_generation\"}")?}
+    assert (try opaque.wire()).is_err()
+}
+
+test "image tool option literals are recognized and constructible" {
+    assert ImageGenerationAction.from_wire("generate") is .Generate
+    let image_generation_action_generate=ImageGenerationAction.Generate
+    assert image_generation_action_generate.wire()=="generate"
+    assert ImageGenerationAction.from_wire("edit") is .Edit
+    let image_generation_action_edit=ImageGenerationAction.Edit
+    assert image_generation_action_edit.wire()=="edit"
+    assert ImageGenerationAction.from_wire("auto") is .Auto
+    let image_generation_action_auto=ImageGenerationAction.Auto
+    assert image_generation_action_auto.wire()=="auto"
+    assert ImageGenerationAction.from_wire("future_fixture") is .Unknown{..}
+    assert ImageGenerationAction.from_wire("future_fixture").wire()=="future_fixture"
+    assert ImageGenerationBackground.from_wire("transparent") is .Transparent
+    let image_generation_background_transparent=ImageGenerationBackground.Transparent
+    assert image_generation_background_transparent.wire()=="transparent"
+    assert ImageGenerationBackground.from_wire("opaque") is .Opaque
+    let image_generation_background_opaque=ImageGenerationBackground.Opaque
+    assert image_generation_background_opaque.wire()=="opaque"
+    assert ImageGenerationBackground.from_wire("auto") is .Auto
+    let image_generation_background_auto=ImageGenerationBackground.Auto
+    assert image_generation_background_auto.wire()=="auto"
+    assert ImageGenerationBackground.from_wire("future_fixture") is .Unknown{..}
+    assert ImageGenerationBackground.from_wire("future_fixture").wire()=="future_fixture"
+    assert ImageGenerationComplexity.from_wire("low") is .Low
+    let image_generation_complexity_low=ImageGenerationComplexity.Low
+    assert image_generation_complexity_low.wire()=="low"
+    assert ImageGenerationComplexity.from_wire("medium") is .Medium
+    let image_generation_complexity_medium=ImageGenerationComplexity.Medium
+    assert image_generation_complexity_medium.wire()=="medium"
+    assert ImageGenerationComplexity.from_wire("high") is .High
+    let image_generation_complexity_high=ImageGenerationComplexity.High
+    assert image_generation_complexity_high.wire()=="high"
+    assert ImageGenerationComplexity.from_wire("future_fixture") is .Unknown{..}
+    assert ImageGenerationComplexity.from_wire("future_fixture").wire()=="future_fixture"
+    assert ImageGenerationInputFidelity.from_wire("high") is .High
+    let image_generation_input_fidelity_high=ImageGenerationInputFidelity.High
+    assert image_generation_input_fidelity_high.wire()=="high"
+    assert ImageGenerationInputFidelity.from_wire("low") is .Low
+    let image_generation_input_fidelity_low=ImageGenerationInputFidelity.Low
+    assert image_generation_input_fidelity_low.wire()=="low"
+    assert ImageGenerationInputFidelity.from_wire("future_fixture") is .Unknown{..}
+    assert ImageGenerationInputFidelity.from_wire("future_fixture").wire()=="future_fixture"
+    assert ImageGenerationModeration.from_wire("auto") is .Auto
+    let image_generation_moderation_auto=ImageGenerationModeration.Auto
+    assert image_generation_moderation_auto.wire()=="auto"
+    assert ImageGenerationModeration.from_wire("low") is .Low
+    let image_generation_moderation_low=ImageGenerationModeration.Low
+    assert image_generation_moderation_low.wire()=="low"
+    assert ImageGenerationModeration.from_wire("future_fixture") is .Unknown{..}
+    assert ImageGenerationModeration.from_wire("future_fixture").wire()=="future_fixture"
+    assert ImageGenerationFormat.from_wire("png") is .Png
+    let image_generation_format_png=ImageGenerationFormat.Png
+    assert image_generation_format_png.wire()=="png"
+    assert ImageGenerationFormat.from_wire("webp") is .Webp
+    let image_generation_format_webp=ImageGenerationFormat.Webp
+    assert image_generation_format_webp.wire()=="webp"
+    assert ImageGenerationFormat.from_wire("jpeg") is .Jpeg
+    let image_generation_format_jpeg=ImageGenerationFormat.Jpeg
+    assert image_generation_format_jpeg.wire()=="jpeg"
+    assert ImageGenerationFormat.from_wire("gif") is .Gif
+    let image_generation_format_gif=ImageGenerationFormat.Gif
+    assert image_generation_format_gif.wire()=="gif"
+    assert ImageGenerationFormat.from_wire("svg") is .Svg
+    let image_generation_format_svg=ImageGenerationFormat.Svg
+    assert image_generation_format_svg.wire()=="svg"
+    assert ImageGenerationFormat.from_wire("future_fixture") is .Unknown{..}
+    assert ImageGenerationFormat.from_wire("future_fixture").wire()=="future_fixture"
+    assert ImageGenerationQuality.from_wire("low") is .Low
+    let image_generation_quality_low=ImageGenerationQuality.Low
+    assert image_generation_quality_low.wire()=="low"
+    assert ImageGenerationQuality.from_wire("medium") is .Medium
+    let image_generation_quality_medium=ImageGenerationQuality.Medium
+    assert image_generation_quality_medium.wire()=="medium"
+    assert ImageGenerationQuality.from_wire("high") is .High
+    let image_generation_quality_high=ImageGenerationQuality.High
+    assert image_generation_quality_high.wire()=="high"
+    assert ImageGenerationQuality.from_wire("xhigh") is .Xhigh
+    let image_generation_quality_xhigh=ImageGenerationQuality.Xhigh
+    assert image_generation_quality_xhigh.wire()=="xhigh"
+    assert ImageGenerationQuality.from_wire("max") is .Max
+    let image_generation_quality_max=ImageGenerationQuality.Max
+    assert image_generation_quality_max.wire()=="max"
+    assert ImageGenerationQuality.from_wire("auto") is .Auto
+    let image_generation_quality_auto=ImageGenerationQuality.Auto
+    assert image_generation_quality_auto.wire()=="auto"
+    assert ImageGenerationQuality.from_wire("future_fixture") is .Unknown{..}
+    assert ImageGenerationQuality.from_wire("future_fixture").wire()=="future_fixture"
+    assert ReasoningEffort.from_wire("none") is .NoneMode
+    let reasoning_effort_none=ReasoningEffort.NoneMode
+    assert reasoning_effort_none.wire()=="none"
+    assert ReasoningEffort.from_wire("minimal") is .Minimal
+    let reasoning_effort_minimal=ReasoningEffort.Minimal
+    assert reasoning_effort_minimal.wire()=="minimal"
+    assert ReasoningEffort.from_wire("low") is .Low
+    let reasoning_effort_low=ReasoningEffort.Low
+    assert reasoning_effort_low.wire()=="low"
+    assert ReasoningEffort.from_wire("medium") is .Medium
+    let reasoning_effort_medium=ReasoningEffort.Medium
+    assert reasoning_effort_medium.wire()=="medium"
+    assert ReasoningEffort.from_wire("high") is .High
+    let reasoning_effort_high=ReasoningEffort.High
+    assert reasoning_effort_high.wire()=="high"
+    assert ReasoningEffort.from_wire("xhigh") is .XHigh
+    let reasoning_effort_xhigh=ReasoningEffort.XHigh
+    assert reasoning_effort_xhigh.wire()=="xhigh"
+    assert ReasoningEffort.from_wire("max") is .Max
+    let reasoning_effort_max=ReasoningEffort.Max
+    assert reasoning_effort_max.wire()=="max"
+    assert ReasoningEffort.from_wire("future_fixture") is .Unknown{..}
+    assert ReasoningEffort.from_wire("future_fixture").wire()=="future_fixture"
+}

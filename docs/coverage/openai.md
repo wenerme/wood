@@ -232,3 +232,14 @@ These do not implement the full stream/event union or media operations.
 An independent importing example tests the portable typed construction path.
 The 136 additional independently asserted SDK declaration/field/variant
 sites exclude duplicate aliases, WebSocket-only and open-string size variants.
+
+
+The image-generation declaration is independently typed from the result:
+`ImageGenerationTool` exposes native options, mask and SVG reasoning/config
+metadata. Existing known enum domains are reused and model/size stay open
+strings. Request-side nullability is validated explicitly, while tolerant
+output and future fields remain lossless. The portable request/response and
+ContextTool union paths have an independent fixture; no image generation,
+media decoding, provider calls or policy eligibility are implied. This adds
+114 tested canonical SDK sites, excluding duplicate aliases and model/size
+literal sets.

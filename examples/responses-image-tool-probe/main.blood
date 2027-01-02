@@ -1,0 +1,27 @@
+namespace wood.examples.responses_image_tool_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let tool=wood.api.openai.responses.ImageGenerationTool.new()
+    tool.output_format=.Set{value:.Svg}
+    tool.svg=.Set{value:wood.api.openai.responses.ImageGenerationSvg{
+        model:.Set{value:"fixture_author"},
+        reasoning:.Set{value:wood.api.openai.responses.ImageGenerationSvgReasoning{effort:.Set{value:.Medium}}},
+    }}
+    tool.validate_param_shape()?
+    let golden="{\"type\":\"image_generation\",\"output_format\":\"svg\",\"svg\":{\"model\":\"fixture_author\",\"reasoning\":{\"effort\":\"medium\"}}}"
+    if tool.encode()?!=golden{return false}
+    let req=wood.api.openai.responses.CreateRequest.new()
+    req.tools=.Set{value:[.ImageGeneration{value:tool}]}
+    let replay=wood.api.openai.responses.CreateRequest.decode(req.encode()?)?
+    let .Set{value:tools}=replay.tools else{return false}
+    let .ImageGeneration{value:returned}=tools[0] else{return false}
+    let response=wood.api.openai.responses.Response.decode("{\"id\":\"r\",\"object\":\"response\",\"output\":[],\"tools\":[${golden}]}")?
+    let .Set{value:output_tools}=response.tools else{return false}
+    returned.encode()?==golden&&output_tools[0].wire()?.encode()==golden
+}
+@export("wood_responses_image_tool_probe")
+pub fn wood_responses_image_tool_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Responses image tool declaration probe" {assert probe()?}

@@ -13,7 +13,7 @@ The independently recorded endpoint denominator is 6 Chat, 7 Responses, 2 stable
 | Implemented sites | Declarations construct/read | Fields construct/read | Variants construct/read |
 |---|---:|---:|---:|
 | OpenAI Chat | 28/28 | 203/207 | 47/47 |
-| OpenAI Responses | 80/80 | 484/524 | 228/224 |
+| OpenAI Responses | 88/88 | 526/566 | 292/288 |
 | Anthropic Messages | 128/128 | 507/532 | 337/337 |
 
 Initial DTO prototype coverage is intentionally separated from the broad inventory:
