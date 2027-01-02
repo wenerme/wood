@@ -1,0 +1,131 @@
+namespace wood.api.google.generate_content
+
+@derive(Copy,std.Eq)
+pub enum TextCollectError {
+    InvalidLimits
+    Closed
+    ChunkLimit
+    ChoiceLimit
+    TextLimit
+    AmbiguousIndex
+    DuplicateIndex
+    AfterFinish
+    NonText
+    InvalidNativePart
+    MissingFinish
+    EmptyChoices
+    Blocked
+}
+@derive(Copy)
+pub struct TextCollectLimits {
+    pub max_chunks:u64
+    pub max_choices:u64
+    pub max_text_bytes:u64
+}
+/// One ordered text observation; not a synthesized native Candidate.
+pub struct TextChoice {
+    pub index:Option<u64>
+    pub text:str
+    pub finish_reason:std.FieldPatch<str>
+}
+/// Projection only. Original native chunks remain authoritative, including
+/// all unprojected metadata. Usage is the last supplied snapshot, not a sum.
+pub struct CollectedText {
+    pub choices:Vec<TextChoice>
+    pub usage_metadata:std.FieldPatch<UsageMetadata>
+}
+pub struct TextCollector {
+    priv limits:TextCollectLimits
+    priv choices:Vec<TextChoice>
+    priv usage_metadata:std.FieldPatch<UsageMetadata>
+    priv chunks:u64
+    priv text_bytes:u64
+    priv closed:bool
+}
+pub fn TextCollector.new(limits:TextCollectLimits)->TextCollector fails {TextCollectError}{
+    if limits.max_chunks==0u64 || limits.max_choices==0u64 || limits.max_text_bytes==0u64{fail .InvalidLimits}
+    TextCollector{limits:limits,choices:[],usage_metadata:.Unchanged,chunks:0u64,text_bytes:0u64,closed:false}
+}
+priv fn text_choice_index(candidate:Candidate)->Option<u64> fails {TextCollectError}{
+    match candidate.index{
+        .Set{value}=>.Some(value),
+        .Unchanged=>.None,
+        .Clear=>fail .AmbiguousIndex
+    }
+}
+priv fn find_text_choice(choices:Vec<TextChoice>,index:Option<u64>)->Option<u64>{
+    for i in 0u64..choices.len(){if choices[i].index==index{return .Some(i)}}
+    .None
+}
+/// Only normal model text is admitted; tool/media/thought/unknown parts
+/// must use the native event stream instead of a lossy text projection.
+priv fn append_candidate_text(candidate:Candidate,mut text:str,mut bytes:u64,limit:u64) fails {TextCollectError}{
+    if candidate.content is .Set{value:content}{
+        if content.role is .Set{value:role}{if !(role is .Model){fail .NonText}}
+        if content.role is .Clear{fail .NonText}
+        if content.parts is .Set{value:parts}{
+            for part in parts{
+                let .Set{value:fragment}=part.text else {fail .NonText}
+                let raw=part.wire() catch { _=>fail .InvalidNativePart }
+                let .Object{keys,..}=raw else {fail .NonText}
+                for i in 0u64..keys.len(){
+                    let name=keys.get(i)
+                    if name!="text" && !(name=="thought" && part.thought==.Set{value:false}){fail .NonText}
+                }
+                if fragment.len()>limit-bytes{fail .TextLimit}
+                bytes=bytes+fragment.len()
+                text.push(fragment)
+            }
+        }
+    }
+}
+/// Push one fully decoded native chunk. Caller owns byte/SSE framing and
+/// source retention. A failed push closes this observer; do not retry it.
+pub fn TextCollector.push(mut c:TextCollector,chunk:Response) fails {TextCollectError}{
+    if c.closed{fail .Closed}
+    c.closed=true
+    if c.chunks>=c.limits.max_chunks{fail .ChunkLimit}
+    c.chunks=c.chunks+1u64
+    if chunk.prompt_feedback is .Set{value:feedback}{
+        if feedback.block_reason is .Set{value:reason}{if reason!="" && reason!="BLOCK_REASON_UNSPECIFIED"{fail .Blocked}}
+    }
+    if chunk.candidates is .Set{value:candidates}{
+        let seen=Vec.new<Option<u64>>()
+        for candidate in candidates{
+            let index=text_choice_index(candidate)?
+            if index is .None && candidates.len()!=1u64{fail .AmbiguousIndex}
+            for known in c.choices{
+                if known.index.is_some()!=index.is_some(){fail .AmbiguousIndex}
+            }
+            for current in seen{if current==index{fail .DuplicateIndex}}
+            seen.push(index)
+            let position=find_text_choice(c.choices,index)
+            let choice=match position{
+                .Some(i)=>c.choices[i].clone(),
+                .None=>{
+                    if c.choices.len()>=c.limits.max_choices{fail .ChoiceLimit}
+                    TextChoice{index:index,text:"",finish_reason:.Unchanged}
+                }
+            }
+            if choice.finish_reason is .Set{..}{fail .AfterFinish}
+            append_candidate_text(candidate,mut choice.text,mut c.text_bytes,c.limits.max_text_bytes)?
+            if candidate.finish_reason is .Set{value:reason}{
+                if reason!="" && reason!="FINISH_REASON_UNSPECIFIED"{choice.finish_reason=candidate.finish_reason.clone()}
+            }
+            if position is .Some(i){c.choices[i]=move choice}else{c.choices.push(move choice)}
+        }
+    }
+    if !(chunk.usage_metadata is .Unchanged){c.usage_metadata=chunk.usage_metadata.clone()}
+    c.closed=false
+}
+/// Transport EOF must be checked separately. All observed choices require
+/// a native finish reason; success is not inferred from EOF or a usage chunk.
+pub fn TextCollector.finish(mut c:TextCollector)->CollectedText fails {TextCollectError}{
+    if c.closed{fail .Closed}
+    c.closed=true
+    if c.choices.len()==0u64{fail .EmptyChoices}
+    for choice in c.choices{
+        if !(choice.finish_reason is .Set{..}){fail .MissingFinish}
+    }
+    CollectedText{choices:c.choices.clone(),usage_metadata:c.usage_metadata.clone()}
+}

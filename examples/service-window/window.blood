@@ -39,24 +39,25 @@ priv fn validate_output(input: Input, output: Output) fails { wood.service.Error
 
 // The compiler owns object shape, required fields and closed-object policy.
 // Annotate only numeric bounds lost by its current generic integer schema.
-priv fn number_bounds(move schema: wood.jsonschema.Schema, field: str, minimum: u64, maximum: u64) -> wood.jsonschema.Schema fails { wood.jsonschema.Error } {
+priv fn number_bounds(schema: wood.jsonschema.Schema, field: str, minimum: u64, maximum: u64) -> wood.jsonschema.Schema fails { wood.jsonschema.Error } {
     let .Some(property) = schema.property(field)? else { fail .ExpectedObject }
     // The pinned u64 derive emits minimum:0 already. Only tighten the
     // application-specific limit minimum, and supply the missing maximum.
     let min = if minimum == 0u64 { move property } else {
         wood.jsonschema.Schema.with_keyword(move property, "minimum", .Number {value:std.json.Number{text:std.text.show(minimum)}})?
     }
-    let max = wood.jsonschema.Schema.with_keyword(move min, "maximum", .Number {value:std.json.Number{text:std.text.show(maximum)}})?
-    wood.jsonschema.Schema.with_property(move schema, field, move max)?
+    wood.jsonschema.Schema.with_keyword(move min, "maximum", .Number {value:std.json.Number{text:std.text.show(maximum)}})?
 }
 priv fn bound_input(move schema: wood.jsonschema.Schema) -> wood.jsonschema.Schema fails { wood.jsonschema.Error } {
-    let offset = number_bounds(move schema,"offset",0u64,std.u64.MAX)?
-    let limit = number_bounds(move offset,"limit",1u64,MAX_LIMIT)?
-    number_bounds(move limit,"total",0u64,std.u64.MAX)?
+    let offset = number_bounds(schema,"offset",0u64,std.u64.MAX)?
+    let limit = number_bounds(schema,"limit",1u64,MAX_LIMIT)?
+    let total = number_bounds(schema,"total",0u64,std.u64.MAX)?
+    wood.jsonschema.Schema.with_properties(move schema,[("offset",move offset),("limit",move limit),("total",move total)])?
 }
 priv fn bound_output(move schema: wood.jsonschema.Schema) -> wood.jsonschema.Schema fails { wood.jsonschema.Error } {
-    let start = number_bounds(move schema,"start",0u64,std.u64.MAX)?
-    number_bounds(move start,"end_exclusive",0u64,std.u64.MAX)?
+    let start = number_bounds(schema,"start",0u64,std.u64.MAX)?
+    let end_exclusive = number_bounds(schema,"end_exclusive",0u64,std.u64.MAX)?
+    wood.jsonschema.Schema.with_properties(move schema,[("start",move start),("end_exclusive",move end_exclusive)])?
 }
 pub fn output_schema() -> wood.jsonschema.Schema fails { wood.jsonschema.Error } {
     bound_output(wood.jsonschema.Schema.from_type<Output>()?)?

@@ -1,0 +1,68 @@
+namespace wood.api.google.generate_content
+
+priv fn text_collect_limits()->TextCollectLimits{TextCollectLimits{max_chunks:8,max_choices:2,max_text_bytes:64}}
+
+test "interleaved indexed choices accumulate ordered text and latest usage, not summed counters" {
+    let c=TextCollector.new(text_collect_limits())?
+    c.push(Response.decode(r#"{"candidates":[{"index":1,"content":{"parts":[{"text":"a"}]}},{"index":0,"content":{"parts":[{"text":"b"}]}}],"usageMetadata":{"totalTokenCount":2}}"#)?)?
+    c.push(Response.decode(r#"{"candidates":[{"index":0,"content":{"parts":[{"text":"雪"}]},"finishReason":"STOP"},{"index":1,"content":{"parts":[{"text":"x"}]},"finishReason":"MAX_TOKENS"}]}"#)?)?
+    c.push(Response.decode(r#"{"usageMetadata":{"totalTokenCount":4}}"#)?)?
+    let collected=c.finish()?
+    assert collected.choices.len()==2u64 && collected.choices[0].index==.Some(1u64) && collected.choices[0].text=="ax"
+    assert collected.choices[1].index==.Some(0u64) && collected.choices[1].text=="b雪"
+    assert collected.choices[0].finish_reason==.Set{value:"MAX_TOKENS"}
+    let .Set{value:usage}=collected.usage_metadata else {assert false;return}
+    assert usage.total_token_count==.Set{value:4}
+}
+test "semantic finish required even if transport framing closed, explicit usage clear stays clear" {
+    let missing=TextCollector.new(text_collect_limits())?
+    missing.push(Response.decode(r#"{"candidates":[{"content":{"parts":[{"text":"partial"}]},"finishReason":"FINISH_REASON_UNSPECIFIED"}]}"#)?)?
+    assert (try missing.finish()) is .Err(.MissingFinish)
+    let good=TextCollector.new(text_collect_limits())?
+    good.push(Response.decode(r#"{"candidates":[{"content":{"parts":[{"text":"done"}]},"finishReason":"STOP"}],"usageMetadata":{"totalTokenCount":3}}"#)?)?
+    good.push(Response.decode(r#"{"usageMetadata":null}"#)?)?
+    let result=good.finish()?
+    assert result.choices[0].index is .None && result.usage_metadata is .Clear
+}
+test "ambiguous, duplicate and post-terminal candidate updates fail closed" {
+    let c=TextCollector.new(text_collect_limits())?
+    let duplicate=Response.decode(r#"{"candidates":[{"index":0},{"index":0}]}"#)?
+    assert (try c.push(duplicate)) is .Err(.DuplicateIndex)
+    assert (try c.finish()) is .Err(.Closed)
+    let ambiguous=TextCollector.new(text_collect_limits())?
+    let mixed=Response.decode(r#"{"candidates":[{"index":0},{}]}"#)?
+    assert (try ambiguous.push(mixed)) is .Err(.AmbiguousIndex)
+    let after=TextCollector.new(text_collect_limits())?
+    let finished=Response.decode(r#"{"candidates":[{"index":0,"finishReason":"STOP"}]}"#)?
+    after.push(finished)?
+    let late=Response.decode(r#"{"candidates":[{"index":0,"content":{"parts":[{"text":"late"}]}}]}"#)?
+    assert (try after.push(late)) is .Err(.AfterFinish)
+}
+test "text collector refuses tool, thought, future part payloads and bounded output" {
+    for raw in [
+        r#"{"candidates":[{"content":{"parts":[{"functionCall":{"name":"fixture","args":{}}}]}}]}"#,
+        r#"{"candidates":[{"content":{"parts":[{"text":"hidden","thought":true}]}}]}"#,
+        r#"{"candidates":[{"content":{"parts":[{"text":"visible","thoughtSignature":"opaque"}]}}]}"#,
+        r#"{"candidates":[{"content":{"parts":[{"text":"future","unknown":true}]}}]}"#
+    ]{
+        let c=TextCollector.new(text_collect_limits())?
+        let chunk=Response.decode(raw)?
+        assert (try c.push(chunk)) is .Err(.NonText)
+    }
+    let bounded=TextCollector.new(TextCollectLimits{max_chunks:2,max_choices:1,max_text_bytes:2})?
+    let multibyte=Response.decode(r#"{"candidates":[{"content":{"parts":[{"text":"雪"}]}}]}"#)?
+    assert (try bounded.push(multibyte)) is .Err(.TextLimit)
+    let blocked=TextCollector.new(text_collect_limits())?
+    let feedback=Response.decode(r#"{"promptFeedback":{"blockReason":"SAFETY"}}"#)?
+    assert (try blocked.push(feedback)) is .Err(.Blocked)
+}
+
+test "chunk and choice budgets close incomplete collectors" {
+    let chunk_bound=TextCollector.new(TextCollectLimits{max_chunks:1,max_choices:1,max_text_bytes:64})?
+    chunk_bound.push(Response.decode(r#"{"usageMetadata":{"totalTokenCount":1}}"#)?)?
+    let next=Response.decode("{}")?
+    assert (try chunk_bound.push(next)) is .Err(.ChunkLimit)
+    let choice_bound=TextCollector.new(TextCollectLimits{max_chunks:1,max_choices:1,max_text_bytes:64})?
+    let two=Response.decode(r#"{"candidates":[{"index":0},{"index":1}]}"#)?
+    assert (try choice_bound.push(two)) is .Err(.ChoiceLimit)
+}

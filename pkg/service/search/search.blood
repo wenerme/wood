@@ -139,18 +139,16 @@ priv fn derived_property(schema:wood.jsonschema.Schema,name:str)->wood.jsonschem
 priv fn refine_request(move schema:wood.jsonschema.Schema)->wood.jsonschema.Schema fails {wood.jsonschema.Error} {
     let query=derived_property(schema,"query")?
     let query=wood.jsonschema.Schema.with_keyword(move query,"pattern",.Str{value:"\\S"})?
-    let with_query=wood.jsonschema.Schema.with_property(move schema,"query",move query)?
-    let limit=derived_property(with_query,"limit")?
+    let limit=derived_property(schema,"limit")?
     let limit=wood.jsonschema.Schema.with_minimum(move limit,std.json.Number{text:std.text.show(MIN_LIMIT)})?
     let limit=wood.jsonschema.Schema.with_maximum(move limit,std.json.Number{text:std.text.show(MAX_SAFE_INTEGER)})?
-    let with_limit=wood.jsonschema.Schema.with_property(move with_query,"limit",move limit)?
-    let offset=derived_property(with_limit,"offset")?
+    let offset=derived_property(schema,"offset")?
     let offset=wood.jsonschema.Schema.with_maximum(move offset,std.json.Number{text:std.text.show(MAX_SAFE_INTEGER)})?
-    wood.jsonschema.Schema.with_property(move with_limit,"offset",move offset)?
+    wood.jsonschema.Schema.with_properties(move schema,[("query",move query),("limit",move limit),("offset",move offset)])?
 }
 
 priv fn refine_optional_fields(move schema:wood.jsonschema.Schema,fields:Vec<OptionalField>)->wood.jsonschema.Schema fails {wood.jsonschema.Error} {
-    let current=move schema
+    let changes=Vec.new<(str,wood.jsonschema.Schema)>()
     for field in fields {
         let nested=match field.shape {
             .Text=>wood.jsonschema.Schema.typed(.String),
@@ -158,9 +156,9 @@ priv fn refine_optional_fields(move schema:wood.jsonschema.Schema,fields:Vec<Opt
             .Object=>wood.jsonschema.Schema.typed(.Object),
             .TextArray=>wood.jsonschema.Schema.with_items(wood.jsonschema.Schema.typed(.Array),wood.jsonschema.Schema.typed(.String))?,
         }
-        current=wood.jsonschema.Schema.with_property(move current,field.name,move nested)?
+        changes.push((field.name.clone(),move nested))
     }
-    move current
+    wood.jsonschema.Schema.with_properties(move schema,move changes)?
 }
 
 priv fn refine_response(move schema:wood.jsonschema.Schema)->wood.jsonschema.Schema fails {wood.jsonschema.Error} {

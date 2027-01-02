@@ -1,0 +1,44 @@
+namespace wood.lang.sqlite.references
+
+priv fn append_text(mut output:Vec<u16>,text:str){
+    for unit in std.utf16.utf8_to_utf16(text){output.push(unit)}
+}
+priv fn append_name(mut output:Vec<u16>,token:wood.lang.sqlite.lex.identifier.Token) fails {Error}{
+    let units=wood.lang.sqlite.lex.identifier.format_units(token) catch{_=>fail .InvalidIdentifier}
+    for unit in units{output.push(unit)}
+}
+/// The pinned Wode canonical syntax. Preserves repeated clauses, their order,
+/// quote modes, and deferral settings. No database effects.
+pub fn format_units(clause:Clause)->Vec<u16> fails {Error}{
+    let output=Vec.new<u16>()
+    append_text(mut output,"REFERENCES ")
+    append_name(mut output,clause.table)?
+    if clause.columns is .Some(columns){
+        if columns.is_empty(){fail .InvalidIdentifier}
+        append_text(mut output," (")
+        for i in 0u64..columns.len(){
+            if i>0u64{append_text(mut output,", ")}
+            append_name(mut output,columns[i])?
+        }
+        output.push(41u16)
+    }
+    for option in clause.clauses{
+        match option.kind{
+            .Match{name}=>{append_text(mut output," MATCH ");append_name(mut output,name)?},
+            .On{event,action}=>{
+                append_text(mut output,match event{.Delete=>" ON DELETE ",.Update=>" ON UPDATE "})
+                append_text(mut output,match action{
+                    .SetNull=>"SET NULL",.SetDefault=>"SET DEFAULT",.NoAction=>"NO ACTION",.Cascade=>"CASCADE",.Restrict=>"RESTRICT",
+                })
+            },
+        }
+    }
+    if clause.deferral is .Some(value){
+        append_text(mut output,if value.deferrable{" DEFERRABLE"}else{" NOT DEFERRABLE"})
+        match value.initially{.None=>{},.Some(.Deferred)=>append_text(mut output," INITIALLY DEFERRED"),.Some(.Immediate)=>append_text(mut output," INITIALLY IMMEDIATE")}
+    }
+    output
+}
+pub fn format_utf8(clause:Clause)->str fails {Error,std.Malformed}{
+    std.utf16.utf16_to_utf8_strict(format_units(clause)?)?
+}

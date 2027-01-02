@@ -1,0 +1,40 @@
+namespace common.woctl
+
+// Both hosts use the same typed declaration and output admission. The
+// dedicated command addresses the established retry service only.
+priv fn retry_declaration(attempt:u64)->wood.service.Call fails {wood.service.Error} {
+    wood.service.Call{
+        service:"retry",
+        operation:"delay",
+        input:wood.service.encode_input<DelayInput>(DelayInput{attempt})?,
+    }
+}
+
+priv fn retry_output(value:std.json.Value)->RemoteOutput {
+    let typed:Option<DelayOutput>=try wood.service.decode_output<DelayOutput>(value)
+    if typed.is_none(){
+        return RemoteOutput{code:1u8,stdout:"",stderr:"service invocation failed: invalid output\n"}
+    }
+    // Validate the declared typed field but retain the original admitted
+    // result's numeric lexemes and compatible extensions for stdout.
+    let text=value.encode()
+    RemoteOutput{code:0u8,stdout:"$text\n",stderr:""}
+}
+
+priv fn invoke_retry(attempt:u64)->u8
+    needs {wood.cli.io.Stdio,wood.service.Runtime} fails {wood.cli.io.Error} {
+    try {
+        let result=wood.service.invoke(retry_declaration(attempt)?)?
+        emit_description(retry_output(result))?
+    } catch {
+        wood.service.Error.UnknownService=>usage_error("unknown service")?,
+        wood.service.Error.UnknownOperation=>usage_error("unknown operation")?,
+        wood.service.Error.InvalidInput=>usage_error("invalid service input")?,
+        wood.service.Error.InvalidOutput=>service_failure(false,"failed: invalid output",1u8)?,
+        wood.service.Error.InvalidDefinition=>service_failure(false,"failed: invalid definition",1u8)?,
+        wood.service.Error.InvocationFailed{..}=>service_failure(false,"failed",1u8)?,
+        wood.service.Error.Unavailable=>service_failure(false,"failed: unavailable",1u8)?,
+        wood.service.Error.Cancelled=>service_failure(false,"cancelled",130u8)?,
+        _=>?,
+    }
+}

@@ -1,0 +1,173 @@
+namespace wood.tools.jsonschema_batch_bench
+
+priv struct Workload {
+    priv name:str
+    priv base:wood.jsonschema.Schema
+    priv changes:Vec<(str,wood.jsonschema.Schema)>
+    priv expected:str
+    priv checksum:u64
+}
+
+@derive(Copy)
+priv struct Sample {
+    priv ns:u64
+    priv allocs:u64
+    priv bytes:u64
+    priv copies:u64
+    priv checksum:u64
+}
+
+priv fn checksum(value:str)->u64 {
+    let sum=0u64
+    for i in 0u64..value.len(){
+        sum=sum.wrapping_mul(131u64).wrapping_add(value.byte(i).to_u64())
+    }
+    sum
+}
+
+priv fn property(schema:wood.jsonschema.Schema,name:str)->wood.jsonschema.Schema fails {wood.jsonschema.Error} {
+    let .Some(value)=schema.property(name)? else {fail .ExpectedObject}
+    move value
+}
+
+priv fn numeric(schema:wood.jsonschema.Schema,name:str,minimum:u64,maximum:u64)->wood.jsonschema.Schema fails {wood.jsonschema.Error} {
+    let value=property(schema,name)?
+    let value=if minimum==0u64{move value}else{
+        wood.jsonschema.Schema.with_minimum(move value,std.json.Number{text:std.text.show(minimum)})?
+    }
+    wood.jsonschema.Schema.with_maximum(move value,std.json.Number{text:std.text.show(maximum)})?
+}
+
+priv fn make_case(name:str,move base:wood.jsonschema.Schema,move changes:Vec<(str,wood.jsonschema.Schema)>,expected:str)->Workload {
+    Workload{name:name.clone(),base:move base,changes:move changes,expected:expected.clone(),checksum:checksum(expected)}
+}
+
+priv fn search_request()->Workload fails {wood.jsonschema.Error,wood.service.Error} {
+    let base=wood.jsonschema.Schema.from_type<wood.service.search.Request>()?
+    let query=wood.jsonschema.Schema.with_pattern(property(base,"query")?,"\\S")?
+    let limit=numeric(base,"limit",1u64,9007199254740991u64)?
+    let offset=numeric(base,"offset",0u64,9007199254740991u64)?
+    let expected=wood.service.search.operation()?.input_schema.encode()
+    make_case("search-request",move base,[("query",move query),("limit",move limit),("offset",move offset)],expected)
+}
+
+priv fn search_item()->Workload fails {wood.jsonschema.Error,wood.service.Error} {
+    let base=wood.jsonschema.Schema.from_type<wood.service.search.Item>()?
+    let changes:Vec<(str,wood.jsonschema.Schema)>=[
+        ("title",wood.jsonschema.Schema.typed(.String)),("text",wood.jsonschema.Schema.typed(.String)),
+        ("summary",wood.jsonschema.Schema.typed(.String)),("publishedAt",wood.jsonschema.Schema.typed(.String)),
+        ("score",wood.jsonschema.Schema.typed(.Number)),("metadata",wood.jsonschema.Schema.typed(.Object)),
+        ("highlights",wood.jsonschema.Schema.with_items(wood.jsonschema.Schema.typed(.Array),wood.jsonschema.Schema.typed(.String))?),
+    ]
+    let operation=wood.service.search.operation()?
+    let .Some(output)=operation.output_schema else {fail .InvalidDefinition}
+    let .Some(array)=output.property("items")? else {fail .ExpectedObject}
+    let .Some(item)=array.items()? else {fail .ExpectedObject}
+    make_case("search-result-item",move base,move changes,item.encode())
+}
+
+priv fn service_window()->Workload fails {wood.jsonschema.Error,wood.service.Error} {
+    let base=wood.jsonschema.Schema.from_type<wood.examples.service_window.Input>()?
+    let offset=numeric(base,"offset",0u64,std.u64.MAX)?
+    let limit=numeric(base,"limit",1u64,1000u64)?
+    let total=numeric(base,"total",0u64,std.u64.MAX)?
+    let published=wood.examples.service_window.page_schema()?
+    let .Some(op)=published.find("window") else {fail .InvalidDefinition}
+    make_case("service-window-input",move base,[("offset",move offset),("limit",move limit),("total",move total)],op.input_schema.encode())
+}
+
+priv fn retry_bounds()->Workload fails {wood.jsonschema.Error} {
+    let base=wood.jsonschema.Schema.from_type<wood.retry.Bounds>()?
+    let initial=numeric(base,"initial_ms",1u64,std.u64.MAX)?
+    let maximum=numeric(base,"maximum_ms",1u64,std.u64.MAX)?
+    let expected=common.woctl.retry_config_schema()?.encode()
+    make_case("retry-config",move base,[("initial_ms",move initial),("maximum_ms",move maximum)],expected)
+}
+
+priv fn apply(case:Workload,batch:bool)->wood.jsonschema.Schema fails {wood.jsonschema.Error} {
+    let base=case.base.clone()
+    let changes=case.changes.clone()
+    if batch {
+        return wood.jsonschema.Schema.with_properties(move base,move changes)?
+    }
+    let current=move base
+    for change in move changes {
+        let (name,nested)=move change
+        current=wood.jsonschema.Schema.with_property(move current,name,move nested)?
+    }
+    move current
+}
+
+priv fn measure(case:Workload,batch:bool,rounds:u64)->Sample fails {wood.jsonschema.Error} {
+    let b=std.perf.heap_bytes()
+    let a=std.perf.heap_allocs()
+    let c=std.perf.buffer_copies()
+    let before=std.perf.now_ns()
+    let sum=0u64
+    for _ in 0u64..rounds {
+        let text=apply(case,batch)?.encode()
+        sum=sum.wrapping_add(checksum(text))
+    }
+    let ns=std.perf.now_ns()-before
+    Sample{ns,allocs:std.perf.heap_allocs()-a,bytes:std.perf.heap_bytes()-b,copies:std.perf.buffer_copies()-c,checksum:sum}
+}
+
+priv fn valid(case:Workload,sample:Sample,rounds:u64)->bool {
+    sample.ns>0u64&&sample.checksum==case.checksum.wrapping_mul(rounds)
+}
+priv fn run(case:Workload)->bool needs {std.sys.Stdio} fails {wood.jsonschema.Error,std.sys.IoError} {
+    // Direct exact equality check vs actual consumer-emitted schema before timing.
+    if apply(case,false)?.encode()!=case.expected||apply(case,true)?.encode()!=case.expected{return false}
+    let name=case.name
+    let bytes=std.text.show(case.expected.len())
+    let fields=std.text.show(case.changes.len())
+    let digest=std.text.show(case.checksum)
+    std.sys.Stdio.write_out("{\"workload\":\"$name\",\"output_bytes\":$bytes,\"changes\":$fields,\"checksum_per_round\":$digest}\n")?
+    let rounds=128u64
+    while true {
+        let seq=measure(case,false,rounds)?
+        let bat=measure(case,true,rounds)?
+        if !valid(case,seq,rounds)||!valid(case,bat,rounds){return false}
+        if (seq.ns>=150000000u64&&bat.ns>=150000000u64)||rounds>=131072u64{break}
+        rounds=rounds*2u64
+    }
+    for _ in 0u64..2u64 {
+        if !valid(case,measure(case,false,rounds)?,rounds)||!valid(case,measure(case,true,rounds)?,rounds){return false}
+    }
+    for i in 0u64..7u64 {
+        for batch in if i%2u64==0u64{[false,true]}else{[true,false]} {
+            let s=measure(case,batch,rounds)?
+            if !valid(case,s,rounds){return false}
+            let b=if batch{"batch"}else{"sequential"}
+            let r=std.text.show(rounds)
+            let n=std.text.show(s.ns)
+            let a=std.text.show(s.allocs)
+            let y=std.text.show(s.bytes)
+            let c=std.text.show(s.copies)
+            let h=std.text.show(s.checksum)
+            let sample=std.text.show(i)
+            std.sys.Stdio.write_out("{\"workload\":\"$name\",\"mode\":\"$b\",\"sample\":$sample,\"rounds\":$r,\"elapsed_ns\":$n,\"heap_allocs\":$a,\"heap_bytes\":$y,\"buffer_copies\":$c,\"checksum\":$h}\n")?
+        }
+    }
+    true
+}
+
+pub fn main()->u8 needs {std.sys.Stdio} fails {std.sys.IoError,wood.jsonschema.Error,wood.service.Error} {
+    let cases=[search_request()?,search_item()?,service_window()?,retry_bounds()?]
+    for case in cases{if !run(case)?{return 2u8}}
+    0u8
+}
+
+/// Short untimed correctness/availability smoke. The actual timings must
+/// still be run separately on a quiet host with the complete main kernel.
+pub fn proof()->u8 fails {wood.jsonschema.Error,wood.service.Error} {
+    let cases=[search_request()?,search_item()?,service_window()?,retry_bounds()?]
+    for case in cases {
+        if apply(case,false)?.encode()!=case.expected||apply(case,true)?.encode()!=case.expected{return 2u8}
+        for mode in [false,true] {
+            let s=measure(case,mode,8u64)?
+            if !valid(case,s,8u64)||s.allocs==0u64||s.bytes==0u64{return 3u8}
+        }
+    }
+    0u8
+}

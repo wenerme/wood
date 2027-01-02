@@ -1,0 +1,43 @@
+namespace wood.jsonschema
+
+test "batch property edit retains existing positions, appends new names in supplied order and exact lexemes" {
+    let source=Schema.parse(r#"{"type":"object","properties":{"first":{"type":"number","const":184467440737095516160.00},"second":true,"third":{"type":"string"}},"required":["first"],"vendor":{"decimal":1.00e+2}}"#)?
+    let second=Schema.boolean(false)
+    let newer=Schema.parse(r#"{"const":-0.00}"#)?
+    let fourth=Schema.boolean(true)
+    let batch=Schema.with_properties(source.clone(),[("second",second.clone()),("newer",newer.clone()),("third",Schema.boolean(false)),("fourth",fourth.clone())])?
+    let sequential=Schema.with_property(source.clone(),"second",move second)?
+    let sequential=Schema.with_property(move sequential,"newer",move newer)?
+    let sequential=Schema.with_property(move sequential,"third",Schema.boolean(false))?
+    let sequential=Schema.with_property(move sequential,"fourth",move fourth)?
+    assert batch.encode()==sequential.encode()
+    assert batch.encode()==r#"{"type":"object","properties":{"first":{"type":"number","const":184467440737095516160.00},"second":false,"third":false,"newer":{"const":-0.00},"fourth":true},"required":["first"],"vendor":{"decimal":1.00e+2}}"#
+    assert source.encode().contains(r#""second":true"#)
+}
+
+test "batch authoring preserves official properties Boolean and nonobject validation" {
+    // Pinned JSON Schema Test Suite properties.json Boolean schema group.
+    let rebuilt=Schema.with_properties(Schema.any(),[("foo",Schema.boolean(true)),("bar",Schema.boolean(false))])?
+    assert rebuilt.encode()==r#"{"properties":{"foo":true,"bar":false}}"#
+    for pair in [(r#"{}"#,true),(r#"{"foo":1}"#,true),(r#"{"bar":2}"#,false),(r#"{"foo":1,"bar":2}"#,false),("null",true),("[]",true)] {
+        let (raw,expected)=pair
+        let value=wood.json.parse(raw)?
+        let actual=try {validate(rebuilt,value,100000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+        assert actual==expected
+    }
+}
+
+test "batch duplicate names refuse rather than last-wins and empty is explicit no-op" {
+    let orig=Schema.parse(r#"{"properties":{"a":true},"x-vendor":false}"#)?
+    let ambiguous=try {
+        let _=Schema.with_properties(orig.clone(),[("a",Schema.boolean(false)),("a",Schema.boolean(true))])?
+        false
+    } catch {Error.DuplicateKey{key}=>key=="a",_=>?}
+    assert ambiguous
+    assert Schema.with_properties(orig.clone(),[])?.encode()==orig.encode()
+    assert Schema.with_properties(Schema.boolean(false),[])?.encode()=="false"
+    let malformed=Schema.parse(r#"{"properties":false}"#)?
+    assert Schema.with_properties(malformed.clone(),[])?.encode()==malformed.encode()
+    assert (try {let _=Schema.with_properties(malformed,[("x",Schema.any())])?;false} catch {Error.InvalidKeyword{key,expected}=>key=="properties"&&expected=="object",_=>?})
+    assert (try {let _=Schema.with_properties(Schema.boolean(true),[("x",Schema.any())])?;false} catch {Error.ExpectedObject=>true,_=>?})
+}

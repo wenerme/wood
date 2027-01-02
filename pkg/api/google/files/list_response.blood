@@ -1,0 +1,46 @@
+namespace wood.api.google.files
+
+/// One native page. Cursor is opaque; missing/null/empty stay distinct.
+/// Neither decoding nor construction automatically follows a cursor.
+pub struct ListResponse {
+    pub files:std.FieldPatch<Vec<File>> = .Unchanged
+    pub next_page_token:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn ListResponse.new()->ListResponse{ListResponse{}}
+pub fn ListResponse.from_value(v:std.json.Value)->ListResponse fails {wood.api.wire.WireError}{
+    ListResponse{
+        files:match wood.api.wire.wire_field(v,"files")?{
+            .Unchanged=>.Unchanged,.Clear=>.Clear,
+            .Set{value}=>{
+                if !value.is_array(){fail .WrongType{field:"files",expected:"array"}}
+                let entries=Vec.new<File>()
+                for i in 0u64..value.len(){
+                    let .Some(item)=value.at_view(i) else {fail .OutOfRange{field:"files"}}
+                    entries.push(File.from_value(item.to_owned())?)
+                }
+                .Set{value:move entries}
+            }
+        },
+        next_page_token:wood.api.wire.field_string(v,"nextPageToken")?,
+        extensions:wood.api.wire.Extensions.from_object(v,["files","nextPageToken"])?
+    }
+}
+pub fn ListResponse.to_value(v:ListResponse)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.files{
+        .Unchanged=>{},.Clear=>{b.push("files",.Null)},
+        .Set{value}=>{
+            let items=std.buf.new<std.json.Value>()
+            for item in value{items.push(item.to_value()?)}
+            b.push("files",.List{items:move items})
+        }
+    }
+    match v.next_page_token{
+        .Unchanged=>{},.Clear=>{b.push("nextPageToken",.Null)},
+        .Set{value}=>{b.push("nextPageToken",.Str{value:value.clone()})}
+    }
+    v.extensions.merge(b.finish(),["files","nextPageToken"])?
+}
+pub fn ListResponse.decode(text:str)->ListResponse fails {std.json.Bad,wood.api.wire.WireError}{ListResponse.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn ListResponse.encode(v:ListResponse)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

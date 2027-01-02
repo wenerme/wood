@@ -86,6 +86,12 @@ None; malformed present keyword containers or non-schema children produce
 a typed error. Boolean children remain Boolean schemas. These methods do
 not resolve references or run validation.
 
+`Schema.with_properties(move schema, move changes)` batches ordered
+property edits, preserves old member order, replaces existing names in
+place and appends new ones. Duplicate update names and malformed maps
+are rejected; an empty edit is a no-op. It does not change required or
+additionalProperties implicitly.
+
 OpenAI strict Structured Outputs users can opt into the bounded, portable
 `wood.api.openai.schema.check_strict_object_shape(schema, work_limit)`
 check before attaching an admitted schema to a Chat or Responses request.

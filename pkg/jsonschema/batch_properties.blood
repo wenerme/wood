@@ -1,0 +1,26 @@
+namespace wood.jsonschema
+
+/// Apply multiple properties in one map edit and final admission. Existing
+/// property positions retain order; new names append in change order.
+/// Duplicate names within a single batch are ambiguous and rejected.
+/// Empty batch explicitly returns the original unchanged (also Boolean
+/// schema or malformed carried keywords). Does not alter required or
+/// additionalProperties, infer types, or validate instance constraints.
+pub fn Schema.with_properties(move schema:Schema,move changes:Vec<(str,Schema)>)->Schema fails {Error} {
+    if changes.len()==0u64{return move schema}
+    let object=match schema.keyword("properties"){
+        .None=>empty_object(),
+        .Some(value)=>{
+            if !value.is_object(){fail .InvalidKeyword{key:"properties",expected:"object"}}
+            move value
+        },
+    }
+    let seen=std.Map.new<str,bool>()
+    for change in move changes {
+        let (name,nested)=move change
+        if seen.contains_str(name){fail .DuplicateKey{key:name.clone()}}
+        seen.insert(name.clone(),true)
+        object=set_member(move object,name,Schema.into_value(move nested))?
+    }
+    Schema.with_keyword(move schema,"properties",move object)?
+}

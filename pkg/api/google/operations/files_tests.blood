@@ -1,0 +1,16 @@
+namespace wood.api.google.operations
+
+test "file metadata declaration permits exact resource ids and clears inherited owned options" {
+    let client=wood.req.Client.new("https://fixture.invalid")
+    client.defaults.query=[.Set{name:"pageSize",value:"42"},.Set{name:"pageToken",value:"old"},.Set{name:"alt",value:"sse"}]
+    let opts=wood.req.Options.new()
+    opts.body=.Set{value:.Json{value:std.json.object().finish()}}
+    let list=prepare_list_files(client,opts,"v1beta",wood.api.google.files.ListQuery{page_size:.Some(0),page_token:.Some("a b/+?")})?
+    assert list.url=="https://fixture.invalid/v1beta/files?pageSize=0&pageToken=a%20b%2F%2B%3F"
+    assert list.method=="GET" && list.body is .None && list.response_format==.Json
+    let get=prepare_get_file(client,opts,"v1beta","files/abc-123")?
+    assert get.url=="https://fixture.invalid/v1beta/files/abc-123" && get.body is .None
+    for invalid in ["","files/","files/a/b","https://fixture.invalid/files/a","files/%61","-a","a-","ABC","12345678901234567890123456789012345678901"]{
+        assert (try prepare_get_file(client,opts,"v1beta",invalid)).is_err()
+    }
+}

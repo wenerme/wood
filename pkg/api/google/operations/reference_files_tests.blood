@@ -1,0 +1,38 @@
+// Generated from fixtures/reference/google/files-list-get.json.
+// Regenerate: node tests/reference/google-files-replay.ts
+namespace wood.api.google.operations
+
+test "independent official SDK Files fixture binds native metadata page and get without file transfer" {
+    let client=wood.req.Client.new("https://fixture.invalid")
+    let opts=wood.req.Options.new()
+    let request=prepare_list_files(client,opts,"v1beta",wood.api.google.files.ListQuery{page_size:.Some(1)})?
+    assert request.url=="https://fixture.invalid/v1beta/files?pageSize=1" && request.method=="GET" && request.body is .None
+    let page1="{\"files\":[{\"name\":\"files/fixture-1\",\"displayName\":\"Fixture 元\",\"mimeType\":\"video/mp4\",\"sizeBytes\":\"9007199254740993\",\"createTime\":\"2027-01-01T00:00:00Z\",\"updateTime\":\"2027-01-01T00:00:01Z\",\"expirationTime\":\"2027-01-03T00:00:00Z\",\"sha256Hash\":\"Zml4dHVyZQ==\",\"uri\":\"https://fixture.invalid/files/fixture-1\",\"downloadUri\":null,\"state\":\"ACTIVE\",\"source\":\"UPLOADED\",\"videoMetadata\":{\"videoDuration\":\"1.230s\",\"future\":false},\"futureFile\":true}],\"nextPageToken\":\"next-file\",\"futurePage\":true}"
+    let .Success{value:first,raw}=decode_list_files(wood.req.Response{status:200u16,headers:[],body:std.text.into_bytes(page1.clone()).into_vec()}) else {assert false;return}
+    let .Set{value:files}=first.files else {assert false;return}
+    let .Set{value:token}=first.next_page_token else {assert false;return}
+    assert files.len()==1u64 && token=="next-file"
+    assert files[0].size_bytes==.Set{value:"9007199254740993"} && files[0].download_uri is .Clear
+    assert files[0].state is .Set{value:.Active} && files[0].source is .Set{value:.Uploaded}
+    let .Set{value:video}=files[0].video_metadata else {assert false;return}
+    assert video.video_duration==.Set{value:"1.230s"} && first.encode()?==page1 && raw.body.into_str()?==page1
+    let next=prepare_list_files(client,opts,"v1beta",wood.api.google.files.ListQuery{page_size:.Some(1),page_token:.Some(token.clone())})?
+    assert next.url=="https://fixture.invalid/v1beta/files?pageSize=1&pageToken=next-file" && next.body is .None
+    let page2="{\"files\":[{\"name\":\"files/fixture-2\",\"state\":\"FAILED\",\"source\":\"future-source\",\"error\":{\"code\":3,\"message\":\"Fixture failure\",\"details\":[{\"@type\":\"fixture\",\"future\":true}],\"futureStatus\":0}}]}"
+    let .Success{value:second,..}=decode_list_files(wood.req.Response{status:200u16,headers:[],body:std.text.into_bytes(page2.clone()).into_vec()}) else {assert false;return}
+    let .Set{value:entries}=second.files else {assert false;return}
+    let .Set{value:status}=entries[0].error else {assert false;return}
+    assert entries[0].state is .Set{value:.Failed} && status.code==.Set{value:3}
+    assert second.next_page_token is .Unchanged && second.encode()?==page2
+    let get=prepare_get_file(client,opts,"v1beta","files/fixture-1")?
+    assert get.url=="https://fixture.invalid/v1beta/files/fixture-1" && get.body is .None
+    let detail="{\"name\":\"files/fixture-1\",\"displayName\":\"Fixture 元\",\"mimeType\":\"video/mp4\",\"sizeBytes\":\"9007199254740993\",\"createTime\":\"2027-01-01T00:00:00Z\",\"updateTime\":\"2027-01-01T00:00:01Z\",\"expirationTime\":\"2027-01-03T00:00:00Z\",\"sha256Hash\":\"Zml4dHVyZQ==\",\"uri\":\"https://fixture.invalid/files/fixture-1\",\"downloadUri\":null,\"state\":\"ACTIVE\",\"source\":\"UPLOADED\",\"videoMetadata\":{\"videoDuration\":\"1.230s\",\"future\":false},\"futureFile\":true}"
+    let .Success{value:file,..}=decode_get_file(wood.req.Response{status:200u16,headers:[],body:std.text.into_bytes(detail.clone()).into_vec()}) else {assert false;return}
+    assert file.encode()?==detail
+    let missing=prepare_get_file(client,opts,"v1beta","missing")?
+    assert missing.url=="https://fixture.invalid/v1beta/files/missing"
+    let denied="{\"error\":{\"code\":404,\"message\":\"fixture missing\",\"status\":\"NOT_FOUND\"}}"
+    let .HttpError{raw:original,native}=decode_get_file(wood.req.Response{status:404u16,headers:[],body:std.text.into_bytes(denied.clone()).into_vec()}) else {assert false;return}
+    let .Some(error)=native else {assert false;return}
+    assert error.code()?==404u64 && original.body.into_str()?==denied
+}
