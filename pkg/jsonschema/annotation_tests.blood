@@ -1,0 +1,100 @@
+namespace wood.jsonschema
+
+priv fn annotation_case(schema:str,input:str,expected:bool) fails {Error,std.json.Bad,ValidationError} {
+    let s=Schema.parse(schema)?
+    let actual=try {validate(s,wood.json.parse(input)?,1000000u64)?;true} catch {ValidationError.Mismatch{..}=>false,_=>?}
+    assert actual==expected
+}
+
+priv fn invalid_annotation(schema:str,path:str) fails {Error,std.json.Bad,ValidationError} {
+    let actual=try {validate(Schema.parse(schema)?,.Null,100000u64)?;false} catch {
+        ValidationError.InvalidSchema{schema_path}=>schema_path==path,_=>?,
+    }
+    assert actual
+}
+
+test "format annotation is not a syntax assertion or coercion" {
+    annotation_case(r#"{"type":"string","format":"date-time"}"#,r#""2027-01-01T00:00:00Z""#,true)?
+    annotation_case(r#"{"type":"string","format":"date-time"}"#,r#""not a timestamp""#,true)?
+    annotation_case(r#"{"type":"string","format":"date-time"}"#,r#"0"#,false)?
+    annotation_case(r#"{"format":"date-time"}"#,r#"null"#,true)?
+    annotation_case(r#"{"format":"email"}"#,r#""not-an-email""#,true)?
+    annotation_case(r#"{"format":"uri"}"#,r#""not a URI""#,true)?
+    annotation_case(r#"{"format":"regex"}"#,r#""[""#,true)?
+    annotation_case(r#"{"type":"integer","format":"vendor-counter"}"#,r#"0"#,true)?
+    annotation_case(r#"{"format":""}"#,r#"false"#,true)?
+    annotation_case(r#"{"type":"string","format":"date","minLength":3}"#,r#""x""#,false)?
+    annotation_case(r#"{"not":{"format":"date"}}"#,r#""invalid""#,false)?
+    annotation_case(r#"{"not":{"type":"string","format":"date"}}"#,r#"42"#,true)?
+}
+
+test "api metadata flags never authorize deny or redact" {
+    annotation_case(r#"{"type":"string","readOnly":true}"#,r#""x""#,true)?
+    annotation_case(r#"{"type":"integer","writeOnly":true}"#,r#"5"#,true)?
+    annotation_case(r#"{"type":"integer","deprecated":true}"#,r#"5"#,true)?
+    annotation_case(r#"{"type":"integer","deprecated":false}"#,r#"5"#,true)?
+    annotation_case(r#"{"readOnly":true,"writeOnly":true,"deprecated":true}"#,r#"null"#,true)?
+    annotation_case(r#"{"properties":{"id":{"type":"string","readOnly":true},"password":{"type":"string","writeOnly":true}},"required":["id","password"]}"#,r#"{"id":"x","password":"secret"}"#,true)?
+    annotation_case(r#"{"properties":{"id":{"type":"string","readOnly":true},"password":{"type":"string","writeOnly":true}},"required":["id","password"]}"#,r#"{"id":"x"}"#,false)?
+    annotation_case(r#"{"properties":{"id":{"type":"string","readOnly":true},"password":{"type":"string","writeOnly":true}},"required":["id","password"]}"#,r#"{"id":1,"password":"secret"}"#,false)?
+    annotation_case(r#"{"anyOf":[{"format":"email"},{"type":"null","deprecated":true}]}"#,r#""bad""#,true)?
+    annotation_case(r#"{"$defs":{"x":{"type":"number","deprecated":true,"format":"custom"}},"$ref":"\u0023/$defs/x"}"#,r#"3"#,true)?
+    annotation_case(r#"{"$defs":{"x":{"type":"number","deprecated":true,"format":"custom"}},"$ref":"\u0023/$defs/x"}"#,r#""three""#,false)?
+}
+
+test "metadata keyword types preflight even when unselected" {
+    invalid_annotation(r#"{"format":null}"#,"/format")?
+    invalid_annotation(r#"{"format":0}"#,"/format")?
+    invalid_annotation(r#"{"deprecated":"false"}"#,"/deprecated")?
+    invalid_annotation(r#"{"readOnly":1}"#,"/readOnly")?
+    invalid_annotation(r#"{"writeOnly":null}"#,"/writeOnly")?
+    invalid_annotation(r#"{"properties":{"missing":{"format":false}}}"#,"/properties/missing/format")?
+    invalid_annotation(r#"{"if":true,"else":{"readOnly":[]}}"#,"/else/readOnly")?
+    invalid_annotation(r#"{"anyOf":[true,{"deprecated":{}}]}"#,"/anyOf/1/deprecated")?
+    invalid_annotation(r#"{"not":{"writeOnly":"true"}}"#,"/not/writeOnly")?
+}
+
+test "typed annotation edits preserve wire metadata and explicit false" {
+    let schema=Schema.parse(r#"{"type":"string","x-extra":184467440737095516160000,"format":"date"}"#)?
+    let schema=Schema.with_format(move schema,"date-time")?
+    let schema=Schema.with_title(move schema,"DateTime")?
+    let schema=Schema.with_comment(move schema,"informational")?
+    let schema=Schema.with_deprecated(move schema,true)?
+    let schema=Schema.with_deprecated(move schema,false)?
+    let schema=Schema.with_read_only(move schema,true)?
+    let schema=Schema.with_write_only(move schema,false)?
+    assert schema.encode()==r#"{"type":"string","x-extra":184467440737095516160000,"format":"date-time","title":"DateTime","$comment":"informational","deprecated":false,"readOnly":true,"writeOnly":false}"#
+    assert schema.keyword("deprecated").is_some()
+    assert schema.keyword("default").is_none()
+    assert (try Schema.with_format(Schema.boolean(false),"email")).is_err()
+}
+
+@derive(std.Json,std.JsonSchema)
+priv struct AnnotatedRequest {
+    priv query: str
+}
+
+test "typed schema export can be enriched without changing native field semantics" {
+    let schema=Schema.from_type<AnnotatedRequest>()?
+    let schema=Schema.with_title(move schema,"Search request")?
+    let schema=Schema.with_deprecated(move schema,false)?
+    assert schema.encode()==r#"{"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"title":"Search request","deprecated":false}"#
+    validate(schema,wood.json.parse(r#"{"query":"example"}"#)?,100000u64)?
+    let missing=try {validate(schema,wood.json.parse("{}")?,100000u64)?;false} catch {
+        ValidationError.Mismatch{instance_path,keyword,..}=>instance_path=="/query"&&keyword=="required",_=>?,
+    }
+    assert missing
+}
+
+test "format assertion dialect and unknown vocabulary remain unsupported" {
+    let schema=Schema.parse(r#"{"$schema":"https://json-schema.org/draft/2020-12/meta/format-assertion","format":"date"}"#)?
+    let denied=try {validate(schema,.Null,100000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/$$schema",_=>?,
+    }
+    assert denied
+    let schema=Schema.parse(r#"{"format":"custom","x-format-policy":"require"}"#)?
+    let denied=try {validate(schema,.Null,100000u64)?;false} catch {
+        ValidationError.Unsupported{schema_path}=>schema_path=="/x-format-policy",_=>?,
+    }
+    assert denied
+}

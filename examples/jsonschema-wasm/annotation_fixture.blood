@@ -1,0 +1,15 @@
+namespace wood.examples.jsonschema_wasm
+
+priv fn annotation_fixture()->bool fails {std.json.Bad,wood.jsonschema.Error,wood.jsonschema.ValidationError} {
+    let field=wood.jsonschema.Schema.with_format(wood.jsonschema.Schema.typed(.String),"date-time")?
+    let field=wood.jsonschema.Schema.with_read_only(move field,true)?
+    let field=wood.jsonschema.Schema.with_deprecated(move field,false)?
+    let schema=wood.jsonschema.Schema.with_property(wood.jsonschema.Schema.typed(.Object),"created",move field)?
+    wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"created":"not a date-time"}"#)?,100000u64)?
+    let wrong=try {wood.jsonschema.validate(schema,std.json.Value.parse(r#"{"created":0}"#)?,100000u64)?;false} catch {
+        wood.jsonschema.ValidationError.Mismatch{instance_path,schema_path,keyword}=>instance_path=="/created"&&schema_path=="/properties/created/type"&&keyword=="type",_=>?,
+    }
+    wrong && schema.encode()==r#"{"type":"object","properties":{"created":{"type":"string","format":"date-time","readOnly":true,"deprecated":false}}}"#
+}
+
+test "portable metadata annotation typed construction and nonassertion" {assert annotation_fixture()?}

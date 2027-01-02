@@ -26,7 +26,8 @@ The supported authoring shapes follow the Draft 2020-12
 [validation](https://json-schema.org/draft/2020-12/json-schema-validation)
 vocabularies: object or boolean documents, seven common type names (including
 integer), properties, required, additionalProperties, items, simple type
-unions, enum, const, description, default, examples, anyOf/oneOf/allOf,
+unions, enum, const, title, description, comments, default, examples,
+format and lifecycle/directional metadata, anyOf/oneOf/allOf,
 `$ref` and `$defs`. `with_dialect` records an explicit `$schema` URI but never
 implies validation; a dialect is not inserted automatically. More keywords,
 including vendor extensions, can be represented verbatim as JSON via
@@ -111,6 +112,7 @@ match or a structured `ValidationError`. The supported constraints are:
   `if`, `then`, `else`.
 - Bounded local `$ref` via root (`#`) and recognized schema-location JSON Pointers.
 - Non-asserting `title`, `description`, `$comment`, `default`, `examples`,
+  `deprecated`, `readOnly`, `writeOnly`, `format`,
   `contentMediaType`, `contentEncoding`, and `contentSchema`.
   The default is never applied and annotations never grant capabilities.
 
@@ -118,7 +120,7 @@ All schema positions are preflighted **before** instance evaluation; even an
 unsupported keyword inside an absent property fails with `Unsupported`. This
 is deliberately stricter than a general dialect implementation that can treat
 unknown vocabulary as annotations. External and non-schema-location references,
-resource IDs/anchors, nested `$defs`, legacy dependencies, `format`,
+resource IDs/anchors, nested `$defs`, legacy dependencies, format assertions,
 regex/patterns, legacy array-form items, additionalItems, unevaluatedItems
 and any other keyword are currently
 unsupported. Representation remains able to carry these keywords. Invalid
@@ -485,7 +487,7 @@ The optional `python3 scripts/check-jsonschema-property-names.py` compares
 [propertyNames.json](https://raw.githubusercontent.com/json-schema-org/JSON-Schema-Test-Suite/8f7e745/validation/tests/propertyNames.json),
 42 additional Wood controls). The three official pattern examples remain
 unsupported and are explicitly rejected even for nonobjects/empty
-objects. No regex, format, unevaluated behavior or normalization is
+objects. No regex, format assertion, unevaluated behavior or normalization is
 introduced. The portable fixture validates a dictionary's key length
 through the public builder including Unicode and escaped diagnostic paths.
 
@@ -596,3 +598,31 @@ schema, AdmittedInstance preserves the owned JSON value and remaining
 budget in private fields. admit_instance followed by validate_admitted
 uses the same instance/schema admission and evaluator, while ordinary
 validate retains schema-first error precedence. This is structural only.
+
+### API metadata and format annotations
+
+Draft 2020-12 [Validation §7.2 and §9](https://json-schema.org/draft/2020-12/json-schema-validation)
+distinguishes the default format-annotation vocabulary from optional format
+assertions. Wood accepts string `format` (including unknown or custom names)
+and boolean `deprecated`, `readOnly` and `writeOnly` during structural
+preflight. They do not change the instance validity result. Unknown keyword
+names still fail closed. Malformed annotation types fail even in an
+unselected branch.
+
+A string annotated as `date-time` is not automatically checked as an RFC3339
+timestamp, and `readOnly`/`writeOnly` never authorize, deny or redact data.
+No annotation collection, coercion, defaults, warnings, format checker,
+external callback or policy processing is introduced. Applications must
+enforce those separately. There is no format-assertion dialect support.
+
+Use `Schema.with_format`, `with_title`, `with_comment`, `with_deprecated`,
+`with_read_only` and `with_write_only` for typed authoring; no second metadata
+representation is introduced. These immutable-style edits preserve other
+document members and explicit `false`. `Schema.from_type<T>()` still uses the
+pinned compiler's native `std.JsonSchema` emitter; authoring enriches only the
+resulting wire schema.
+
+Reference: Wode revision [52f5cf4 resource date-time contract](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/resource/schema/JsonDateTimeSchema.ts)
+exports date-time metadata separately from its Zod runtime validation, as
+demonstrated by [wire contract tests](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/resource/schema/wire-contract.test.ts).
+This is metadata compatibility, not Wode date-time validation parity.
