@@ -1,0 +1,46 @@
+namespace wood.api.google.interactions
+
+/// Native provider place observation; no location resolution.
+pub struct GoogleMapsPlace {
+    pub name:std.FieldPatch<str> = .Unchanged
+    pub place_id:std.FieldPatch<str> = .Unchanged
+    pub review_snippets:std.FieldPatch<Vec<ReviewSnippet>> = .Unchanged
+    pub url:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn GoogleMapsPlace.new()->GoogleMapsPlace{GoogleMapsPlace{}}
+priv fn google_maps_place_fields()->Vec<str>{["name","place_id","review_snippets","url"]}
+pub fn GoogleMapsPlace.from_value(v:std.json.Value)->GoogleMapsPlace fails {wood.api.wire.WireError}{
+    GoogleMapsPlace{
+        name:wood.api.wire.field_string(v,"name")?,
+        place_id:wood.api.wire.field_string(v,"place_id")?,
+        review_snippets:match wood.api.wire.wire_field(v,"review_snippets")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:read_review_snippet_items(value)?}},
+        url:wood.api.wire.field_string(v,"url")?,
+        extensions:wood.api.wire.Extensions.from_object(v,google_maps_place_fields())?
+    }
+}
+pub fn GoogleMapsPlace.to_value(v:GoogleMapsPlace)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    emit_string(mut b,"name",v.name)
+    emit_string(mut b,"place_id",v.place_id)
+    match v.review_snippets{.Unchanged=>{},.Clear=>{b.push("review_snippets",.Null)},.Set{value}=>{emit_review_snippet_items(mut b,"review_snippets",value)?}}
+    emit_string(mut b,"url",v.url)
+    v.extensions.merge(b.finish(),google_maps_place_fields())?
+}
+pub fn GoogleMapsPlace.decode(text:str)->GoogleMapsPlace fails {std.json.Bad,wood.api.wire.WireError}{GoogleMapsPlace.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn GoogleMapsPlace.encode(v:GoogleMapsPlace)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+priv fn read_google_maps_place_items(v:std.json.Value)->Vec<GoogleMapsPlace> fails {wood.api.wire.WireError}{
+    if !v.is_array(){fail .WrongType{field:"google_maps_place",expected:"array"}}
+    let entries=Vec.new<GoogleMapsPlace>()
+    for i in 0u64..v.len(){
+        let .Some(entry)=v.at_view(i) else {fail .OutOfRange{field:"google_maps_place"}}
+        entries.push(GoogleMapsPlace.from_value(entry.to_owned())?)
+    }
+    move entries
+}
+priv fn emit_google_maps_place_items(mut b:std.json.ObjectBuilder,key:str,entries:Vec<GoogleMapsPlace>) fails {wood.api.wire.WireError}{
+    let items=std.buf.new<std.json.Value>()
+    for entry in entries{items.push(entry.to_value()?)}
+    b.push(key,.List{items:move items})
+}

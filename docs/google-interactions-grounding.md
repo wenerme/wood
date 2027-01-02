@@ -33,6 +33,6 @@ Provider errors/unsafe/paywall observations never trigger retries or network.
 
 Missing/null/empty and false remain distinct, unknown nested extensions and
 lexical numbers survive, required values remain structurally checked.
-Current coverage 7/7 SSE envelopes, 9/23 Step variants, 14/29 Delta variants,
+Current coverage 7/7 SSE envelopes, 13/23 Step variants, 18/29 Delta variants,
 5/5 common Contents and 6/6 function-result subcontents. The remaining
 server-tool families, text annotations and full unary request stay separate.

@@ -40,3 +40,52 @@ test "publication rejects nonrepresentable boolean schemas and invalid common op
     assert (try {let _=Discovery.from_operations(inconsistent)?;false} catch {wood.service.Error.InvalidDefinition=>true,_=>?})
     assert Discovery.from_operations(wood.service.Schema.new("fixture",[])?)?.wire().encode()==r#"{"tools":{}}"#
 }
+
+test "typed explicit Wode discovery publication preserves declared metadata but never infers routing identity" {
+    let op=wood.service.Operation{name:"query",description:.Some("Fixture"),input_schema:wood.jsonschema.Schema.parse(r#"{"type":"object","x-number":1.00e+2}"#)?,output_schema:.None,read_only:false}
+    let schema=wood.service.Schema.new("configured-alias",[op])?
+    // Common reduced metadata cannot reconstruct native selectors or claims.
+    schema.metadata=.Some(wood.service.SchemaMetadata{declared_service:.Some(wood.service.ServiceDeclaration{id:.Some("unrelated-claim")}),identity_count:.Some(2u64),principal_binding:.Some(true)})
+    let explicit=DiscoveryMetadata{
+        service:.Some(DeclaredService{id:.Some("declared-contract"),name:.Some(""),provider:.Some("fixture"),read_only:.Some(false)}),
+        identities:.Some(["synthetic","synthetic"]),principal_binding:.Some(true),
+    }
+    let declared=Discovery.from_declaration(schema,explicit)?
+    let wire=r#"{"tools":{"query":{"description":"Fixture","inputSchema":{"type":"object","x-number":1.00e+2}}},"service":{"id":"declared-contract","name":"","provider":"fixture","readOnly":false},"identities":["synthetic","synthetic"],"principalBinding":true}"#
+    assert declared.wire().encode()==wire
+    let parsed=Discovery.from_value(std.json.Value.parse(wire)?)?
+    let .Some(meta)=parsed.metadata() else {assert false;return}
+    assert meta.to_value().encode()==explicit.to_value().encode()
+    let projection=declared.to_service_schema("other-route")?
+    assert projection.name=="other-route"
+    let .Some(public)=projection.metadata else {assert false;return}
+    assert public.identity_count==.Some(2u64)
+    let .Some(service)=public.declared_service else {assert false;return}
+    assert service.id==.Some("declared-contract")
+    assert Discovery.from_operations(schema)?.wire().encode()==r#"{"tools":{"query":{"description":"Fixture","inputSchema":{"type":"object","x-number":1.00e+2}}}}"#
+    let empty=Discovery.from_declaration(schema,DiscoveryMetadata{service:.Some(DeclaredService{}),identities:.Some([])})?
+    assert empty.wire().encode()==r#"{"tools":{"query":{"description":"Fixture","inputSchema":{"type":"object","x-number":1.00e+2}}},"service":{},"identities":[]}"#
+    assert Discovery.from_declaration(schema,DiscoveryMetadata{})?.wire().encode()==Discovery.from_operations(schema)?.wire().encode()
+}
+
+test "explicit typed discovery obeys Wode metadata admission independent of operation construction" {
+    let schema=wood.service.Schema.new("fixture",[])?
+    let too_long=""
+    for _i in 0u64..33u64 {too_long.push("😀")}
+    let too_many=Vec.new<str>()
+    for _i in 0u64..33u64 {too_many.push("synthetic")}
+    for metadata in [
+        DiscoveryMetadata{principal_binding:.Some(false)},
+        DiscoveryMetadata{identities:.Some([""])},
+        DiscoveryMetadata{identities:.Some([too_long.clone()])},
+        DiscoveryMetadata{identities:.Some(too_many.clone())},
+    ] {
+        assert (try {let _=Discovery.from_declaration(schema,metadata)?;false} catch {Error.InvalidSchema=>true,_=>?})
+    }
+    let boundary=""
+    for _i in 0u64..32u64 {boundary.push("😀")}
+    let good=Discovery.from_declaration(schema,DiscoveryMetadata{identities:.Some([boundary.clone()])})?
+    let .Some(metadata)=good.metadata() else {assert false;return}
+    let .Some(identities)=metadata.identities else {assert false;return}
+    assert identities.len()==1u64 && identities[0]==boundary
+}

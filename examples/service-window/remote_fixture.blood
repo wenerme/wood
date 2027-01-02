@@ -166,3 +166,26 @@ pub fn typed_envelope_fixture()->bool fails {wood.service.Error,wood.service.rem
 test "typed consumer constructs portable admitted call envelope before any execution" {
     assert typed_envelope_fixture()?
 }
+
+/// A typed service may publish a native discovery DTO with explicitly authored
+/// public declaration metadata. This is a data projection, not enforcement
+/// or a route binding; the fixture declares no identities or principal.
+pub fn declared_discovery_fixture()->bool fails {std.json.Bad,wood.service.Error} {
+    let schema=page_schema()?
+    let metadata=wood.service.remote.DiscoveryMetadata{
+        service:.Some(wood.service.remote.DeclaredService{id:.Some("example.window"),name:.Some("Page window"),provider:.Some("fixture"),read_only:.Some(true)}),
+    }
+    let published=wood.service.remote.Discovery.from_declaration(schema,metadata) catch {_=>fail .InvalidDefinition}
+    let .Some(declared)=published.metadata() else {return false}
+    if declared.to_value().encode()!=r#"{"service":{"id":"example.window","name":"Page window","provider":"fixture","readOnly":true}}"# {return false}
+    let expected=std.json.Value.parse(wire_discovery())?
+    let expected_tools=expected.get("tools") catch {_=>fail .InvalidDefinition}
+    let actual_tools=published.wire().get("tools") catch {_=>fail .InvalidDefinition}
+    if actual_tools.encode()!=expected_tools.encode(){return false}
+    let decoded=published.to_service_schema("configured-page") catch {_=>fail .InvalidDefinition}
+    decoded.name=="configured-page" && decoded.operations.len()==1u64
+}
+
+test "provider-native typed declaration publication preserves operations and separately authored metadata" {
+    assert declared_discovery_fixture()?
+}

@@ -709,3 +709,17 @@ The factory is not an HTTP declaration executor or an authentication
 boundary. It cannot verify or authorize a caller, select a route from
 untrusted data, or run the call. Existing outbound request behavior is
 unchanged.
+
+### Explicit native discovery declaration
+
+`Discovery.from_declaration(common_schema, metadata)` constructs the Wode
+discovery DTO from authored operation contracts and a separate native
+`DiscoveryMetadata` value. This complements `Discovery.from_operations`,
+which still emits operations only with identical bytes. Neither constructor
+copies the configured routing selector or attempts to reconstruct native
+metadata from the reduced common Schema. The native Wode field rules,
+including optional/empty values and identity-list bounds, are admitted by
+the same decoder used for incoming discovery. The metadata argument is an
+explicit provider declaration, not proof of authorization or enforcement;
+the host is responsible for any actual claims it publishes. The construction
+does not perform discovery, connect to a service, or invoke anything.

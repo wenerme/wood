@@ -1,0 +1,30 @@
+namespace wood.api.google.interactions
+
+/// Native complete Maps call; arguments are optional.
+pub struct GoogleMapsCall {
+    pub arguments:std.FieldPatch<GoogleMapsArguments> = .Unchanged
+    pub id:str
+    pub signature:std.FieldPatch<str> = .Unchanged
+    pub extensions:wood.api.wire.Extensions = wood.api.wire.Extensions.empty()
+}
+pub fn GoogleMapsCall.new(id:str)->GoogleMapsCall{GoogleMapsCall{id:id.clone()}}
+priv fn google_maps_call_fields()->Vec<str>{["arguments","id","signature","type"]}
+pub fn GoogleMapsCall.from_value(v:std.json.Value)->GoogleMapsCall fails {wood.api.wire.WireError}{
+    if wood.api.wire.required_string(v,"type")?!="google_maps_call"{fail .WrongProtocol{expected:"google_maps_call"}}
+    GoogleMapsCall{
+        arguments:match wood.api.wire.wire_field(v,"arguments")?{.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:GoogleMapsArguments.from_value(value)?}},
+        id:wood.api.wire.required_string(v,"id")?,
+        signature:wood.api.wire.field_string(v,"signature")?,
+        extensions:wood.api.wire.Extensions.from_object(v,google_maps_call_fields())?
+    }
+}
+pub fn GoogleMapsCall.to_value(v:GoogleMapsCall)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object()
+    match v.arguments{.Unchanged=>{},.Clear=>{b.push("arguments",.Null)},.Set{value}=>{b.push("arguments",value.to_value()?)}}
+    b.push("id",.Str{value:v.id.clone()})
+    emit_string(mut b,"signature",v.signature)
+    b.push("type",.Str{value:"google_maps_call"})
+    v.extensions.merge(b.finish(),google_maps_call_fields())?
+}
+pub fn GoogleMapsCall.decode(text:str)->GoogleMapsCall fails {std.json.Bad,wood.api.wire.WireError}{GoogleMapsCall.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn GoogleMapsCall.encode(v:GoogleMapsCall)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}

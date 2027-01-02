@@ -37,6 +37,6 @@ Unknown field duplicates/number lexemes retained; missing/null/empty and false
 remain distinct. Missing required IDs, malformed arguments/results, or
 opaque values impersonating known typed variants fail explicitly.
 
-Coverage: 7/7 pinned SSE event envelopes, 9/23 native Step variants,
-14/29 Delta variants, 6/6 function-result subcontent variants, one function
+Coverage: 7/7 pinned SSE event envelopes, 13/23 native Step variants,
+18/29 Delta variants, 6/6 function-result subcontent variants, one function
 declaration variant. Remaining untyped contracts preserved, not claimed.
