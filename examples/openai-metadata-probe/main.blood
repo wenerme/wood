@@ -1,0 +1,23 @@
+namespace wood.examples.openai_metadata_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let map=wood.api.openai.Metadata.new([wood.api.openai.MetadataEntry{key:"fixture",value:"雪"}])
+    let chat=wood.api.openai.chat.Request.new("fixture",[wood.api.openai.chat.Message.user(.Text{text:"hello"})?])
+    chat.metadata=.Set{value:map.clone()}
+    let chat_gold=r#"{"model":"fixture","messages":[{"role":"user","content":"hello"}],"metadata":{"fixture":"雪"}}"#
+    let create=wood.api.openai.responses.CreateRequest.new()
+    create.metadata=.Set{value:map}
+    let create_gold=r#"{"metadata":{"fixture":"雪"}}"#
+    if chat.encode()?!=chat_gold||create.encode()?!=create_gold{return false}
+    let a=wood.api.openai.chat.Request.decode(chat_gold)?
+    let b=wood.api.openai.responses.CreateRequest.decode(create_gold)?
+    let .Set{value:chat_meta}=a.metadata else{return false}
+    let .Set{value:create_meta}=b.metadata else{return false}
+    chat_meta.entries[0].value=="雪"&&create_meta.entries[0].key=="fixture"&&chat_meta.encode()?==create_meta.encode()?
+}
+@export("wood_openai_metadata_probe")
+pub fn wood_openai_metadata_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native shared OpenAI metadata probe" {assert probe()?}

@@ -46,11 +46,17 @@ woody peg generate tools/peg-wode-pg-dynamic/string_literal.peggy --capture --bi
 The independent prior oracle has 230 exact cases (135 accepted, 95 rejected),
 including tag overlap, Unicode and NUL, standard quoted continuation and
 malformed strings. Standalone fixture includes a long tag-prefix near-miss
-low-step-budget control and malformed hook-contract checks. Candidate
-source-only: neither actual V4 generation nor compilation/execution has
-been verified yet. Standalone template is outside the workspace pending
-actual compiler output. No public full-string facade is introduced and no
-full SQL claim is made. Scope regression includes V1/V2/V3 exact generated
-source identity, source/label/cost/shape refusal and separate checked hook
-failure propagation. Future support for other inherited predicate shapes
+low-step-budget control and malformed hook-contract checks. Actual generated standalone `examples/peg-checked-text-generated` verifies
+all 230 independently pinned whole-input recognition and UTF16 capture cases,
+including the long tag-prefix budget control, and executes natively and in
+zero-import freestanding WASM. Exact V4 generation of this one seven-rule
+closure now succeeds. No public full-string facade or full SQL claim is made.
+Scope regression verifies V1/V2/V3 prior generated source identity (34 entry
+checks, 33 unique fixtures including D1 and signed/unsigned SQLite), and
+source/label/cost/shape refusal. Separate actual generated
+`examples/peg-checked-failure-generated` fixture checks nested negative hook
+None, direct positive hook None and non-Text cost capture in recognition and
+capture; all explicitly fail and never enter fallback. This fixture has no
+Peggy semantic parity claim because its native typed hook intentionally
+refuses. See `receipts/verified.json`. Future support for other inherited predicate shapes
 requires separate tests and plans.

@@ -98,15 +98,36 @@ pub fn Catalog.find_type(catalog: Catalog, id: str) -> Option<ServiceType> {
 /// endpoint, authorization or invocation details are available here.
 /// Static methods are deliberately exported by method_descriptions instead.
 pub fn ServiceType.to_value(registered:ServiceType)->std.json.Value {
+    type_metadata_projection(registered,false,.None)
+}
+
+/// Compact registered-type overview, not a configuration or method schema
+/// export. Distinguish an undeclared method set from an explicit empty one.
+/// Validate the whole declaration before publishing its count.
+pub fn ServiceType.overview_value(registered:ServiceType)->std.json.Value fails {Error} {
+    if registered.id.is_empty(){fail .InvalidDefinition}
+    let count:Option<u64>=match registered.declared_operations {
+        .Some(operations)=>{validate_operations(operations)?;.Some(operations.len())},
+        .None=>.None,
+    }
+    type_metadata_projection(registered,true,count)
+}
+
+priv fn type_metadata_projection(registered:ServiceType,compact:bool,count:Option<u64>)->std.json.Value {
     let info=std.json.object()
     info.push("id",.Str{value:registered.id.clone()})
     if registered.description is .Some(description) {info.push("description",.Str{value:description.clone()})}
-    if registered.public_config_schema is .Some(schema) {info.push("publicConfigSchema",schema.as_value().clone())}
+    if compact {
+        info.push("hasPublicConfigSchema",.Bool{value:registered.public_config_schema.is_some()})
+    } else if registered.public_config_schema is .Some(schema) {
+        info.push("publicConfigSchema",schema.as_value().clone())
+    }
     if registered.title is .Some(title) {info.push("title",.Str{value:title.clone()})}
     if registered.summary is .Some(summary) {info.push("summary",.Str{value:summary.clone()})}
     if registered.aliases is .Some(values) {info.push("aliases",type_metadata_strings(values))}
     if registered.capabilities is .Some(values) {info.push("capabilities",type_metadata_strings(values))}
     if registered.documentation_url is .Some(value) {info.push("documentationUrl",.Str{value:value.clone()})}
+    if count is .Some(value) {info.push("declaredMethodCount",.Number{value:std.json.Number{text:std.text.show(value)}})}
     info.finish()
 }
 

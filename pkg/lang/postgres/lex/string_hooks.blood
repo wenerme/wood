@@ -37,9 +37,63 @@ priv fn hook_pg_string_join(input:Vec<u16>,start:u64,end:u64,move labels:Vec<Nam
     .Some(.Text{units:move decoded})
 }
 
+/// Reviewed fixed tag predicate: current UTF16 pos is Peggy predicate
+/// offset(), and comparison is bounded by precharged tag length. Bad capture
+/// shape is None (explicit hook failure), not a false match.
+priv fn hook_pg_tag_matches(input:Vec<u16>,pos:u64,labels:Vec<NamedCapture>)->Option<bool>{
+    if labels.len()<1u64||labels.len()>2u64||labels[0].name!=[116u16,97u16,103u16]{return .None}
+    let .Text{units:tag}=labels[0].value else{return .None}
+    if tag.len()<2u64||pos>input.len(){return .None}
+    if labels.len()==2u64{
+        if labels[1].name!=[99u16,111u16,110u16,116u16,101u16,110u16,116u16]{return .None}
+        if !(labels[1].value is .Text{..}){return .None}
+    }
+    if tag.len()>input.len()-pos{return .Some(false)}
+    for i in 0u64..tag.len(){if input[pos+i]!=tag[i]{return .Some(false)}}
+    .Some(true)
+}
+priv fn hook_pg_tag_units(labels:Vec<NamedCapture>)->Option<u64>{
+    if labels.len()!=2u64||labels[0].name!=[116u16,97u16,103u16]||labels[1].name!=[99u16,111u16,110u16,116u16,101u16,110u16,116u16]{return .None}
+    let .Text{units:tag}=labels[0].value else{return .None}
+    if tag.len()<2u64||!(labels[1].value is .Text{..}){return .None}
+    .Some(tag.len())
+}
+priv fn hook_pg_dollar_content(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=2u64||labels[0].name!=[116u16,97u16,103u16]||labels[1].name!=[99u16,111u16,110u16,116u16,101u16,110u16,116u16]{return .None}
+    if start>end||end>input.len(){return .None}
+    let .Text{units:tag}=labels[0].value else{return .None}
+    let tag_len=tag.len()
+    if tag_len<2u64||tag_len>(end-start)/2u64{return .None}
+    for i in 0u64..tag_len{if input[start+i]!=tag[i]||input[end-tag_len+i]!=tag[i]{return .None}}
+    let popped:Option<NamedCapture> =try labels.pop()
+    let .Some(content)=popped else{return .None}
+    let .Text{units}=content.value else{return .None}
+    if units.len()!=end-start-2u64*tag_len{return .None}
+    .Some(.Text{units:move units})
+}
+priv fn hook_pg_strings_join(input:Vec<u16>,start:u64,end:u64,move labels:Vec<NamedCapture>)->Option<Capture>{
+    if labels.len()!=2u64||labels[0].name!=[102u16,105u16,114u16,115u16,116u16]||labels[1].name!=[114u16,101u16,115u16,116u16]{return .None}
+    if start>end||end>input.len(){return .None}
+    let rest_pop:Option<NamedCapture> =try labels.pop()
+    let .Some(rest)=rest_pop else{return .None}
+    let .List{items}=rest.value else{return .None}
+    let first_pop:Option<NamedCapture> =try labels.pop()
+    let .Some(first)=first_pop else{return .None}
+    let .Text{units}=first.value else{return .None}
+    let decoded=Vec.new<u16>()
+    if units.len()>end-start{return .None}
+    for unit in units{decoded.push(unit)}
+    for item in items{
+        let .Text{units:part}=item else{return .None}
+        if part.len()>end-start-decoded.len(){return .None}
+        for unit in part{decoded.push(unit)}
+    }
+    .Some(.Text{units:move decoded})
+}
+
 /// Internal generated capture adapter, not the public lexical contract.
-pub fn decode_single_quoted(input:Vec<u16>,limits:wood.lang.postgres.lex.Limits)->Option<Vec<u16>> fails {wood.lang.postgres.lex.Error}{
-    let result=parse_capture_with(input,.None,
+priv fn decode_string_rule(input:Vec<u16>,start:Option<Vec<u16>>,limits:wood.lang.postgres.lex.Limits)->Option<Vec<u16>> fails {wood.lang.postgres.lex.Error}{
+    let result=parse_capture_with(input,start,
         RecognitionLimits{max_steps:limits.max_steps,max_depth:limits.max_depth,max_input_units:limits.max_input_units},
     ) catch {
         RecognitionError.StepLimit=>fail .StepLimit,
@@ -51,4 +105,12 @@ pub fn decode_single_quoted(input:Vec<u16>,limits:wood.lang.postgres.lex.Limits)
     let .Some(capture)=result else{return .None}
     let .Text{units}=capture else{fail .Invariant}
     .Some(move units)
+}
+
+/// The canonical dual-start generator keeps the original simple rule default.
+pub fn decode_single_quoted(input:Vec<u16>,limits:wood.lang.postgres.lex.Limits)->Option<Vec<u16>> fails {wood.lang.postgres.lex.Error}{
+    decode_string_rule(input,.None,limits)?
+}
+pub fn decode_string_literal(input:Vec<u16>,limits:wood.lang.postgres.lex.Limits)->Option<Vec<u16>> fails {wood.lang.postgres.lex.Error}{
+    decode_string_rule(input,.Some(std.utf16.utf8_to_utf16("string_literal")),limits)?
 }

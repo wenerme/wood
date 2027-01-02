@@ -866,3 +866,21 @@ and trim: ASCII letters compare case-insensitively, non-ASCII text compares
 exactly (not ECMAScript full-Unicode lowercasing). It preserves ordering,
 does not search private endpoint/configuration data, and performs no runtime
 call, type alias resolution, fuzzy scoring or pagination.
+
+### Independent registered-type list
+
+`woctl service type list` displays compact registered-type overviews
+without listing configured instances or opening connections. For example,
+`woctl service type list --query retry` searches the same public metadata
+fields as the catalog query. This reflects Wode's actual
+[offline type list](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/apps/woctl/src/createCli.ts),
+which reports capabilities, aliases, options availability and method count.
+Wood keeps its explicit absence semantics: `hasPublicConfigSchema`
+indicates presence even for a false schema, and `declaredMethodCount`
+is absent when no method set was declared (zero denotes an explicit empty
+set). The compact descriptor never emits schema payloads or method bodies.
+Use `service type info` for complete metadata and explicit schema/method
+exports. The selected backend's registered types are independent of invalid
+or missing instance configuration; lookup does not resolve credentials,
+endpoints or grant access. Duplicate returned type IDs or invalid declared
+method sets fail closed before an output array is emitted.

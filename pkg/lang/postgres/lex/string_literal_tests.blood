@@ -1,0 +1,67 @@
+namespace wood.lang.postgres.lex
+
+test "public full PostgreSQL string literal exact Wode UTF16 branch and value matrix" {
+    let total=0u64;let accepted=0u64;let standard=0u64;let dollar=0u64
+    for group in 0u64..literal_case_groups(){
+        for c in literal_cases(group){
+            let result=parse_string_literal_units(c.input)?
+            match c.value{
+                .None=>assert result.is_none(),
+                .Some(expected)=>{
+                    let .Some(value)=result else{assert false;return}
+                    assert value.value.utf16()==expected
+                    if c.input[0]==39u16{assert value.kind==.StandardQuoted;standard=standard+1u64}
+                    else{assert c.input[0]==36u16&&value.kind==.DollarQuoted;dollar=dollar+1u64}
+                    accepted=accepted+1u64
+                },
+            }
+            total=total+1u64
+        }
+    }
+    assert total==230u64&&accepted==135u64
+    assert standard==22u64&&dollar==113u64
+}
+
+test "standard continuation and dollar strings remain distinct from simple lexical API" {
+    let .Some(joined)=parse_string_literal("'a'--comment\n'b''c'")? else{assert false;return}
+    assert joined.kind==.StandardQuoted&&joined.value.to_utf8()?=="ab'c"
+    assert parse_single_quoted_string("'a'--comment\n'b''c'")?.is_none()
+    assert parse_string_literal("'a' /*comment*/\n'b'")?.is_none()
+    let .Some(empty)=parse_string_literal("''")? else{assert false;return}
+    assert empty.kind==.StandardQuoted&&empty.value.utf16().is_empty()
+    let .Some(simple)=parse_single_quoted_string("'a''b'")? else{assert false;return}
+    assert simple.to_utf8()?=="a'b"
+    // $$x$$ (actual raw UTF16 units), not a host string interpolation.
+    let .Some(dollar)=parse_string_literal_units([36u16,36u16,120u16,36u16,36u16])? else{assert false;return}
+    assert dollar.kind==.DollarQuoted&&dollar.value.utf16()==[120u16]
+    assert parse_single_quoted_string_units([36u16,36u16,120u16,36u16,36u16])?.is_none()
+    // $Tag$x$tag$ must not terminate as case-insensitive.
+    assert parse_string_literal_units([36u16,84u16,97u16,103u16,36u16,120u16,36u16,116u16,97u16,103u16,36u16])?.is_none()
+    let .Some(raw)=parse_string_literal_units([36u16,36u16,55296u16,36u16,36u16])? else{assert false;return}
+    assert raw.kind==.DollarQuoted&&raw.value.utf16()==[55296u16]&&(try raw.value.to_utf8()).is_err()
+}
+
+test "full PostgreSQL string limits and long tag comparison budget are explicit" {
+    let low=Limits{max_steps:0,max_depth:256,max_input_units:1048576}
+    let stepped:Result<Option<StringLiteral>,Error> =try parse_string_literal_units_with([39u16,39u16],low)
+    assert stepped is .Err(.StepLimit)
+    let depth=Limits{max_steps:1000000,max_depth:0,max_input_units:1048576}
+    let deep:Result<Option<StringLiteral>,Error> =try parse_string_literal_units_with([39u16,39u16],depth)
+    assert deep is .Err(.DepthLimit)
+    let short=Limits{max_steps:1000000,max_depth:256,max_input_units:1}
+    let large:Result<Option<StringLiteral>,Error> =try parse_string_literal_units_with([39u16,39u16],short)
+    assert large is .Err(.InputLimit)
+    let invalid=Limits{max_steps:1000001,max_depth:256,max_input_units:1048576}
+    let bad:Result<Option<StringLiteral>,Error> =try parse_string_literal_units_with([39u16,39u16],invalid)
+    assert bad is .Err(.InvalidLimits)
+    assert parse_string_literal("'")?.is_none()
+    let input=Vec.new<u16>()
+    input.push(36u16);for _ in 0u64..32u64{input.push(97u16)};input.push(36u16)
+    for _ in 0u64..64u64{input.push(36u16);for _ in 0u64..31u64{input.push(97u16)};input.push(98u16)}
+    input.push(36u16);for _ in 0u64..32u64{input.push(97u16)};input.push(36u16)
+    let .Some(full)=parse_string_literal_units(input)? else{assert false;return}
+    assert full.kind==.DollarQuoted&&full.value.utf16().len()==2112u64
+    let comparison_budget=Limits{max_steps:15000,max_depth:256,max_input_units:1048576}
+    let refused:Result<Option<StringLiteral>,Error> =try parse_string_literal_units_with(input,comparison_budget)
+    assert refused is .Err(.StepLimit)
+}

@@ -134,3 +134,29 @@ priv fn emit_filtered_catalog(catalog:wood.service.Catalog,context:str,backend:s
     if query is .Some(text) {return emit_catalog(catalog.filter_query(text),context,backend,source,details)?}
     emit_catalog(catalog,context,backend,source,details)?
 }
+
+/// Independent registered type list. No configured instance identifier or
+/// endpoint is loaded, even when the selected backend is remote.
+priv fn list_registered_types(catalog:wood.service.Catalog,selected:wood.config.SelectedContext,environment:std.sys.EnvMap,
+    backend:str,query:Option<str>)->u8 needs {wood.cli.io.Stdio} fails {wood.cli.io.Error,wood.config.Error} {
+    let .Some(kind)=selected_catalog_backend(selected,environment,backend)? else {
+        return usage_error("selected service backend is not available in this host")?
+    }
+    let typed=if kind==.Remote {remote_catalog(.None)} else {wood.service.Catalog{instances:[],types:catalog.types.clone()}}
+    let matched=match query {
+        .Some(value)=>typed.filter_query(value),
+        .None=>move typed,
+    }
+    let values=std.buf.new<std.json.Value>()
+    let seen=std.Map.new<str,bool>()
+    for registered in matched.types {
+        if seen.contains_str(registered.id){return service_failure(true,"failed: invalid definition",1u8)?}
+        seen.insert(registered.id.clone(),true)
+        let overview:Option<std.json.Value>=try registered.overview_value()
+        let .Some(value)=overview else {return service_failure(true,"failed: invalid definition",1u8)?}
+        values.push(move value)
+    }
+    let document:std.json.Value=.List{items:move values}
+    line(document.encode())?
+    0u8
+}

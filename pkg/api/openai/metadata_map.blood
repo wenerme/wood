@@ -1,0 +1,44 @@
+namespace wood.api.openai
+
+/// Native provider metadata is a string map on both request and response.
+/// Arbitrary keys retain order; duplicate keys and non-string values are rejected.
+pub struct MetadataEntry {pub key:str, pub value:str}
+pub struct Metadata {pub entries:Vec<MetadataEntry>}
+pub fn Metadata.new(entries:Vec<MetadataEntry>)->Metadata{Metadata{entries:entries.clone()}}
+priv fn metadata_unique(mut seen:std.Map<str,bool>,key:str) fails {wood.api.wire.WireError}{
+    if seen.contains_str(key){fail .Duplicate{field:key.clone()}}
+    seen.insert(key.clone(),true)
+}
+pub fn Metadata.from_value(v:std.json.Value)->Metadata fails {wood.api.wire.WireError}{
+    let .Object{keys,values}=v else{fail .ExpectedObject}
+    let seen=std.Map.new<str,bool>()
+    let entries=Vec.new<MetadataEntry>()
+    for i in 0u64..keys.len(){
+        let key=keys.get(i);metadata_unique(mut seen,key)?
+        let raw=values.get(i)
+        let .Some(value)=raw.as_str() else{fail .WrongType{field:key.clone(),expected:"metadata string"}}
+        entries.push(MetadataEntry{key:key.clone(),value:value.clone()})
+    }
+    Metadata{entries:move entries}
+}
+pub fn Metadata.to_value(v:Metadata)->std.json.Value fails {wood.api.wire.WireError}{
+    let b=std.json.object();let seen=std.Map.new<str,bool>()
+    for entry in v.entries{metadata_unique(mut seen,entry.key)?;b.push(entry.key,.Str{value:entry.value.clone()})}
+    b.finish()
+}
+pub fn Metadata.decode(v:str)->Metadata fails {std.json.Bad,wood.api.wire.WireError}{Metadata.from_value(wood.api.wire.parse_object(v)?)?}
+pub fn Metadata.encode(v:Metadata)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Optional metadata field codec shared by typed body DTOs and stored list.
+pub fn read_metadata_field(v:std.json.Value)->std.FieldPatch<Metadata> fails {wood.api.wire.WireError}{
+    match wood.api.wire.wire_field(v,"metadata")?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:Metadata.from_value(value)?},
+    }
+}
+pub fn emit_metadata_field(mut b:std.json.ObjectBuilder,p:std.FieldPatch<Metadata>) fails {wood.api.wire.WireError}{
+    match p{
+        .Unchanged=>{},
+        .Clear=>{b.push("metadata",.Null)},
+        .Set{value}=>{b.push("metadata",value.to_value()?)},
+    }
+}
