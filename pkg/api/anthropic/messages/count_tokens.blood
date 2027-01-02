@@ -7,7 +7,7 @@ pub struct CountTokensRequest {
     pub messages:Vec<MessageParam>
     pub cache_control:std.FieldPatch<CacheControl> = .Unchanged
     pub output_config:std.FieldPatch<OutputConfig> = .Unchanged
-    pub speed:std.FieldPatch<str> = .Unchanged
+    pub speed:std.FieldPatch<RequestSpeed> = .Unchanged
     pub system:std.FieldPatch<Content> = .Unchanged
     pub thinking:std.FieldPatch<ThinkingConfig> = .Unchanged
     pub tool_choice:std.FieldPatch<ToolChoice> = .Unchanged
@@ -25,9 +25,9 @@ pub fn CountTokensRequest.from_value(v:std.json.Value)->CountTokensRequest fails
     let keys=count_tokens_keys()
     CountTokensRequest{
         model:wood.api.wire.required_string(v,"model")?,messages:move messages,
-        cache_control:match value_patch(v,"cache_control",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CacheControl.from_value(value)?}},
+        cache_control:read_cache_control_patch(v)?,
         output_config:match value_patch(v,"output_config",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:OutputConfig.from_value(value)?}},
-        speed:wood.api.wire.field_string(v,"speed")?,
+        speed:read_request_speed(v)?,
         system:match wood.api.wire.wire_field(v,"system")? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:Content.from_value(value)?}},
         thinking:match value_patch(v,"thinking",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ThinkingConfig.from_value(value)?}},
         tool_choice:match value_patch(v,"tool_choice",.Object)? {.Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:ToolChoice.from_value(value)?}},
@@ -37,9 +37,9 @@ pub fn CountTokensRequest.from_value(v:std.json.Value)->CountTokensRequest fails
 pub fn CountTokensRequest.to_value(v:CountTokensRequest)->std.json.Value fails {wood.api.wire.WireError} {
     let b=std.json.object();b.push("model",.Str{value:v.model.clone()})
     let list=std.buf.new<std.json.Value>();for message in v.messages{list.push(message.to_value()?)};b.push("messages",.List{items:move list})
-    match v.cache_control {.Unchanged=>{},.Clear=>{b.push("cache_control",.Null)},.Set{value}=>{b.push("cache_control",value.to_value()?)}}
+    put_cache_control_patch(mut b,v.cache_control)?
     match v.output_config {.Unchanged=>{},.Clear=>{b.push("output_config",.Null)},.Set{value}=>{b.push("output_config",value.to_value()?)}}
-    put_string(mut b,"speed",v.speed)
+    put_request_speed(mut b,v.speed)
     match v.system {.Unchanged=>{},.Clear=>{b.push("system",.Null)},.Set{value}=>{b.push("system",value.to_value()?)}}
     match v.thinking {.Unchanged=>{},.Clear=>{b.push("thinking",.Null)},.Set{value}=>{b.push("thinking",value.to_value()?)}}
     match v.tool_choice {.Unchanged=>{},.Clear=>{b.push("tool_choice",.Null)},.Set{value}=>{b.push("tool_choice",value.to_value()?)}}
@@ -48,6 +48,11 @@ pub fn CountTokensRequest.to_value(v:CountTokensRequest)->std.json.Value fails {
 }
 pub fn CountTokensRequest.decode(text:str)->CountTokensRequest fails {std.json.Bad,wood.api.wire.WireError} {CountTokensRequest.from_value(wood.api.wire.parse_object(text)?)?}
 pub fn CountTokensRequest.encode(v:CountTokensRequest)->str fails {wood.api.wire.WireError} {v.to_value()?.encode()}
+
+/// Strict presence check for count-token request controls.
+pub fn CountTokensRequest.validate_options_shape(v:CountTokensRequest) fails {wood.api.wire.WireError}{
+    if v.cache_control is .Set{value}{value.validate_param_shape()?}
+}
 
 /// Server estimate of input tokens only, distinct from final Usage.
 pub struct CountTokensResponse {

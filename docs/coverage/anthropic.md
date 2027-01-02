@@ -246,3 +246,12 @@ on MessageDelta, without policy decisions or provider-side execution. Independen
 native and freestanding fixtures verify the schema contracts and the existing
 collector behavior. The 38 additional reviewed canonical SDK sites are not
 claims about container provisioning, skill execution or refusal policy.
+
+
+Create and CountTokens now share typed cache control and requested speed, with
+request-specific service tier separated from observed Usage enums. Optional
+strict shape validation retains tolerant missing/null and future tags on read.
+The pinned SDK's user_profile_id and workspace_id are HTTP headers, not JSON
+body fields; no body coverage or credential handling is claimed. Thirteen
+reviewed canonical SDK sites were added or upgraded with native and portable
+fixture evidence.

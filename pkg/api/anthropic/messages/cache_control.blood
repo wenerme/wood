@@ -29,3 +29,27 @@ pub fn CacheControl.to_value(v:CacheControl)->std.json.Value fails {wood.api.wir
         .Opaque{kind,extensions}=>{if kind=="ephemeral" {fail .WrongProtocol{expected:"typed ephemeral cache control"}};b.push("type",.Str{value:kind.clone()});extensions.merge(b.finish(),["type"])?},
     }
 }
+
+/// Omit TTL to preserve the provider's default; never insert a local default.
+pub fn CacheControl.ephemeral()->CacheControl{
+    .Ephemeral{ttl:.Unchanged,extensions:wood.api.wire.Extensions.empty()}
+}
+pub fn CacheControl.ephemeral_ttl(ttl:CacheTtl)->CacheControl{
+    .Ephemeral{ttl:.Set{value:ttl.clone()},extensions:wood.api.wire.Extensions.empty()}
+}
+pub fn CacheControl.decode(text:str)->CacheControl fails {std.json.Bad,wood.api.wire.WireError}{CacheControl.from_value(wood.api.wire.parse_object(text)?)?}
+pub fn CacheControl.encode(v:CacheControl)->str fails {wood.api.wire.WireError}{v.to_value()?.encode()}
+
+/// Pinned Param TTL is optional, but explicit null is not documented.
+/// Unknown future controls remain opaque; no model-specific validation.
+pub fn CacheControl.validate_param_shape(v:CacheControl) fails {wood.api.wire.WireError}{
+    if v is .Ephemeral{ttl,..}{if ttl is .Clear{fail .WrongType{field:"ttl",expected:"string"}}}
+}
+priv fn read_cache_control_patch(v:std.json.Value)->std.FieldPatch<CacheControl> fails {wood.api.wire.WireError}{
+    match value_patch(v,"cache_control",.Object)?{
+        .Unchanged=>.Unchanged,.Clear=>.Clear,.Set{value}=>.Set{value:CacheControl.from_value(value)?},
+    }
+}
+priv fn put_cache_control_patch(mut b:std.json.ObjectBuilder,p:std.FieldPatch<CacheControl>) fails {wood.api.wire.WireError}{
+    match p{.Unchanged=>{},.Clear=>{b.push("cache_control",.Null)},.Set{value}=>{b.push("cache_control",value.to_value()?)}}
+}

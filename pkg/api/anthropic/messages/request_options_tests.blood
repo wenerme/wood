@@ -1,0 +1,101 @@
+namespace wood.api.anthropic.messages
+
+test "typed Anthropic request controls construct read and preserve provider wire fields" {
+    let request=Request.new("fixture",1,[])
+    request.cache_control=.Set{value:CacheControl.ephemeral_ttl(.OneHour)}
+    request.service_tier=.Set{value:.StandardOnly}
+    request.speed=.Set{value:.Standard}
+    request.validate_options_shape()?
+    let golden="{\"model\":\"fixture\",\"max_tokens\":1,\"messages\":[],\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"1h\"},\"service_tier\":\"standard_only\",\"speed\":\"standard\"}"
+    assert request.encode()?==golden
+    let read=Request.decode(golden)?
+    assert read.cache_control is .Set{value:.Ephemeral{ttl:.Set{value:.OneHour},..}}
+    assert read.service_tier is .Set{value:.StandardOnly}&&read.speed is .Set{value:.Standard}
+    read.validate_options_shape()?
+    assert read.encode()?==golden
+    assert CacheControl.ephemeral().encode()?=="{\"type\":\"ephemeral\"}"
+    let count=CountTokensRequest.new("fixture",[])
+    count.cache_control=.Set{value:CacheControl.ephemeral_ttl(.FiveMinutes)}
+    count.speed=.Set{value:.Fast}
+    count.validate_options_shape()?
+    let count_gold="{\"model\":\"fixture\",\"messages\":[],\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"5m\"},\"speed\":\"fast\"}"
+    assert count.encode()?==count_gold
+    let observed=CountTokensRequest.decode(count_gold)?
+    assert observed.cache_control is .Set{value:.Ephemeral{ttl:.Set{value:.FiveMinutes},..}}&&observed.speed is .Set{value:.Fast}
+    observed.validate_options_shape()?
+    assert observed.encode()?==count_gold
+    let legacy=wood.api.anthropic.MessagesCountTokensRequest.from_typed(count)?
+    assert legacy.encode()==count_gold&&legacy.typed()?.encode()?==count_gold
+}
+
+test "typed Anthropic request controls retain absence null and future options" {
+    let empty=Request.new("fixture",1,[])
+    assert empty.cache_control is .Unchanged&&empty.service_tier is .Unchanged&&empty.speed is .Unchanged
+    assert empty.encode()?=="{\"model\":\"fixture\",\"max_tokens\":1,\"messages\":[]}"
+    let raw_null="{\"model\":\"fixture\",\"max_tokens\":1,\"messages\":[],\"cache_control\":null,\"service_tier\":null,\"speed\":null}"
+    let nullable=Request.decode(raw_null)?
+    assert nullable.cache_control is .Clear&&nullable.service_tier is .Clear&&nullable.speed is .Clear&&nullable.encode()?==raw_null
+    assert (try nullable.validate_options_shape()).is_err()
+    nullable.service_tier=.Unchanged
+    nullable.validate_options_shape()?
+    let raw="{\"model\":\"fixture\",\"max_tokens\":1,\"messages\":[],\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"future_ttl\",\"vendor\":{\"n\":9007199254740993,\"n\":0}},\"service_tier\":\"future_tier\",\"speed\":\"future_speed\",\"vendor\":1.00e50}"
+    let future=Request.decode(raw)?
+    assert future.cache_control is .Set{value:.Ephemeral{ttl:.Set{value:.Unknown{..}},..}}&&future.service_tier is .Set{value:.Unknown{..}}&&future.speed is .Set{value:.Unknown{..}}
+    assert future.encode()?==raw
+    future.validate_options_shape()?
+    future.speed=.Set{value:.Fast}
+    let changed=Request.decode(future.encode()?)?
+    assert changed.speed is .Set{value:.Fast}
+    changed.speed=.Set{value:RequestSpeed.from_wire("future_speed")}
+    assert changed.encode()?==raw
+    let opaque=CacheControl.decode("{\"type\":\"future_control\",\"ttl\":false,\"vendor\":1.00e50}")?
+    assert opaque is .Opaque{..}&&opaque.encode()?=="{\"type\":\"future_control\",\"ttl\":false,\"vendor\":1.00e50}"
+    let absent=CountTokensRequest.new("fixture",[])
+    assert absent.speed is .Unchanged&&absent.cache_control is .Unchanged
+    let clear=CountTokensRequest.decode("{\"model\":\"fixture\",\"messages\":[],\"cache_control\":null,\"speed\":null}")?
+    assert clear.cache_control is .Clear&&clear.speed is .Clear
+    clear.validate_options_shape()?
+    let count_future="{\"model\":\"fixture\",\"messages\":[],\"cache_control\":{\"type\":\"future_control\",\"vendor\":false},\"speed\":\"future_speed\"}"
+    let observed=CountTokensRequest.decode(count_future)?
+    assert observed.cache_control is .Set{value:.Opaque{..}}&&observed.speed is .Set{value:.Unknown{..}}&&observed.encode()?==count_future
+}
+
+test "typed Anthropic request cache tier and speed named literals remain constructible and open" {
+    assert RequestServiceTier.from_wire("auto") is .Auto
+    assert RequestServiceTier.from_wire("standard_only") is .StandardOnly
+    let automatic=RequestServiceTier.Auto
+    let standard_only=RequestServiceTier.StandardOnly
+    assert automatic.wire()=="auto"&&standard_only.wire()=="standard_only"
+    assert RequestServiceTier.from_wire("future_fixture") is .Unknown{..}&&RequestServiceTier.from_wire("future_fixture").wire()=="future_fixture"
+    assert RequestSpeed.from_wire("standard") is .Standard
+    assert RequestSpeed.from_wire("fast") is .Fast
+    let standard=RequestSpeed.Standard
+    let fast=RequestSpeed.Fast
+    assert standard.wire()=="standard"&&fast.wire()=="fast"
+    assert RequestSpeed.from_wire("future_fixture") is .Unknown{..}&&RequestSpeed.from_wire("future_fixture").wire()=="future_fixture"
+    assert CacheTtl.from_wire("5m") is .FiveMinutes
+    assert CacheTtl.from_wire("1h") is .OneHour
+    let five=CacheTtl.FiveMinutes
+    let hour=CacheTtl.OneHour
+    assert five.wire()=="5m"&&hour.wire()=="1h"
+    assert CacheTtl.from_wire("future_fixture") is .Unknown{..}&&CacheTtl.from_wire("future_fixture").wire()=="future_fixture"
+}
+
+test "typed Anthropic request controls distinguish strict option presence from tolerant wire" {
+    let raw="{\"type\":\"ephemeral\",\"ttl\":null}"
+    let control=CacheControl.decode(raw)?
+    assert control.encode()?==raw
+    assert (try control.validate_param_shape()).is_err()
+    let request=Request.decode("{\"model\":\"fixture\",\"max_tokens\":1,\"messages\":[],\"cache_control\":${raw}}")?
+    assert (try request.validate_options_shape()).is_err()
+    let count=CountTokensRequest.decode("{\"model\":\"fixture\",\"messages\":[],\"cache_control\":${raw}}")?
+    assert (try count.validate_options_shape()).is_err()
+    for malformed in ["{\"model\":\"fixture\",\"max_tokens\":1,\"messages\":[],\"cache_control\":{}}","{\"model\":\"fixture\",\"max_tokens\":1,\"messages\":[],\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":0}}","{\"model\":\"fixture\",\"max_tokens\":1,\"messages\":[],\"speed\":false}","{\"model\":\"fixture\",\"max_tokens\":1,\"messages\":[],\"service_tier\":0}","{\"model\":\"fixture\",\"max_tokens\":1,\"messages\":[],\"speed\":\"standard\",\"speed\":\"fast\"}"] {
+        let invalid:Option<Request> = try Request.decode(malformed)
+        assert invalid.is_none()
+    }
+    for malformed in ["{\"model\":\"fixture\",\"messages\":[],\"cache_control\":{}}","{\"model\":\"fixture\",\"messages\":[],\"speed\":false}"] {
+        let invalid:Option<CountTokensRequest> = try CountTokensRequest.decode(malformed)
+        assert invalid.is_none()
+    }
+}

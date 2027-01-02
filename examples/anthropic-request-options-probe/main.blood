@@ -1,0 +1,26 @@
+namespace wood.examples.anthropic_request_options_probe
+
+pub fn probe()->bool fails {std.json.Bad,wood.api.wire.WireError}{
+    let request=wood.api.anthropic.messages.Request.new("fixture",1,[])
+    request.cache_control=.Set{value:wood.api.anthropic.messages.CacheControl.ephemeral_ttl(.FiveMinutes)}
+    request.service_tier=.Set{value:.Auto}
+    request.speed=.Set{value:.Fast}
+    request.validate_options_shape()?
+    let golden="{\"model\":\"fixture\",\"max_tokens\":1,\"messages\":[],\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"5m\"},\"service_tier\":\"auto\",\"speed\":\"fast\"}"
+    if request.encode()?!=golden{return false}
+    let read=wood.api.anthropic.messages.Request.decode(golden)?
+    if !(read.service_tier is .Set{value:.Auto}&&read.speed is .Set{value:.Fast}){return false}
+    let count=wood.api.anthropic.messages.CountTokensRequest.new("fixture",[])
+    count.cache_control=read.cache_control.clone()
+    count.speed=.Set{value:.Standard}
+    let expected="{\"model\":\"fixture\",\"messages\":[],\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"5m\"},\"speed\":\"standard\"}"
+    let decoded=wood.api.anthropic.messages.CountTokensRequest.decode(count.encode()?)?
+    decoded.validate_options_shape()?
+    decoded.speed is .Set{value:.Standard}&&decoded.encode()?==expected
+}
+@export("wood_anthropic_request_options_probe")
+pub fn wood_anthropic_request_options_probe()->u32{
+    let ok:Option<bool> = try probe()
+    if ok==.Some(true){1u32}else{0u32}
+}
+test "external native Anthropic request options probe" {assert probe()?}
