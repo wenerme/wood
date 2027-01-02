@@ -54,6 +54,22 @@ name; this is not a remote provider capability probe. Neither metadata nor
 a public configuration schema contains live configuration values or grants
 permission to connect or invoke a service.
 
+A registered type may also explicitly declare complete static operation
+contracts via `ServiceType.declared_operations`. Inspect them offline with
+`woctl service type info builtin.retry --methods`: this uses the same
+portable operation serializer as live discovery but the returned `id` is
+the type ID, never an instance selector. Only explicit input/output schemas
+and hints are included; a static contract does not establish that an
+instance exists or implements the operation. An undeclared method catalog
+fails explicitly, distinct from a declared empty list. No method contracts
+are inferred from an instance, provider alias or read-only metadata.
+The built-in retry type and its live description share one
+compiler-derived `Operation.typed<DelayInput,DelayOutput>` definition.
+This follows Wode's [ServiceProvider.contract / ServiceMethodContract](https://github.com/wenerme/wode/blob/52f5cf44b9e2b878b0b4bd46f87144e06a2a8e0d/packages/wener-common/src/service/runtime/types.ts)
+intent, without inventing schemas for incomplete Wode metadata.
+`--methods` and `--schema` are mutually exclusive; normal type metadata
+and catalog-list output do not include static method payloads.
+
 The local source is `local-catalog`; a selected remote context is
 `remote-config`. Its list describes only explicitly configured
 `remote_service` metadata, not a discovered remote global inventory.

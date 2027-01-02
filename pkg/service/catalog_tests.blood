@@ -51,3 +51,26 @@ test "registered type public descriptor is reusable and ambiguous type IDs are n
     let absent=ServiceType{id:"absent",description:.None,public_config_schema:.None}
     assert absent.to_value().encode()==r#"{"id":"absent"}"#
 }
+
+test "static type method declarations reuse complete operation contracts without configured instance or metadata invention" {
+    let op=Operation{
+        name:"compute",description:.Some("Fixture"),read_only:true,
+        input_schema:wood.jsonschema.Schema.parse(r#"{"type":"object","x-number":1.00e+2}"#)?,
+        output_schema:.Some(wood.jsonschema.Schema.boolean(false)),
+        annotations:.Some(OperationAnnotations{read_only_hint:.Some(true),supports_dry_run:.Some(false)}),
+    }
+    let registered=ServiceType{id:"test-type",description:.None,public_config_schema:.None,declared_operations:.Some([op.clone()])}
+    let .Some(methods)=registered.method_descriptions()? else {assert false;return}
+    assert methods.encode()==r#"{"id":"test-type","operations":[{"name":"compute","description":"Fixture","inputSchema":{"type":"object","x-number":1.00e+2},"outputSchema":false,"readOnly":true,"annotations":{"readOnlyHint":true,"supportsDryRun":false}}]}"#
+    assert registered.to_value().encode()==r#"{"id":"test-type"}"#
+    let empty=ServiceType{id:"empty",description:.None,public_config_schema:.None,declared_operations:.Some([])}
+    let .Some(none)=empty.method_descriptions()? else {assert false;return}
+    assert none.encode()==r#"{"id":"empty","operations":[]}"#
+    let absent=ServiceType{id:"absent",description:.None,public_config_schema:.None}
+    assert absent.method_descriptions()?.is_none()
+    let duplicate=ServiceType{id:"duplicate",description:.None,public_config_schema:.None,declared_operations:.Some([op.clone(),op.clone()])}
+    assert (try {let _=duplicate.method_descriptions()?;false} catch {Error.InvalidDefinition=>true,_=>?})
+    op.annotations=.Some(OperationAnnotations{read_only_hint:.Some(false)})
+    let inconsistent=ServiceType{id:"bad",description:.None,public_config_schema:.None,declared_operations:.Some([op])}
+    assert (try {let _=inconsistent.method_descriptions()?;false} catch {Error.InvalidDefinition=>true,_=>?})
+}

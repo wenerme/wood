@@ -47,10 +47,9 @@ pub fn Operation.typed<I: std.JsonSchema, O: std.JsonSchema>(name: str, descript
     Operation { name: name.clone(), description: description.clone(), input_schema: move input, output_schema: .Some(move output), read_only }
 }
 
-pub fn Schema.validate(schema: Schema) fails { Error } {
-    if schema.name.len() == 0 { fail .InvalidDefinition }
-    let seen = std.Map.new<str, bool>()
-    for operation in schema.operations {
+priv fn validate_operations(operations:Vec<Operation>) fails { Error } {
+    let seen=std.Map.new<str,bool>()
+    for operation in operations {
         if operation.name.len() == 0 || seen.contains_str(operation.name) { fail .InvalidDefinition }
         // The existing conservative summary and any explicit read-only
         // annotation must not contradict each other in a single description.
@@ -61,6 +60,11 @@ pub fn Schema.validate(schema: Schema) fails { Error } {
         }
         seen.insert(operation.name.clone(), true)
     }
+}
+
+pub fn Schema.validate(schema:Schema) fails {Error} {
+    if schema.name.is_empty(){fail .InvalidDefinition}
+    validate_operations(schema.operations)?
 }
 
 pub fn Schema.new(name: str, move operations: Vec<Operation>) -> Schema fails { Error } {

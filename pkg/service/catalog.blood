@@ -17,6 +17,9 @@ pub struct ServiceType {
     pub public_config_schema: Option<wood.jsonschema.Schema>
     pub title: Option<str> = .None
     pub summary: Option<str> = .None
+    /// Optional static operation contracts, independent of configured
+    /// instances. None is undeclared; Some(empty) explicitly declares none.
+    pub declared_operations: Option<Vec<Operation>> = .None
 }
 
 // The application supplies the caller-visible snapshot. No probing or
@@ -46,6 +49,7 @@ pub fn Catalog.find_type(catalog: Catalog, id: str) -> Option<ServiceType> {
 
 /// Public registered-type metadata; no instance configuration, credentials,
 /// endpoint, authorization or invocation details are available here.
+/// Static methods are deliberately exported by method_descriptions instead.
 pub fn ServiceType.to_value(registered:ServiceType)->std.json.Value {
     let info=std.json.object()
     info.push("id",.Str{value:registered.id.clone()})
@@ -86,4 +90,18 @@ pub fn Catalog.filter_type(catalog:Catalog,id:str)->Catalog {
         if item.id==id {types.push(item.clone())}
     }
     Catalog{instances:move instances,types:move types}
+}
+
+/// Full static method contracts, explicitly separate from ordinary type
+/// metadata. Type ID is descriptive and never a configured service selector.
+/// Only complete declared Operation contracts are accepted; absent is not
+/// synthesized as an empty list or inferred from a configured instance.
+pub fn ServiceType.method_descriptions(registered:ServiceType)->Option<std.json.Value> fails {Error} {
+    let .Some(operations)=registered.declared_operations else {return .None}
+    if registered.id.is_empty(){fail .InvalidDefinition}
+    validate_operations(operations)?
+    let document=std.json.object()
+    document.push("id",.Str{value:registered.id.clone()})
+    document.push("operations",operation_description_values(operations,.Full))
+    .Some(document.finish())
 }

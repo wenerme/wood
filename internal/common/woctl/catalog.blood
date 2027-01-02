@@ -76,8 +76,8 @@ priv fn selected_catalog_backend(selected:wood.config.SelectedContext,environmen
 }
 
 priv fn show_service_type(catalog:wood.service.Catalog,selected:wood.config.SelectedContext,environment:std.sys.EnvMap,
-    backend:str,id:str,schema_only:bool)->u8 needs {wood.cli.io.Stdio} fails {wood.cli.io.Error,wood.config.Error} {
-    if id.is_empty(){return usage_error("invalid service type selection")?}
+    backend:str,id:str,schema_only:bool,methods:bool)->u8 needs {wood.cli.io.Stdio} fails {wood.cli.io.Error,wood.config.Error} {
+    if id.is_empty() || (schema_only && methods){return usage_error("invalid service type selection")?}
     let .Some(kind)=selected_catalog_backend(selected,environment,backend)? else {
         return usage_error("selected service backend is not available in this host")?
     }
@@ -90,6 +90,11 @@ priv fn show_service_type(catalog:wood.service.Catalog,selected:wood.config.Sele
             return usage_error("service type has no public configuration schema")?
         }
         line(schema.encode())?
+    } else if methods {
+        let exported:Option<Option<std.json.Value>>=try registered.method_descriptions()
+        let .Some(result)=exported else {return service_failure(true,"failed: invalid definition",1u8)?}
+        let .Some(document)=result else {return usage_error("service type has no declared method contracts")?}
+        line(document.encode())?
     } else {
         line(registered.to_value().encode())?
     }
